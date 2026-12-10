@@ -73,6 +73,8 @@ func (h *host) languageChanged() {
 	h.renderStacks()
 	h.renderRoutes()
 	h.renderDomains()
+	h.renderSites()
+	h.renderSiteDocs()
 	h.renderBrowse()
 	h.renderMail()
 	h.renderFirewall()

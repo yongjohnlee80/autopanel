@@ -79,6 +79,7 @@ type host struct {
 	domains     []gate.DomainView  // the same rows
 	fwd         forwardsState      // Routes › Port forwarding
 	tun         tunnelsState       // Routes › Tunnels
+	sit         sitesState         // Sites › Sites and Documents (sites.go)
 	domainsRead bool
 
 	themes *tuidecl.ListModel // App.themes: System › Theme's rows
@@ -133,6 +134,7 @@ func newHost(ctx context.Context, c Client, version string) *host {
 		domainModel: tuidecl.NewListModel("key", "name", "routes"),
 		fwd:         newForwardsState(),
 		tun:         newTunnelsState(),
+		sit:         newSitesState(),
 		themes:      tuidecl.NewListModel("key", "label", "checked"),
 		mon:         newMonitors(),
 		fw:          newFirewallView(),
@@ -245,7 +247,7 @@ func (h *host) state() map[string]any {
 		s[name] = v
 	}
 	for _, part := range []map[string]any{h.mon.state(), h.stk.state(), h.fw.state(), h.wid.state(), h.brw.state(), h.form.state(),
-		h.mail.state(), h.acct.state(), h.layoutState(), tipState(inEnglish{})} {
+		h.mail.state(), h.acct.state(), h.sit.state(), h.layoutState(), tipState(inEnglish{})} {
 		for name, v := range part {
 			s[name] = v
 		}

@@ -742,6 +742,59 @@ curl -s https://api.example.com/v1/contracts -H "Authorization: Bearer $TOKEN"  
 
 Why it is built this way: [docs/decisions/api.md](docs/decisions/api.md).
 
+### Publish a site
+
+AutoPanel builds a site's pages from the documents published to it: Markdown (`md`), Markdown
+with files of its own (`xmd`), or HTML. A site is a host name. Each document has one of four
+levels, and is private unless you say otherwise.
+
+| Level | Who reads it | Where |
+| --- | --- | --- |
+| `public` | anyone | `https://<site>/<address>/` |
+| `protected` | whoever gives its passphrase | the same address, after the passphrase |
+| `internal` | every member, signed in | `/s/<site>/<address>/` on the application host |
+| `private` | its owner, and the members it is shared with | the same |
+
+In the panel:
+
+- **Sites → Sites** lists the sites and where each one's builds are. *Add* makes one, *Content
+  host* names the host that serves HTML documents which run their scripts, and *Remove* deletes a
+  site with its documents. It is an administrator's.
+- **Sites → Documents** shows a site's folders and documents, a folder at a time, each with its
+  level and its owner. *Level*, *Share*, *Passphrase*, *No passphrase* and *Remove* act on the
+  selected one. A document's text is published, never typed in the panel.
+
+From the command line:
+
+```sh
+sudo autopanel --call site.add '{"host": "blog.example.com"}'
+sudo autopanel --call site.doc.put '{"site": "blog.example.com", "slug": "hello", "format": "md", "visibility": "public", "body": "# Hello\n\nA first page.\n"}'
+# where its builds are: the page is live once live_build reaches the build the publish answered
+sudo autopanel --call site.status '{"host": "blog.example.com"}'
+# change its level; what was published is kept
+sudo autopanel --call site.doc.set '{"site": "blog.example.com", "slug": "hello", "visibility": "internal"}'
+# a folder, and what is in the site's root
+sudo autopanel --call site.folder.add '{"site": "blog.example.com", "path": "offers", "visibility": "protected"}'
+sudo autopanel --call site.node.list '{"site": "blog.example.com"}'
+```
+
+- **Point the site's DNS at this host,** as for a route; its certificate is obtained the same way.
+- **A change is the owner's.** Only a document's owner changes its text, its level or its share
+  list. An administrator may read every document (the read is in the audit log), set a
+  passphrase and remove a document.
+- **Set a passphrase in the panel** (*Passphrase…*): on the command line it would stay in the
+  shell's history. A protected folder or document lets nobody in until it has one.
+- **Members read internal and private documents on the application host,** which is off until
+  you name it (see "Signing in from a browser").
+- **A build that fails leaves the pages as they were,** and `site.status` gives its reason.
+- **Diagrams and charts:** a `mermaid` block is drawn in the reader's browser by a script the
+  binary carries; a Vega-Lite chart is drawn when the page is built.
+- **Limits:** a document's text 512 KiB, a diagram's source 64 KiB, 64 files a document, an image
+  1.4 MiB. `autopanel --call` takes a document as one argument, which the system holds to
+  128 KiB.
+
+Why it is built this way: [docs/decisions/site.md](docs/decisions/site.md).
+
 ### Themes and languages
 
 **System → Theme** offers ten themes, and **System → Language** six languages: English, Korean,
@@ -844,6 +897,7 @@ A deployed service is stopped by `--apply`, and its user and directory are delet
 | Tunnels | a machine with no open port dials the server and holds a tunnel; a site or a TCP forward reaches a service on it by name. The machine's own file is the only list of what can be reached |
 | HTTPS API | JSON over HTTPS for scripts elsewhere, with an API token, on a host of its own: reads of the status, checks, routes, domains, certificates, stacks and the firewall. Off until its host is set |
 | Stacks | a compose file, reviewed before it runs, under rootless Podman as a user of its own |
+| Site | a host's pages built from published documents (Markdown, Markdown with its files, or HTML) in a container with no network, and checked before they are served. Four levels: public, protected by a passphrase, members only, or private with a share list. Mermaid diagrams and Vega-Lite charts |
 | Mail | Stalwart behind the gate; DNS records published and kept through Cloudflare, or listed to enter by hand; DKIM keys rotated; app passwords per device. See [MAIL.md](MAIL.md) |
 | Firewall | the server's own firewall through `ufw`: its rules and who made each, every open port's verdict, a guard against locking yourself out of SSH, an enable that undoes itself unless a new login confirms it, ports opened for mail and for stacks and closed with them |
 | Monitoring | metrics, the audit log, login attempts, open ports and who holds them, and host checks: the server's posture as findings |
@@ -856,10 +910,9 @@ A deployed service is stopped by `--apply`, and its user and directory are delet
 
 **Next:**
 
-1. A public site of AutoPanel's own: a home page and articles as static pages, published from Markdown with an API token.
-2. Signing in from a browser, then mail, a drive and the admin pages as applications.
+1. Publishing to a site straight from AutoDoc, and over the HTTPS API with a token.
+2. Mail, a drive and the admin pages as browser applications (signing in from a browser is built).
 3. Health checks per upstream.
-4. For mail: aliases and forwarding from the panel, and repairing a broken setup.
 
 ## Design principles
 

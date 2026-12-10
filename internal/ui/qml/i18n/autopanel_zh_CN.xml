@@ -3963,5 +3963,449 @@
         <source>%1 not ok</source>
         <translation>%1 条异常</translation>
     </message>
+    <message id="autopanel.button.docs.level">
+        <source>Le&amp;vel…</source>
+        <translation>级别(&amp;v)…</translation>
+    </message>
+    <message id="autopanel.button.docs.open">
+        <source>&amp;Open</source>
+        <translation>打开(&amp;o)</translation>
+    </message>
+    <message id="autopanel.button.docs.passphrase">
+        <source>&amp;Passphrase…</source>
+        <translation>口令(&amp;p)…</translation>
+    </message>
+    <message id="autopanel.button.docs.remove">
+        <source>&amp;Remove…</source>
+        <translation>移除(&amp;r)…</translation>
+    </message>
+    <message id="autopanel.button.docs.share">
+        <source>&amp;Share…</source>
+        <translation>共享(&amp;s)…</translation>
+    </message>
+    <message id="autopanel.button.docs.unprotect">
+        <source>&amp;No passphrase…</source>
+        <translation>移除口令(&amp;n)…</translation>
+    </message>
+    <message id="autopanel.button.docs.up">
+        <source>&amp;Up</source>
+        <translation>向上(&amp;u)</translation>
+    </message>
+    <message id="autopanel.button.sites.add">
+        <source>&amp;Add…</source>
+        <translation>添加(&amp;a)…</translation>
+    </message>
+    <message id="autopanel.button.sites.content">
+        <source>&amp;Content host…</source>
+        <translation>内容主机(&amp;c)…</translation>
+    </message>
+    <message id="autopanel.button.sites.documents">
+        <source>&amp;Documents</source>
+        <translation>文档(&amp;d)</translation>
+    </message>
+    <message id="autopanel.button.sites.remove">
+        <source>&amp;Remove…</source>
+        <translation>移除(&amp;r)…</translation>
+    </message>
+    <message id="autopanel.label.docs.address">
+        <source>Address</source>
+        <translation>地址</translation>
+    </message>
+    <message id="autopanel.label.docs.empty">
+        <source>Nothing here that you may see. Documents are published from AutoDoc, or with the verb site.doc.put; a folder is made with site.folder.add.</source>
+        <translation>这里没有您可以查看的内容。文档通过 AutoDoc 或 site.doc.put 发布；文件夹用 site.folder.add 创建。</translation>
+    </message>
+    <message id="autopanel.label.docs.kind">
+        <source>Kind</source>
+        <translation>类型</translation>
+    </message>
+    <message id="autopanel.label.docs.level">
+        <source>Level</source>
+        <translation>可见级别</translation>
+    </message>
+    <message id="autopanel.label.docs.owner">
+        <source>Owner</source>
+        <translation>所有者</translation>
+    </message>
+    <message id="autopanel.label.docs.read">
+        <source>Read at</source>
+        <translation>阅读位置</translation>
+    </message>
+    <message id="autopanel.label.docs.titleOf">
+        <source>Title</source>
+        <translation>标题</translation>
+    </message>
+    <message id="autopanel.label.docs.version">
+        <source>Version</source>
+        <translation>版本</translation>
+    </message>
+    <message id="autopanel.label.prompt.siteAdd">
+        <source>The site's host name, in lower case. Example: blog.example.com</source>
+        <translation>站点的主机名（小写）。例如：blog.example.com</translation>
+    </message>
+    <message id="autopanel.label.prompt.siteContent">
+        <source>The host that serves the html documents which run their scripts, apart from the site's own. Empty: none. Example: content.example.com</source>
+        <translation>为运行脚本的 html 文档提供服务的主机，与站点本身分开。留空：无。例如：content.example.com</translation>
+    </message>
+    <message id="autopanel.label.prompt.siteHost">
+        <source>The site's host name. Example: blog.example.com</source>
+        <translation>站点的主机名。例如：blog.example.com</translation>
+    </message>
+    <message id="autopanel.label.prompt.siteLevel">
+        <source>One of: public, protected, internal, private</source>
+        <translation>以下之一：public、protected、internal、private</translation>
+    </message>
+    <message id="autopanel.label.prompt.sitePassphrase">
+        <source>The passphrase that opens %1 on the site: 12 characters at least. A new one ends every reader's access given by the one before.</source>
+        <translation>在站点上打开 %1 的口令：至少 12 个字符。设置新口令会终止凭旧口令获得的所有访问。</translation>
+    </message>
+    <message id="autopanel.label.prompt.siteShare">
+        <source>Members' names, separated by commas. Empty: nobody. It replaces the list there is.</source>
+        <translation>成员名称，用逗号分隔。留空：不与任何人共享。将替换现有列表。</translation>
+    </message>
+    <message id="autopanel.label.sites.built">
+        <source>Built</source>
+        <translation>构建时间</translation>
+    </message>
+    <message id="autopanel.label.sites.content">
+        <source>Content host</source>
+        <translation>内容主机</translation>
+    </message>
+    <message id="autopanel.label.sites.documents">
+        <source>Documents</source>
+        <translation>文档</translation>
+    </message>
+    <message id="autopanel.label.sites.empty">
+        <source>No site yet. A site is a host name whose pages AutoPanel builds from the documents published to it. Add one, and point the host's DNS at this server.</source>
+        <translation>尚无站点。站点是一个主机名，AutoPanel 根据发布到其上的文档生成页面。添加一个，并将该主机的 DNS 指向本服务器。</translation>
+    </message>
+    <message id="autopanel.label.sites.error">
+        <source>The last build's failure:</source>
+        <translation>上次构建失败：</translation>
+    </message>
+    <message id="autopanel.label.sites.reading">
+        <source>Members read</source>
+        <translation>成员阅读</translation>
+    </message>
+    <message id="autopanel.label.sites.state">
+        <source>State</source>
+        <translation>状态</translation>
+    </message>
+    <message id="autopanel.label.sites.title">
+        <source>Title</source>
+        <translation>标题</translation>
+    </message>
+    <message id="autopanel.menu.sites.documents">
+        <source>&amp;Documents…</source>
+        <translation>文档(&amp;d)…</translation>
+    </message>
+    <message id="autopanel.menu.sites.sites">
+        <source>&amp;Sites…</source>
+        <translation>站点(&amp;s)…</translation>
+    </message>
+    <message id="autopanel.menu.sites.title">
+        <source>S&amp;ites</source>
+        <translation>站点(&amp;i)</translation>
+    </message>
+    <message id="autopanel.notice.docs.activeHeld">
+        <source>A document that runs its scripts stays public: publish it without them first.</source>
+        <translation>运行脚本的文档必须保持 public：请先以不运行脚本的方式重新发布。</translation>
+    </message>
+    <message id="autopanel.notice.docs.atRoot">
+        <source>This is the site's root.</source>
+        <translation>这里是站点的根目录。</translation>
+    </message>
+    <message id="autopanel.notice.docs.badLevel">
+        <source>A level is public, protected, internal or private.</source>
+        <translation>级别为 public、protected、internal 或 private。</translation>
+    </message>
+    <message id="autopanel.notice.docs.badShare">
+        <source>Only a private folder or document has a share list, of members other than its owner.</source>
+        <translation>只有 private 的文件夹或文档才有共享列表，且不能包含所有者本人。</translation>
+    </message>
+    <message id="autopanel.notice.docs.gone">
+        <source>%1 is no longer there, or is not yours to see.</source>
+        <translation>%1 已不存在，或您无权查看。</translation>
+    </message>
+    <message id="autopanel.notice.docs.levelSet">
+        <source>%1 is %2 now</source>
+        <translation>%1 现在是 %2</translation>
+    </message>
+    <message id="autopanel.notice.docs.mixed">
+        <source>A protected folder or document cannot be above or below an internal or private one.</source>
+        <translation>protected 的文件夹或文档不能位于 internal 或 private 项的上级或下级。</translation>
+    </message>
+    <message id="autopanel.notice.docs.noUser">
+        <source>A name in the list is no enabled user.</source>
+        <translation>列表中有名称不是已启用的用户。</translation>
+    </message>
+    <message id="autopanel.notice.docs.none">
+        <source>Nothing is selected.</source>
+        <translation>未选择任何项。</translation>
+    </message>
+    <message id="autopanel.notice.docs.notAFolder">
+        <source>%1 is a document: there is nothing in it to open.</source>
+        <translation>%1 是文档：其中没有可打开的内容。</translation>
+    </message>
+    <message id="autopanel.notice.docs.notEmpty">
+        <source>A folder is removed only when it is empty.</source>
+        <translation>只有空文件夹才能移除。</translation>
+    </message>
+    <message id="autopanel.notice.docs.notProtected">
+        <source>Only a protected folder or document has a passphrase: set its level to protected first.</source>
+        <translation>只有 protected 的文件夹或文档才有口令：请先将其级别设为 protected。</translation>
+    </message>
+    <message id="autopanel.notice.docs.notYours">
+        <source>Only its owner changes %1.</source>
+        <translation>只有所有者可以更改 %1。</translation>
+    </message>
+    <message id="autopanel.notice.docs.protected">
+        <source>%1 has its passphrase. Whoever gives it on the site reads it.</source>
+        <translation>%1 已设置口令。在站点上输入口令的人即可阅读。</translation>
+    </message>
+    <message id="autopanel.notice.docs.removed">
+        <source>%1 is removed</source>
+        <translation>已移除 %1</translation>
+    </message>
+    <message id="autopanel.notice.docs.shareCleared">
+        <source>%1 is shared with nobody now</source>
+        <translation>%1 现在不与任何人共享</translation>
+    </message>
+    <message id="autopanel.notice.docs.shareSet">
+        <source>%1 is shared with %2</source>
+        <translation>%1 已与 %2 共享</translation>
+    </message>
+    <message id="autopanel.notice.docs.unprotected">
+        <source>%1 has no passphrase now: nobody is let in</source>
+        <translation>%1 现在没有口令：任何人都无法进入</translation>
+    </message>
+    <message id="autopanel.notice.docs.weakPassphrase">
+        <source>a passphrase is 12 characters at least, 256 at most, and none of the common ones</source>
+        <translation>口令至少 12 个字符、最多 256 个字符，且不能是常见口令</translation>
+    </message>
+    <message id="autopanel.notice.sites.added">
+        <source>%1 is added. Point its DNS at this server; its pages are served once a document on it is public.</source>
+        <translation>已添加 %1。请将其 DNS 指向本服务器；一旦有公开文档，页面即开始提供。</translation>
+    </message>
+    <message id="autopanel.notice.sites.badHost">
+        <source>A host is a host name with a dot, in lower case.</source>
+        <translation>主机是带点的小写主机名。</translation>
+    </message>
+    <message id="autopanel.notice.sites.contentCleared">
+        <source>%1 has no content host now</source>
+        <translation>%1 现在没有内容主机</translation>
+    </message>
+    <message id="autopanel.notice.sites.contentInUse">
+        <source>A document still runs its scripts from the content host: publish it without them first.</source>
+        <translation>仍有文档从内容主机运行脚本：请先以不运行脚本的方式重新发布。</translation>
+    </message>
+    <message id="autopanel.notice.sites.contentSet">
+        <source>%1 serves its documents that run scripts from %2</source>
+        <translation>%1 将从 %2 提供运行脚本的文档</translation>
+    </message>
+    <message id="autopanel.notice.sites.forbidden">
+        <source>only an administrator lists the sites; Documents asks for a site's host</source>
+        <translation>只有管理员可以列出站点；“文档”会询问站点的主机</translation>
+    </message>
+    <message id="autopanel.notice.sites.hostTaken">
+        <source>That host is taken: a site's, a site's content host, a route's, the mail host's or the API's.</source>
+        <translation>该主机已被占用：站点、站点的内容主机、路由、邮件主机或 API。</translation>
+    </message>
+    <message id="autopanel.notice.sites.noSuch">
+        <source>There is no such site.</source>
+        <translation>没有这个站点。</translation>
+    </message>
+    <message id="autopanel.notice.sites.none">
+        <source>No site is selected.</source>
+        <translation>未选择站点。</translation>
+    </message>
+    <message id="autopanel.notice.sites.removed">
+        <source>%1 is removed</source>
+        <translation>已移除 %1</translation>
+    </message>
+    <message id="autopanel.question.docs.removeDoc">
+        <source>Remove the document %1? Its page stops being served.</source>
+        <translation>移除文档 %1？其页面将停止提供。</translation>
+    </message>
+    <message id="autopanel.question.docs.removeFolder">
+        <source>Remove the folder %1? A folder is removed only when it is empty.</source>
+        <translation>移除文件夹 %1？只有空文件夹才能移除。</translation>
+    </message>
+    <message id="autopanel.question.docs.unprotect">
+        <source>Remove the passphrase of %1? Nobody is let in until one is set again.</source>
+        <translation>移除 %1 的口令？在重新设置之前任何人都无法进入。</translation>
+    </message>
+    <message id="autopanel.question.sites.remove">
+        <source>Remove the site %1 with its %2 documents? Its pages stop being served, and what was published to it is deleted.</source>
+        <translation>移除站点 %1 及其 %2 个文档？其页面将停止提供，已发布的内容将被删除。</translation>
+    </message>
+    <message id="autopanel.tip.docs.level">
+        <source>Change who may read the selected folder or document: its owner's to change</source>
+        <translation>更改谁可以阅读所选文件夹或文档（仅所有者可更改）</translation>
+    </message>
+    <message id="autopanel.tip.docs.open">
+        <source>Open the selected folder</source>
+        <translation>打开所选文件夹</translation>
+    </message>
+    <message id="autopanel.tip.docs.passphrase">
+        <source>Set the passphrase that opens a protected folder or document</source>
+        <translation>设置打开 protected 文件夹或文档的口令</translation>
+    </message>
+    <message id="autopanel.tip.docs.remove">
+        <source>Remove the selected document, or the selected folder when it is empty</source>
+        <translation>移除所选文档，或移除所选的空文件夹</translation>
+    </message>
+    <message id="autopanel.tip.docs.share">
+        <source>Name the members a private folder or document is shared with</source>
+        <translation>指定与哪些成员共享 private 的文件夹或文档</translation>
+    </message>
+    <message id="autopanel.tip.docs.unprotect">
+        <source>Take the passphrase away: nobody is let in until one is set again</source>
+        <translation>移除口令：在重新设置之前任何人都无法进入</translation>
+    </message>
+    <message id="autopanel.tip.docs.up">
+        <source>Go to the folder above</source>
+        <translation>转到上级文件夹</translation>
+    </message>
+    <message id="autopanel.tip.sites.add">
+        <source>Add a site: a host name whose pages are built from published documents</source>
+        <translation>添加站点：根据已发布文档生成页面的主机名</translation>
+    </message>
+    <message id="autopanel.tip.sites.content">
+        <source>Name the host that serves html documents which run their scripts, or take it away</source>
+        <translation>指定或取消为运行脚本的 html 文档提供服务的主机</translation>
+    </message>
+    <message id="autopanel.tip.sites.documents">
+        <source>Open the selected site's folders and documents</source>
+        <translation>打开所选站点的文件夹和文档</translation>
+    </message>
+    <message id="autopanel.tip.sites.remove">
+        <source>Remove the selected site with every document published to it</source>
+        <translation>移除所选站点及发布到其上的所有文档</translation>
+    </message>
+    <message id="autopanel.title.confirm.removeNode">
+        <source>Remove</source>
+        <translation>移除</translation>
+    </message>
+    <message id="autopanel.title.confirm.removeSite">
+        <source>Remove the site</source>
+        <translation>移除站点</translation>
+    </message>
+    <message id="autopanel.title.confirm.unprotect">
+        <source>Remove the passphrase</source>
+        <translation>移除口令</translation>
+    </message>
+    <message id="autopanel.title.list.siteDocs">
+        <source>Documents</source>
+        <translation>文档</translation>
+    </message>
+    <message id="autopanel.title.list.sites">
+        <source>Sites</source>
+        <translation>站点</translation>
+    </message>
+    <message id="autopanel.title.panel.siteDocs">
+        <source>Documents</source>
+        <translation>文档</translation>
+    </message>
+    <message id="autopanel.title.panel.sites">
+        <source>Sites</source>
+        <translation>站点</translation>
+    </message>
+    <message id="autopanel.title.prompt.siteAdd">
+        <source>Add a site</source>
+        <translation>添加站点</translation>
+    </message>
+    <message id="autopanel.title.prompt.siteContent">
+        <source>Content host</source>
+        <translation>内容主机</translation>
+    </message>
+    <message id="autopanel.title.prompt.siteHost">
+        <source>Documents of a site</source>
+        <translation>站点的文档</translation>
+    </message>
+    <message id="autopanel.title.prompt.siteLevel">
+        <source>Level</source>
+        <translation>可见级别</translation>
+    </message>
+    <message id="autopanel.title.prompt.sitePassphrase">
+        <source>Passphrase</source>
+        <translation>口令</translation>
+    </message>
+    <message id="autopanel.title.prompt.siteShare">
+        <source>Share with</source>
+        <translation>共享给</translation>
+    </message>
+    <message id="autopanel.value.docs.doc">
+        <source>document (%1)</source>
+        <translation>文档（%1）</translation>
+    </message>
+    <message id="autopanel.value.docs.folder">
+        <source>folder</source>
+        <translation>文件夹</translation>
+    </message>
+    <message id="autopanel.value.docs.levelInternal">
+        <source>internal: every member, signed in</source>
+        <translation>internal：所有已登录成员</translation>
+    </message>
+    <message id="autopanel.value.docs.levelPrivate">
+        <source>private: its owner, and the members it is shared with</source>
+        <translation>private：所有者及其共享的成员</translation>
+    </message>
+    <message id="autopanel.value.docs.levelProtected">
+        <source>protected: whoever gives its passphrase</source>
+        <translation>protected：知道口令的人</translation>
+    </message>
+    <message id="autopanel.value.docs.levelPublic">
+        <source>public: anyone reads it</source>
+        <translation>public：任何人都可阅读</translation>
+    </message>
+    <message id="autopanel.value.docs.readHeld">
+        <source>/s/%1/%2/ on the application host, signed in</source>
+        <translation>应用主机上的 /s/%1/%2/（需登录）</translation>
+    </message>
+    <message id="autopanel.value.docs.readProtected">
+        <source>https://%1/%2/, after its passphrase</source>
+        <translation>https://%1/%2/（输入口令后）</translation>
+    </message>
+    <message id="autopanel.value.docs.readPublic">
+        <source>https://%1/%2/</source>
+        <translation>https://%1/%2/</translation>
+    </message>
+    <message id="autopanel.value.sites.build">
+        <source>build %1 asked for, build %2 served</source>
+        <translation>已请求构建 %1，正在提供构建 %2</translation>
+    </message>
+    <message id="autopanel.value.sites.building">
+        <source>building</source>
+        <translation>构建中</translation>
+    </message>
+    <message id="autopanel.value.sites.down">
+        <source>taken down</source>
+        <translation>已下线</translation>
+    </message>
+    <message id="autopanel.value.sites.failed">
+        <source>failed</source>
+        <translation>失败</translation>
+    </message>
+    <message id="autopanel.value.sites.live">
+        <source>live</source>
+        <translation>已上线</translation>
+    </message>
+    <message id="autopanel.value.sites.noContent">
+        <source>none</source>
+        <translation>无</translation>
+    </message>
+    <message id="autopanel.value.sites.none">
+        <source>not built</source>
+        <translation>未构建</translation>
+    </message>
+    <message id="autopanel.value.sites.reading">
+        <source>/s/%1/&lt;address&gt;/ on the application host, signed in</source>
+        <translation>应用主机上的 /s/%1/&lt;地址&gt;/（需登录）</translation>
+    </message>
+    <message id="autopanel.value.sites.waiting">
+        <source>waiting</source>
+        <translation>等待中</translation>
+    </message>
 </context>
 </TS>

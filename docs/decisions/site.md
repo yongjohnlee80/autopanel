@@ -96,6 +96,25 @@ owner, an administrator.
 
 **In the code:** `core/site/access.go`; `core/site/access_test.go` writes the whole table out.
 
+## A document's level is changed without publishing it again
+
+**Decided:** `site.doc.set` changes a document's level, its share list or its order, and keeps
+what was published: the text, its files and its version. It is the owner's alone, as a publish is.
+
+- **It follows a publish's rules.** A share list belongs to a private document. A level that puts a
+  protected node above or below an internal or private one is refused. A document that runs its
+  scripts stays public. A document that leaves protected loses its grants and keeps its passphrase.
+- **A public document that stops being public has its page taken down before the call answers,** as
+  when it is published so.
+- **A call that changes nothing asks for no build.**
+
+**Why a verb of its own:** a level could otherwise be changed only by sending the whole document
+again. The panel cannot do that for its owner without reading the source and sending it back, and
+a publish from elsewhere in between would be lost under the older text.
+
+**In the code:** `core/site/module.go` (`docSet`); `TestADocumentsLevelIsSetWithoutPublishingAgain`,
+`TestSettingALevelBuildsAsAPublishDoes`, `TestADocumentThatLeavesProtectedLosesItsGrants`.
+
 ## What a document's files may be
 
 **Decided:** a document's resources (an image it shows, a diagram, a chart, a table) belong to

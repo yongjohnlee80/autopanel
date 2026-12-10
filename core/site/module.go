@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -194,6 +195,8 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(site(module.Contract{Verb: "site.doc.put", Mutates: true, Param: "{site, folder?, parents?, slug, format, body, meta?, visibility?, share?: [name], order?, active?}",
 			Result: "{slug, visibility, version, generation, served}",
 			Doc:    "Publishes a document, or a new version of one of yours. A first publish that names no level is private; an update that names none keeps its level. A public document is on the site's host once its build is live; an internal or private one is read by members at /s/<site>/<address>/ on the app host; a protected one is read on the site's host by whoever gives its passphrase (site.node.protect). served says whether it is public."}), m.put),
+		module.Handle(since12(site(module.Contract{Verb: "site.doc.set", Mutates: true, Param: "{site, folder?, slug, visibility?, share?: [name], order?}", Result: "{path, kind, format, visibility, owner, order, version, build}",
+			Doc: "Changes a document of yours without publishing it again: its level, share list or order. What it does not name is kept, and what was published is not touched. A public document that stops being public has its page taken down before this answers."})), m.docSet),
 		module.Handle(site(module.Contract{Verb: "site.doc.get", Param: "{site, slug}", Result: "{slug, format, visibility, share, meta, body, version}",
 			Doc: "A document as it was published: its owner's, and an administrator's, who answers for what the site holds; an administrator's read of a document not theirs is audited."}), m.get),
 		module.Handle(site(module.Contract{Verb: "site.doc.remove", Mutates: true, Param: "{site, slug}",
@@ -638,6 +641,99 @@ func (m *Module) published(ctx context.Context, s Site, folder []Doc, d Doc, wit
 	}
 	p.Build, p.Served = n, n > 0 && public
 	return p, nil
+}
+
+// DocSet is site.doc.set's param: what to change of a document. What it
+// leaves out is kept.
+type DocSet struct {
+	Site       string    `json:"site"`
+	Folder     string    `json:"folder,omitempty"`
+	Slug       string    `json:"slug"`
+	Visibility string    `json:"visibility,omitempty"`
+	Share      *[]string `json:"share,omitempty"` // nil: unchanged while the document stays private
+	Order      *int      `json:"order,omitempty"`
+}
+
+// docSet changes a document's level, share list or order, and keeps what
+// was published: its owner's alone, as a publish is. It follows a publish's
+// rules. A share list belongs to a private document. A level that would put
+// a protected node above or below an internal or private one is refused. A
+// document that leaves protected loses its grants. When a public document
+// stops being public, the pages are taken down before this answers.
+func (m *Module) docSet(ctx context.Context, p DocSet) (NodeView, error) {
+	who, me, err := m.reader(ctx)
+	if err != nil {
+		return NodeView{}, err
+	}
+	s, err := m.siteOf(ctx, p.Site)
+	if err != nil {
+		return NodeView{}, err
+	}
+	chain, err := m.node(ctx, who, s, DocAsk{Folder: p.Folder, Slug: p.Slug}.path())
+	if err != nil {
+		return NodeView{}, err
+	}
+	old := chain[len(chain)-1]
+	if old.IsFolder() {
+		return NodeView{}, ErrNotFound // a document's verb on a folder: no such document
+	}
+	if !MayAt(who, ActChange, chain) {
+		return NodeView{}, ErrNotYours
+	}
+	level, err := Level(p.Visibility, &old)
+	if err != nil {
+		return NodeView{}, err
+	}
+	var shared []int64
+	if p.Share != nil {
+		if shared, err = m.share(ctx, *p.Share); err != nil {
+			return NodeView{}, err
+		}
+	}
+	above := chain[:len(chain)-1]
+	as := old
+	as.Visibility = level
+	if _, err := SurfaceOf(append(append([]Doc{}, above...), as)); err != nil {
+		return NodeView{}, err
+	}
+	d, lowered, err := m.store.Update(ctx, old.ID, func(cur Doc) (Doc, *Source, error) {
+		if cur.Owner != me.ID { // changed hands since the read: it cannot, but the rule is the store's read
+			return Doc{}, nil, ErrNotYours
+		}
+		level, err := Level(p.Visibility, &cur)
+		if err != nil {
+			return Doc{}, nil, err
+		}
+		next := cur
+		next.Visibility = level
+		if p.Order != nil {
+			next.Order = *p.Order
+		}
+		if p.Share != nil {
+			next.Share = shared
+		} else if level != Private {
+			next.Share = nil // a share list belongs to a private document alone
+		}
+		if err := next.Check(); err != nil {
+			return Doc{}, nil, err
+		}
+		return next, nil, nil // what was published is kept
+	})
+	if err != nil {
+		return NodeView{}, err
+	}
+	if old.Visibility == Protected && d.Visibility != Protected {
+		if err := m.store.EndGrants(ctx, d.ID); err != nil { // it left protected: what its passphrase gave ends
+			return NodeView{}, err
+		}
+	}
+	now := append(append([]Doc{}, above...), d)
+	v := m.view(ctx, now, "")
+	if d.Visibility == old.Visibility && d.Order == old.Order && slices.Equal(d.Share, old.Share) {
+		return v, nil // nothing changed: nothing to build
+	}
+	v.Build, err = m.changed(ctx, s, lowered && PublicAt(chain) && !PublicAt(now))
+	return v, err
 }
 
 // find is a document the caller may at least know exists; any other is
