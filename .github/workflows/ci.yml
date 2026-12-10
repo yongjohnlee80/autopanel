@@ -153,6 +153,11 @@ jobs:
         run: |
           docker build -f site/Containerfile --target kit -t autopanel-site-kit:deps .
           docker run --rm --entrypoint npm autopanel-site-kit:deps audit --omit=dev --audit-level=high
+      # The start that draws a page's diagrams, against a page of plain
+      # objects, in the Node the kit is built with: no install, no network.
+      - name: the kit's start script
+        run: |
+          docker run --rm --network none -v "$PWD/app:/app:ro" --entrypoint node autopanel-site-kit:deps /app/sitekit_mermaid_test.mjs
       - name: the image fetches and installs nothing
         run: |
           for tool in npm npx corepack yarn; do

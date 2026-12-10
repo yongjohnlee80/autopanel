@@ -50,8 +50,10 @@ a { color: var(--accent); }
 .doc .chart { margin: 1rem 0; overflow-x: auto; }
 .doc .chart-error { margin: 1rem 0 0; padding: 0.25rem 0.75rem; border-left: 3px solid #b3261e; color: #b3261e; font-size: 0.9rem; }
 .doc pre.vega-lite { border-left: 3px solid rgba(0, 0, 0, 0.2); }
-/* A diagram: its source until the kit's script draws it in place. */
-.doc pre.mermaid { background: none; padding: 0; text-align: center; }
+/* A diagram: its source until the kit's script draws it in place. Its box
+   holds what is laid out and painted in it: a label styled to leave the
+   diagram stays inside (the script sets the same, for a theme without this). */
+.doc pre.mermaid { background: none; padding: 0; text-align: center; contain: layout paint; }
 /* An embedded file of the document's own (a table, a diagram, a chart). */
 .doc .embed { margin: 1rem 0; }
 .doc .output { margin: 0.5rem 0 1rem; padding: 0.5rem 0.75rem; border-left: 3px solid rgba(0, 0, 0, 0.15); font-size: 0.9rem; overflow-x: auto; }
