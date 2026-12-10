@@ -16,6 +16,17 @@ import (
 // Version is set at build time (-ldflags "-X …/app.Version=…").
 var Version = "dev"
 
+// SiteKit is the site kit's image by its digest (name@sha256:…), set at build
+// time by a release (-ldflags "-X …/app.SiteKit=…"): the image that release
+// published, which holds the same scripts as this binary. It is empty in any
+// other build.
+var SiteKit = ""
+
+// siteKitImage is the image a site is built in: the one AUTOPANEL_SITE_KIT
+// names, or else the release's own. "" when neither names one: this core
+// builds no site.
+func siteKitImage() string { return env("AUTOPANEL_SITE_KIT", SiteKit) }
+
 // sysModule is the sys.* verbs: what the panel's status bar and its System
 // menu show (monitor.go).
 type sysModule struct {

@@ -2,7 +2,12 @@
 # developer's environment); build, vet and fmt run on the host.
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-LDFLAGS := -s -w -X github.com/yongjohnlee80/autopanel/app.Version=$(VERSION)
+# The site kit's image, by its digest (name@sha256:…): a release names the image
+# it published in the binary. Empty, a build names none, and a host names one
+# with AUTOPANEL_SITE_KIT.
+SITE_KIT ?=
+LDFLAGS := -s -w -X github.com/yongjohnlee80/autopanel/app.Version=$(VERSION) \
+  $(if $(SITE_KIT),-X github.com/yongjohnlee80/autopanel/app.SiteKit=$(SITE_KIT))
 GO      ?= go
 GOIMAGE ?= golang:1.26
 ARCH    ?= amd64
