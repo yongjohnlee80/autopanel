@@ -160,3 +160,19 @@ jobs:
               echo "the kit's image holds $tool"; exit 1
             fi
           done
+
+  # The kit's image on the other architecture a release publishes, built on a
+  # runner of that architecture as the release builds it: a release must not
+  # be the first to find that it does not build there.
+  site-kit-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: build the kit's image
+        run: docker build -f site/Containerfile -t autopanel-site-kit:ci .
+      - name: the image runs its entrypoint
+        run: |
+          # With nothing to build it says so and fails: that it started is the point.
+          out=$(docker run --rm --network none autopanel-site-kit:ci 2>&1 || true)
+          printf '%s\n' "$out" | head -5
+          printf '%s\n' "$out" | grep -q 'site-build' || { echo "the entrypoint did not run"; exit 1; }

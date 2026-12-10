@@ -112,11 +112,11 @@ func (p *sitePipeline) TakeDown(host string) error { return p.files.TakeDown(hos
 func (p *sitePipeline) Remove(host string) error   { return p.files.Remove(host) }
 
 // siteBuilds is the site's builds, or nil when this core builds nothing: it
-// does not run as root, or no kit image is named. The kit's image is named by
-// AUTOPANEL_SITE_KIT (name@sha256:…) until the release names it in the
-// binary; its scripts are the binary's own (KitScripts).
+// does not run as root, or no kit image is named. A release names its own kit
+// image in the binary, by digest (SiteKit); AUTOPANEL_SITE_KIT names another
+// (name@sha256:…). The kit's scripts are the binary's own (KitScripts).
 func siteBuilds(cfg Config, st coresite.Store, log *slog.Logger) (*coresite.Builds, error) {
-	image := env("AUTOPANEL_SITE_KIT", "")
+	image := siteKitImage()
 	if os.Getuid() != 0 || image == "" {
 		return nil, nil
 	}

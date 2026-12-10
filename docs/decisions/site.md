@@ -420,6 +420,22 @@ memory.
 **Decided:** a site's pages are laid out by the site kit, an Astro project in `site/`. It runs in
 the builder's container, from an image pinned by digest (`site/Containerfile`).
 
+- **A release publishes its kit image and names it in its binaries.** The release builds the
+  image for amd64 and arm64, each on a runner of that architecture, pushes both to the registry
+  under one name, and builds every binary with that name's digest in it (`app.SiteKit`). A host
+  that installs the release needs to name nothing: at its first build the core has the builder's
+  user pull that image, by digest.
+  - **Why the digest is in the binary:** the image holds the same two scripts the binary checks a
+    build against. An image of another release fails closed, so the pair must not be the
+    administrator's to match by hand.
+  - **The order of a release:** the tests, then the image, then the binaries, then the release.
+    Nothing is published before the tests pass. The release stops before its binaries are built
+    when the image cannot be pulled without a login: a host pulls it with none.
+  - **`AUTOPANEL_SITE_KIT` names another image,** by digest too (`name@sha256:…`): one built
+    from the repository on a host with no way to the registry, or a kit of the owner's.
+    `autopanel --site-kit` prints which image a binary would use.
+  - **A build that is no release names none,** and with no image named the core builds no site.
+
 - **Its inputs are the core's:** `/input/site.json` (the configuration), `/input/build.json` (the
   public folders and documents, at the paths the core chose, and the site's host), and each
   document's source and files. The input is mounted outside the project, so Astro never reads it
