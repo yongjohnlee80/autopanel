@@ -91,6 +91,23 @@ func (h *host) commandTable() map[string]decl.HandlerFunc {
 		"App.addTunnel":     none(h.addTunnel),
 		"App.removeTunnel":  oneRow("App.removeTunnel", h.removeTunnel),
 
+		// Sites: the sites, and a site's folders and documents (sites.go)
+		"App.openSites":        none(h.openSites),
+		"App.siteMoved":        oneRow("App.siteMoved", h.siteMoved),
+		"App.addSite":          none(h.addSite),
+		"App.siteContentHost":  oneRow("App.siteContentHost", h.siteContentHost),
+		"App.removeSite":       oneRow("App.removeSite", h.removeSite),
+		"App.openSiteDocsAt":   oneRow("App.openSiteDocsAt", h.openSiteDocsAt),
+		"App.openSiteDocs":     none(h.openSiteDocs),
+		"App.siteDocMoved":     oneRow("App.siteDocMoved", h.siteDocMoved),
+		"App.siteDocOpen":      oneRow("App.siteDocOpen", h.siteDocOpen),
+		"App.siteDocUp":        none(h.siteDocUp),
+		"App.siteDocLevel":     oneRow("App.siteDocLevel", h.siteDocLevel),
+		"App.siteDocShare":     oneRow("App.siteDocShare", h.siteDocShare),
+		"App.siteDocProtect":   oneRow("App.siteDocProtect", h.siteDocProtect),
+		"App.siteDocUnprotect": oneRow("App.siteDocUnprotect", h.siteDocUnprotect),
+		"App.siteDocRemove":    oneRow("App.siteDocRemove", h.siteDocRemove),
+
 		// Mail (mail.go)
 		"App.mailSetup":             none(h.mailSetup),
 		"App.openMailDomains":       none(h.openMailDomains),

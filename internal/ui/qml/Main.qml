@@ -144,6 +144,11 @@ Window {
             MenuItem { text: qsTrId("autopanel.menu.mail.dns"); onTriggered: App.openDnsRecords() }
         }
         Menu {
+            title: qsTrId("autopanel.menu.sites.title")
+            MenuItem { text: qsTrId("autopanel.menu.sites.sites"); enabled: App.isAdmin; onTriggered: App.openSites() }
+            MenuItem { text: qsTrId("autopanel.menu.sites.documents"); onTriggered: App.openSiteDocs() }
+        }
+        Menu {
             title: qsTrId("autopanel.menu.users.title")
             MenuItem { text: qsTrId("autopanel.menu.users.manage"); enabled: App.isAdmin; onTriggered: App.openUsers() }
             MenuSeparator {}
@@ -1062,6 +1067,134 @@ Window {
                 Button { text: qsTrId("autopanel.button.domains.remove"); toolTipText: App.tipTunnelsRemove; onClicked: App.removeTunnel(tunnelsTable.currentIndex) }
                 Text { text: " " }
                 Button { text: qsTrId("autopanel.button.panel.close"); toolTipText: App.tipPanelClose; onClicked: App.closePanel("tunnels") }
+                Text { text: " "; Layout.fillWidth: true }
+            }
+        }
+    }
+
+    // Sites › Sites: the sites on the left, the selected one on the right
+    // (sites.go)
+    Panel {
+        id: sitesPanel
+        key: "sites"
+        heading: qsTrId("autopanel.title.panel.sites")
+        edge: Tui.Center; size: 75; length: 80
+        closeOnQ: true; maximizable: true; closable: true
+        onOpened: App.panelOpened("sites")
+        onClosed: App.panelClosed("sites")
+        onChanged: App.panelChanged("sites", operation)
+        Shortcut { sequence: "d"; onActivated: App.openSiteDocsAt(sitesTable.currentIndex) }
+        Shortcut { sequence: "a"; onActivated: App.addSite() }
+        Shortcut { sequence: "c"; onActivated: App.siteContentHost(sitesTable.currentIndex) }
+        Shortcut { sequence: "r"; onActivated: App.removeSite(sitesTable.currentIndex) }
+        Flex {
+            direction: Tui.Vertical
+            Split {
+                Layout.fillHeight: true
+                orientation: Tui.Horizontal
+                ratio: 0.45
+                Frame {
+                    title: App.sitesTitle
+                    TableView {
+                        id: sitesTable
+                        palette.highlight: Theme.document.highlight
+                        palette.highlightedText: Theme.document.highlightedText
+                        model: App.sites
+                        onCurrentIndexChanged: App.siteMoved(index)
+                        onActivated: App.openSiteDocsAt(index)
+                        TableViewColumn { role: "host"; title: "HOST"; width: 0 }
+                        TableViewColumn { role: "documents"; title: "DOCS"; width: 6 }
+                        TableViewColumn { role: "state"; title: "STATE"; width: 14 }
+                    }
+                }
+                Frame {
+                    title: qsTrId("autopanel.title.pane.details")
+                    Text { text: App.siteDetail; wrapMode: Tui.WordWrap }
+                }
+            }
+            Flex {
+                direction: Tui.Horizontal
+                Text { text: " "; Layout.fillWidth: true }
+                Button { text: qsTrId("autopanel.button.sites.documents"); toolTipText: App.tipSitesDocuments; onClicked: App.openSiteDocsAt(sitesTable.currentIndex) }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.sites.add"); toolTipText: App.tipSitesAdd; onClicked: App.addSite() }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.sites.content"); toolTipText: App.tipSitesContent; onClicked: App.siteContentHost(sitesTable.currentIndex) }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.sites.remove"); toolTipText: App.tipSitesRemove; onClicked: App.removeSite(sitesTable.currentIndex) }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.panel.close"); toolTipText: App.tipPanelClose; onClicked: App.closePanel("sites") }
+                Text { text: " "; Layout.fillWidth: true }
+            }
+        }
+    }
+
+    // Sites › Documents: a site's folders and documents, a folder at a time,
+    // on the left; the selected one on the right (sites.go)
+    Panel {
+        id: siteDocsPanel
+        key: "siteDocs"
+        heading: qsTrId("autopanel.title.panel.siteDocs")
+        edge: Tui.Center; size: 80; length: 80
+        closeOnQ: true; maximizable: true; closable: true
+        onOpened: App.panelOpened("siteDocs")
+        onClosed: App.panelClosed("siteDocs")
+        onChanged: App.panelChanged("siteDocs", operation)
+        Shortcut { sequence: "o"; onActivated: App.siteDocOpen(siteDocsTable.currentIndex) }
+        Shortcut { sequence: "u"; onActivated: App.siteDocUp() }
+        Shortcut { sequence: "Backspace"; onActivated: App.siteDocUp() }
+        Shortcut { sequence: "v"; onActivated: App.siteDocLevel(siteDocsTable.currentIndex) }
+        Shortcut { sequence: "s"; onActivated: App.siteDocShare(siteDocsTable.currentIndex) }
+        Shortcut { sequence: "p"; onActivated: App.siteDocProtect(siteDocsTable.currentIndex) }
+        Shortcut { sequence: "n"; onActivated: App.siteDocUnprotect(siteDocsTable.currentIndex) }
+        Shortcut { sequence: "r"; onActivated: App.siteDocRemove(siteDocsTable.currentIndex) }
+        Flex {
+            direction: Tui.Vertical
+            Split {
+                Layout.fillHeight: true
+                orientation: Tui.Horizontal
+                ratio: 0.5
+                Frame {
+                    title: App.siteDocsTitle
+                    TableView {
+                        id: siteDocsTable
+                        palette.highlight: Theme.document.highlight
+                        palette.highlightedText: Theme.document.highlightedText
+                        model: App.siteDocs
+                        onCurrentIndexChanged: App.siteDocMoved(index)
+                        onActivated: App.siteDocOpen(index)
+                        TableViewColumn { role: "name"; title: "NAME"; width: 0 }
+                        TableViewColumn { role: "level"; title: "LEVEL"; width: 10 }
+                        TableViewColumn { role: "owner"; title: "OWNER"; width: 12 }
+                    }
+                }
+                Frame {
+                    title: qsTrId("autopanel.title.pane.details")
+                    Text { text: App.siteDocDetail; wrapMode: Tui.WordWrap }
+                }
+            }
+            Flex {
+                direction: Tui.Horizontal
+                Text { text: " "; Layout.fillWidth: true }
+                Button { text: qsTrId("autopanel.button.docs.open"); toolTipText: App.tipDocsOpen; onClicked: App.siteDocOpen(siteDocsTable.currentIndex) }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.docs.up"); toolTipText: App.tipDocsUp; onClicked: App.siteDocUp() }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.docs.level"); toolTipText: App.tipDocsLevel; onClicked: App.siteDocLevel(siteDocsTable.currentIndex) }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.docs.share"); toolTipText: App.tipDocsShare; onClicked: App.siteDocShare(siteDocsTable.currentIndex) }
+                Text { text: " "; Layout.fillWidth: true }
+            }
+            Flex {
+                direction: Tui.Horizontal
+                Text { text: " "; Layout.fillWidth: true }
+                Button { text: qsTrId("autopanel.button.docs.passphrase"); toolTipText: App.tipDocsPassphrase; onClicked: App.siteDocProtect(siteDocsTable.currentIndex) }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.docs.unprotect"); toolTipText: App.tipDocsUnprotect; onClicked: App.siteDocUnprotect(siteDocsTable.currentIndex) }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.docs.remove"); toolTipText: App.tipDocsRemove; onClicked: App.siteDocRemove(siteDocsTable.currentIndex) }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.panel.close"); toolTipText: App.tipPanelClose; onClicked: App.closePanel("siteDocs") }
                 Text { text: " "; Layout.fillWidth: true }
             }
         }

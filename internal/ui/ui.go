@@ -38,6 +38,7 @@ import (
 	"github.com/yongjohnlee80/autopanel/core/gate"
 	"github.com/yongjohnlee80/autopanel/core/mail"
 	"github.com/yongjohnlee80/autopanel/core/services"
+	"github.com/yongjohnlee80/autopanel/core/site"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
 	"github.com/yongjohnlee80/autopanel/internal/sysinfo"
 )
@@ -311,6 +312,30 @@ type Client interface {
 	// MailSetForward has an account's mail sent on to these addresses,
 	// keeping a copy in its mailbox or not; none turns forwarding off.
 	MailSetForward(ctx context.Context, address string, to []string, keep bool) (mail.AccountView, error)
+
+	// The Sites menu. Each is a verb of the daemon's (site.*). Listing the
+	// sites and reading or changing one is an administrator's; a site's
+	// folders and documents are whoever may publish's.
+	Sites(ctx context.Context) ([]site.SiteView, error)
+	SiteGet(ctx context.Context, host string) (site.SiteConfigView, error)
+	SiteStatus(ctx context.Context, host string) (site.Status, error)
+	SiteAdd(ctx context.Context, host string) error
+	SiteRemove(ctx context.Context, host string) error
+	// SiteSetContentHost names the host a site's html documents that run
+	// their scripts are served from; "" takes it away.
+	SiteSetContentHost(ctx context.Context, host, content string) error
+	// SiteNodes are the folders and documents in a folder of a site ("" is
+	// its root) that the user may see listed.
+	SiteNodes(ctx context.Context, host, path string) ([]site.NodeView, error)
+	// SiteFolderSet and SiteDocSet change a folder's or a document's level
+	// ("" keeps it) and its share list (nil keeps it): its owner's alone.
+	SiteFolderSet(ctx context.Context, host, path, level string, share *[]string) (site.NodeView, error)
+	SiteDocSet(ctx context.Context, host, folder, slug, level string, share *[]string) (site.NodeView, error)
+	// SiteProtect sets a protected node's passphrase; SiteUnprotect takes it away.
+	SiteProtect(ctx context.Context, host, path, passphrase string) error
+	SiteUnprotect(ctx context.Context, host, path string) error
+	SiteFolderRemove(ctx context.Context, host, path string) error
+	SiteDocRemove(ctx context.Context, host, folder, slug string) error
 
 	// The panel's preferences, kept by the daemon.
 	Prefs(ctx context.Context) (Prefs, error)
