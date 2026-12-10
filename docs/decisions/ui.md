@@ -109,6 +109,24 @@ when the language changes.
 `TestNoHelpLineOnAnyScreen`, `TestNoHelpTextInTheSource`, `TestEveryButtonHasAnAccessKeyAndATooltip`,
 `TestAButtonsKeyIsItsPanelsKey`, `TestNoPanelKeyMovesAList`.
 
+## Sites are two panels: the sites, and one site's folders
+
+**Decided:** the Sites menu opens two panels. **Sites** lists the sites with where each one's
+builds are; it is an administrator's, as listing the sites is. **Documents** shows one site's
+folders and documents, a folder at a time, with each one's level and owner.
+
+- **Documents asks for the site's host when the sites cannot be listed.** Whoever may publish need
+  not be an administrator, and must still reach their own documents.
+- **The panel changes what an owner may change without publishing again:** a level, a share list,
+  a passphrase, and it removes. A document's text is never typed in it.
+- **A level is typed as its word** (public, protected, internal, private), as a role is.
+- **A passphrase goes through the dialog that shows nothing,** and from there to the daemon: it is
+  in no source of the screen and no log. A refusal is said in that dialog, which stays open.
+- **Level is `v`, not `l`:** a list moves by `h`, `j`, `k` and `l`.
+
+**In the code:** `internal/ui/sites.go`, `qml/Main.qml` (`sitesPanel`, `siteDocsPanel`);
+`TestTheSitesPanel`, `TestTheDocumentsPanel`, `TestDocumentsAsksForTheSiteWhenTheSitesAreNotListed`.
+
 ## A stack is added from a file browser
 
 **Decided:** Services › Add a stack opens a file browser in the pickers' layout: a path field over

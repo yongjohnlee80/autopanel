@@ -57,6 +57,7 @@ type fakeClient struct {
 	certs    []Cert // Certs › Certificates
 	certsErr error
 	mail     fakeMail    // the Mail menu's verbs (mail_test.go)
+	site     fakeSites   // the Sites menu's verbs (sites_test.go)
 	fw       fakeFW      // System › Firewall and Host checks (firewall_test.go)
 	acct     fakeAccount // users, two-factor and tokens (account_test.go)
 
@@ -589,7 +590,7 @@ var (
 func TestTheMainScreen(t *testing.T) {
 	f := newFakeClient()
 	s := start(t, f)
-	s.WaitForText(t, "System    Routes    Certs    Services    Mail    Users    Go    View    Help")
+	s.WaitForText(t, "System    Routes    Certs    Services    Mail    Sites    Users    Go    View    Help")
 	for _, part := range []string{"Host", "Network", "Stacks", "Traffic", "Certificates", "Ports", "Activity",
 		"CA LE staging", "2 routes", "◫  ▦  ⇅  ↯  ✓  ⊡  ≡"} {
 		s.WaitForText(t, part)

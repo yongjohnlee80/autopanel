@@ -15,6 +15,7 @@ import (
 	"github.com/yongjohnlee80/autopanel/core/gate"
 	"github.com/yongjohnlee80/autopanel/core/mail"
 	"github.com/yongjohnlee80/autopanel/core/services"
+	coresite "github.com/yongjohnlee80/autopanel/core/site"
 	hostcontrol "github.com/yongjohnlee80/autopanel/host/control"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
 	"github.com/yongjohnlee80/autopanel/internal/sysinfo"
@@ -27,8 +28,9 @@ import (
 type uiClient struct{ c *hostcontrol.Client }
 
 // publicErrors are the errors the panel tells apart by their wire codes: the
-// stacks', the routes', mail's, the users' and the API's.
-var publicErrors = slices.Concat((&services.Module{}).Errors(), (&gate.Module{}).Errors(), (&mail.Module{}).Errors(), (&auth.Module{}).Errors(), (&apiModule{}).Errors(), (&forward.Module{}).Errors(), (&coretunnel.Module{}).Errors())
+// stacks', the routes', mail's, the users', the API's and the sites'.
+var publicErrors = slices.Concat((&services.Module{}).Errors(), (&gate.Module{}).Errors(), (&mail.Module{}).Errors(), (&auth.Module{}).Errors(), (&apiModule{}).Errors(), (&forward.Module{}).Errors(), (&coretunnel.Module{}).Errors(),
+	(&coresite.Module{}).Errors())
 
 // known is err with the error its wire code names wrapped in, so the panel
 // can tell it apart (errors.Is); the daemon's message is kept beside it.
@@ -467,6 +469,66 @@ func (u uiClient) MailSetForward(ctx context.Context, address string, to []strin
 		to = []string{}
 	}
 	return v, u.call(ctx, "mail.account.set", mail.AccountSet{Address: address, Forward: &mail.ForwardView{To: to, Keep: keep}}, &v)
+}
+
+// --- Sites ----------------------------------------------------------------------
+
+func (u uiClient) Sites(ctx context.Context) ([]coresite.SiteView, error) {
+	var vs []coresite.SiteView
+	return vs, u.call(ctx, "site.list", nil, &vs)
+}
+
+func (u uiClient) SiteGet(ctx context.Context, host string) (coresite.SiteConfigView, error) {
+	var v coresite.SiteConfigView
+	return v, u.call(ctx, "site.get", coresite.SiteAsk{Host: host}, &v)
+}
+
+func (u uiClient) SiteStatus(ctx context.Context, host string) (coresite.Status, error) {
+	var st coresite.Status
+	return st, u.call(ctx, "site.status", coresite.SiteAsk{Host: host}, &st)
+}
+
+func (u uiClient) SiteAdd(ctx context.Context, host string) error {
+	return u.call(ctx, "site.add", coresite.SiteAsk{Host: host}, nil)
+}
+
+func (u uiClient) SiteRemove(ctx context.Context, host string) error {
+	return u.call(ctx, "site.remove", coresite.SiteAsk{Host: host}, nil)
+}
+
+func (u uiClient) SiteSetContentHost(ctx context.Context, host, content string) error {
+	return u.call(ctx, "site.set", coresite.SiteSet{Host: host, ContentHost: &content}, nil)
+}
+
+func (u uiClient) SiteNodes(ctx context.Context, host, path string) ([]coresite.NodeView, error) {
+	var vs []coresite.NodeView
+	return vs, u.call(ctx, "site.node.list", coresite.NodeAsk{Site: host, Path: path}, &vs)
+}
+
+func (u uiClient) SiteFolderSet(ctx context.Context, host, path, level string, share *[]string) (coresite.NodeView, error) {
+	var v coresite.NodeView
+	return v, u.call(ctx, "site.folder.set", coresite.FolderAsk{Site: host, Path: path, Visibility: level, Share: share}, &v)
+}
+
+func (u uiClient) SiteDocSet(ctx context.Context, host, folder, slug, level string, share *[]string) (coresite.NodeView, error) {
+	var v coresite.NodeView
+	return v, u.call(ctx, "site.doc.set", coresite.DocSet{Site: host, Folder: folder, Slug: slug, Visibility: level, Share: share}, &v)
+}
+
+func (u uiClient) SiteProtect(ctx context.Context, host, path, passphrase string) error {
+	return u.call(ctx, "site.node.protect", coresite.ProtectAsk{Site: host, Path: path, Passphrase: passphrase}, nil)
+}
+
+func (u uiClient) SiteUnprotect(ctx context.Context, host, path string) error {
+	return u.call(ctx, "site.node.unprotect", coresite.ProtectAsk{Site: host, Path: path}, nil)
+}
+
+func (u uiClient) SiteFolderRemove(ctx context.Context, host, path string) error {
+	return u.call(ctx, "site.folder.remove", coresite.FolderAsk{Site: host, Path: path}, nil)
+}
+
+func (u uiClient) SiteDocRemove(ctx context.Context, host, folder, slug string) error {
+	return u.call(ctx, "site.doc.remove", coresite.DocAsk{Site: host, Folder: folder, Slug: slug}, nil)
 }
 
 func (u uiClient) MailSetAccount(ctx context.Context, address string, disabled *bool, aliases *[]string) (mail.AccountView, error) {

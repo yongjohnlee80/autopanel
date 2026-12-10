@@ -3963,5 +3963,449 @@
         <source>%1 not ok</source>
         <translation>%1 no correctos</translation>
     </message>
+    <message id="autopanel.button.docs.level">
+        <source>Le&amp;vel…</source>
+        <translation>Ni&amp;vel…</translation>
+    </message>
+    <message id="autopanel.button.docs.open">
+        <source>&amp;Open</source>
+        <translation>Abrir (&amp;o)</translation>
+    </message>
+    <message id="autopanel.button.docs.passphrase">
+        <source>&amp;Passphrase…</source>
+        <translation>Frase de contraseña (&amp;p)…</translation>
+    </message>
+    <message id="autopanel.button.docs.remove">
+        <source>&amp;Remove…</source>
+        <translation>Quitar (&amp;r)…</translation>
+    </message>
+    <message id="autopanel.button.docs.share">
+        <source>&amp;Share…</source>
+        <translation>Compartir (&amp;s)…</translation>
+    </message>
+    <message id="autopanel.button.docs.unprotect">
+        <source>&amp;No passphrase…</source>
+        <translation>Si&amp;n frase…</translation>
+    </message>
+    <message id="autopanel.button.docs.up">
+        <source>&amp;Up</source>
+        <translation>S&amp;ubir</translation>
+    </message>
+    <message id="autopanel.button.sites.add">
+        <source>&amp;Add…</source>
+        <translation>&amp;Añadir…</translation>
+    </message>
+    <message id="autopanel.button.sites.content">
+        <source>&amp;Content host…</source>
+        <translation>Host de &amp;contenido…</translation>
+    </message>
+    <message id="autopanel.button.sites.documents">
+        <source>&amp;Documents</source>
+        <translation>&amp;Documentos</translation>
+    </message>
+    <message id="autopanel.button.sites.remove">
+        <source>&amp;Remove…</source>
+        <translation>Quitar (&amp;r)…</translation>
+    </message>
+    <message id="autopanel.label.docs.address">
+        <source>Address</source>
+        <translation>Dirección</translation>
+    </message>
+    <message id="autopanel.label.docs.empty">
+        <source>Nothing here that you may see. Documents are published from AutoDoc, or with the verb site.doc.put; a folder is made with site.folder.add.</source>
+        <translation>No hay nada aquí que pueda ver. Los documentos se publican desde AutoDoc o con el verbo site.doc.put; una carpeta se crea con site.folder.add.</translation>
+    </message>
+    <message id="autopanel.label.docs.kind">
+        <source>Kind</source>
+        <translation>Tipo</translation>
+    </message>
+    <message id="autopanel.label.docs.level">
+        <source>Level</source>
+        <translation>Nivel</translation>
+    </message>
+    <message id="autopanel.label.docs.owner">
+        <source>Owner</source>
+        <translation>Propietario</translation>
+    </message>
+    <message id="autopanel.label.docs.read">
+        <source>Read at</source>
+        <translation>Se lee en</translation>
+    </message>
+    <message id="autopanel.label.docs.titleOf">
+        <source>Title</source>
+        <translation>Título</translation>
+    </message>
+    <message id="autopanel.label.docs.version">
+        <source>Version</source>
+        <translation>Versión</translation>
+    </message>
+    <message id="autopanel.label.prompt.siteAdd">
+        <source>The site's host name, in lower case. Example: blog.example.com</source>
+        <translation>El nombre de host del sitio, en minúsculas. Ejemplo: blog.example.com</translation>
+    </message>
+    <message id="autopanel.label.prompt.siteContent">
+        <source>The host that serves the html documents which run their scripts, apart from the site's own. Empty: none. Example: content.example.com</source>
+        <translation>El host que sirve los documentos html que ejecutan sus scripts, aparte del propio del sitio. Vacío: ninguno. Ejemplo: content.example.com</translation>
+    </message>
+    <message id="autopanel.label.prompt.siteHost">
+        <source>The site's host name. Example: blog.example.com</source>
+        <translation>El nombre de host del sitio. Ejemplo: blog.example.com</translation>
+    </message>
+    <message id="autopanel.label.prompt.siteLevel">
+        <source>One of: public, protected, internal, private</source>
+        <translation>Uno de: public, protected, internal, private</translation>
+    </message>
+    <message id="autopanel.label.prompt.sitePassphrase">
+        <source>The passphrase that opens %1 on the site: 12 characters at least. A new one ends every reader's access given by the one before.</source>
+        <translation>La frase que abre %1 en el sitio: 12 caracteres como mínimo. Una nueva termina todo acceso dado por la anterior.</translation>
+    </message>
+    <message id="autopanel.label.prompt.siteShare">
+        <source>Members' names, separated by commas. Empty: nobody. It replaces the list there is.</source>
+        <translation>Nombres de los miembros, separados por comas. Vacío: nadie. Sustituye la lista que hay.</translation>
+    </message>
+    <message id="autopanel.label.sites.built">
+        <source>Built</source>
+        <translation>Construido</translation>
+    </message>
+    <message id="autopanel.label.sites.content">
+        <source>Content host</source>
+        <translation>Host de contenido</translation>
+    </message>
+    <message id="autopanel.label.sites.documents">
+        <source>Documents</source>
+        <translation>Documentos</translation>
+    </message>
+    <message id="autopanel.label.sites.empty">
+        <source>No site yet. A site is a host name whose pages AutoPanel builds from the documents published to it. Add one, and point the host's DNS at this server.</source>
+        <translation>Aún no hay sitios. Un sitio es un nombre de host cuyas páginas AutoPanel construye con los documentos publicados en él. Añada uno y apunte el DNS del host a este servidor.</translation>
+    </message>
+    <message id="autopanel.label.sites.error">
+        <source>The last build's failure:</source>
+        <translation>Fallo de la última construcción:</translation>
+    </message>
+    <message id="autopanel.label.sites.reading">
+        <source>Members read</source>
+        <translation>Los miembros leen</translation>
+    </message>
+    <message id="autopanel.label.sites.state">
+        <source>State</source>
+        <translation>Estado</translation>
+    </message>
+    <message id="autopanel.label.sites.title">
+        <source>Title</source>
+        <translation>Título</translation>
+    </message>
+    <message id="autopanel.menu.sites.documents">
+        <source>&amp;Documents…</source>
+        <translation>&amp;Documentos…</translation>
+    </message>
+    <message id="autopanel.menu.sites.sites">
+        <source>&amp;Sites…</source>
+        <translation>&amp;Sitios…</translation>
+    </message>
+    <message id="autopanel.menu.sites.title">
+        <source>S&amp;ites</source>
+        <translation>S&amp;itios</translation>
+    </message>
+    <message id="autopanel.notice.docs.activeHeld">
+        <source>A document that runs its scripts stays public: publish it without them first.</source>
+        <translation>Un documento que ejecuta sus scripts sigue siendo public: publíquelo antes sin ellos.</translation>
+    </message>
+    <message id="autopanel.notice.docs.atRoot">
+        <source>This is the site's root.</source>
+        <translation>Esta es la raíz del sitio.</translation>
+    </message>
+    <message id="autopanel.notice.docs.badLevel">
+        <source>A level is public, protected, internal or private.</source>
+        <translation>Un nivel es public, protected, internal o private.</translation>
+    </message>
+    <message id="autopanel.notice.docs.badShare">
+        <source>Only a private folder or document has a share list, of members other than its owner.</source>
+        <translation>Solo una carpeta o un documento private tiene lista de compartidos, con miembros distintos de su propietario.</translation>
+    </message>
+    <message id="autopanel.notice.docs.gone">
+        <source>%1 is no longer there, or is not yours to see.</source>
+        <translation>%1 ya no está, o no le corresponde verlo.</translation>
+    </message>
+    <message id="autopanel.notice.docs.levelSet">
+        <source>%1 is %2 now</source>
+        <translation>%1 ahora es %2</translation>
+    </message>
+    <message id="autopanel.notice.docs.mixed">
+        <source>A protected folder or document cannot be above or below an internal or private one.</source>
+        <translation>Una carpeta o un documento protected no puede estar encima ni debajo de uno internal o private.</translation>
+    </message>
+    <message id="autopanel.notice.docs.noUser">
+        <source>A name in the list is no enabled user.</source>
+        <translation>Un nombre de la lista no es un usuario habilitado.</translation>
+    </message>
+    <message id="autopanel.notice.docs.none">
+        <source>Nothing is selected.</source>
+        <translation>No hay nada seleccionado.</translation>
+    </message>
+    <message id="autopanel.notice.docs.notAFolder">
+        <source>%1 is a document: there is nothing in it to open.</source>
+        <translation>%1 es un documento: no hay nada dentro que abrir.</translation>
+    </message>
+    <message id="autopanel.notice.docs.notEmpty">
+        <source>A folder is removed only when it is empty.</source>
+        <translation>Una carpeta solo se quita cuando está vacía.</translation>
+    </message>
+    <message id="autopanel.notice.docs.notProtected">
+        <source>Only a protected folder or document has a passphrase: set its level to protected first.</source>
+        <translation>Solo una carpeta o un documento protected tiene frase de contraseña: ponga antes su nivel en protected.</translation>
+    </message>
+    <message id="autopanel.notice.docs.notYours">
+        <source>Only its owner changes %1.</source>
+        <translation>Solo su propietario cambia %1.</translation>
+    </message>
+    <message id="autopanel.notice.docs.protected">
+        <source>%1 has its passphrase. Whoever gives it on the site reads it.</source>
+        <translation>%1 tiene su frase de contraseña. Quien la dé en el sitio lo lee.</translation>
+    </message>
+    <message id="autopanel.notice.docs.removed">
+        <source>%1 is removed</source>
+        <translation>%1 se ha quitado</translation>
+    </message>
+    <message id="autopanel.notice.docs.shareCleared">
+        <source>%1 is shared with nobody now</source>
+        <translation>%1 ya no se comparte con nadie</translation>
+    </message>
+    <message id="autopanel.notice.docs.shareSet">
+        <source>%1 is shared with %2</source>
+        <translation>%1 se comparte con %2</translation>
+    </message>
+    <message id="autopanel.notice.docs.unprotected">
+        <source>%1 has no passphrase now: nobody is let in</source>
+        <translation>%1 ya no tiene frase de contraseña: nadie entra</translation>
+    </message>
+    <message id="autopanel.notice.docs.weakPassphrase">
+        <source>a passphrase is 12 characters at least, 256 at most, and none of the common ones</source>
+        <translation>una frase de contraseña tiene 12 caracteres como mínimo, 256 como máximo, y no es de las comunes</translation>
+    </message>
+    <message id="autopanel.notice.sites.added">
+        <source>%1 is added. Point its DNS at this server; its pages are served once a document on it is public.</source>
+        <translation>%1 se ha añadido. Apunte su DNS a este servidor; sus páginas se sirven en cuanto un documento sea público.</translation>
+    </message>
+    <message id="autopanel.notice.sites.badHost">
+        <source>A host is a host name with a dot, in lower case.</source>
+        <translation>Un host es un nombre de host con un punto, en minúsculas.</translation>
+    </message>
+    <message id="autopanel.notice.sites.contentCleared">
+        <source>%1 has no content host now</source>
+        <translation>%1 ya no tiene host de contenido</translation>
+    </message>
+    <message id="autopanel.notice.sites.contentInUse">
+        <source>A document still runs its scripts from the content host: publish it without them first.</source>
+        <translation>Un documento aún ejecuta sus scripts desde el host de contenido: publíquelo antes sin ellos.</translation>
+    </message>
+    <message id="autopanel.notice.sites.contentSet">
+        <source>%1 serves its documents that run scripts from %2</source>
+        <translation>%1 sirve desde %2 sus documentos que ejecutan scripts</translation>
+    </message>
+    <message id="autopanel.notice.sites.forbidden">
+        <source>only an administrator lists the sites; Documents asks for a site's host</source>
+        <translation>solo un administrador lista los sitios; Documentos pide el host de un sitio</translation>
+    </message>
+    <message id="autopanel.notice.sites.hostTaken">
+        <source>That host is taken: a site's, a site's content host, a route's, the mail host's or the API's.</source>
+        <translation>Ese host ya está en uso: de un sitio, del host de contenido de un sitio, de una ruta, del correo o de la API.</translation>
+    </message>
+    <message id="autopanel.notice.sites.noSuch">
+        <source>There is no such site.</source>
+        <translation>No existe ese sitio.</translation>
+    </message>
+    <message id="autopanel.notice.sites.none">
+        <source>No site is selected.</source>
+        <translation>No hay ningún sitio seleccionado.</translation>
+    </message>
+    <message id="autopanel.notice.sites.removed">
+        <source>%1 is removed</source>
+        <translation>%1 se ha quitado</translation>
+    </message>
+    <message id="autopanel.question.docs.removeDoc">
+        <source>Remove the document %1? Its page stops being served.</source>
+        <translation>¿Quitar el documento %1? Su página deja de servirse.</translation>
+    </message>
+    <message id="autopanel.question.docs.removeFolder">
+        <source>Remove the folder %1? A folder is removed only when it is empty.</source>
+        <translation>¿Quitar la carpeta %1? Una carpeta solo se quita cuando está vacía.</translation>
+    </message>
+    <message id="autopanel.question.docs.unprotect">
+        <source>Remove the passphrase of %1? Nobody is let in until one is set again.</source>
+        <translation>¿Quitar la frase de contraseña de %1? Nadie entra hasta que se ponga otra.</translation>
+    </message>
+    <message id="autopanel.question.sites.remove">
+        <source>Remove the site %1 with its %2 documents? Its pages stop being served, and what was published to it is deleted.</source>
+        <translation>¿Quitar el sitio %1 con sus %2 documentos? Sus páginas dejan de servirse y lo publicado en él se borra.</translation>
+    </message>
+    <message id="autopanel.tip.docs.level">
+        <source>Change who may read the selected folder or document: its owner's to change</source>
+        <translation>Cambiar quién puede leer la carpeta o el documento seleccionado: solo su propietario</translation>
+    </message>
+    <message id="autopanel.tip.docs.open">
+        <source>Open the selected folder</source>
+        <translation>Abrir la carpeta seleccionada</translation>
+    </message>
+    <message id="autopanel.tip.docs.passphrase">
+        <source>Set the passphrase that opens a protected folder or document</source>
+        <translation>Poner la frase de contraseña que abre una carpeta o un documento protected</translation>
+    </message>
+    <message id="autopanel.tip.docs.remove">
+        <source>Remove the selected document, or the selected folder when it is empty</source>
+        <translation>Quitar el documento seleccionado, o la carpeta seleccionada si está vacía</translation>
+    </message>
+    <message id="autopanel.tip.docs.share">
+        <source>Name the members a private folder or document is shared with</source>
+        <translation>Indicar los miembros con quienes se comparte una carpeta o un documento private</translation>
+    </message>
+    <message id="autopanel.tip.docs.unprotect">
+        <source>Take the passphrase away: nobody is let in until one is set again</source>
+        <translation>Quitar la frase de contraseña: nadie entra hasta que se ponga otra</translation>
+    </message>
+    <message id="autopanel.tip.docs.up">
+        <source>Go to the folder above</source>
+        <translation>Ir a la carpeta de arriba</translation>
+    </message>
+    <message id="autopanel.tip.sites.add">
+        <source>Add a site: a host name whose pages are built from published documents</source>
+        <translation>Añadir un sitio: un nombre de host cuyas páginas se construyen con los documentos publicados</translation>
+    </message>
+    <message id="autopanel.tip.sites.content">
+        <source>Name the host that serves html documents which run their scripts, or take it away</source>
+        <translation>Indicar el host que sirve los documentos html que ejecutan sus scripts, o quitarlo</translation>
+    </message>
+    <message id="autopanel.tip.sites.documents">
+        <source>Open the selected site's folders and documents</source>
+        <translation>Abrir las carpetas y los documentos del sitio seleccionado</translation>
+    </message>
+    <message id="autopanel.tip.sites.remove">
+        <source>Remove the selected site with every document published to it</source>
+        <translation>Quitar el sitio seleccionado con todos los documentos publicados en él</translation>
+    </message>
+    <message id="autopanel.title.confirm.removeNode">
+        <source>Remove</source>
+        <translation>Quitar</translation>
+    </message>
+    <message id="autopanel.title.confirm.removeSite">
+        <source>Remove the site</source>
+        <translation>Quitar el sitio</translation>
+    </message>
+    <message id="autopanel.title.confirm.unprotect">
+        <source>Remove the passphrase</source>
+        <translation>Quitar la frase de contraseña</translation>
+    </message>
+    <message id="autopanel.title.list.siteDocs">
+        <source>Documents</source>
+        <translation>Documentos</translation>
+    </message>
+    <message id="autopanel.title.list.sites">
+        <source>Sites</source>
+        <translation>Sitios</translation>
+    </message>
+    <message id="autopanel.title.panel.siteDocs">
+        <source>Documents</source>
+        <translation>Documentos</translation>
+    </message>
+    <message id="autopanel.title.panel.sites">
+        <source>Sites</source>
+        <translation>Sitios</translation>
+    </message>
+    <message id="autopanel.title.prompt.siteAdd">
+        <source>Add a site</source>
+        <translation>Añadir un sitio</translation>
+    </message>
+    <message id="autopanel.title.prompt.siteContent">
+        <source>Content host</source>
+        <translation>Host de contenido</translation>
+    </message>
+    <message id="autopanel.title.prompt.siteHost">
+        <source>Documents of a site</source>
+        <translation>Documentos de un sitio</translation>
+    </message>
+    <message id="autopanel.title.prompt.siteLevel">
+        <source>Level</source>
+        <translation>Nivel</translation>
+    </message>
+    <message id="autopanel.title.prompt.sitePassphrase">
+        <source>Passphrase</source>
+        <translation>Frase de contraseña</translation>
+    </message>
+    <message id="autopanel.title.prompt.siteShare">
+        <source>Share with</source>
+        <translation>Compartir con</translation>
+    </message>
+    <message id="autopanel.value.docs.doc">
+        <source>document (%1)</source>
+        <translation>documento (%1)</translation>
+    </message>
+    <message id="autopanel.value.docs.folder">
+        <source>folder</source>
+        <translation>carpeta</translation>
+    </message>
+    <message id="autopanel.value.docs.levelInternal">
+        <source>internal: every member, signed in</source>
+        <translation>internal: todos los miembros, con sesión iniciada</translation>
+    </message>
+    <message id="autopanel.value.docs.levelPrivate">
+        <source>private: its owner, and the members it is shared with</source>
+        <translation>private: su propietario y los miembros con quienes se comparte</translation>
+    </message>
+    <message id="autopanel.value.docs.levelProtected">
+        <source>protected: whoever gives its passphrase</source>
+        <translation>protected: quien da su frase de contraseña</translation>
+    </message>
+    <message id="autopanel.value.docs.levelPublic">
+        <source>public: anyone reads it</source>
+        <translation>public: cualquiera lo lee</translation>
+    </message>
+    <message id="autopanel.value.docs.readHeld">
+        <source>/s/%1/%2/ on the application host, signed in</source>
+        <translation>/s/%1/%2/ en el host de aplicaciones, con sesión iniciada</translation>
+    </message>
+    <message id="autopanel.value.docs.readProtected">
+        <source>https://%1/%2/, after its passphrase</source>
+        <translation>https://%1/%2/, tras su frase de contraseña</translation>
+    </message>
+    <message id="autopanel.value.docs.readPublic">
+        <source>https://%1/%2/</source>
+        <translation>https://%1/%2/</translation>
+    </message>
+    <message id="autopanel.value.sites.build">
+        <source>build %1 asked for, build %2 served</source>
+        <translation>construcción %1 pedida, construcción %2 servida</translation>
+    </message>
+    <message id="autopanel.value.sites.building">
+        <source>building</source>
+        <translation>construyendo</translation>
+    </message>
+    <message id="autopanel.value.sites.down">
+        <source>taken down</source>
+        <translation>retirado</translation>
+    </message>
+    <message id="autopanel.value.sites.failed">
+        <source>failed</source>
+        <translation>falló</translation>
+    </message>
+    <message id="autopanel.value.sites.live">
+        <source>live</source>
+        <translation>en línea</translation>
+    </message>
+    <message id="autopanel.value.sites.noContent">
+        <source>none</source>
+        <translation>ninguno</translation>
+    </message>
+    <message id="autopanel.value.sites.none">
+        <source>not built</source>
+        <translation>sin construir</translation>
+    </message>
+    <message id="autopanel.value.sites.reading">
+        <source>/s/%1/&lt;address&gt;/ on the application host, signed in</source>
+        <translation>/s/%1/&lt;dirección&gt;/ en el host de aplicaciones, con sesión iniciada</translation>
+    </message>
+    <message id="autopanel.value.sites.waiting">
+        <source>waiting</source>
+        <translation>en espera</translation>
+    </message>
 </context>
 </TS>
