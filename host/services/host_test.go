@@ -404,3 +404,72 @@ func TestADraftStagesAsItsWrittenDefinition(t *testing.T) {
 		t.Fatalf("the draft's manifest %+v differs from the written one's %+v", draft, written)
 	}
 }
+
+// TestANamespaceIsOneWhoseProcessLives: a user's Podman has its namespace
+// only while the process its runtime directory names is alive and is that
+// user's. After a boot there is no file; after the process died the file is
+// left behind; and a number may since be another user's process. In each of
+// those the namespace is made again, never joined.
+func TestANamespaceIsOneWhoseProcessLives(t *testing.T) {
+	me := os.Getuid()
+	proc := t.TempDir()
+	if err := os.Mkdir(filepath.Join(proc, "4242"), 0o755); err != nil { // a live process, this user's
+		t.Fatal(err)
+	}
+	runtime := func(pidFile *string) string {
+		dir := t.TempDir()
+		if pidFile != nil {
+			tmp := filepath.Join(dir, "libpod", "tmp")
+			if err := os.MkdirAll(tmp, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(tmp, "pause.pid"), []byte(*pidFile), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	text := func(s string) *string { return &s }
+	for _, c := range []struct {
+		name string
+		file *string
+		uid  int
+		want bool
+	}{
+		{"no file, as after a boot", nil, me, false},
+		{"its process lives", text("4242"), me, true},
+		{"its process lives, the number followed by a newline", text("4242\n"), me, true},
+		{"its process is gone", text("4243"), me, false},
+		{"the number is another user's process now", text("4242"), me + 1, false},
+		{"an empty file", text(""), me, false},
+		{"no number", text("pause"), me, false},
+		{"a number no process has", text("0"), me, false},
+		{"a negative number", text("-4242"), me, false},
+	} {
+		if got := namespaceUp(runtime(c.file), proc, c.uid); got != c.want {
+			t.Errorf("%s: namespaceUp = %v, want %v", c.name, got, c.want)
+		}
+	}
+
+	// A host asks nothing of a user whose namespace is there, and has it made
+	// when it is not: of a stack that has no user, that fails before anything
+	// is run.
+	run := t.TempDir()
+	tmp := filepath.Join(run, strconv.Itoa(me), "libpod", "tmp")
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "pause.pid"), []byte("4242"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := &Host{root: t.TempDir(), runtime: run, proc: proc}
+	if err := h.namespace(context.Background(), "no-such-stack-of-this-test", me); err != nil {
+		t.Fatalf("a user whose namespace is there: %v", err)
+	}
+	if err := os.Remove(filepath.Join(tmp, "pause.pid")); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.namespace(context.Background(), "no-such-stack-of-this-test", me); err == nil || !strings.Contains(err.Error(), "has no user") {
+		t.Fatalf("a namespace to make for a stack with no user: %v", err)
+	}
+}
