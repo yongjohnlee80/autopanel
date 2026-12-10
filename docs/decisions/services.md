@@ -244,6 +244,15 @@ daemon with root's rights for it to talk to.
 limited in memory by the same machinery as everything else on the host, and AutoPanel keeps no
 process of its own watching it.
 
+**The user's Podman namespace is made by the user's own systemd, never by the core.** A user's
+Podman keeps one process alive that holds the user namespace its commands join. Making that
+namespace takes a set-uid helper, and the core runs with no new privileges: a command the core
+starts itself can join the namespace and cannot make it. A stack's units make it when they start
+at boot. A user that runs no container has none after a boot (the site's builder between builds,
+a stack that is stopped), so before the core asks a user's Podman anything it checks that the
+process is alive, and has that user's systemd make the namespace when it is not. A file left by a
+process that is gone, or a number another user's process has taken, counts as none.
+
 **What every unit gets, whatever its file says:** no new privileges, and a start that is tried
 again every ten seconds for as long as it takes (a unit whose address is not there yet after a
 boot would otherwise run into systemd's start limit and stay failed).
@@ -268,8 +277,8 @@ listens on: they are claimed, checked and shown like published ones, and write n
 the digests. Whether a container is running is read from systemd when asked, never kept.
 
 **In the code:** `core/services/units.go` (`units`, `containerUnit`, `word`),
-`host/services/host.go`; `TestAStackBecomesItsUnits`,
-`TestAUnitWordIsWrittenSoTheContainerGetsItAsItIs`.
+`host/services/host.go` (`namespace`, `namespaceUp`); `TestAStackBecomesItsUnits`,
+`TestAUnitWordIsWrittenSoTheContainerGetsItAsItIs`, `TestANamespaceIsOneWhoseProcessLives`.
 
 ## The row comes first
 

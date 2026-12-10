@@ -23,9 +23,11 @@ import (
 type sitePipeline struct {
 	files   hostsite.Files
 	builder hostsite.Builder
+	// lookup finds a user of the host by name; nil: the host's own table.
+	lookup func(name string) (*user.User, error)
 
-	once  sync.Once
-	ready error
+	mu       sync.Mutex
+	prepared bool
 }
 
 // siteUser is the serving process's user and group (deploy/autopanel-site.service).
@@ -34,22 +36,33 @@ const siteUser = "autopanel-site"
 // Owner is a user by number, as host/site takes it.
 type Owner = hostsite.Owner
 
+// prepare makes the builder ready, once. A failure is not kept: the next
+// build tries again, so a host that could not reach the image's registry, or
+// whose Podman was not ready, builds as soon as it can, with no restart of
+// the core.
 func (p *sitePipeline) prepare(ctx context.Context) error {
-	p.once.Do(func() {
-		if p.ready = p.builder.Prepare(ctx); p.ready != nil {
-			return
-		}
-		u, err := user.Lookup(services.UserOf(hostsite.BuilderStack))
-		if err != nil {
-			p.ready = err
-			return
-		}
-		uid, _ := strconv.Atoi(u.Uid)
-		gid, _ := strconv.Atoi(u.Gid)
-		p.files.Builder = Owner{UID: uid, GID: gid}
-		p.files.Reader = groupOwner(siteUser)
-	})
-	return p.ready
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.prepared {
+		return nil
+	}
+	if err := p.builder.Prepare(ctx); err != nil {
+		return err
+	}
+	lookup := p.lookup
+	if lookup == nil {
+		lookup = user.Lookup
+	}
+	u, err := lookup(services.UserOf(hostsite.BuilderStack))
+	if err != nil {
+		return err
+	}
+	uid, _ := strconv.Atoi(u.Uid)
+	gid, _ := strconv.Atoi(u.Gid)
+	p.files.Builder = Owner{UID: uid, GID: gid}
+	p.files.Reader = groupOwner(siteUser)
+	p.prepared = true
+	return nil
 }
 
 // groupOwner is the group of that name, as the owner of what its members
