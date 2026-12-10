@@ -3,10 +3,13 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	coresite "github.com/yongjohnlee80/autopanel/core/site"
@@ -52,5 +55,70 @@ func TestThePipelineKeepsAHeldBuildsFiles(t *testing.T) {
 	}
 	if _, err := os.Stat(kept); err == nil {
 		t.Fatal("a held file nothing keeps was left")
+	}
+}
+
+// onceBrokenHost is a host whose Podman answers nothing the first time it is
+// asked, as after a boot, and answers from then on.
+type onceBrokenHost struct {
+	asked, users int
+}
+
+func (h *onceBrokenHost) EnsureUser(context.Context, string) error { h.users++; return nil }
+func (h *onceBrokenHost) HasImage(context.Context, string, string) (bool, error) {
+	if h.asked++; h.asked == 1 {
+		return false, errors.New("podman: cannot set up namespace")
+	}
+	return true, nil
+}
+func (h *onceBrokenHost) Pull(context.Context, string, string) (string, error) { return "", nil }
+func (h *onceBrokenHost) Transient(context.Context, string, []string, ...string) ([]byte, error) {
+	return nil, nil
+}
+
+// TestAFailedPreparationIsTriedAgain: the builder that could not be made
+// ready for one build is made ready for the next. Kept, the first failure
+// would be every later build's answer until the core restarted, long after
+// its cause had gone.
+func TestAFailedPreparationIsTriedAgain(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Skip("this user has no name")
+	}
+	h := &onceBrokenHost{}
+	own := Owner{UID: os.Getuid(), GID: os.Getgid()}
+	p := &sitePipeline{
+		files:   hostsite.Files{Dir: filepath.Join(t.TempDir(), "site"), Owner: own},
+		builder: hostsite.Builder{Host: h, Image: "registry.example.com/kit@sha256:" + strings.Repeat("0", 64)},
+		lookup:  func(string) (*user.User, error) { return me, nil },
+	}
+	if _, err := p.Prepare("blog.example.com"); err == nil || !strings.Contains(err.Error(), "the builder: podman: cannot set up namespace") {
+		t.Fatalf("the first build's answer: %v", err)
+	}
+	job, err := p.Prepare("blog.example.com")
+	if err != nil {
+		t.Fatalf("the next build was refused with the first one's failure: %v", err)
+	}
+	if job.Host != "blog.example.com" || p.files.Builder != own {
+		t.Fatalf("the job %+v, the builder's ids %+v", job, p.files.Builder)
+	}
+	// Once ready, it is not made ready again.
+	if _, err := p.Prepare("blog.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if h.asked != 2 || h.users != 2 {
+		t.Fatalf("the host was asked %d times for the image and %d for the user; twice each makes it ready", h.asked, h.users)
+	}
+
+	// A host with no such user is not ready, and says so each time.
+	gone := &sitePipeline{
+		files:   hostsite.Files{Dir: filepath.Join(t.TempDir(), "site"), Owner: own},
+		builder: hostsite.Builder{Host: &onceBrokenHost{asked: 1}, Image: "registry.example.com/kit@sha256:" + strings.Repeat("0", 64)},
+		lookup:  func(name string) (*user.User, error) { return nil, user.UnknownUserError(name) },
+	}
+	for range 2 {
+		if _, err := gone.Prepare("blog.example.com"); err == nil || !strings.Contains(err.Error(), "ap-site") {
+			t.Fatalf("a host without the builder's user: %v", err)
+		}
 	}
 }

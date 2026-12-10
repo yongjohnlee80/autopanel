@@ -217,10 +217,18 @@ is not a child of the core, so its memory is not counted against the core.
   - it never pulls: the image is prepared beforehand, by its digest, and named by digest every time.
 - **`site` is no stack's name.** A stack runs as `ap-` and its name, and would get the builder's
   user.
+- **The builder is made ready at the first build, and a failure is tried again at the next.** Its
+  user and its image are not made at start, so a host with no site never makes them. When that
+  fails (the image's registry out of reach, Podman not ready), the failure is that build's answer
+  and no later one's: the next build tries again, with no restart of the core.
+- **A build works after the host restarts.** The builder runs no container between builds, so
+  after a boot its Podman has no namespace; it is made by the builder's own systemd before the
+  core asks for the image ([services](services.md#each-stack-is-its-own-user-under-rootless-podman)).
 
-**In the code:** `host/site/builder.go`. `TestARealBuild` runs on the test VM as root with a small
-image by digest, and checks from inside the container that the network, a write outside the
-output, a write to the input and a file over the limit all fail.
+**In the code:** `host/site/builder.go`, `app/sitebuild.go` (`prepare`). `TestARealBuild` runs on
+the test VM as root with a small image by digest, and checks from inside the container that the
+network, a write outside the output, a write to the input and a file over the limit all fail;
+`TestAFailedPreparationIsTriedAgain`.
 
 ## The audit log names a document, never its text
 

@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/services"
@@ -32,11 +33,14 @@ type Host struct {
 	defs string
 	// subuid and subgid are the host's tables of subordinate ids.
 	subuid, subgid string
+	// runtime holds each user's runtime directory, by its number, and proc
+	// the host's processes: /run/user and /proc.
+	runtime, proc string
 }
 
 // New is the host whose stacks live under root and are defined under defs.
 func New(root, defs string) *Host {
-	return &Host{root: root, defs: defs, subuid: "/etc/subuid", subgid: "/etc/subgid"}
+	return &Host{root: root, defs: defs, subuid: "/etc/subuid", subgid: "/etc/subgid", runtime: "/run/user", proc: "/proc"}
 }
 
 // Podman is the host's Podman version.
@@ -127,9 +131,51 @@ func (h *Host) userPodman(ctx context.Context, name string, args ...string) ([]b
 	if !ok {
 		return nil, fmt.Errorf("services: %s has no user %s", name, usr)
 	}
+	if err := h.namespace(ctx, name, uid); err != nil {
+		return nil, err
+	}
 	run := []string{"-u", usr, "--", "/usr/bin/env", "-C", h.home(name), "XDG_RUNTIME_DIR=/run/user/" + strconv.Itoa(uid),
 		"HOME=" + h.home(name), "/usr/bin/podman"}
 	return hostcmd.Run(ctx, hostcmd.Runuser, append(run, args...)...)
+}
+
+// namespace has the user's Podman namespace made when it is missing. A
+// user's Podman keeps one process alive that holds the user namespace every
+// later command joins. Making that namespace takes newuidmap, which is
+// set-uid, and the core runs with no new privileges: a command the core
+// starts itself can join a namespace and cannot make one. After a boot
+// nothing has made it for a user that runs no container (the site's builder
+// runs none between builds), so the user's own systemd makes it here. It
+// outlives the unit that made it: Podman moves it to a scope of its own.
+//
+// Decision: docs/decisions/services.md#each-stack-is-its-own-user-under-rootless-podman
+func (h *Host) namespace(ctx context.Context, name string, uid int) error {
+	if namespaceUp(filepath.Join(h.runtime, strconv.Itoa(uid)), h.proc, uid) {
+		return nil
+	}
+	_, err := h.Transient(ctx, name, nil, "/usr/bin/podman", "unshare", "/usr/bin/true")
+	return err
+}
+
+// namespaceUp reports whether the Podman of the user uid has its namespace:
+// the process its runtime directory names as holding it is alive and is that
+// user's. A file left by a process that is gone, or a number another user's
+// process has since taken, is no namespace.
+func namespaceUp(runtime, proc string, uid int) bool {
+	b, err := os.ReadFile(filepath.Join(runtime, "libpod", "tmp", "pause.pid"))
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 0 {
+		return false
+	}
+	fi, err := os.Stat(filepath.Join(proc, strconv.Itoa(pid)))
+	if err != nil {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) == uid
 }
 
 // EnsureUser makes the stack's user (with its sub-id ranges and a systemd of
