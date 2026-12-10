@@ -162,10 +162,10 @@ the whole build.
 - **The exceptions are exact.**
   - A page the renderer says has a Mermaid diagram may load the kit's two scripts: their own
     paths, with their integrity values, deferred, each once. The two are in the binary (Mermaid
-    12.1.0 as AutoDoc's export vendors it, pinned by its tarball's integrity, and the start that
-    draws a page's diagrams): `--site-build` writes them into the output at `/_kit/`, and the core
-    takes their integrity from its own copy. A core and a kit image of different releases fail
-    closed: the check does not know the other's scripts.
+    12.1.0 as AutoDoc's export vendors it, pinned by its tarball's integrity, and the kit's own
+    start that draws a page's diagrams): `--site-build` writes them into the output at `/_kit/`,
+    and the core takes their integrity from its own copy. A core and a kit image of different
+    releases fail closed: the check does not know the other's scripts.
   - A document's inert copy (`_doc.html`) is shown in a frame with `sandbox=""`, and only if the
     build made it. The copy may have its own styles.
   - An active document is shown from the content host, in a frame allowed scripts and nothing
@@ -414,6 +414,54 @@ that socket's path when it starts, never from a route.
 `TestASitesRouteIsServedFromItsSocket` serves a route from a real unix socket. On the test VM the
 unit served the gate's user and refused another, with only a loopback interface and about 4 MB of
 memory.
+
+## A diagram is drawn under the page's own policy
+
+**Decided:** a page that draws a Mermaid diagram keeps the policy every page has for styles,
+`style-src 'self'`: no inline style is allowed, on a diagram page or any other. The kit's start
+script has Mermaid's styles reach the page another way.
+
+**Why it needs one:** Mermaid writes a `<style>` element into each diagram, sets a `style`
+attribute on many of its elements, and inserts markup that carries both. The policy refuses all
+three, and what is left is drawn in black: a flowchart, a state diagram, an entity diagram or a
+Gantt chart cannot be read. No hash can allow them: a diagram's style text holds its own id, so it
+is different every time, and a hash never covers a style attribute. Putting the styles back after
+Mermaid has drawn is not enough either, because Mermaid measures its text with them in force:
+labels come out cut and misplaced.
+
+**What the start does, while Mermaid draws and no longer:**
+
+- **A diagram's `<style>` element is kept out of the page.** Its rules are read into a stylesheet
+  the script constructs, and only the rules whose every selector begins with that diagram's own
+  id are kept, with its keyframes. A rule for the page, for another diagram, or a list that names
+  anything else is dropped whole: a diagram's `themeCSS` cannot restyle the page.
+- **A `style` attribute becomes the element's own declarations,** set through the CSS object
+  model.
+- **Markup carries both under other names** when Mermaid reads it back, has it parsed (its
+  sanitiser parses in a document of its own) or inserts it; once the markup is in the page the
+  declarations are put back, and a `<style>` element that came as markup is removed.
+- **Every method it changed is restored** when Mermaid is done, or has failed.
+
+**A diagram's box contains its layout and its paint** (`contain: layout paint`, set by the script
+and by the kit's stylesheet). A label's own style now applies, as in AutoDoc's export, so a label
+styled to cover the page must not be able to: in one engine it could, without this.
+
+**Mermaid stays in strict security,** never starts on load, and takes its theme from the page.
+
+**What was shown, in Chromium, Firefox and WebKit** against the pinned Mermaid, on a page with
+the policy as served: seven kinds of diagram drawn as Mermaid draws them, and no policy violation
+reported; a label with markup, a `click` directive, an `init` directive asking for loose security,
+`themeCSS` written to leave its scope, a label styled to cover the page and a 10,000-edge graph do
+nothing but be refused by Mermaid itself; with either script's bytes changed, neither runs.
+WebKit is the engine, not Safari itself.
+
+**What is not promised:** a browser without constructed stylesheets draws the shapes without
+Mermaid's theme, as before. A Mermaid release that writes its styles in a new way needs the three
+engines run again before it is pinned.
+
+**In the code:** `app/sitekit_mermaid.js` (the start, embedded), `app/sitekit.go`
+(`kitScriptFiles`), `site/src/styles/site.css`; `app/sitekit_mermaid_test.mjs` (the start against
+a page of plain objects, run by CI in the kit's own Node), `TestTheStartScriptIsTheKitsOwn`.
 
 ## The site kit: Astro, in an image of its own
 
