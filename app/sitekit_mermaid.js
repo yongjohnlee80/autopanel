@@ -87,11 +87,29 @@
     return node;
   }
 
+  // text is what the HTML parser reads as text after each of these tags, up
+  // to the tag that closes it: nothing in there is a tag, whatever it looks
+  // like. plaintext has no end.
+  var text = {};
+  ["textarea", "title", "xmp", "iframe", "noembed", "noframes", "noscript", "script"].forEach(function (name) {
+    text[name] = new RegExp("</" + name + "(?=[\\t\\n\\f\\r />]|$)", "i");
+  });
+
   // rename gives the attribute style and the element style other names, in
-  // tags alone: text, and what an attribute's value holds, are left as they
-  // are. It reads a tag as the HTML parser does, so that it names the same
-  // attributes: a name may follow a space, a solidus or a closing quote, may
-  // have spaces around its "=", and a value with no quotes ends at a space.
+  // tags alone. It reads markup as the HTML parser does, so that it names
+  // the attributes the parser will and nothing else:
+  //   - in a tag, a name may follow a space, a solidus or a closing quote,
+  //     may have spaces around its "=", and a value with no quotes ends at a
+  //     space;
+  //   - what an attribute's value holds is left as it is;
+  //   - so is what the parser reads as text: what a textarea, a title and
+  //     the like hold, a comment to its "-->", a CDATA section to its "]]>".
+  // Where the parser and this differ (the parser reads a title inside an svg
+  // as markup, and a CDATA section outside one as a comment), this errs to
+  // leaving the markup alone. A style it left is refused by the page's
+  // policy, as every style was before; an author's text is never changed.
+  // What a style element holds is read on: the element is renamed, so the
+  // parser will read what it holds as markup too.
   function rename(markup) {
     if (!/style/i.test(markup)) {
       return markup;
@@ -109,20 +127,33 @@
       }
       var from = i;
       if (markup.charAt(i + 1) === "!") {
-        i = markup.indexOf(">", i); // a comment or a declaration: as it is
-        i = i < 0 ? n : i + 1;
-        out += markup.slice(from, i);
+        // A comment, a CDATA section or a declaration: as it is, to its end.
+        var end;
+        if (markup.substr(i, 4) === "<!--") {
+          end = /--!?>/.exec(markup.slice(i + 2)); // from its dashes: "<!-->" is a whole comment
+          end = end ? i + 2 + end.index + end[0].length : n;
+        } else if (markup.substr(i, 9) === "<![CDATA[") {
+          end = markup.indexOf("]]>", i + 9);
+          end = end < 0 ? n : end + 3;
+        } else {
+          end = markup.indexOf(">", i);
+          end = end < 0 ? n : end + 1;
+        }
+        out += markup.slice(from, end);
+        i = end;
         continue;
       }
       // The tag's name.
-      i += markup.charAt(i + 1) === "/" ? 2 : 1;
+      var opens = markup.charAt(i + 1) !== "/";
+      i += opens ? 1 : 2;
       out += markup.slice(from, i);
       from = i;
       while (i < n && !space.test(markup.charAt(i)) && !/[\/>]/.test(markup.charAt(i))) {
         i++;
       }
       var name = markup.slice(from, i);
-      out += name.toLowerCase() === "style" ? "ap-style" : name;
+      var tag = name.toLowerCase();
+      out += tag === "style" ? "ap-style" : name;
       // Its attributes, to the tag's end.
       while (i < n) {
         from = i;
@@ -164,6 +195,13 @@
             }
           }
         }
+        out += markup.slice(from, i);
+      }
+      // What the parser reads as text after this tag goes as it is.
+      if (opens && (tag === "plaintext" || text.hasOwnProperty(tag))) {
+        from = i;
+        var close = tag === "plaintext" ? null : text[tag].exec(markup.slice(i));
+        i = close ? i + close.index : n;
         out += markup.slice(from, i);
       }
     }

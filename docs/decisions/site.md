@@ -440,11 +440,20 @@ labels come out cut and misplaced.
 - **Markup carries both under other names** when Mermaid reads it back, has it parsed (its
   sanitiser parses in a document of its own) or inserts it; once the markup is in the page the
   declarations are put back, and a `<style>` element that came as markup is removed.
-  The script reads a tag as the HTML parser does, so it names the same attributes the parser will:
-  a `style` attribute after a space, a solidus or a closing quote, with or without spaces around
-  its `=`, with a quoted value, an unquoted one or none. A form it missed would not be let
-  through: the policy refuses it and the browser reports that. One engine did, for a label written
-  `style = '…'`, before the script read tags this way.
+  The script reads markup as the HTML parser does, so it names the attributes the parser will and
+  nothing else.
+  - **In a tag:** a `style` attribute after a space, a solidus or a closing quote, with or without
+    spaces around its `=`, with a quoted value, an unquoted one or none.
+  - **What the parser reads as text stays as its author wrote it:** what a `textarea`, a `title`,
+    an `xmp` and the like hold, a comment to its `-->`, a CDATA section to its `]]>`. A label that
+    shows markup in a `textarea` shows it unchanged.
+  - **Where it cannot tell, it leaves the markup alone.** The parser reads a `title` inside an
+    `svg` as markup and a CDATA section outside one as a comment; the script does not follow
+    that. A style it left is refused by the policy and the browser reports it, as for every
+    style before this script. It never changes an author's text to be safe.
+
+  Before the script read markup this way, one engine reported a refusal for a label written
+  `style = '…'`, and a label's `textarea` showed `data-ap-style` where `style` was written.
 - **Every method it changed is restored** when Mermaid is done, or has failed.
 
 **A diagram's box contains its layout and its paint** (`contain: layout paint`, set by the script
