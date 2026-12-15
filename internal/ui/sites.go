@@ -509,14 +509,16 @@ func docKey(n site.NodeView) (folder, slug string) {
 	return "", n.Path
 }
 
-// setNode changes a folder's or a document's level or share list.
-func (h *host) setNode(ctx context.Context, n site.NodeView, level string, share *[]string) error {
+// setNode changes the level or share list of a folder or a document of the
+// site name. It runs off the loop, so the site is given to it: the one on
+// screen may be another by the time it runs.
+func (h *host) setNode(ctx context.Context, name string, n site.NodeView, level string, share *[]string) error {
 	if n.Kind == site.KindFolder {
-		_, err := h.client.SiteFolderSet(ctx, h.sit.host, n.Path, level, share)
+		_, err := h.client.SiteFolderSet(ctx, name, n.Path, level, share)
 		return err
 	}
 	folder, slug := docKey(n)
-	_, err := h.client.SiteDocSet(ctx, h.sit.host, folder, slug, level, share)
+	_, err := h.client.SiteDocSet(ctx, name, folder, slug, level, share)
 	return err
 }
 
@@ -527,6 +529,7 @@ func (h *host) siteDocLevel(row int) error {
 		h.say(h.tr("autopanel.notice.docs.none"))
 		return nil
 	}
+	name := h.sit.host // the site the question is asked of
 	return h.prompt("autopanel.title.prompt.siteLevel", "autopanel.label.prompt.siteLevel", n.Visibility, func(text string) error {
 		level := strings.ToLower(strings.TrimSpace(text))
 		if !site.ValidLevel(level) {
@@ -538,7 +541,7 @@ func (h *host) siteDocLevel(row int) error {
 			return nil
 		}
 		h.busy = true
-		h.background(func(ctx context.Context) error { return h.setNode(ctx, n, level, nil) }, func(err error) {
+		h.background(func(ctx context.Context) error { return h.setNode(ctx, name, n, level, nil) }, func(err error) {
 			h.busy = false
 			if err != nil {
 				h.promptRefused(h.siteDocErr(err, n.Path))
@@ -560,6 +563,7 @@ func (h *host) siteDocShare(row int) error {
 		h.say(h.tr("autopanel.notice.docs.none"))
 		return nil
 	}
+	name := h.sit.host // the site the question is asked of
 	return h.prompt("autopanel.title.prompt.siteShare", "autopanel.label.prompt.siteShare", "", func(text string) error {
 		names := []string{}
 		for _, part := range strings.Split(text, ",") {
@@ -572,7 +576,7 @@ func (h *host) siteDocShare(row int) error {
 			return nil
 		}
 		h.busy = true
-		h.background(func(ctx context.Context) error { return h.setNode(ctx, n, "", &names) }, func(err error) {
+		h.background(func(ctx context.Context) error { return h.setNode(ctx, name, n, "", &names) }, func(err error) {
 			h.busy = false
 			if err != nil {
 				h.promptRefused(h.siteDocErr(err, n.Path))

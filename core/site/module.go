@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"time"
 
@@ -660,6 +659,12 @@ type DocSet struct {
 // a protected node above or below an internal or private one is refused. A
 // document that leaves protected loses its grants. When a public document
 // stops being public, the pages are taken down before this answers.
+//
+// What the change did is read from the row it was made on, inside the
+// store's transaction, never from the read before it: between the two the
+// document may have been published again. So a document made public in
+// between is still taken down, one protected in between still loses its
+// grants, and a call is "nothing changed" only against that row.
 func (m *Module) docSet(ctx context.Context, p DocSet) (NodeView, error) {
 	who, me, err := m.reader(ctx)
 	if err != nil {
@@ -696,6 +701,7 @@ func (m *Module) docSet(ctx context.Context, p DocSet) (NodeView, error) {
 	if _, err := SurfaceOf(append(append([]Doc{}, above...), as)); err != nil {
 		return NodeView{}, err
 	}
+	var was Doc // the document as the change found it
 	d, lowered, err := m.store.Update(ctx, old.ID, func(cur Doc) (Doc, *Source, error) {
 		if cur.Owner != me.ID { // changed hands since the read: it cannot, but the rule is the store's read
 			return Doc{}, nil, ErrNotYours
@@ -717,22 +723,24 @@ func (m *Module) docSet(ctx context.Context, p DocSet) (NodeView, error) {
 		if err := next.Check(); err != nil {
 			return Doc{}, nil, err
 		}
+		was = cur
 		return next, nil, nil // what was published is kept
 	})
 	if err != nil {
 		return NodeView{}, err
 	}
-	if old.Visibility == Protected && d.Visibility != Protected {
+	if was.Visibility == Protected && d.Visibility != Protected {
 		if err := m.store.EndGrants(ctx, d.ID); err != nil { // it left protected: what its passphrase gave ends
 			return NodeView{}, err
 		}
 	}
-	now := append(append([]Doc{}, above...), d)
-	v := m.view(ctx, now, "")
-	if d.Visibility == old.Visibility && d.Order == old.Order && slices.Equal(d.Share, old.Share) {
-		return v, nil // nothing changed: nothing to build
+	v := m.view(ctx, append(append([]Doc{}, above...), d), "")
+	if d.SameAs(was) {
+		return v, nil // nothing changed: nothing was written, and there is nothing to build
 	}
-	v.Build, err = m.changed(ctx, s, lowered && PublicAt(chain) && !PublicAt(now))
+	// lowered is the store's word that it was public all the way down its
+	// path and no longer is: that alone is a withdrawal.
+	v.Build, err = m.changed(ctx, s, lowered)
 	return v, err
 }
 

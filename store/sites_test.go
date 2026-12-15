@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/site"
 )
@@ -525,6 +526,97 @@ func TestATreeMovesAndGoesWithItsSite(t *testing.T) {
 			}
 			if err := ss.RemoveSite(ctx, blog.ID); err != nil {
 				t.Fatalf("removing a site that holds a tree: %v", err)
+			}
+		})
+	}
+}
+
+// TestAnUpdateThatChangesNothingWritesNothing: an update that leaves a
+// document set as it was, and brings no content, writes no row and records
+// nothing: its row keeps the time it was last changed, its generation and
+// its version, and the audit log gains no entry. A share list in another
+// order is the same list. A change that does change something is written,
+// and so is the same content brought again: a publish is recorded as one.
+func TestAnUpdateThatChangesNothingWritesNothing(t *testing.T) {
+	for engine, s := range engines(t) {
+		t.Run(engine, func(t *testing.T) {
+			ctx := context.Background()
+			ss := s.Sites()
+			ann, bob, cyd := testUser(t, s, "ann"), testUser(t, s, "bob"), testUser(t, s, "cyd")
+			blog, err := ss.AddSite(ctx, site.Site{Host: "blog.example.com", CreatedAt: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			made := time.Unix(1_800_000_000, 0)
+			s.now = func() time.Time { return made }
+			src := site.Source{Body: []byte("body"), SHA256: "aa"}
+			d, err := ss.Create(ctx, site.Doc{Site: blog.ID, Parent: rootOf(t, ss, blog.ID), Kind: site.KindDoc, Slug: "notes", Format: site.Markdown,
+				Owner: ann, Visibility: site.Private, Share: []int64{cyd, bob}, Order: 3}, src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// state is what a write would change: when the row was last changed, and how many updates are recorded.
+			state := func() (changed, updates int64) {
+				t.Helper()
+				for stmt, into := range map[string]*int64{
+					"SELECT updated_at FROM site_node WHERE slug = 'notes'":       &changed,
+					"SELECT count(*) FROM audit WHERE action = 'site.doc.update'": &updates,
+				} {
+					rows, err := s.conn.QueryContext(ctx, stmt)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if rows.Next() {
+						err = rows.Scan(into)
+					}
+					if cerr := rows.Close(); err == nil {
+						err = cerr
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				return changed, updates
+			}
+			if changed, updates := state(); changed != made.Unix() || updates != 0 {
+				t.Fatalf("as made: changed at %d, %d updates", changed, updates)
+			}
+
+			later := made.Add(time.Hour)
+			s.now = func() time.Time { return later }
+			for name, change := range map[string]func(old site.Doc) site.Doc{
+				"the document as it is": func(old site.Doc) site.Doc { return old },
+				"its own level, order and format, named": func(old site.Doc) site.Doc {
+					old.Visibility, old.Order, old.Format = site.Private, 3, site.Markdown
+					return old
+				},
+				"its share list in another order": func(old site.Doc) site.Doc {
+					old.Share = []int64{cyd, bob}
+					return old
+				},
+			} {
+				got, lowered, err := ss.Update(ctx, d.ID, func(old site.Doc) (site.Doc, *site.Source, error) { return change(old), nil, nil })
+				if err != nil || lowered || got.Generation != d.Generation || got.Version != d.Version || !slices.Equal(got.Share, []int64{bob, cyd}) || got.Visibility != site.Private || got.Order != 3 {
+					t.Fatalf("%s: %+v, lowered %v, %v", name, got, lowered, err)
+				}
+				if changed, updates := state(); changed != made.Unix() || updates != 0 {
+					t.Fatalf("%s: the row was written at %d (made at %d), %d updates recorded", name, changed, made.Unix(), updates)
+				}
+			}
+
+			// What does change something is written and recorded: one fewer in the list, then the same content again.
+			got, _, err := ss.Update(ctx, d.ID, func(old site.Doc) (site.Doc, *site.Source, error) {
+				old.Share = []int64{bob}
+				return old, nil, nil
+			})
+			if changed, updates := state(); err != nil || got.Generation != d.Generation+1 || changed != later.Unix() || updates != 1 {
+				t.Fatalf("a shorter share list: %+v, %v, changed at %d, %d updates", got, err, changed, updates)
+			}
+			again := later.Add(time.Hour)
+			s.now = func() time.Time { return again }
+			got, _, err = ss.Update(ctx, d.ID, func(old site.Doc) (site.Doc, *site.Source, error) { return old, &src, nil })
+			if changed, updates := state(); err != nil || got.Version != d.Version || changed != again.Unix() || updates != 2 {
+				t.Fatalf("the same content published again: %+v, %v, changed at %d, %d updates", got, err, changed, updates)
 			}
 		})
 	}

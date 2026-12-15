@@ -174,6 +174,8 @@ type Store interface {
 	// to keep the one it has. The version rises when the source differs; the
 	// generation when the level or the share list does; and the site's
 	// SecurityGen when the change lowers the level (Lowers). lowered says so.
+	// A change that returns the document as it was (Doc.SameAs) with no
+	// source writes nothing and records nothing.
 	Update(ctx context.Context, id int64, change func(old Doc) (Doc, *Source, error)) (d Doc, lowered bool, err error)
 	// Remove deletes the node, its share list and its resources; a folder
 	// only when it is empty (ErrNotEmpty), never the root (ErrRoot). The

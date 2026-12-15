@@ -229,6 +229,21 @@ func (d Doc) IsFolder() bool { return d.Kind == KindFolder }
 // IsRoot reports whether the node is its site's root folder.
 func (d Doc) IsRoot() bool { return d.Parent == 0 }
 
+// SameAs reports whether d is set as o is in everything an update may change
+// besides the content: the format, the level, the share list (whatever its
+// order), the place among its siblings, and whether its scripts run. An
+// update that leaves a document as it was and brings no content changes
+// nothing: the store writes nothing for it, and nothing is built.
+func (d Doc) SameAs(o Doc) bool {
+	if d.Format != o.Format || d.Visibility != o.Visibility || d.Order != o.Order || d.Active != o.Active {
+		return false
+	}
+	mine, theirs := slices.Clone(d.Share), slices.Clone(o.Share)
+	slices.Sort(mine)
+	slices.Sort(theirs)
+	return slices.Equal(mine, theirs)
+}
+
 // SplitPath reads a node's path, its slugs joined by "/": "" is the root.
 // Leading and trailing slashes are allowed; an empty part, or one that is no
 // slug, is refused.
