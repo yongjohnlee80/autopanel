@@ -505,10 +505,12 @@ labels come out cut and misplaced.
     `<!--` opens a part where a second `<script` opens and closes without ending the first.
     Nobody sees either: a comment is not shown and a label's scripts are removed. They are read
     this way so that the sentence above holds with no exception.
-  - **Where it cannot tell, it leaves the markup alone.** The parser reads a `title` inside an
-    `svg` as markup and a CDATA section outside one as a comment; the script does not follow
-    that. A style it left is refused by the policy and the browser reports it, as for every
-    style before this script. It never changes an author's text to be safe.
+  - **Where it cannot tell, it leaves the markup alone.** There are four such places. The parser
+    reads a `title` or a `script` inside an `svg` as markup; it reads what a `noscript` holds as
+    markup when scripting is off, as it is in a document a parser makes for itself; and it reads
+    a CDATA section outside an `svg` as a comment. The script does not follow these: it takes
+    each for text. A style it left is refused by the policy and the browser reports it, as for
+    every style before this script. It never changes an author's text to be safe.
 
   Before the script read markup this way, one engine reported a refusal for a label written
   `style = '…'`, and a label's `textarea` showed `data-ap-style` where `style` was written.
