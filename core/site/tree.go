@@ -331,18 +331,14 @@ func (m *Module) folderSet(ctx context.Context, p FolderAsk) (NodeView, error) {
 	if err != nil {
 		return NodeView{}, err
 	}
-	if old.Visibility == Protected && d.Visibility != Protected {
-		if err := m.store.EndGrants(ctx, d.ID); err != nil { // it left protected: what its passphrase gave ends
-			return NodeView{}, err
-		}
-	}
 	above := chain[:len(chain)-1]
 	chain = append(append([]Doc{}, above...), d)
 	v := m.view(ctx, chain, meta)
 	// What is under a folder is built again when its level changes: where
-	// a held document is read follows the levels above it.
-	withdrawn := lowered && PublicAt(above)
-	if v.Build, err = m.changed(ctx, s, withdrawn); err != nil {
+	// a held document is read follows the levels above it. The store's word
+	// is the withdrawal (it was public along its whole path when the change
+	// was made), and its grants, if it left protected, ended with the change.
+	if v.Build, err = m.changed(ctx, s, lowered); err != nil {
 		return v, err
 	}
 	return v, nil
@@ -368,10 +364,11 @@ func (m *Module) folderRemove(ctx context.Context, p FolderAsk) (struct{}, error
 	if !MayAt(who, ActRemove, chain) {
 		return struct{}{}, ErrNotYours
 	}
-	if _, err := m.store.Remove(ctx, f.ID); err != nil {
+	_, withdrawn, err := m.store.Remove(ctx, f.ID)
+	if err != nil {
 		return struct{}{}, err
 	}
-	_, err = m.changed(ctx, s, PublicAt(chain))
+	_, err = m.changed(ctx, s, withdrawn) // the store's word: it was public when it went
 	return struct{}{}, err
 }
 

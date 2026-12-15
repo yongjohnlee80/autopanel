@@ -110,12 +110,18 @@ what was published: the text, its files and its version. It is the owner's alone
   already has (its level, its order, its share list in any order) leaves its row as it was and
   records no update. The store decides this inside its transaction, for any update that brings no
   content; the same content published again is still recorded as a publish.
-- **What a call did is told from the document as the change found it, never from the read before
-  it.** The call reads the document, checks it, and then changes it; its owner may have published
-  it again in between. So a document made public in between is still taken down, and one made
-  protected in between still loses its grants, though by the first read nothing of the kind
-  happened. The store's own word that a change lowered a document that was public along its
-  whole path is the withdrawal; nothing read earlier can overrule it.
+- **What a call did is told from the node as the change found it, never from the read before it.**
+  A call reads the node, checks it, and then changes it; its owner may have published it again in
+  between. This holds for every verb that changes a node: a publish, `site.doc.set`,
+  `site.folder.set`, a move and both removals.
+  - **A withdrawal is the store's word.** The store says, from inside its transaction, that the
+    change lowered or removed a node that was public along its whole path. The pages are then
+    taken down before the call answers. Nothing read earlier can overrule it, so a node made
+    public in between is taken down too.
+  - **Grants end in the change that takes a node out of protected.** The store deletes them in the
+    same transaction as the new level, and keeps the passphrase. There is no second step that
+    could fail after the level was written and leave a grant to open the node when it is
+    protected again.
 
 **In the panel,** Level and Share send their answer to the site the question was asked of, which
 is kept with the node when the question is asked. The site on screen when the answer is sent may
@@ -125,11 +131,15 @@ be another.
 again. The panel cannot do that for its owner without reading the source and sending it back, and
 a publish from elsewhere in between would be lost under the older text.
 
-**In the code:** `core/site/module.go` (`docSet`), `core/site/doc.go` (`SameAs`), `store/sites.go`
-(`Update`), `internal/ui/sites.go` (`setNode`); `TestADocumentsLevelIsSetWithoutPublishingAgain`,
+**In the code:** `core/site/module.go` (`docSet`, `put`, `removeDoc`), `core/site/tree.go`
+(`folderSet`, `folderRemove`), `core/site/doc.go` (`SameAs`), `store/sites.go` (`Update`,
+`Remove`), `internal/ui/sites.go` (`setNode`); `TestADocumentsLevelIsSetWithoutPublishingAgain`,
 `TestSettingALevelBuildsAsAPublishDoes`, `TestADocumentThatLeavesProtectedLosesItsGrants`,
-`TestALevelIsSetOnTheDocumentAsItIsThen`, `TestACallThatChangesNothingWritesNothing`,
-`TestAnUpdateThatChangesNothingWritesNothing`, `TestALevelGoesToTheSiteItWasAskedOf`.
+`TestALevelIsSetOnTheDocumentAsItIsThen`, `TestWhatAChangeWithdrewIsTheStoresWord`,
+`TestLeavingProtectedEndsTheGrantsWithTheChange`,
+`TestANodeThatLeavesProtectedLosesItsGrantsInTheSameChange`,
+`TestACallThatChangesNothingWritesNothing`, `TestAnUpdateThatChangesNothingWritesNothing`,
+`TestALevelGoesToTheSiteItWasAskedOf`.
 
 ## What a document's files may be
 

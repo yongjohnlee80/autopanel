@@ -10,30 +10,37 @@ import (
 	"github.com/yongjohnlee80/autopanel/core/site"
 )
 
-// between is a store that runs first before its next Update: a call that
-// lands between a verb's read of a document and its change of it.
+// between is a store that runs first before its next change of a node (an
+// Update or a Remove): a call that lands between a verb's read of the node
+// and its change of it.
 type between struct {
 	site.Store
 	first func()
 }
 
-func (b *between) Update(ctx context.Context, id int64, change func(site.Doc) (site.Doc, *site.Source, error)) (site.Doc, bool, error) {
+func (b *between) land() {
 	if first := b.first; first != nil {
 		b.first = nil
 		first()
 	}
+}
+
+func (b *between) Update(ctx context.Context, id int64, change func(site.Doc) (site.Doc, *site.Source, error)) (site.Doc, bool, error) {
+	b.land()
 	return b.Store.Update(ctx, id, change)
 }
 
-// late is a module on f's store and builds, as ann, whose next change of a
-// document is preceded by first.
-func (f *buildFixture) late(t *testing.T, folder, slug string, first func()) *site.Module {
+func (b *between) Remove(ctx context.Context, id int64) (site.Doc, bool, error) {
+	b.land()
+	return b.Store.Remove(ctx, id)
+}
+
+// late is a module on f's store and builds, as ann (the owner of the node at
+// path), whose next change of a node is preceded by first.
+func (f *buildFixture) late(t *testing.T, path string, first func()) *site.Module {
 	t.Helper()
 	at := mustRoot(t, f)
-	for _, part := range []string{folder, slug} {
-		if part == "" {
-			continue
-		}
+	for _, part := range strings.Split(path, "/") {
 		next, err := f.st.Sites().Child(f.ctx, at.ID, part)
 		if err != nil {
 			t.Fatal(err)
@@ -248,11 +255,12 @@ func TestADocumentThatLeavesProtectedLosesItsGrants(t *testing.T) {
 // the pages are taken down before the call answers, though by the first read
 // the call changes nothing. A public document made protected and opened in
 // between, then set public: the grant given in between ends, though by the
-// first read it never left protected.
+// first read it never left protected. The store ends it with the change, in
+// one transaction: there is no second step that could fail and leave it.
 func TestALevelIsSetOnTheDocumentAsItIsThen(t *testing.T) {
 	f := buildSetup(t)
 	f.put(t, "notes", "private", "# Notes")
-	m := f.late(t, "", "notes", func() {
+	m := f.late(t, "notes", func() {
 		f.put(t, "notes", "public", "# Notes")
 		if err := f.b.BuildOnce(f.ctx, f.blog.ID); err != nil {
 			t.Fatal(err)
@@ -277,7 +285,7 @@ func TestALevelIsSetOnTheDocumentAsItIsThen(t *testing.T) {
 		}
 	}
 	var g string
-	m = p.late(t, "locked", "a", func() {
+	m = p.late(t, "locked/a", func() {
 		set(p.m, site.Protected)
 		if err := p.protect("locked/a", goodPass); err != nil {
 			t.Fatal(err)
@@ -352,5 +360,127 @@ func TestACallThatChangesNothingWritesNothing(t *testing.T) {
 	four := 4
 	if v, err := f.set(t, "user:ann", site.DocSet{Slug: "notes", Order: &four}); err != nil || v.Order != 4 || auditCount(t, f.st, "site.doc.update") != recorded+1 {
 		t.Fatalf("its order changed: %+v, %v, %d updates recorded", v, err, auditCount(t, f.st, "site.doc.update"))
+	}
+}
+
+// TestWhatAChangeWithdrewIsTheStoresWord: a publish, a folder's level and a
+// removal each read the node and then change it, as site.doc.set does. Each
+// is made here on a node that was not public at its read and was made
+// public, built and served in between: the pages are taken down before the
+// call answers, because the store says what its change withdrew.
+func TestWhatAChangeWithdrewIsTheStoresWord(t *testing.T) {
+	private := site.Private
+	for name, c := range map[string]struct {
+		node   string              // the node the call is made on
+		open   func(*buildFixture) // makes it public, in between
+		served string              // what the build in between must hold
+		call   func(*buildFixture, *site.Module) error
+	}{
+		"a document published again as private": {"notes",
+			func(f *buildFixture) { f.put(t, "notes", "public", "# Notes") }, "notes",
+			func(f *buildFixture, m *site.Module) error {
+				p, err := call[site.Published](t, m, "user:ann", "site.doc.put", site.Put{Site: blogHost, Slug: "notes", Format: "md", Body: "# Notes", Visibility: site.Private})
+				if err == nil && p.Build == 0 {
+					t.Errorf("no build was asked: %+v", p)
+				}
+				return err
+			}},
+		"a document removed": {"notes",
+			func(f *buildFixture) { f.put(t, "notes", "public", "# Notes") }, "notes",
+			func(f *buildFixture, m *site.Module) error {
+				_, err := call[struct{}](t, m, "user:ann", "site.doc.remove", site.DocAsk{Site: blogHost, Slug: "notes"})
+				return err
+			}},
+		// The folder is public all along, inside one that is not: it is the folder above that is opened in between.
+		"a folder made private, the folder above it opened in between": {"outer/area",
+			func(f *buildFixture) {
+				if _, err := call[site.NodeView](t, f.m, "user:ann", "site.folder.set", site.FolderAsk{Site: blogHost, Path: "outer", Visibility: site.Public}); err != nil {
+					t.Fatal(err)
+				}
+			}, "page",
+			func(f *buildFixture, m *site.Module) error {
+				_, err := call[site.NodeView](t, m, "user:ann", "site.folder.set", site.FolderAsk{Site: blogHost, Path: "outer/area", Visibility: private})
+				return err
+			}},
+	} {
+		f := buildSetup(t)
+		f.put(t, "notes", "private", "# Notes")
+		for _, folder := range []site.FolderAsk{{Path: "outer", Visibility: site.Private}, {Path: "outer/area", Visibility: site.Public}} {
+			folder.Site = blogHost
+			if _, err := call[site.NodeView](t, f.m, "user:ann", "site.folder.add", folder); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := call[site.Published](t, f.m, "user:ann", "site.doc.put", site.Put{Site: blogHost, Folder: "outer/area", Slug: "page", Format: "md", Body: "# Page", Visibility: site.Public}); err != nil {
+			t.Fatal(err)
+		}
+		m := f.late(t, c.node, func() {
+			c.open(f)
+			if err := f.b.BuildOnce(f.ctx, f.blog.ID); err != nil {
+				t.Fatal(err)
+			}
+			if st := f.status(t); st.State != site.BuildLive || !strings.Contains(f.pipe.public["build.json"], c.served) || len(f.pipe.downs) != 0 {
+				t.Fatalf("%s: in between, it was not published for all to read: %+v, %s", name, st, f.pipe.public["build.json"])
+			}
+		})
+		if err := c.call(f, m); err != nil || len(f.pipe.downs) != 1 {
+			t.Errorf("%s: %v, taken down %d times, %+v", name, err, len(f.pipe.downs), f.status(t))
+		}
+		if len(f.pipe.published) != 1 {
+			t.Errorf("%s: nothing was published in between, so nothing was shown", name)
+		}
+	}
+}
+
+// TestLeavingProtectedEndsTheGrantsWithTheChange: a publish and a folder's
+// level, made on a node that was not protected at their read and was made
+// protected and opened in between. The grant given in between ends with the
+// change: protected again, the node asks for its passphrase.
+func TestLeavingProtectedEndsTheGrantsWithTheChange(t *testing.T) {
+	for name, c := range map[string]struct {
+		node  string // the node that is protected in between: the folder, or the document in it
+		level func(p *protFixture, m *site.Module, level string) error
+	}{
+		"a document published again": {"locked/a", func(p *protFixture, m *site.Module, level string) error {
+			_, err := call[site.Published](t, m, "user:ann", "site.doc.put", site.Put{Site: blogHost, Folder: "locked", Slug: "a", Format: "md", Body: "# a", Visibility: level})
+			return err
+		}},
+		"a folder's level": {"locked", func(p *protFixture, m *site.Module, level string) error {
+			_, err := call[site.NodeView](t, m, "user:ann", "site.folder.set", site.FolderAsk{Site: blogHost, Path: "locked", Visibility: level})
+			return err
+		}},
+	} {
+		p := protSetup(t)
+		p.folder("locked", "public")
+		p.doc("locked", "a", "public")
+		p.build()
+		var g string
+		m := p.late(t, c.node, func() {
+			if err := c.level(p, p.m, site.Protected); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.protect(c.node, goodPass); err != nil {
+				t.Fatal(err)
+			}
+			p.build()
+			g = p.grant("/locked/a/", goodPass)
+			if a := p.read("/locked/a/", "", g); a.Status != site.ReadFile {
+				t.Fatalf("%s: in between, the grant did not open the document: %+v", name, a)
+			}
+		})
+		site.SetClock(m, func() time.Time { return p.now })
+		if err := c.level(p, m, site.Public); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if err := c.level(p, p.m, site.Protected); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		p.build()
+		if a := p.read("/locked/a/", "", g); a.Status == site.ReadFile {
+			t.Errorf("%s: a grant given in between outlived the node's leaving protected", name)
+		}
+		if a := p.read("/locked/a/", "", p.grant("/locked/a/", goodPass)); a.Status != site.ReadFile {
+			t.Errorf("%s: the passphrase was not kept: %+v", name, a)
+		}
 	}
 }

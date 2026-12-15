@@ -136,12 +136,14 @@ type Store interface {
 	ProtectOf(ctx context.Context, node int64) (verifier string, generation int64, err error)
 	// AddGrant keeps a grant. The site's expired grants go first, and when it
 	// would hold more than max, its oldest. GrantsOf answers the grants of
-	// those hashes that have not expired at now. EndGrants ends a node's.
+	// those hashes that have not expired at now. A node's grants end with
+	// the change that ends what they were given for: Update when the node
+	// leaves protected, SetProtect and ClearProtect when its passphrase
+	// changes or goes.
 	// NoteUnlock writes the audit entry of an attempt to unlock a node, from
 	// an address: before the passphrase is tried.
 	AddGrant(ctx context.Context, g Grant, max int, now int64) error
 	GrantsOf(ctx context.Context, hashes [][32]byte, now int64) ([]Grant, error)
-	EndGrants(ctx context.Context, node int64) error
 	NoteUnlock(ctx context.Context, d Doc, client string) error
 	// HasProtected reports whether the site has a protected node.
 	HasProtected(ctx context.Context, site int64) (bool, error)
@@ -173,14 +175,17 @@ type Store interface {
 	// alter: Owner is kept whatever it returns) and its new source, or nil
 	// to keep the one it has. The version rises when the source differs; the
 	// generation when the level or the share list does; and the site's
-	// SecurityGen when the change lowers the level (Lowers). lowered says so.
-	// A change that returns the document as it was (Doc.SameAs) with no
-	// source writes nothing and records nothing.
+	// SecurityGen when the change lowers the level (Lowers). lowered says so:
+	// the node was public along its whole path and no longer is. A node
+	// that leaves protected loses its grants in the same transaction, and
+	// keeps its passphrase. A change that returns the document as it was
+	// (Doc.SameAs) with no source writes nothing and records nothing.
 	Update(ctx context.Context, id int64, change func(old Doc) (Doc, *Source, error)) (d Doc, lowered bool, err error)
 	// Remove deletes the node, its share list and its resources; a folder
 	// only when it is empty (ErrNotEmpty), never the root (ErrRoot). The
-	// site's SecurityGen rises when it was public.
-	Remove(ctx context.Context, id int64) (Doc, error)
+	// site's SecurityGen rises when it was public along its whole path:
+	// withdrawn says so.
+	Remove(ctx context.Context, id int64) (d Doc, withdrawn bool, err error)
 	// Move puts the node into the folder parent, checked whole (ErrCycle,
 	// ErrTooDeep, ErrPathTooLong, ErrTooManyNodes, ErrDuplicate). lowered: it
 	// was public in effect and is no longer; the site's SecurityGen rose.

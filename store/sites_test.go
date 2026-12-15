@@ -147,8 +147,8 @@ func TestSiteDocumentsKeepTheirIdentity(t *testing.T) {
 			}
 
 			// Removal: a held document's leaves the generation; a public one's raises it; an ID is never used again.
-			if _, err := ss.Remove(ctx, d.ID); err != nil || gen() != 2 {
-				t.Fatalf("removing an internal document: %v, site generation %d", err, gen())
+			if _, withdrawn, err := ss.Remove(ctx, d.ID); err != nil || withdrawn || gen() != 2 {
+				t.Fatalf("removing an internal document: %v, withdrawn %v, site generation %d", err, withdrawn, gen())
 			}
 			pub, err := ss.Create(ctx, site.Doc{Site: blog.ID, Parent: rootOf(t, ss, blog.ID), Kind: site.KindDoc, Slug: "notes", Format: site.HTML, Owner: bob, Visibility: site.Public, Active: true}, src)
 			if err != nil || pub.ID <= d.ID || !pub.Active || pub.Owner != bob {
@@ -160,11 +160,11 @@ func TestSiteDocumentsKeepTheirIdentity(t *testing.T) {
 			}); err == nil {
 				t.Fatal("the store kept an active document that is not public")
 			}
-			if _, err := ss.Remove(ctx, pub.ID); err != nil || gen() != 3 {
-				t.Fatalf("removing a public document: %v, site generation %d", err, gen())
+			if _, withdrawn, err := ss.Remove(ctx, pub.ID); err != nil || !withdrawn || gen() != 3 {
+				t.Fatalf("removing a public document: %v, withdrawn %v, site generation %d", err, withdrawn, gen())
 			}
-			if _, err := ss.Remove(ctx, pub.ID); !errors.Is(err, site.ErrNotFound) {
-				t.Fatalf("removing it twice: %v", err)
+			if _, withdrawn, err := ss.Remove(ctx, pub.ID); !errors.Is(err, site.ErrNotFound) || withdrawn {
+				t.Fatalf("removing it twice: %v, withdrawn %v", err, withdrawn)
 			}
 			if docs, err := ss.Docs(ctx, blog.ID); err != nil || len(docs) != 0 {
 				t.Fatalf("Docs = %+v, %v", docs, err)
@@ -326,7 +326,7 @@ func TestSiteResourcesBelongToOneDocument(t *testing.T) {
 				t.Fatalf("removing it twice: %v", err)
 			}
 			// The files go with their document, and only with theirs.
-			if _, err := ss.Remove(ctx, one.ID); err != nil {
+			if _, _, err := ss.Remove(ctx, one.ID); err != nil {
 				t.Fatal(err)
 			}
 			if n := count(t, s, "site_resource"); n != 1 {
@@ -503,10 +503,10 @@ func TestATreeMovesAndGoesWithItsSite(t *testing.T) {
 			if _, _, err := ss.Move(ctx, a.ID, b.ID); !errors.Is(err, site.ErrCycle) {
 				t.Fatalf("a cycle: %v", err)
 			}
-			if _, err := ss.Remove(ctx, a.ID); !errors.Is(err, site.ErrNotEmpty) {
+			if _, _, err := ss.Remove(ctx, a.ID); !errors.Is(err, site.ErrNotEmpty) {
 				t.Fatalf("a folder holding something: %v", err)
 			}
-			if _, err := ss.Remove(ctx, root); !errors.Is(err, site.ErrRoot) {
+			if _, _, err := ss.Remove(ctx, root); !errors.Is(err, site.ErrRoot) {
 				t.Fatalf("the root: %v", err)
 			}
 			gen := func() int64 {
@@ -617,6 +617,72 @@ func TestAnUpdateThatChangesNothingWritesNothing(t *testing.T) {
 			got, _, err = ss.Update(ctx, d.ID, func(old site.Doc) (site.Doc, *site.Source, error) { return old, &src, nil })
 			if changed, updates := state(); err != nil || got.Version != d.Version || changed != again.Unix() || updates != 2 {
 				t.Fatalf("the same content published again: %+v, %v, changed at %d, %d updates", got, err, changed, updates)
+			}
+		})
+	}
+}
+
+// TestANodeThatLeavesProtectedLosesItsGrantsInTheSameChange: the store ends
+// a node's grants in the transaction that takes it out of protected, and
+// keeps its passphrase. A change that leaves it protected keeps them, and so
+// does one its caller refuses.
+func TestANodeThatLeavesProtectedLosesItsGrantsInTheSameChange(t *testing.T) {
+	for engine, s := range engines(t) {
+		t.Run(engine, func(t *testing.T) {
+			ctx := context.Background()
+			ss := s.Sites()
+			ann := testUser(t, s, "ann")
+			blog, err := ss.AddSite(ctx, site.Site{Host: "blog.example.com", CreatedAt: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := ss.Create(ctx, site.Doc{Site: blog.ID, Parent: rootOf(t, ss, blog.ID), Kind: site.KindDoc, Slug: "offer", Format: site.Markdown,
+				Owner: ann, Visibility: site.Protected}, site.Source{Body: []byte("body"), SHA256: "aa"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			gen, err := ss.SetProtect(ctx, d.ID, "a verifier")
+			if err != nil {
+				t.Fatal(err)
+			}
+			hash := [32]byte{1, 2, 3}
+			grants := func() int {
+				t.Helper()
+				got, err := ss.GrantsOf(ctx, [][32]byte{hash}, 10)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return len(got)
+			}
+			if err := ss.AddGrant(ctx, site.Grant{IDHash: hash, Site: blog.ID, Node: d.ID, Generation: gen, Issued: 5, Expires: 1000}, 100, 10); err != nil || grants() != 1 {
+				t.Fatalf("a grant: %v, %d kept", err, grants())
+			}
+
+			// Still protected after the change: its order, then a change to public that its caller refuses.
+			if _, _, err := ss.Update(ctx, d.ID, func(old site.Doc) (site.Doc, *site.Source, error) {
+				old.Order = 9
+				return old, nil, nil
+			}); err != nil || grants() != 1 {
+				t.Fatalf("its order changed: %v, %d grants", err, grants())
+			}
+			refused := errors.New("refused")
+			if _, _, err := ss.Update(ctx, d.ID, func(old site.Doc) (site.Doc, *site.Source, error) {
+				old.Visibility = site.Public
+				return old, nil, refused
+			}); !errors.Is(err, refused) || grants() != 1 {
+				t.Fatalf("a refused change: %v, %d grants", err, grants())
+			}
+
+			// It leaves protected: the grant is gone when Update answers, the passphrase is kept.
+			got, _, err := ss.Update(ctx, d.ID, func(old site.Doc) (site.Doc, *site.Source, error) {
+				old.Visibility = site.Internal
+				return old, nil, nil
+			})
+			if err != nil || got.Visibility != site.Internal || grants() != 0 {
+				t.Fatalf("made internal: %+v, %v, %d grants", got, err, grants())
+			}
+			if verifier, kept, err := ss.ProtectOf(ctx, d.ID); err != nil || verifier != "a verifier" || kept != gen {
+				t.Fatalf("its passphrase after leaving protected: %q, generation %d (was %d), %v", verifier, kept, gen, err)
 			}
 		})
 	}
