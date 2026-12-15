@@ -493,6 +493,11 @@ labels come out cut and misplaced.
 - **Markup carries both under other names** when Mermaid reads it back, has it parsed (its
   sanitiser parses in a document of its own) or inserts it; once the markup is in the page the
   declarations are put back, and a `<style>` element that came as markup is removed.
+  The script reads a tag as the HTML parser does, so it names the same attributes the parser will:
+  a `style` attribute after a space, a solidus or a closing quote, with or without spaces around
+  its `=`, with a quoted value, an unquoted one or none. A form it missed would not be let
+  through: the policy refuses it and the browser reports that. One engine did, for a label written
+  `style = '…'`, before the script read tags this way.
 - **Every method it changed is restored** when Mermaid is done, or has failed.
 
 **A diagram's box contains its layout and its paint** (`contain: layout paint`, set by the script
