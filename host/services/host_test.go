@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	goruntime "runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -451,6 +452,11 @@ func TestANamespaceIsOneWhoseProcessLives(t *testing.T) {
 		}
 	}
 
+	// A user with no runtime directory at all (it never had a session) has none.
+	if namespaceUp(filepath.Join(t.TempDir(), "no-such-user"), proc, me) {
+		t.Error("no runtime directory: namespaceUp = true")
+	}
+
 	// A host asks nothing of a user whose namespace is there, and has it made
 	// when it is not: of a stack that has no user, that fails before anything
 	// is run.
@@ -471,5 +477,110 @@ func TestANamespaceIsOneWhoseProcessLives(t *testing.T) {
 	}
 	if err := h.namespace(context.Background(), "no-such-stack-of-this-test", me); err == nil || !strings.Contains(err.Error(), "has no user") {
 		t.Fatalf("a namespace to make for a stack with no user: %v", err)
+	}
+}
+
+// TestTheNamespacesFileIsReadAsAStrangers: the file that names the process is
+// in a directory its user may write, and the host reads it as root. Whatever
+// that user puts in its place, the host reads a small regular file or
+// nothing, and is never kept waiting: a link (to a device, to another file
+// with the right number), a FIFO with or without a writer, a directory, a
+// file longer than a number, and a link in place of either directory above
+// it are each no namespace, and a long file is not read to its end.
+//
+// No case links to /dev/zero itself: a link is refused whatever it names, and
+// a test that fails by reading a device without end would take its machine
+// down with it.
+func TestTheNamespacesFileIsReadAsAStrangers(t *testing.T) {
+	me := os.Getuid()
+	proc := t.TempDir()
+	if err := os.Mkdir(filepath.Join(proc, "4242"), 0o755); err != nil { // a live process, this user's
+		t.Fatal(err)
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// good is a runtime directory elsewhere whose file holds the number.
+	good := t.TempDir()
+	must(os.MkdirAll(filepath.Join(good, "libpod", "tmp"), 0o755))
+	must(os.WriteFile(filepath.Join(good, "libpod", "tmp", "pause.pid"), []byte("4242\n"), 0o644))
+	if !namespaceUp(good, proc, me) {
+		t.Fatal("the plain file with the number is no namespace: every case below would pass for nothing")
+	}
+
+	for _, c := range []struct {
+		name string
+		make func(dir string) // makes libpod/tmp/pause.pid below dir, in its own way
+	}{
+		{"a link to a file with the number", func(dir string) {
+			must(os.MkdirAll(filepath.Join(dir, "libpod", "tmp"), 0o755))
+			must(os.Symlink(filepath.Join(good, "libpod", "tmp", "pause.pid"), filepath.Join(dir, "libpod", "tmp", "pause.pid")))
+		}},
+		{"a FIFO nobody writes to", func(dir string) {
+			must(os.MkdirAll(filepath.Join(dir, "libpod", "tmp"), 0o755))
+			must(syscall.Mkfifo(filepath.Join(dir, "libpod", "tmp", "pause.pid"), 0o644))
+		}},
+		{"a FIFO whose writer wrote the number and keeps it open", func(dir string) {
+			must(os.MkdirAll(filepath.Join(dir, "libpod", "tmp"), 0o755))
+			fifo := filepath.Join(dir, "libpod", "tmp", "pause.pid")
+			must(syscall.Mkfifo(fifo, 0o644))
+			w, err := os.OpenFile(fifo, os.O_RDWR, 0)
+			must(err)
+			t.Cleanup(func() { w.Close() })
+			_, err = w.WriteString("4242\n")
+			must(err)
+		}},
+		{"a directory", func(dir string) {
+			must(os.MkdirAll(filepath.Join(dir, "libpod", "tmp", "pause.pid"), 0o755))
+		}},
+		{"the number, then more than a number's length of blanks", func(dir string) {
+			must(os.MkdirAll(filepath.Join(dir, "libpod", "tmp"), 0o755))
+			must(os.WriteFile(filepath.Join(dir, "libpod", "tmp", "pause.pid"), []byte("4242"+strings.Repeat("\n", pidFileMax)), 0o644))
+		}},
+		{"a link in place of the last directory", func(dir string) {
+			must(os.Mkdir(filepath.Join(dir, "libpod"), 0o755))
+			must(os.Symlink(filepath.Join(good, "libpod", "tmp"), filepath.Join(dir, "libpod", "tmp")))
+		}},
+		{"a link in place of the first directory", func(dir string) {
+			must(os.Symlink(filepath.Join(good, "libpod"), filepath.Join(dir, "libpod")))
+		}},
+	} {
+		dir := t.TempDir()
+		c.make(dir)
+		answered := make(chan bool, 1)
+		go func() { answered <- namespaceUp(dir, proc, me) }()
+		select {
+		case got := <-answered:
+			if got {
+				t.Errorf("%s: namespaceUp = true", c.name)
+			}
+		case <-time.After(10 * time.Second):
+			t.Errorf("%s: the host is still waiting on the file after 10 seconds", c.name)
+		}
+	}
+
+	// A long file costs the host what a short one does: it is refused at the
+	// first bytes past a number's length, and the rest is never read.
+	long := t.TempDir()
+	must(os.MkdirAll(filepath.Join(long, "libpod", "tmp"), 0o755))
+	must(os.WriteFile(filepath.Join(long, "libpod", "tmp", "pause.pid"), []byte("4242\n"), 0o644))
+	must(os.Truncate(filepath.Join(long, "libpod", "tmp", "pause.pid"), 64<<20))
+	var before, after goruntime.MemStats
+	goruntime.ReadMemStats(&before)
+	up := namespaceUp(long, proc, me)
+	goruntime.ReadMemStats(&after)
+	if took := after.TotalAlloc - before.TotalAlloc; up || took > 1<<20 {
+		t.Errorf("a file of 64 MiB that starts with the number: namespaceUp = %v, and reading it took %d bytes of memory", up, took)
+	}
+
+	// A file of exactly the most a number may take is still read.
+	dir := t.TempDir()
+	must(os.MkdirAll(filepath.Join(dir, "libpod", "tmp"), 0o755))
+	must(os.WriteFile(filepath.Join(dir, "libpod", "tmp", "pause.pid"), []byte("4242"+strings.Repeat("\n", pidFileMax-4)), 0o644))
+	if !namespaceUp(dir, proc, me) {
+		t.Errorf("a file of %d bytes with the number: namespaceUp = false", pidFileMax)
 	}
 }

@@ -253,6 +253,12 @@ a stack that is stopped), so before the core asks a user's Podman anything it ch
 process is alive, and has that user's systemd make the namespace when it is not. A file left by a
 process that is gone, or a number another user's process has taken, counts as none.
 
+The file that names the process is in a directory its user may write, and the core reads it as
+root. So the core reads it as a stranger's: it follows no link on the way, waits for nothing it
+opens, takes a regular file only, and reads no more than a number's length. A link to a device, a
+FIFO, or a file without end in its place counts as no namespace, and costs the core neither
+memory nor time.
+
 **What every unit gets, whatever its file says:** no new privileges, and a start that is tried
 again every ten seconds for as long as it takes (a unit whose address is not there yet after a
 boot would otherwise run into systemd's start limit and stay failed).
@@ -277,8 +283,9 @@ listens on: they are claimed, checked and shown like published ones, and write n
 the digests. Whether a container is running is read from systemd when asked, never kept.
 
 **In the code:** `core/services/units.go` (`units`, `containerUnit`, `word`),
-`host/services/host.go` (`namespace`, `namespaceUp`); `TestAStackBecomesItsUnits`,
-`TestAUnitWordIsWrittenSoTheContainerGetsItAsItIs`, `TestANamespaceIsOneWhoseProcessLives`.
+`host/services/host.go` (`namespace`, `namespaceUp`, `readOwn`); `TestAStackBecomesItsUnits`,
+`TestAUnitWordIsWrittenSoTheContainerGetsItAsItIs`, `TestANamespaceIsOneWhoseProcessLives`,
+`TestTheNamespacesFileIsReadAsAStrangers`.
 
 ## The row comes first
 
