@@ -95,6 +95,43 @@
     text[name] = new RegExp("</" + name + "(?=[\\t\\n\\f\\r />]|$)", "i");
   });
 
+  // scriptEnd gives where a script's text ends: at the closing tag the parser
+  // takes for it, or at the markup's end. After "<!--" a second "<script" may
+  // open and close inside the first without ending it; "-->" ends that part.
+  function scriptEnd(markup, i) {
+    var n = markup.length;
+    var edge = /[\t\n\f\r \/>]/;
+    var depth = 0; // 0: a script's text; 1: after "<!--"; 2: in a second script after it
+    while (i < n) {
+      if (depth === 0 && markup.substr(i, 4) === "<!--") {
+        depth = 1;
+        i += 2; // on its dashes: "<!-->" ends the part at once
+        continue;
+      }
+      if (depth !== 0 && markup.substr(i, 3) === "-->") {
+        depth = 0;
+        i += 3;
+        continue;
+      }
+      if (markup.charAt(i) === "<") {
+        var closes = markup.charAt(i + 1) === "/";
+        var at = i + (closes ? 2 : 1);
+        if (markup.substr(at, 6).toLowerCase() === "script" && (at + 6 >= n || edge.test(markup.charAt(at + 6)))) {
+          if (closes && depth !== 2) {
+            return i;
+          }
+          if (closes || depth === 1) {
+            depth = closes ? 1 : 2;
+            i = at + 6;
+            continue;
+          }
+        }
+      }
+      i++;
+    }
+    return n;
+  }
+
   // rename gives the attribute style and the element style other names, in
   // tags alone. It reads markup as the HTML parser does, so that it names
   // the attributes the parser will and nothing else:
@@ -103,7 +140,10 @@
   //     space;
   //   - what an attribute's value holds is left as it is;
   //   - so is what the parser reads as text: what a textarea, a title and
-  //     the like hold, a comment to its "-->", a CDATA section to its "]]>".
+  //     the like hold, a script to the closing tag the parser takes for it,
+  //     a comment to its "-->", a CDATA section to its "]]>";
+  //   - and what the parser makes a comment of: "<?" and "</" before what
+  //     is no letter, each to the first ">".
   // Where the parser and this differ (the parser reads a title inside an svg
   // as markup, and a CDATA section outside one as a comment), this errs to
   // leaving the markup alone. A style it left is refused by the page's
@@ -120,14 +160,16 @@
     var n = markup.length;
     while (i < n) {
       var ch = markup.charAt(i);
-      if (ch !== "<" || !/[A-Za-z\/!]/.test(markup.charAt(i + 1))) {
+      var next = markup.charAt(i + 1);
+      if (ch !== "<" || !/[A-Za-z\/!?]/.test(next)) {
         out += ch; // text
         i++;
         continue;
       }
       var from = i;
-      if (markup.charAt(i + 1) === "!") {
-        // A comment, a CDATA section or a declaration: as it is, to its end.
+      if (next === "!" || next === "?" || (next === "/" && !/[A-Za-z]/.test(markup.charAt(i + 2)))) {
+        // A comment, a CDATA section, a declaration, or what the parser makes
+        // a comment of: as it is, to its end.
         var end;
         if (markup.substr(i, 4) === "<!--") {
           end = /--!?>/.exec(markup.slice(i + 2)); // from its dashes: "<!-->" is a whole comment
@@ -200,8 +242,12 @@
       // What the parser reads as text after this tag goes as it is.
       if (opens && (tag === "plaintext" || text.hasOwnProperty(tag))) {
         from = i;
-        var close = tag === "plaintext" ? null : text[tag].exec(markup.slice(i));
-        i = close ? i + close.index : n;
+        if (tag === "script") {
+          i = scriptEnd(markup, i);
+        } else {
+          var close = tag === "plaintext" ? null : text[tag].exec(markup.slice(i));
+          i = close ? i + close.index : n;
+        }
         out += markup.slice(from, i);
       }
     }

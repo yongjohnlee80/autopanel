@@ -500,6 +500,11 @@ labels come out cut and misplaced.
   - **What the parser reads as text stays as its author wrote it:** what a `textarea`, a `title`,
     an `xmp` and the like hold, a comment to its `-->`, a CDATA section to its `]]>`. A label that
     shows markup in a `textarea` shows it unchanged.
+  - **So does what the parser makes a comment of, and a script's text to the end the parser gives
+    it.** `<?` and `</` before what is no letter are comments to the first `>`. Inside a script,
+    `<!--` opens a part where a second `<script` opens and closes without ending the first.
+    Nobody sees either: a comment is not shown and a label's scripts are removed. They are read
+    this way so that the sentence above holds with no exception.
   - **Where it cannot tell, it leaves the markup alone.** The parser reads a `title` inside an
     `svg` as markup and a CDATA section outside one as a comment; the script does not follow
     that. A style it left is refused by the policy and the browser reports it, as for every

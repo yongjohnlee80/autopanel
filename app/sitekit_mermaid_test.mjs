@@ -216,6 +216,29 @@ const settle = (p) => p.state.settled.catch(() => {}).then(() => new Promise((r)
     ['<!-- never closed <i style="p:q">x</i>', '<!-- never closed <i style="p:q">x</i>'],
     ['<svg><![CDATA[ <a> <b style = "x"> ]]></svg><i style="p:q">x</i>', '<svg><![CDATA[ <a> <b style = "x"> ]]></svg><i data-ap-style="p:q">x</i>'],
     ['<!doctype html><i style="p:q">x</i>', '<!doctype html><i data-ap-style="p:q">x</i>'],
+    // what the parser makes a comment of, to the first ">": "<?", and "</" before what is no letter
+    ['<?x <b style="a:b">?><i style="p:q">x</i>', '<?x <b style="a:b">?><i data-ap-style="p:q">x</i>'],
+    ['<?x title="a>b" style="c:d"><i style="p:q">x</i>', '<?x title="a>b" style="c:d"><i data-ap-style="p:q">x</i>'],
+    ['</ b style="a:b"><i style="p:q">x</i>', '</ b style="a:b"><i data-ap-style="p:q">x</i>'],
+    ['</3 style="a:b"><i style="p:q">x</i>', '</3 style="a:b"><i data-ap-style="p:q">x</i>'],
+    ['</><i style="p:q">x</i>', '</><i data-ap-style="p:q">x</i>'],
+    ['<? never closed <i style="p:q"', '<? never closed <i style="p:q"'],
+    ['</', '</'],
+    // a script's text ends where the parser ends it. After "<!--", a second "<script" opens and
+    // closes inside the first, and "-->" ends that part
+    ['<script><!--<script></script><b style="a:b"></script><i style="p:q">x</i>', '<script><!--<script></script><b style="a:b"></script><i data-ap-style="p:q">x</i>'],
+    ['<script><!--<SCRIPT ></ScRiPt ><b style="a:b"></script><i style="p:q">x</i>', '<script><!--<SCRIPT ></ScRiPt ><b style="a:b"></script><i data-ap-style="p:q">x</i>'],
+    // in any case: the second script's opening, and its closing
+    ['<script><!--<SCRIPT></script><b style="a:b"></script><i style="p:q">x</i>', '<script><!--<SCRIPT></script><b style="a:b"></script><i data-ap-style="p:q">x</i>'],
+    ['<script><!--<script></SCRIPT><b style="a:b"></script><i style="p:q">x</i>', '<script><!--<script></SCRIPT><b style="a:b"></script><i data-ap-style="p:q">x</i>'],
+    ['<script><!--<script></script>--></script><b style="a:b">x</b>', '<script><!--<script></script>--></script><b data-ap-style="a:b">x</b>'],
+    ['<script><!--<script>--></script><b style="a:b">x</b>', '<script><!--<script>--></script><b data-ap-style="a:b">x</b>'],
+    ['<script><!--x</script><b style="a:b">x</b>', '<script><!--x</script><b data-ap-style="a:b">x</b>'],
+    ['<script><!--<scripts></script><b style="a:b">x</b>', '<script><!--<scripts></script><b data-ap-style="a:b">x</b>'],
+    ['<script><script></script><b style="a:b">x</b>', '<script><script></script><b data-ap-style="a:b">x</b>'],
+    ['<script><!--></script><b style="a:b">x</b>', '<script><!--></script><b data-ap-style="a:b">x</b>'],
+    ['<script><!--><script></script><b style="a:b">x</b>', '<script><!--><script></script><b data-ap-style="a:b">x</b>'],
+    ['<script><!--<script><b style="a:b">never closed', '<script><!--<script><b style="a:b">never closed'],
   ];
   // every element whose content the parser reads as text
   for (const name of ['textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'script']) {
