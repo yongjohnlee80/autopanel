@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/user"
 	"path"
@@ -162,8 +163,8 @@ func (h *Host) namespace(ctx context.Context, name string, uid int) error {
 // user's. A file left by a process that is gone, or a number another user's
 // process has since taken, is no namespace.
 func namespaceUp(runtime, proc string, uid int) bool {
-	b, err := os.ReadFile(filepath.Join(runtime, "libpod", "tmp", "pause.pid"))
-	if err != nil {
+	b, ok := readOwn(runtime, pidFileMax, "libpod", "tmp", "pause.pid")
+	if !ok {
 		return false
 	}
 	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
@@ -176,6 +177,40 @@ func namespaceUp(runtime, proc string, uid int) bool {
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	return ok && int(st.Uid) == uid
+}
+
+// pidFileMax is more than the digits of any process number and a newline: a
+// longer file is not one Podman wrote.
+const pidFileMax = 32
+
+// readOwn reads the small file that names lead to below dir, a directory whose
+// user may write everything in it while this process is root. So it follows
+// no link on the way, waits for nothing it opens, takes a regular file only
+// (by what it opened, not by a look before), and reads no more than limit
+// bytes. A link to a device, a FIFO, a directory or a huge file in the
+// file's place is no file: it costs the core neither memory nor time.
+func readOwn(dir string, limit int, names ...string) ([]byte, bool) {
+	const open = syscall.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
+	fd, err := syscall.Open(dir, open|syscall.O_DIRECTORY, 0)
+	for i := 0; err == nil && i < len(names); i++ {
+		how := open | syscall.O_DIRECTORY
+		if i == len(names)-1 {
+			how = open | syscall.O_NONBLOCK | syscall.O_NOCTTY
+		}
+		parent := fd
+		fd, err = syscall.Openat(parent, names[i], how, 0)
+		syscall.Close(parent)
+	}
+	if err != nil {
+		return nil, false
+	}
+	f := os.NewFile(uintptr(fd), names[len(names)-1])
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, false
+	}
+	b, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	return b, err == nil && len(b) <= limit
 }
 
 // EnsureUser makes the stack's user (with its sub-id ranges and a systemd of
