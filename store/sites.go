@@ -514,6 +514,14 @@ func (ss sites) Update(ctx context.Context, id int64, change func(old site.Doc) 
 			return err
 		}
 		next.Share = wantShare
+		// It left protected: what its passphrase gave ends with the change,
+		// in this transaction, so the two are never one without the other.
+		// The passphrase is kept, for when it is protected again.
+		if old.Visibility == site.Protected && next.Visibility != site.Protected {
+			if _, err := tx.ExecContext(ctx, ss.s.q("DELETE FROM site_grant WHERE node_id = ?"), id); err != nil {
+				return err
+			}
+		}
 		// A withdrawal only when it was public along its whole path (tifa,
 		// N2): a node marked public inside a closed folder was never served.
 		above, err := ss.chain(ctx, tx, old.Parent)
@@ -537,8 +545,8 @@ func (ss sites) Update(ctx context.Context, id int64, change func(old site.Doc) 
 }
 
 // Remove deletes the document and records it; a public one's removal raises
-// its site's security generation.
-func (ss sites) Remove(ctx context.Context, id int64) (out site.Doc, err error) {
+// its site's security generation, and withdrawn says so.
+func (ss sites) Remove(ctx context.Context, id int64) (out site.Doc, withdrawn bool, err error) {
 	err = ss.s.tx(ctx, func(tx dao.TxConn) error {
 		old, err := ss.oneDoc(ctx, tx, "SELECT "+docCols+" FROM site_node WHERE id = ?", id)
 		if err != nil {
@@ -563,7 +571,8 @@ func (ss sites) Remove(ctx context.Context, id int64) (out site.Doc, err error) 
 		if err != nil {
 			return err
 		}
-		if old.Visibility == site.Public && allPublic(above) {
+		withdrawn = old.Visibility == site.Public && allPublic(above)
+		if withdrawn {
 			if _, err := tx.ExecContext(ctx, ss.s.q("UPDATE site SET security_gen = security_gen + 1 WHERE id = ?"), old.Site); err != nil {
 				return err
 			}
@@ -571,7 +580,7 @@ func (ss sites) Remove(ctx context.Context, id int64) (out site.Doc, err error) 
 		out = old
 		return ss.audit(ctx, tx, "site."+old.Kind+".remove", subject, old.Visibility)
 	})
-	return out, err
+	return out, withdrawn && err == nil, err
 }
 
 const resourceCols = "id, doc_id, name, mime, size, sha256"
@@ -1298,12 +1307,6 @@ func (ss sites) GrantsOf(ctx context.Context, hashes [][32]byte, now int64) ([]s
 		}
 	}
 	return out, nil
-}
-
-// EndGrants ends every grant of a node.
-func (ss sites) EndGrants(ctx context.Context, node int64) error {
-	_, err := ss.s.conn.ExecContext(ctx, ss.s.q("DELETE FROM site_grant WHERE node_id = ?"), node)
-	return err
 }
 
 // NoteUnlock writes the audit entry of an attempt to unlock a node: the

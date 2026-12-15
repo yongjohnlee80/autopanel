@@ -619,12 +619,11 @@ func (m *Module) put(ctx context.Context, p Put) (Published, error) {
 	if err != nil {
 		return Published{}, err
 	}
-	if old.Visibility == Protected && d.Visibility != Protected {
-		if err := m.store.EndGrants(ctx, d.ID); err != nil { // it left protected: what its passphrase gave ends
-			return Published{}, err
-		}
-	}
-	return m.published(ctx, s, folder, d, PublicAt(oldChain) && !PublicAt(append(append([]Doc{}, folder...), d)) && lowered)
+	// The store's word is the withdrawal: it was public along its whole path
+	// when the change was made, and no longer is. The read before has no
+	// say: the document may have been published again since. Its grants, if
+	// it left protected, ended with the change.
+	return m.published(ctx, s, folder, d, lowered)
 }
 
 // published answers a publish into folder, asking for the build that will
@@ -663,8 +662,9 @@ type DocSet struct {
 // What the change did is read from the row it was made on, inside the
 // store's transaction, never from the read before it: between the two the
 // document may have been published again. So a document made public in
-// between is still taken down, one protected in between still loses its
-// grants, and a call is "nothing changed" only against that row.
+// between is still taken down, and a call is "nothing changed" only against
+// that row. One protected in between loses its grants in that transaction:
+// the store ends them with the change, so there is no second step to fail.
 func (m *Module) docSet(ctx context.Context, p DocSet) (NodeView, error) {
 	who, me, err := m.reader(ctx)
 	if err != nil {
@@ -729,11 +729,6 @@ func (m *Module) docSet(ctx context.Context, p DocSet) (NodeView, error) {
 	if err != nil {
 		return NodeView{}, err
 	}
-	if was.Visibility == Protected && d.Visibility != Protected {
-		if err := m.store.EndGrants(ctx, d.ID); err != nil { // it left protected: what its passphrase gave ends
-			return NodeView{}, err
-		}
-	}
 	v := m.view(ctx, append(append([]Doc{}, above...), d), "")
 	if d.SameAs(was) {
 		return v, nil // nothing changed: nothing was written, and there is nothing to build
@@ -796,14 +791,17 @@ func (m *Module) removeDoc(ctx context.Context, p DocAsk) (struct{}, error) {
 	if !MayAt(who, ActRemove, chain) {
 		return struct{}{}, ErrNotYours
 	}
-	if _, err = m.store.Remove(ctx, d.ID); err != nil {
+	_, withdrawn, err := m.store.Remove(ctx, d.ID)
+	if err != nil {
 		return struct{}{}, err
 	}
 	s, err := m.store.SiteByID(ctx, d.Site)
 	if err != nil {
 		return struct{}{}, err
 	}
-	_, err = m.changed(ctx, s, PublicAt(chain)) // a held one: its files go at the build
+	// The store's word: it was public when it went, whatever the read before
+	// said. A held one's files go at the build.
+	_, err = m.changed(ctx, s, withdrawn)
 	return struct{}{}, err
 }
 
