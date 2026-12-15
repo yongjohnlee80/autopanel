@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yongjohnlee80/golib/dao"
+
 	"github.com/yongjohnlee80/autopanel/core/site"
 )
 
@@ -625,7 +627,9 @@ func TestAnUpdateThatChangesNothingWritesNothing(t *testing.T) {
 // TestANodeThatLeavesProtectedLosesItsGrantsInTheSameChange: the store ends
 // a node's grants in the transaction that takes it out of protected, and
 // keeps its passphrase. A change that leaves it protected keeps them, and so
-// does one its caller refuses.
+// does one its caller refuses. The two are one change: when the grants
+// cannot be ended, the node stays protected, and the same change goes
+// through once they can.
 func TestANodeThatLeavesProtectedLosesItsGrantsInTheSameChange(t *testing.T) {
 	for engine, s := range engines(t) {
 		t.Run(engine, func(t *testing.T) {
@@ -671,6 +675,47 @@ func TestANodeThatLeavesProtectedLosesItsGrantsInTheSameChange(t *testing.T) {
 				return old, nil, refused
 			}); !errors.Is(err, refused) || grants() != 1 {
 				t.Fatalf("a refused change: %v, %d grants", err, grants())
+			}
+
+			// The grant cannot be ended, so the level is not changed either: a trigger refuses every
+			// delete of a grant for as long as this part lasts. With it gone, the same change goes through.
+			fail := []string{"CREATE TRIGGER no_grant_goes BEFORE DELETE ON site_grant BEGIN SELECT RAISE(ABORT, 'no grant may go'); END"}
+			mend := []string{"DROP TRIGGER IF EXISTS no_grant_goes"}
+			if engine == dao.DialectPostgres {
+				fail = []string{
+					"CREATE FUNCTION no_grant_goes_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no grant may go'; END $$",
+					"CREATE TRIGGER no_grant_goes BEFORE DELETE ON site_grant FOR EACH ROW EXECUTE FUNCTION no_grant_goes_fn()",
+				}
+				mend = []string{"DROP TRIGGER IF EXISTS no_grant_goes ON site_grant", "DROP FUNCTION IF EXISTS no_grant_goes_fn()"}
+			}
+			run := func(stmts []string) error {
+				for _, stmt := range stmts {
+					if _, err := s.conn.ExecContext(ctx, stmt); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+			t.Cleanup(func() { _ = run(mend) }) // the schema outlives this test on PostgreSQL
+			if err := run(fail); err != nil {
+				t.Fatal(err)
+			}
+			leave := func(old site.Doc) (site.Doc, *site.Source, error) {
+				old.Visibility = site.Internal
+				return old, nil, nil
+			}
+			before, err := ss.DocByID(ctx, d.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := ss.Update(ctx, d.ID, leave); err == nil || !strings.Contains(err.Error(), "no grant may go") {
+				t.Fatalf("the delete of the grant was not reached, or did not fail: %v", err)
+			}
+			if got, err := ss.DocByID(ctx, d.ID); err != nil || got.Visibility != site.Protected || got.Generation != before.Generation || grants() != 1 {
+				t.Fatalf("its grants could not be ended, and it is %+v with %d grants, %v", got, grants(), err)
+			}
+			if err := run(mend); err != nil {
+				t.Fatal(err)
 			}
 
 			// It leaves protected: the grant is gone when Update answers, the passphrase is kept.
