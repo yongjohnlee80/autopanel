@@ -474,6 +474,10 @@ func (ss sites) Update(ctx context.Context, id int64, change func(old site.Doc) 
 			return site.ErrRoot
 		}
 		next.Generation, next.Version = old.Generation, old.Version
+		if src == nil && next.SameAs(old) {
+			out = old // nothing to change: no row is written, and nothing is recorded as changed
+			return nil
+		}
 		wantShare := slices.Clone(next.Share)
 		slices.Sort(wantShare)
 		if next.Visibility != old.Visibility || !slices.Equal(wantShare, old.Share) {

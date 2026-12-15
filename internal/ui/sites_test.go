@@ -560,3 +560,52 @@ func TestDocumentsAsksForTheSiteWhenTheSitesAreNotListed(t *testing.T) {
 	s.WaitForText(t, "nowhere.example.com · the read failed")
 	s.WaitForText(t, "Nothing here that you may see.")
 }
+
+// TestALevelGoesToTheSiteItWasAskedOf: Level and Share ask about a node of
+// the site on screen and send the answer off the loop. The answer goes to
+// the site the question was asked of, whatever site is on screen by then:
+// with another site shown that has the same paths, the first site's nodes
+// change and the other's are asked nothing.
+func TestALevelGoesToTheSiteItWasAskedOf(t *testing.T) {
+	f := newFakeClient()
+	f.site = someSites()
+	f.site.nodes["docs.example.com|"] = []site.NodeView{
+		{Path: "guide", Kind: site.KindFolder, Visibility: site.Private, Owner: "root"},
+		{Path: "diary", Kind: site.KindDoc, Format: site.Markdown, Visibility: site.Private, Owner: "root", Version: 1},
+	}
+	h, s := startHost(t, f)
+	s.WaitForText(t, "CA LE staging")
+	for _, c := range []struct {
+		ask    func() error
+		answer string
+		sent   string // what the client is asked
+		said   string
+	}{
+		{func() error { return h.siteDocShare(2) }, "ann", `doc-set blog.example.com "" diary level="" share=[ann]`, "diary is shared with ann"},
+		{func() error { return h.siteDocLevel(2) }, "internal", `doc-set blog.example.com "" diary level="internal" share=kept`, "diary is internal now"},
+		{func() error { return h.siteDocLevel(0) }, "internal", `folder-set blog.example.com guide level="internal" share=kept`, "guide is internal now"},
+	} {
+		run(t, h, func() error { return h.showSiteDocs("blog.example.com") })
+		s.WaitForText(t, "blog.example.com · 5 · read at")
+		run(t, h, c.ask) // the question, of the blog's node
+		run(t, h, func() error { return h.showSiteDocs("docs.example.com") })
+		s.WaitFor(t, "the other site's documents, behind the question", func(string) bool {
+			return onLoop(h, func() bool { return h.sit.host == "docs.example.com" && h.sit.docsRead })
+		})
+		run(t, h, func() error { return h.prompted(c.answer) }) // the answer, with the other site on screen
+		s.WaitFor(t, c.sent, func(string) bool { return slices.Contains(f.siteAsks(), c.sent) })
+		s.WaitForText(t, c.said)
+	}
+	for _, ask := range f.siteAsks() {
+		if strings.Contains(ask, "-set docs.example.com") {
+			t.Errorf("the other site was asked: %s", ask)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, n := range f.site.nodes["docs.example.com|"] {
+		if n.Visibility != site.Private {
+			t.Errorf("the other site's %s is %s now", n.Path, n.Visibility)
+		}
+	}
+}

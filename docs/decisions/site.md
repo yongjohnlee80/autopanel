@@ -106,14 +106,30 @@ what was published: the text, its files and its version. It is the owner's alone
   scripts stays public. A document that leaves protected loses its grants and keeps its passphrase.
 - **A public document that stops being public has its page taken down before the call answers,** as
   when it is published so.
-- **A call that changes nothing asks for no build.**
+- **A call that changes nothing asks for no build, and writes nothing.** Naming what the document
+  already has (its level, its order, its share list in any order) leaves its row as it was and
+  records no update. The store decides this inside its transaction, for any update that brings no
+  content; the same content published again is still recorded as a publish.
+- **What a call did is told from the document as the change found it, never from the read before
+  it.** The call reads the document, checks it, and then changes it; its owner may have published
+  it again in between. So a document made public in between is still taken down, and one made
+  protected in between still loses its grants, though by the first read nothing of the kind
+  happened. The store's own word that a change lowered a document that was public along its
+  whole path is the withdrawal; nothing read earlier can overrule it.
+
+**In the panel,** Level and Share send their answer to the site the question was asked of, which
+is kept with the node when the question is asked. The site on screen when the answer is sent may
+be another.
 
 **Why a verb of its own:** a level could otherwise be changed only by sending the whole document
 again. The panel cannot do that for its owner without reading the source and sending it back, and
 a publish from elsewhere in between would be lost under the older text.
 
-**In the code:** `core/site/module.go` (`docSet`); `TestADocumentsLevelIsSetWithoutPublishingAgain`,
-`TestSettingALevelBuildsAsAPublishDoes`, `TestADocumentThatLeavesProtectedLosesItsGrants`.
+**In the code:** `core/site/module.go` (`docSet`), `core/site/doc.go` (`SameAs`), `store/sites.go`
+(`Update`), `internal/ui/sites.go` (`setNode`); `TestADocumentsLevelIsSetWithoutPublishingAgain`,
+`TestSettingALevelBuildsAsAPublishDoes`, `TestADocumentThatLeavesProtectedLosesItsGrants`,
+`TestALevelIsSetOnTheDocumentAsItIsThen`, `TestACallThatChangesNothingWritesNothing`,
+`TestAnUpdateThatChangesNothingWritesNothing`, `TestALevelGoesToTheSiteItWasAskedOf`.
 
 ## What a document's files may be
 
