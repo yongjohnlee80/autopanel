@@ -1,0 +1,211 @@
+// AutoPanel's site kit: this draws a page's Mermaid diagrams, after the
+// vendored mermaid.js has run. The page's policy allows the two scripts by
+// their digests and no other, and allows styles from the site's own files
+// alone (style-src 'self').
+//
+// Mermaid styles what it draws in ways that policy refuses: a style element
+// in each diagram, a style attribute on many of its elements, and markup
+// that carries both. It also measures its text with those styles in force,
+// so putting them back afterwards leaves labels cut and misplaced. While
+// Mermaid draws, the ways it writes a style therefore go through the CSS
+// object model, which the policy allows:
+//
+//   - a diagram's style element is not inserted: its rules become a
+//     constructed stylesheet, and only the rules scoped to that diagram's
+//     own id are kept;
+//   - a style attribute becomes the element's own declarations;
+//   - markup read back, parsed or inserted carries both under other names,
+//     so no parser meets a style to refuse, and they are put back once the
+//     markup is in the page.
+//
+// Nothing of the policy changes and nothing is refused. A diagram's box
+// contains its layout and its paint, so a label styled to leave it cannot.
+// When Mermaid has drawn, every changed method is as it was.
+//
+// Decision: docs/decisions/site.md#a-diagram-is-drawn-under-the-pages-own-policy
+(function () {
+  "use strict";
+
+  var data = document.documentElement.dataset;
+  var size = { useMaxWidth: !data.diagram };
+  var config = { startOnLoad: false, securityLevel: "strict", theme: data.mermaid || "default" };
+  ["flowchart", "sequence", "gantt", "journey", "timeline", "class", "state", "er", "pie", "quadrantChart",
+    "xyChart", "requirement", "mindmap", "gitGraph", "c4", "sankey", "packet", "block", "architecture", "radar",
+    "kanban"].forEach(function (kind) { config[kind] = size; });
+
+  var E = Element.prototype;
+  var N = Node.prototype;
+  var P = typeof DOMParser === "function" ? DOMParser.prototype : null;
+  var setAttribute = E.setAttribute;
+  var insertBefore = N.insertBefore;
+  var appendChild = N.appendChild;
+  var parseFromString = P && P.parseFromString;
+  var html = Object.getOwnPropertyDescriptor(E, "innerHTML");
+  var late = []; // style elements that had no text yet when they were inserted
+
+  // scoped: every selector of the list begins with the diagram's own id.
+  function scoped(selectors, id) {
+    return selectors.split(",").every(function (selector) {
+      selector = selector.trim();
+      return selector === id || [" ", ".", ":", ">", "["].some(function (next) { return selector.indexOf(id + next) === 0; });
+    });
+  }
+
+  // adopt keeps a diagram's rules: those scoped to its id, and its keyframes.
+  function adopt(css, id) {
+    if (!css || !id) {
+      return;
+    }
+    try {
+      var sheet = new CSSStyleSheet();
+      sheet.replaceSync(css);
+      for (var i = sheet.cssRules.length - 1; i >= 0; i--) {
+        var rule = sheet.cssRules[i];
+        if (!(rule.type === 7 || (rule.type === 1 && scoped(rule.selectorText, "#" + id)))) {
+          sheet.deleteRule(i);
+        }
+      }
+      document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
+    } catch (e) {
+      // a browser without constructed stylesheets: the diagram keeps Mermaid's shapes, unstyled
+    }
+  }
+
+  function isStyle(node) {
+    return !!node && node.nodeType === 1 && node.localName === "style";
+  }
+
+  // take is a style element on its way into parent: it is kept out, and its rules adopted.
+  function take(parent, node) {
+    var svg = parent.closest ? parent.closest("svg") : null;
+    var id = svg ? svg.id : "";
+    if (node.textContent) {
+      adopt(node.textContent, id);
+    } else {
+      late.push([node, id]);
+    }
+    return node;
+  }
+
+  // rename gives the attribute style and the element style other names, in
+  // tags alone: text, and what a quoted value holds, are left as they are.
+  function rename(markup) {
+    if (!/style/i.test(markup)) {
+      return markup;
+    }
+    var out = "";
+    var i = 0;
+    var n = markup.length;
+    var inTag = false;
+    while (i < n) {
+      var ch = markup.charAt(i);
+      if (!inTag) {
+        if (ch === "<" && /[A-Za-z\/!]/.test(markup.charAt(i + 1))) {
+          inTag = true;
+          if (/^<\/?style[\s>\/]/i.test(markup.substr(i, 8))) {
+            var lead = markup.charAt(i + 1) === "/" ? 2 : 1;
+            out += markup.substr(i, lead) + "ap-style";
+            i += lead + 5;
+            continue;
+          }
+        }
+        out += ch;
+        i++;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        var end = markup.indexOf(ch, i + 1);
+        if (end < 0) {
+          end = n - 1;
+        }
+        out += markup.slice(i, end + 1);
+        i = end + 1;
+        continue;
+      }
+      if (ch === ">") {
+        inTag = false;
+      } else if (/\s/.test(ch) && markup.substr(i + 1, 6).toLowerCase() === "style=") {
+        out += ch + "data-ap-style=";
+        i += 7;
+        continue;
+      }
+      out += ch;
+      i++;
+    }
+    return out;
+  }
+
+  // restyle puts back what rename took out of markup now in the page.
+  function restyle(root) {
+    var named = root.querySelectorAll("[data-ap-style]");
+    var i;
+    for (i = 0; i < named.length; i++) {
+      var css = named[i].getAttribute("data-ap-style");
+      named[i].removeAttribute("data-ap-style");
+      if (named[i].style) {
+        named[i].style.cssText = css;
+      }
+    }
+    var styles = root.querySelectorAll("ap-style");
+    for (i = 0; i < styles.length; i++) {
+      styles[i].parentNode.removeChild(styles[i]); // a style element in markup is not Mermaid's own
+    }
+  }
+
+  function intercept() {
+    E.setAttribute = function (name, value) {
+      if (name === "style" && this.style) {
+        this.style.cssText = value;
+        return undefined;
+      }
+      return setAttribute.call(this, name, value);
+    };
+    N.insertBefore = function (node, before) {
+      return isStyle(node) ? take(this, node) : insertBefore.call(this, node, before);
+    };
+    N.appendChild = function (node) {
+      return isStyle(node) ? take(this, node) : appendChild.call(this, node);
+    };
+    if (parseFromString) {
+      P.parseFromString = function (markup, type) {
+        return parseFromString.call(this, rename(String(markup)), type);
+      };
+    }
+    Object.defineProperty(E, "innerHTML", {
+      configurable: true,
+      enumerable: html.enumerable,
+      get: function () { return rename(html.get.call(this)); },
+      set: function (markup) {
+        html.set.call(this, rename(String(markup)));
+        restyle(this);
+      }
+    });
+  }
+
+  function restore() {
+    E.setAttribute = setAttribute;
+    N.insertBefore = insertBefore;
+    N.appendChild = appendChild;
+    if (parseFromString) {
+      P.parseFromString = parseFromString;
+    }
+    Object.defineProperty(E, "innerHTML", html);
+    late.forEach(function (entry) { adopt(entry[0].textContent, entry[1]); });
+    late = [];
+  }
+
+  mermaid.initialize(config);
+  Array.prototype.forEach.call(document.querySelectorAll("pre.mermaid"), function (pre) {
+    if (pre.style) {
+      pre.style.contain = "layout paint";
+    }
+  });
+  var able = typeof CSSStyleSheet === "function" && !!html && !!html.get && !!html.set && html.configurable;
+  if (able) {
+    intercept();
+  }
+  var drawn = mermaid.run({ querySelector: "pre.mermaid", suppressErrors: true });
+  if (able) {
+    drawn.then(restore, restore);
+  }
+})();

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -278,10 +279,19 @@ type kitScript struct {
 	body string
 }
 
+// mermaidStart is the kit's own start. AutoDoc's export has one too, for a
+// page that allows inline styles; a site's page allows none, so this one has
+// Mermaid's styles reach the page through the CSS object model.
+//
+// Decision: docs/decisions/site.md#a-diagram-is-drawn-under-the-pages-own-policy
+//
+//go:embed sitekit_mermaid.js
+var mermaidStart string
+
 func kitScriptFiles() []kitScript {
 	return []kitScript{
 		{KitScript: coresite.KitScript{Path: "/_kit/mermaid." + mermaid.Version + ".js", Integrity: sri(mermaid.Script())}, body: mermaid.Script()},
-		{KitScript: coresite.KitScript{Path: "/_kit/mermaid-start.js", Integrity: sri(export.MermaidStart())}, body: export.MermaidStart()},
+		{KitScript: coresite.KitScript{Path: "/_kit/mermaid-start.js", Integrity: sri(mermaidStart)}, body: mermaidStart},
 	}
 }
 

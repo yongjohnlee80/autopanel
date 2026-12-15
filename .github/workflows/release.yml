@@ -1,6 +1,12 @@
-# Publishes a release when a version tag is pushed: the tarballs install.sh
-# downloads, each with its SHA-256. Every action is pinned by commit SHA, as in
-# ci.yml; the release itself is made with the runner's gh, not another action.
+# Publishes a release when a version tag is pushed: the site kit's image, and
+# the tarballs install.sh downloads, each with its SHA-256. Every action is
+# pinned by commit SHA, as in ci.yml; the image is built and pushed with the
+# runner's docker and the release is made with the runner's gh, not with
+# another action.
+#
+# The order is the promise: nothing is published before the tests pass; the
+# tarballs are built only once the kit's image is in the registry and anyone
+# can pull it, because each binary names that image by its digest.
 name: release
 
 on:
@@ -8,14 +14,16 @@ on:
     tags: ["v[0-9]*"]
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  TAG: ${{ github.ref_name }}
 
 jobs:
-  release:
+  test:
     runs-on: ubuntu-24.04
     env:
       GOFLAGS: -mod=readonly
-      TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,8 +42,91 @@ jobs:
         run: |
           go vet ./...
           go test -count=1 -race -p 1 ./...
+
+  # The site kit's image, one architecture a runner of that architecture: no
+  # emulation. Each is pushed under the tag and its architecture.
+  kit:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: build and push the kit's image
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/autopanel-site-kit"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build -f site/Containerfile \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$TAG" \
+            -t "$image:$TAG-$ARCH" .
+          docker push "$image:$TAG-$ARCH"
+
+  # The two become one name, whose digest is what every binary of this
+  # release carries. A host pulls by that digest with no login, so the
+  # release stops here when it cannot be pulled without one.
+  kit-index:
+    needs: kit
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.index.outputs.image }}
+    steps:
+      - id: index
+        name: one name for both architectures
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/autopanel-site-kit"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$image:$TAG" "$image:$TAG-amd64" "$image:$TAG-arm64"
+          digest=$(docker buildx imagetools inspect "$image:$TAG" --format '{{json .Manifest}}' | jq -r .digest)
+          printf '%s\n' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$' \
+            || { echo "::error::the kit's image has no digest: '$digest'"; exit 1; }
+          echo "image=$image@$digest" >> "$GITHUB_OUTPUT"
+          echo "the kit's image: $image@$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: anyone can pull it
+        env:
+          IMAGE: ${{ steps.index.outputs.image }}
+        run: |
+          docker logout ghcr.io
+          docker pull "$IMAGE" || {
+            echo "::error::$IMAGE cannot be pulled without a login. Make the package autopanel-site-kit public (its Package settings, Change visibility), then run this job again."
+            exit 1
+          }
+
+  release:
+    needs: [test, kit-index]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GOFLAGS: -mod=readonly
+      SITE_KIT: ${{ needs.kit-index.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
       - name: build the tarballs
-        run: make release VERSION="$TAG"
+        run: |
+          printf '%s\n' "$SITE_KIT" | grep -Eq '^ghcr\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$' \
+            || { echo "::error::no kit image to name in the binaries: '$SITE_KIT'"; exit 1; }
+          make release VERSION="$TAG" SITE_KIT="$SITE_KIT"
       - name: the tarballs are what install.sh expects
         run: |
           cd bin
@@ -43,6 +134,8 @@ jobs:
           tar -xzf "autopanel-$TAG-linux-amd64.tar.gz" -C "$RUNNER_TEMP"
           got=$("$RUNNER_TEMP/autopanel-$TAG-linux-amd64/autopanel" --version)
           [ "$got" = "autopanel $TAG" ] || { echo "::error::the binary reports '$got', not 'autopanel $TAG'"; exit 1; }
+          got=$(env -u AUTOPANEL_SITE_KIT "$RUNNER_TEMP/autopanel-$TAG-linux-amd64/autopanel" --site-kit)
+          [ "$got" = "$SITE_KIT" ] || { echo "::error::the binary names the kit image '$got', not '$SITE_KIT'"; exit 1; }
           tar -xzf "autopanel-agent-$TAG-linux-amd64.tar.gz" -C "$RUNNER_TEMP"
           got=$("$RUNNER_TEMP/autopanel-agent-$TAG-linux-amd64/autopanel-agent" version)
           [ "$got" = "$TAG" ] || { echo "::error::the agent reports '$got', not '$TAG'"; exit 1; }
@@ -53,5 +146,6 @@ jobs:
           pre=""
           case "$TAG" in *-*) pre="--prerelease" ;; esac
           gh release create "$TAG" --verify-tag --generate-notes $pre \
+            --notes "The site kit's image of this release: \`$SITE_KIT\`" \
             bin/autopanel-"$TAG"-linux-*.tar.gz bin/autopanel-"$TAG"-linux-*.tar.gz.sha256 \
             bin/autopanel-agent-"$TAG"-linux-*.tar.gz bin/autopanel-agent-"$TAG"-linux-*.tar.gz.sha256

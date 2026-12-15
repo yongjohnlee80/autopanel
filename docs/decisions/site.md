@@ -162,10 +162,10 @@ the whole build.
 - **The exceptions are exact.**
   - A page the renderer says has a Mermaid diagram may load the kit's two scripts: their own
     paths, with their integrity values, deferred, each once. The two are in the binary (Mermaid
-    12.1.0 as AutoDoc's export vendors it, pinned by its tarball's integrity, and the start that
-    draws a page's diagrams): `--site-build` writes them into the output at `/_kit/`, and the core
-    takes their integrity from its own copy. A core and a kit image of different releases fail
-    closed: the check does not know the other's scripts.
+    12.1.0 as AutoDoc's export vendors it, pinned by its tarball's integrity, and the kit's own
+    start that draws a page's diagrams): `--site-build` writes them into the output at `/_kit/`,
+    and the core takes their integrity from its own copy. A core and a kit image of different
+    releases fail closed: the check does not know the other's scripts.
   - A document's inert copy (`_doc.html`) is shown in a frame with `sandbox=""`, and only if the
     build made it. The copy may have its own styles.
   - An active document is shown from the content host, in a frame allowed scripts and nothing
@@ -423,10 +423,74 @@ that socket's path when it starts, never from a route.
 unit served the gate's user and refused another, with only a loopback interface and about 4 MB of
 memory.
 
+## A diagram is drawn under the page's own policy
+
+**Decided:** a page that draws a Mermaid diagram keeps the policy every page has for styles,
+`style-src 'self'`: no inline style is allowed, on a diagram page or any other. The kit's start
+script has Mermaid's styles reach the page another way.
+
+**Why it needs one:** Mermaid writes a `<style>` element into each diagram, sets a `style`
+attribute on many of its elements, and inserts markup that carries both. The policy refuses all
+three, and what is left is drawn in black: a flowchart, a state diagram, an entity diagram or a
+Gantt chart cannot be read. No hash can allow them: a diagram's style text holds its own id, so it
+is different every time, and a hash never covers a style attribute. Putting the styles back after
+Mermaid has drawn is not enough either, because Mermaid measures its text with them in force:
+labels come out cut and misplaced.
+
+**What the start does, while Mermaid draws and no longer:**
+
+- **A diagram's `<style>` element is kept out of the page.** Its rules are read into a stylesheet
+  the script constructs, and only the rules whose every selector begins with that diagram's own
+  id are kept, with its keyframes. A rule for the page, for another diagram, or a list that names
+  anything else is dropped whole: a diagram's `themeCSS` cannot restyle the page.
+- **A `style` attribute becomes the element's own declarations,** set through the CSS object
+  model.
+- **Markup carries both under other names** when Mermaid reads it back, has it parsed (its
+  sanitiser parses in a document of its own) or inserts it; once the markup is in the page the
+  declarations are put back, and a `<style>` element that came as markup is removed.
+- **Every method it changed is restored** when Mermaid is done, or has failed.
+
+**A diagram's box contains its layout and its paint** (`contain: layout paint`, set by the script
+and by the kit's stylesheet). A label's own style now applies, as in AutoDoc's export, so a label
+styled to cover the page must not be able to: in one engine it could, without this.
+
+**Mermaid stays in strict security,** never starts on load, and takes its theme from the page.
+
+**What was shown, in Chromium, Firefox and WebKit** against the pinned Mermaid, on a page with
+the policy as served: seven kinds of diagram drawn as Mermaid draws them, and no policy violation
+reported; a label with markup, a `click` directive, an `init` directive asking for loose security,
+`themeCSS` written to leave its scope, a label styled to cover the page and a 10,000-edge graph do
+nothing but be refused by Mermaid itself; with either script's bytes changed, neither runs.
+WebKit is the engine, not Safari itself.
+
+**What is not promised:** a browser without constructed stylesheets draws the shapes without
+Mermaid's theme, as before. A Mermaid release that writes its styles in a new way needs the three
+engines run again before it is pinned.
+
+**In the code:** `app/sitekit_mermaid.js` (the start, embedded), `app/sitekit.go`
+(`kitScriptFiles`), `site/src/styles/site.css`; `app/sitekit_mermaid_test.mjs` (the start against
+a page of plain objects, run by CI in the kit's own Node), `TestTheStartScriptIsTheKitsOwn`.
+
 ## The site kit: Astro, in an image of its own
 
 **Decided:** a site's pages are laid out by the site kit, an Astro project in `site/`. It runs in
 the builder's container, from an image pinned by digest (`site/Containerfile`).
+
+- **A release publishes its kit image and names it in its binaries.** The release builds the
+  image for amd64 and arm64, each on a runner of that architecture, pushes both to the registry
+  under one name, and builds every binary with that name's digest in it (`app.SiteKit`). A host
+  that installs the release needs to name nothing: at its first build the core has the builder's
+  user pull that image, by digest.
+  - **Why the digest is in the binary:** the image holds the same two scripts the binary checks a
+    build against. An image of another release fails closed, so the pair must not be the
+    administrator's to match by hand.
+  - **The order of a release:** the tests, then the image, then the binaries, then the release.
+    Nothing is published before the tests pass. The release stops before its binaries are built
+    when the image cannot be pulled without a login: a host pulls it with none.
+  - **`AUTOPANEL_SITE_KIT` names another image,** by digest too (`name@sha256:…`): one built
+    from the repository on a host with no way to the registry, or a kit of the owner's.
+    `autopanel --site-kit` prints which image a binary would use.
+  - **A build that is no release names none,** and with no image named the core builds no site.
 
 - **Its inputs are the core's:** `/input/site.json` (the configuration), `/input/build.json` (the
   public folders and documents, at the paths the core chose, and the site's host), and each
