@@ -200,7 +200,28 @@ const settle = (p) => p.state.settled.catch(() => {}).then(() => new Promise((r)
     // a tag that never ends
     ['<u style="x', '<u data-ap-style="x'],
     ['<u style', '<u data-ap-style'],
+    // what the parser reads as text is an author's text, and stays as written: a textarea's, with
+    // either form of the attribute; the tag's own attribute is still one
+    ["<textarea><b style = 'color:red'>literal</b></textarea>", "<textarea><b style = 'color:red'>literal</b></textarea>"],
+    ['<textarea style="w:1"><b style="a:b">x</b></textarea><i style="c:d">y</i>', '<textarea data-ap-style="w:1"><b style="a:b">x</b></textarea><i data-ap-style="c:d">y</i>'],
+    // its end is its own closing tag, in any case, and no other
+    ['<TEXTAREA><b style="a:b"></textareas><b style="c:d"></TextArea ><i style="e:f">y</i>', '<TEXTAREA><b style="a:b"></textareas><b style="c:d"></TextArea ><i data-ap-style="e:f">y</i>'],
+    ['<textarea><b style="a:b">never closed', '<textarea><b style="a:b">never closed'],
+    ['<plaintext><b style="a:b">x</b></plaintext><i style="c:d">y</i>', '<plaintext><b style="a:b">x</b></plaintext><i style="c:d">y</i>'],
+    // a comment ends at its dashes, not at the first ">"; a CDATA section at its brackets
+    ['<!-- a > <i style="n:o"> --><i style="p:q">x</i>', '<!-- a > <i style="n:o"> --><i data-ap-style="p:q">x</i>'],
+    ['<!-- a > <i style="n:o"> --!><i style="p:q">x</i>', '<!-- a > <i style="n:o"> --!><i data-ap-style="p:q">x</i>'],
+    ['<!--><i style="p:q">x</i>', '<!--><i data-ap-style="p:q">x</i>'],
+    ['<!---><i style="p:q">x</i>', '<!---><i data-ap-style="p:q">x</i>'],
+    ['<!-- never closed <i style="p:q">x</i>', '<!-- never closed <i style="p:q">x</i>'],
+    ['<svg><![CDATA[ <a> <b style = "x"> ]]></svg><i style="p:q">x</i>', '<svg><![CDATA[ <a> <b style = "x"> ]]></svg><i data-ap-style="p:q">x</i>'],
+    ['<!doctype html><i style="p:q">x</i>', '<!doctype html><i data-ap-style="p:q">x</i>'],
   ];
+  // every element whose content the parser reads as text
+  for (const name of ['textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript', 'script']) {
+    const held = `<${name}><b style="a:b">x</b> <i style = 'c'>y</i></${name}>`;
+    cases.push([held + '<i style="e:f">z</i>', held + '<i data-ap-style="e:f">z</i>']);
+  }
   const p = page({
     draw({ Element, DOMParser }) {
       for (const [given, want] of cases) {
