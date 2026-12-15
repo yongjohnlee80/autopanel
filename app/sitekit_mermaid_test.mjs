@@ -185,6 +185,21 @@ const settle = (p) => p.state.settled.catch(() => {}).then(() => new Promise((r)
     ['a < b style="not a tag" > c <i style="d:e">f</i>', 'a < b style="not a tag" > c <i data-ap-style="d:e">f</i>'],
     ['<STYLE type="text/css">x</STYLE>', '<ap-style type="text/css">x</ap-style>'],
     ['<p>nothing to rename</p>', '<p>nothing to rename</p>'],
+    // every way the parser reads an attribute's name: spaces around the sign, after a closing
+    // quote, after a solidus, a value with no quotes, no value at all
+    ["<span style = 'color:red'>s</span>", "<span data-ap-style = 'color:red'>s</span>"],
+    ['<span style\n=\t"a:b">s</span>', '<span data-ap-style\n=\t"a:b">s</span>'],
+    ['<b class="a"style="c:d">x</b>', '<b class="a"data-ap-style="c:d">x</b>'],
+    ['<br/style="e:f">', '<br/data-ap-style="e:f">'],
+    ['<i style=g:h>x</i>', '<i data-ap-style=g:h>x</i>'],
+    ['<p style>x</p>', '<p data-ap-style>x</p>'],
+    // and what is no attribute's name: inside a value with no quotes, inside a quoted one, in a comment
+    ['<a href=/style=1 title=style=2>x</a>', '<a href=/style=1 title=style=2>x</a>'],
+    ['<q data-x = "style=\'y\'" cite=\'style="z"\' style="k:v">x</q>', '<q data-x = "style=\'y\'" cite=\'style="z"\' data-ap-style="k:v">x</q>'],
+    ['<!-- <i style="n:o"> --><i style="p:q">x</i>', '<!-- <i style="n:o"> --><i data-ap-style="p:q">x</i>'],
+    // a tag that never ends
+    ['<u style="x', '<u data-ap-style="x'],
+    ['<u style', '<u data-ap-style'],
   ];
   const p = page({
     draw({ Element, DOMParser }) {

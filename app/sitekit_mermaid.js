@@ -88,49 +88,84 @@
   }
 
   // rename gives the attribute style and the element style other names, in
-  // tags alone: text, and what a quoted value holds, are left as they are.
+  // tags alone: text, and what an attribute's value holds, are left as they
+  // are. It reads a tag as the HTML parser does, so that it names the same
+  // attributes: a name may follow a space, a solidus or a closing quote, may
+  // have spaces around its "=", and a value with no quotes ends at a space.
   function rename(markup) {
     if (!/style/i.test(markup)) {
       return markup;
     }
+    var space = /[\t\n\f\r ]/;
     var out = "";
     var i = 0;
     var n = markup.length;
-    var inTag = false;
     while (i < n) {
       var ch = markup.charAt(i);
-      if (!inTag) {
-        if (ch === "<" && /[A-Za-z\/!]/.test(markup.charAt(i + 1))) {
-          inTag = true;
-          if (/^<\/?style[\s>\/]/i.test(markup.substr(i, 8))) {
-            var lead = markup.charAt(i + 1) === "/" ? 2 : 1;
-            out += markup.substr(i, lead) + "ap-style";
-            i += lead + 5;
-            continue;
-          }
-        }
-        out += ch;
+      if (ch !== "<" || !/[A-Za-z\/!]/.test(markup.charAt(i + 1))) {
+        out += ch; // text
         i++;
         continue;
       }
-      if (ch === '"' || ch === "'") {
-        var end = markup.indexOf(ch, i + 1);
-        if (end < 0) {
-          end = n - 1;
+      var from = i;
+      if (markup.charAt(i + 1) === "!") {
+        i = markup.indexOf(">", i); // a comment or a declaration: as it is
+        i = i < 0 ? n : i + 1;
+        out += markup.slice(from, i);
+        continue;
+      }
+      // The tag's name.
+      i += markup.charAt(i + 1) === "/" ? 2 : 1;
+      out += markup.slice(from, i);
+      from = i;
+      while (i < n && !space.test(markup.charAt(i)) && !/[\/>]/.test(markup.charAt(i))) {
+        i++;
+      }
+      var name = markup.slice(from, i);
+      out += name.toLowerCase() === "style" ? "ap-style" : name;
+      // Its attributes, to the tag's end.
+      while (i < n) {
+        from = i;
+        while (i < n && (space.test(markup.charAt(i)) || markup.charAt(i) === "/")) {
+          i++;
         }
-        out += markup.slice(i, end + 1);
-        i = end + 1;
-        continue;
+        out += markup.slice(from, i);
+        if (i >= n) {
+          break;
+        }
+        if (markup.charAt(i) === ">") {
+          out += ">";
+          i++;
+          break;
+        }
+        from = i;
+        i++; // a name's first character, whatever it is
+        while (i < n && !space.test(markup.charAt(i)) && !/[\/>=]/.test(markup.charAt(i))) {
+          i++;
+        }
+        name = markup.slice(from, i);
+        out += name.toLowerCase() === "style" ? "data-ap-style" : name;
+        from = i;
+        while (i < n && space.test(markup.charAt(i))) {
+          i++;
+        }
+        if (markup.charAt(i) === "=") {
+          i++;
+          while (i < n && space.test(markup.charAt(i))) {
+            i++;
+          }
+          var quote = markup.charAt(i);
+          if (quote === '"' || quote === "'") {
+            i = markup.indexOf(quote, i + 1);
+            i = i < 0 ? n : i + 1;
+          } else {
+            while (i < n && !space.test(markup.charAt(i)) && markup.charAt(i) !== ">") {
+              i++;
+            }
+          }
+        }
+        out += markup.slice(from, i);
       }
-      if (ch === ">") {
-        inTag = false;
-      } else if (/\s/.test(ch) && markup.substr(i + 1, 6).toLowerCase() === "style=") {
-        out += ch + "data-ap-style=";
-        i += 7;
-        continue;
-      }
-      out += ch;
-      i++;
     }
     return out;
   }
