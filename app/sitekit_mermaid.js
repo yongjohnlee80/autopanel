@@ -144,10 +144,12 @@
   //     a comment to its "-->", a CDATA section to its "]]>";
   //   - and what the parser makes a comment of: "<?" and "</" before what
   //     is no letter, each to the first ">".
-  // Where the parser and this differ (the parser reads a title inside an svg
-  // as markup, and a CDATA section outside one as a comment), this errs to
-  // leaving the markup alone. A style it left is refused by the page's
-  // policy, as every style was before; an author's text is never changed.
+  // Where the parser and this differ, this errs to leaving the markup alone:
+  // the parser reads a title or a script inside an svg as markup, what a
+  // noscript holds as markup when scripting is off (as it is in a parser's
+  // own document), and a CDATA section outside an svg as a comment. A style
+  // it left is refused by the page's policy, as every style was before; an
+  // author's text is never changed.
   // What a style element holds is read on: the element is renamed, so the
   // parser will read what it holds as markup too.
   function rename(markup) {

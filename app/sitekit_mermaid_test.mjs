@@ -216,6 +216,10 @@ const settle = (p) => p.state.settled.catch(() => {}).then(() => new Promise((r)
     ['<!-- never closed <i style="p:q">x</i>', '<!-- never closed <i style="p:q">x</i>'],
     ['<svg><![CDATA[ <a> <b style = "x"> ]]></svg><i style="p:q">x</i>', '<svg><![CDATA[ <a> <b style = "x"> ]]></svg><i data-ap-style="p:q">x</i>'],
     ['<!doctype html><i style="p:q">x</i>', '<!doctype html><i data-ap-style="p:q">x</i>'],
+    // where the parser reads markup and this reads text, the markup is left alone: a script or a
+    // title inside an svg
+    ['<svg><script><b style="a:b">x</b></script></svg><i style="p:q">x</i>', '<svg><script><b style="a:b">x</b></script></svg><i data-ap-style="p:q">x</i>'],
+    ['<svg><title><b style="a:b">x</b></title></svg><i style="p:q">x</i>', '<svg><title><b style="a:b">x</b></title></svg><i data-ap-style="p:q">x</i>'],
     // what the parser makes a comment of, to the first ">": "<?", and "</" before what is no letter
     ['<?x <b style="a:b">?><i style="p:q">x</i>', '<?x <b style="a:b">?><i data-ap-style="p:q">x</i>'],
     ['<?x title="a>b" style="c:d"><i style="p:q">x</i>', '<?x title="a>b" style="c:d"><i data-ap-style="p:q">x</i>'],
