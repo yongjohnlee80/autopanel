@@ -479,6 +479,30 @@ func TestTheSubjectNamesWhatTheCallActsOn(t *testing.T) {
 	}
 }
 
+// TestAPersonalVerbsParamIsNeverRecorded: a verb whose param names a
+// person's own data leaves nothing of it in the audit log, when it is refused
+// and when it is privileged; the same param of any other verb is recorded.
+func TestAPersonalVerbsParamIsNeverRecorded(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	param := []any{map[string]any{"name": "tax return 2026.pdf", "id": "n7"}}
+	for _, personal := range []bool{true, false} {
+		aud := &attempts{}
+		v := module.Handle(module.Contract{Verb: "files.rename", Mutates: true, Privileged: true, Personal: personal},
+			func(context.Context, map[string]any) (struct{}, error) { return struct{}{}, nil })
+		Refused(context.Background(), aud, "ana", v, param, errHostSaysNo, nil)
+		if _, err := Invoke(context.Background(), v, nil, log, aud, "ana", param); err != nil {
+			t.Fatal(err)
+		}
+		want := []string{`files.rename|name "tax return 2026.pdf" id "n7"|failed`, `files.rename|name "tax return 2026.pdf" id "n7"|ok`}
+		if personal {
+			want = []string{"files.rename||failed", "files.rename||ok"}
+		}
+		if len(aud.entries) != 2 || aud.entries[0] != want[0] || aud.entries[1] != want[1] {
+			t.Errorf("personal %v: the entries are %q, want %q", personal, aud.entries, want)
+		}
+	}
+}
+
 // allowAll lets every logged-in principal call every verb: for tests of what
 // the socket does around the decision.
 type allowAll struct{}

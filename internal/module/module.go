@@ -37,6 +37,9 @@ type Contract struct {
 	MaxBody int `json:"max_body,omitempty"`
 	// Mutates marks a verb that changes state; its success is audited.
 	Mutates bool `json:"mutates,omitempty"`
+	// Personal marks a verb whose param names a person's own data (a file's
+	// name): nothing of the param reaches the audit log, whoever reads it.
+	Personal bool `json:"personal,omitempty"`
 	// Open marks a verb callable before logging in: the login, and the link
 	// socket's verbs, whose only caller is the gate process (it has no
 	// passphrase; the kernel's record of its user is its identity).
