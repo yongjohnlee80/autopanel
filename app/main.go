@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
 	"github.com/yongjohnlee80/autopanel/core/forward"
 	coresite "github.com/yongjohnlee80/autopanel/core/site"
 	coretunnel "github.com/yongjohnlee80/autopanel/core/tunnel"
@@ -134,7 +135,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 // store: a contract is data, and listing one runs nothing.
 func contractModules() []module.Module {
 	return []module.Module{&auth.Module{}, gate.NewModule(nil, nil, nil), forward.NewModule(nil, nil, nil, nil), &certsModule{}, &sysModule{}, firewallModule{}, services.NewModule(nil, nil), &mail.Module{}, &apiModule{}, &linkModule{}, apiLink{&apiModule{}},
-		coretunnel.NewModule(nil, nil, nil), coresite.NewModule(nil, nil)}
+		coretunnel.NewModule(nil, nil, nil), coresite.NewModule(nil, nil), coredrive.NewModule(nil, nil, nil)}
 }
 
 func printContracts(stdout io.Writer) int {

@@ -20,13 +20,15 @@ const (
 )
 
 var policy = map[Role]map[string]access{
-	RoleAdmin:    {"sys": all, "sys.admin": all, "gate": all, "certs": all, "services": all, "mail": all, "mail.admin": all, "auth": all, "site": all, "site.admin": all},
-	RoleOperator: {"sys": all, "sys.admin": none, "gate": all, "certs": read, "services": all, "mail": all, "mail.admin": all, "auth": own, "site": all, "site.admin": none},
-	RoleMail:     {"sys": read, "sys.admin": none, "gate": read, "certs": none, "services": none, "mail": all, "mail.admin": none, "auth": own, "site": none, "site.admin": none},
-	RoleViewer:   {"sys": read, "sys.admin": none, "gate": read, "certs": read, "services": read, "mail": read, "mail.admin": none, "auth": own, "site": none, "site.admin": none},
+	RoleAdmin:    {"sys": all, "sys.admin": all, "gate": all, "certs": all, "services": all, "mail": all, "mail.admin": all, "auth": all, "site": all, "site.admin": all, "drive": all, "drive.admin": all},
+	RoleOperator: {"sys": all, "sys.admin": none, "gate": all, "certs": read, "services": all, "mail": all, "mail.admin": all, "auth": own, "site": all, "site.admin": none, "drive": all, "drive.admin": none},
+	RoleMail:     {"sys": read, "sys.admin": none, "gate": read, "certs": none, "services": none, "mail": all, "mail.admin": none, "auth": own, "site": none, "site.admin": none, "drive": all, "drive.admin": none},
+	RoleViewer:   {"sys": read, "sys.admin": none, "gate": read, "certs": read, "services": read, "mail": read, "mail.admin": none, "auth": own, "site": none, "site.admin": none, "drive": all, "drive.admin": none},
 	// A member reaches nothing of the server: its own account, and (with the
 	// applications) its own mailbox and drive, which are checked by owner.
-	RoleMember: {"sys": none, "sys.admin": none, "gate": none, "certs": none, "services": none, "mail": none, "mail.admin": none, "auth": own, "site": none, "site.admin": none},
+	// Every role has a drive: "drive" is a person's own files and what is
+	// shared with them, decided by the drive's own table, never by the role.
+	RoleMember: {"sys": none, "sys.admin": none, "gate": none, "certs": none, "services": none, "mail": none, "mail.admin": none, "auth": own, "site": none, "site.admin": none, "drive": all, "drive.admin": none},
 }
 
 // ownVerbs are the auth verbs every role may call on its own account.

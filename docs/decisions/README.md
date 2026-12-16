@@ -17,5 +17,6 @@ the code disagree, the code is right and the page is fixed.
 | [The HTTPS API](api.md) | served by the gate on a host of its own, to API tokens; the core decides and still listens on no network; one answer without a token; what is public; the limits and the sum behind them |
 | [The gate's limits](limits.md) | every part of the gate bounded and the unit's memory limit their sum; fixed socket buffers and wider ones for a few large transfers; requests in flight and connections; a request that stops moving |
 | [The site](site.md) | a tree of folders and documents; four levels, private unless said; the core owns a document's identity; one table of who may do what, an administrator reads everything, audited; what a document's files may be |
+| [The drive](drive.md) | a member's folders and files, in the store; one table of who may do what, which gives an administrator no file; one writer a drive; the life of an upload, and what its commit does when things moved; the trash; the bounds |
 | [Users and roles](auth.md) | four roles checked on every call, only admins hold the master key, two-factor with one answer for every failure, login limits, sessions, API tokens |
 | [The admin screen](ui.md) | the tiled widgets, golib's panels and the dock, two panes for a list, access keys instead of help lines, the file browser, the route form's subdomain and domain |

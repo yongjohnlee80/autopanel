@@ -112,6 +112,18 @@ func expired(s Session, now time.Time) bool {
 
 func hashID(cookie string) [32]byte { return sha256.Sum256([]byte(cookie)) }
 
+// SessionHash is what the store keeps of a session's cookie: how another
+// module names the session a call came by.
+func SessionHash(cookie string) [32]byte { return hashID(cookie) }
+
+// SessionOver reports whether a session of a kind of host, made at created
+// and last seen at seen, is past its life or idle too long at now: the rule
+// Resolve applies, for a module that reads a session's row in a transaction
+// of its own.
+func SessionOver(host string, created, seen int64, now time.Time) bool {
+	return expired(Session{Host: host, CreatedAt: created, SeenAt: seen}, now)
+}
+
 // csrfToken is the second token of the session whose cookie is given.
 func csrfToken(key [32]byte, cookie string) string {
 	m := hmac.New(sha256.New, key[:])
