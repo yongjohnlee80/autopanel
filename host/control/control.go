@@ -243,7 +243,7 @@ func Refused(ctx context.Context, aud Auditor, actor string, v module.Verb, para
 	if aud == nil {
 		return
 	}
-	if id, aerr := aud.AuditAttempt(ctx, actor, v.Verb, subject(params)); aerr == nil {
+	if id, aerr := aud.AuditAttempt(ctx, actor, v.Verb, named(v, params)); aerr == nil {
 		_ = aud.AuditResult(context.WithoutCancel(ctx), id, outcome(err, errs))
 	}
 }
@@ -257,7 +257,7 @@ func Refused(ctx context.Context, aud Auditor, actor string, v module.Verb, para
 func Invoke(ctx context.Context, v module.Verb, errs []module.PublicError, log *slog.Logger, aud Auditor, actor string, params []any) (any, error) {
 	var attempt int64
 	if v.Privileged {
-		id, err := aud.AuditAttempt(ctx, actor, v.Verb, subject(params))
+		id, err := aud.AuditAttempt(ctx, actor, v.Verb, named(v, params))
 		if err != nil {
 			log.Error("control: a privileged verb's audit entry could not be written; nothing was done", "verb", v.Verb, "err", err)
 			return nil, &rpc.Error{Code: rpc.CodeInternal, Message: "the audit log could not be written, so nothing was done"}
@@ -287,6 +287,15 @@ func Invoke(ctx context.Context, v module.Verb, errs []module.PublicError, log *
 	}
 	log.Error("control: verb failed", "verb", v.Verb, "err", err)
 	return nil, err
+}
+
+// named is what a call names, for its audit entry: nothing when the verb's
+// param is a person's own data.
+func named(v module.Verb, params []any) string {
+	if v.Personal {
+		return ""
+	}
+	return subject(params)
 }
 
 // subject is what a privileged call names, for its audit entry: the "name" of
