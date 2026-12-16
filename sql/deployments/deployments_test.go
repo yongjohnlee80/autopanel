@@ -470,6 +470,13 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	if err := exec("DELETE FROM app_user WHERE name = 'held'"); err != nil {
 		t.Fatal(err)
 	}
+	checkDrive(t, ctx, db)
+	if name, err := deployments.Runner().Revert(ctx, db, 13); err != nil {
+		t.Fatalf("reverting 000013 = %q, %v", name, err)
+	}
+	if err := exec("SELECT id FROM drive_node"); err == nil {
+		t.Fatal("the drive_node table outlived its revert")
+	}
 	if name, err := deployments.Runner().Revert(ctx, db, 12); err != nil {
 		t.Fatalf("reverting 000012 = %q, %v", name, err)
 	}
@@ -581,6 +588,131 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 		if err := exec(q); err == nil {
 			t.Errorf("the store accepted %s", what)
 		}
+	}
+}
+
+// checkDrive checks what 000013 makes the store itself keep of the drive:
+// a quota's figures, a name once in a folder among nodes not in the trash,
+// a node under a folder of its own drive, what each state of a content
+// holds, one content a file, and what goes with a member and what stays.
+func checkDrive(t *testing.T, ctx context.Context, db dao.DataConn) {
+	t.Helper()
+	exec := func(q string) error {
+		_, err := db.ExecContext(ctx, q)
+		return err
+	}
+	must := func(q string) {
+		t.Helper()
+		if err := exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	bytes := func(c string, n int) string { return "'" + strings.Repeat(c, n) + "'" }
+	user := func(name string) string { return "(SELECT id FROM app_user WHERE name = '" + name + "')" }
+	node := func(name string) string { return "(SELECT id FROM drive_node WHERE name = '" + name + "')" }
+	// a content of ann's: its file, object, state, ticket, attempt and key
+	content := func(file, object, state, ticket, attempt, key string) string {
+		return "INSERT INTO drive_content(owner_id, by_id, node_id, object, wrapped_key, format, size, chunk, state, ticket, session, attempt, begun_at) VALUES (" +
+			user("ann") + ", " + user("ann") + ", " + file + ", '" + object + "', " + key + ", 1, 10, 4, '" + state + "', " + ticket + ", " + bytes("s", 32) + ", " + attempt + ", 0)"
+	}
+	for _, q := range []string{
+		"INSERT INTO app_user(name, created_at) VALUES ('ann', 0)",
+		"INSERT INTO app_user(name, created_at) VALUES ('bob', 0)",
+		"INSERT INTO drive_quota(owner_id, allowed) SELECT id, 100 FROM app_user WHERE name IN ('ann', 'bob')",
+		"INSERT INTO drive_node(owner_id, kind, name, name_fold, created_at, changed_at) VALUES (" + user("ann") + ", 'folder', 'Docs', 'DOCS', 0, 0)",
+		"INSERT INTO drive_node(owner_id, parent_id, kind, name, name_fold, added_by, created_at, changed_at) VALUES (" + user("ann") + ", " + node("Docs") + ", 'file', 'a.txt', 'A.TXT', " + user("bob") + ", 0, 0)",
+		"INSERT INTO drive_node(owner_id, kind, name, name_fold, created_at, changed_at) VALUES (" + user("bob") + ", 'folder', 'Theirs', 'THEIRS', 0, 0)",
+		"INSERT INTO drive_share(node_id, member_id, can_write) VALUES (" + node("Docs") + ", " + user("bob") + ", 1)",
+		content(node("a.txt"), "whole", "whole", bytes("a", 32), bytes("x", 16), bytes("k", 60)),
+		content("NULL", "pending", "pending", bytes("b", 32), "''", "''"),
+		content("NULL", "sending", "sending", bytes("c", 32), bytes("x", 16), "''"),
+		"UPDATE drive_quota SET used = 10, reserved = 90, nodes = 2 WHERE owner_id = " + user("ann"),
+	} {
+		must(q)
+	}
+	dead := "state = 'dead', owner_id = NULL, node_id = NULL, wrapped_key = '', died_at = 5"
+	for what, q := range map[string]string{
+		"a drive above what it is allowed":              "UPDATE drive_quota SET used = 11 WHERE owner_id = " + user("ann"),
+		"a reservation above what it is allowed":        "UPDATE drive_quota SET reserved = 91 WHERE owner_id = " + user("ann"),
+		"a figure below nothing":                        "UPDATE drive_quota SET nodes = -1 WHERE owner_id = " + user("ann"),
+		"a second quota of one member":                  "INSERT INTO drive_quota(owner_id, allowed) VALUES (" + user("ann") + ", 1)",
+		"a quota of no member":                          "INSERT INTO drive_quota(owner_id, allowed) VALUES (999999, 1)",
+		"a name twice in a folder, but for case":        "INSERT INTO drive_node(owner_id, parent_id, kind, name, name_fold, created_at, changed_at) VALUES (" + user("ann") + ", " + node("Docs") + ", 'folder', 'A.TXT', 'A.TXT', 0, 0)",
+		"a name twice at the root":                      "INSERT INTO drive_node(owner_id, kind, name, name_fold, created_at, changed_at) VALUES (" + user("ann") + ", 'file', 'docs', 'DOCS', 0, 0)",
+		"a node that is neither a folder nor a file":    "INSERT INTO drive_node(owner_id, kind, name, name_fold, created_at, changed_at) VALUES (" + user("ann") + ", 'link', 'l', 'L', 0, 0)",
+		"a node with no name":                           "INSERT INTO drive_node(owner_id, kind, name, name_fold, created_at, changed_at) VALUES (" + user("ann") + ", 'file', '', '', 0, 0)",
+		"a node of no member":                           "INSERT INTO drive_node(owner_id, kind, name, name_fold, created_at, changed_at) VALUES (999999, 'file', 'n', 'N', 0, 0)",
+		"a node under another member's folder":          "INSERT INTO drive_node(owner_id, parent_id, kind, name, name_fold, created_at, changed_at) VALUES (" + user("bob") + ", " + node("Docs") + ", 'file', 'b', 'B', 0, 0)",
+		"a node moved under another member's folder":    "UPDATE drive_node SET parent_id = " + node("Theirs") + " WHERE name = 'a.txt'",
+		"a node given to another member":                "UPDATE drive_node SET owner_id = " + user("bob") + " WHERE name = 'a.txt'",
+		"a node under itself":                           "UPDATE drive_node SET parent_id = id WHERE name = 'Docs'",
+		"a node under no node":                          "UPDATE drive_node SET parent_id = 999999 WHERE name = 'a.txt'",
+		"a file removed while it has a content":         "DELETE FROM drive_node WHERE name = 'a.txt'",
+		"a folder removed over a file with a content":   "DELETE FROM drive_node WHERE name = 'Docs'",
+		"a share twice":                                 "INSERT INTO drive_share(node_id, member_id) VALUES (" + node("Docs") + ", " + user("bob") + ")",
+		"a share with no member":                        "INSERT INTO drive_share(node_id, member_id) VALUES (" + node("Docs") + ", 999999)",
+		"a share of no node":                            "INSERT INTO drive_share(node_id, member_id) VALUES (999999, " + user("bob") + ")",
+		"a share that is neither to read nor to change": "UPDATE drive_share SET can_write = 2",
+		"a second content of one file":                  content(node("a.txt"), "second", "whole", bytes("d", 32), bytes("x", 16), bytes("k", 60)),
+		"an object's name twice":                        content("NULL", "pending", "pending", bytes("e", 32), "''", "''"),
+		"a ticket twice":                                content("NULL", "other", "pending", bytes("b", 32), "''", "''"),
+		"a ticket that is no digest":                    content("NULL", "other", "pending", "'short'", "''", "''"),
+		"an attempt of another length":                  content("NULL", "other", "sending", bytes("f", 32), "'short'", "''"),
+		"a pending content with an attempt":             content("NULL", "other", "pending", bytes("f", 32), bytes("x", 16), "''"),
+		"a content being sent with no attempt":          content("NULL", "other", "sending", bytes("f", 32), "''", "''"),
+		"a pending content with a file":                 content(node("a.txt"), "other", "pending", bytes("f", 32), "''", "''"),
+		"a pending content with a key":                  content("NULL", "other", "pending", bytes("f", 32), "''", bytes("k", 60)),
+		"a whole content with no file":                  content("NULL", "other", "whole", bytes("f", 32), bytes("x", 16), bytes("k", 60)),
+		"a whole content with no key":                   "UPDATE drive_content SET wrapped_key = '' WHERE object = 'whole'",
+		"a whole content with no owner":                 "UPDATE drive_content SET owner_id = NULL WHERE object = 'whole'",
+		"a content of a file that is not there":         "UPDATE drive_content SET node_id = 999999 WHERE object = 'whole'",
+		"a state that is none":                          "UPDATE drive_content SET state = 'done' WHERE object = 'whole'",
+		"a size below nothing":                          "UPDATE drive_content SET size = -1 WHERE object = 'whole'",
+		"a kept content with no time":                   "UPDATE drive_content SET state = 'kept' WHERE object = 'whole'",
+		"a whole content with a time it was kept":       "UPDATE drive_content SET kept_at = 5 WHERE object = 'whole'",
+		"a dead content with an owner":                  "UPDATE drive_content SET state = 'dead', node_id = NULL, wrapped_key = '', died_at = 5 WHERE object = 'whole'",
+		"a dead content with a file":                    "UPDATE drive_content SET state = 'dead', owner_id = NULL, wrapped_key = '', died_at = 5 WHERE object = 'whole'",
+		"a dead content with a key":                     "UPDATE drive_content SET state = 'dead', owner_id = NULL, node_id = NULL, died_at = 5 WHERE object = 'whole'",
+		"a dead content that never died":                "UPDATE drive_content SET state = 'dead', owner_id = NULL, node_id = NULL, wrapped_key = '' WHERE object = 'whole'",
+		"a content that died and is not dead":           "UPDATE drive_content SET died_at = 5 WHERE object = 'whole'",
+		"a member with a drive removed":                 "DELETE FROM app_user WHERE name = 'ann'",
+	} {
+		if err := exec(q); err == nil {
+			t.Errorf("the store accepted %s", what)
+		}
+	}
+	// A node in the trash gives its name back to the folder, and cannot come
+	// out of the trash onto a name that was taken meanwhile.
+	must("UPDATE drive_node SET trashed_at = 5 WHERE name = 'a.txt'")
+	must("INSERT INTO drive_node(owner_id, parent_id, kind, name, name_fold, created_at, changed_at) VALUES (" + user("ann") + ", " + node("Docs") + ", 'folder', 'A.txt', 'A.TXT', 0, 0)")
+	if err := exec("UPDATE drive_node SET trashed_at = 0 WHERE name = 'a.txt'"); err == nil {
+		t.Error("the store accepted two nodes of one name out of the trash")
+	}
+	// A replaced file: the content it had is kept, and the file has one content.
+	must("UPDATE drive_content SET state = 'kept', kept_at = 5 WHERE object = 'whole'")
+	must(content(node("a.txt"), "newer", "whole", bytes("g", 32), bytes("x", 16), bytes("k", 60)))
+	// A drive removed whole: its contents dead first, then its nodes, each
+	// with what is under it and its shares. The rows of the dead stay.
+	must("UPDATE drive_content SET " + dead + " WHERE owner_id = " + user("ann"))
+	must("DELETE FROM drive_node WHERE owner_id = " + user("ann") + " AND parent_id IS NULL")
+	for table, want := range map[string]int64{"drive_node": 1, "drive_share": 0, "drive_content": 4, "drive_quota": 2} {
+		if n, err := countRows(ctx, db, table); err != nil || n != want {
+			t.Fatalf("%d rows of %s after ann's nodes went, want %d: %v", n, table, want, err)
+		}
+	}
+	// The member can now be removed: the dead rows name no one, and the quota
+	// goes with the member.
+	must("DELETE FROM app_user WHERE name = 'ann'")
+	for table, want := range map[string]int64{"drive_content": 4, "drive_quota": 1} {
+		if n, err := countRows(ctx, db, table); err != nil || n != want {
+			t.Fatalf("%d rows of %s after ann went, want %d: %v", n, table, want, err)
+		}
+	}
+	must("DELETE FROM drive_content")
+	must("DELETE FROM drive_node")
+	must("DELETE FROM app_user WHERE name = 'bob'")
+	if n, err := countRows(ctx, db, "drive_quota"); err != nil || n != 0 {
+		t.Fatalf("%d quotas outlived their members: %v", n, err)
 	}
 }
 
