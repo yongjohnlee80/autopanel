@@ -439,7 +439,7 @@ func (m *apiModule) note(ctx context.Context, actor, action, subject, outcome st
 // the management of users. A session of the app host never reaches them,
 // whatever its role.
 var adminAreas = map[string]bool{"sys": true, "sys.admin": true, "gate": true, "certs": true, "firewall": true,
-	"services": true, "mail.admin": true, "site.admin": true}
+	"services": true, "mail.admin": true, "site.admin": true, "drive.admin": true}
 
 func adminVerb(c module.Contract) bool {
 	return adminAreas[c.AreaOf()] || strings.HasPrefix(c.Verb, "auth.user.")

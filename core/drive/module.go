@@ -1,0 +1,300 @@
+package drive
+
+import (
+	"context"
+
+	"github.com/yongjohnlee80/autopanel/internal/module"
+)
+
+// THE VERBS — a member's drive, as the applications' page calls it. Each is
+// a transaction of the store and touches no bucket. Who may do what is the
+// table in access.go, read inside the transaction for every call.
+//
+// Decision: docs/decisions/drive.md
+
+// Caller is who calls, as the drive needs to know them.
+type Caller struct {
+	ID      int64
+	Session []byte // the SHA-256 of the session's cookie; none on the console
+}
+
+// People finds who calls.
+type People interface {
+	// Caller is the user a call is for: signed in from a browser, or on the
+	// console. An error for no one, and for an API token: a token reaches no
+	// drive.
+	Caller(ctx context.Context) (Caller, error)
+}
+
+// Switch is whether the drive is on, on this host. It is off until an
+// administrator turns it on.
+type Switch interface {
+	On(ctx context.Context) (bool, error)
+	Set(ctx context.Context, on bool) error
+}
+
+// Module is drive.*.
+type Module struct {
+	drive  *Drive
+	people People
+	sw     Switch
+}
+
+// NewModule is the drive's verbs over d. With nothing given it only lists
+// its contracts.
+func NewModule(d *Drive, people People, sw Switch) *Module {
+	return &Module{drive: d, people: people, sw: sw}
+}
+
+func (m *Module) Name() string { return "drive" }
+
+func (m *Module) Errors() []module.PublicError {
+	return []module.PublicError{
+		{Err: ErrNotFound, Code: -32400, Name: "drive.not_found", Message: "no such file"},
+		{Err: ErrNotYours, Code: -32401, Name: "drive.not_yours", Message: "that is not yours to change"},
+		{Err: ErrBadName, Code: -32402, Name: "drive.bad_name", Message: "a name is 1 to 255 bytes, with no slash and no control character, and not . or .."},
+		{Err: ErrNameTaken, Code: -32403, Name: "drive.name_taken", Message: "the folder has something of that name"},
+		{Err: ErrNotAFolder, Code: -32404, Name: "drive.not_a_folder", Message: "that is no folder"},
+		{Err: ErrTrashed, Code: -32405, Name: "drive.trashed", Message: "that is in the trash: restore it first"},
+		{Err: ErrNotTrashed, Code: -32406, Name: "drive.not_trashed", Message: "only what is in the trash is restored or purged: put it in the trash first"},
+		{Err: ErrFolderTrashed, Code: -32407, Name: "drive.folder_trashed", Message: "its folder is in the trash: restore the folder"},
+		{Err: ErrCycle, Code: -32408, Name: "drive.cycle", Message: "a folder cannot move into itself or anything under it"},
+		{Err: ErrTooDeep, Code: -32409, Name: "drive.too_deep", Message: "folders nest too deep"},
+		{Err: ErrFolderFull, Code: -32410, Name: "drive.folder_full", Message: "the folder is full"},
+		{Err: ErrTooManyNodes, Code: -32411, Name: "drive.too_many", Message: "the drive holds too many folders and files"},
+		{Err: ErrOtherDrive, Code: -32412, Name: "drive.other_drive", Message: "a folder or a file stays in its owner's drive: share it instead"},
+		{Err: ErrNoMember, Code: -32413, Name: "drive.no_member", Message: "no enabled member has that name"},
+		{Err: ErrBadShare, Code: -32414, Name: "drive.bad_share", Message: "a share is read, write or none, with a member who is not the owner"},
+		{Err: ErrTooManyShares, Code: -32415, Name: "drive.too_many_shares", Message: "shared with too many members"},
+		{Err: ErrQuotaFull, Code: -32416, Name: "drive.full", Message: "the drive is full"},
+		{Err: ErrTooLarge, Code: -32417, Name: "drive.too_large", Message: "the file is too large"},
+		{Err: ErrBusy, Code: -32418, Name: "drive.busy", Message: "too many uploads at once; try again shortly"},
+		{Err: ErrQuotaInUse, Code: -32419, Name: "drive.quota_in_use", Message: "the drive holds more than that"},
+		{Err: ErrOff, Code: -32420, Name: "drive.off", Message: "the drive is off on this host"},
+		{Err: ErrNotMember, Code: -32421, Name: "drive.not_member", Message: "the drive is a member's, signed in: a token reaches no drive"},
+	}
+}
+
+const since = 13
+
+func (m *Module) Verbs() []module.Verb {
+	// A member's verb names their own files: nothing of its param is recorded.
+	mine := func(c module.Contract) module.Contract {
+		c.Area, c.Since, c.Session, c.Personal = "drive", since, true, true
+		return c
+	}
+	admin := func(c module.Contract) module.Contract {
+		c.Area, c.Since, c.Session = "drive.admin", since, true
+		return c
+	}
+	return []module.Verb{
+		module.Handle(mine(module.Contract{Verb: "drive.list", Param: "{folder?, of?: trash | shared, after?}", Result: "{path: [{id, name}], nodes: [{id, kind, name, size, changed, owner?, added_by?, mine, write}], next?}",
+			Doc: "One page of a folder you may read (none: the root of your drive), of your trash, or of what other members shared with you. after is the next of the page before."}), m.list),
+		module.Handle(mine(module.Contract{Verb: "drive.folder.add", Mutates: true, Param: "{folder?, name}", Result: "{id, kind, name, ...}",
+			Doc: "Makes a folder in a folder you may change (none: the root of your drive). In a folder shared with you it is the folder owner's, and counts in their drive."}), m.folderAdd),
+		module.Handle(mine(module.Contract{Verb: "drive.node.rename", Mutates: true, Param: "{id, name}", Result: "{id, kind, name, ...}",
+			Doc: "Renames a folder or a file: yours, or one under a folder shared with you to change."}), m.rename),
+		module.Handle(mine(module.Contract{Verb: "drive.node.move", Mutates: true, Param: "{id, to?}", Result: "{id, kind, name, ...}",
+			Doc: "Moves a folder or a file into the folder to (none: the drive's root), within one drive. Yours moves anywhere in your drive. One under a folder shared with you to change moves only within that folder."}), m.move),
+		module.Handle(mine(module.Contract{Verb: "drive.node.trash", Mutates: true, Param: "{id}",
+			Doc: "Puts a folder or a file of yours in the trash, with what is under it. It still counts against your quota, and can be restored."}), m.trash),
+		module.Handle(mine(module.Contract{Verb: "drive.node.restore", Mutates: true, Param: "{id}", Result: "{id, kind, name, ...}",
+			Doc: "Takes a folder or a file of yours out of the trash, back into the folder it was in."}), m.restore),
+		module.Handle(mine(module.Contract{Verb: "drive.node.purge", Mutates: true, Param: "{id?, old?}",
+			Doc: "Removes a folder or a file of yours that is in the trash for good, with what is under it, and gives its space back. With old: true nothing is removed but the contents files had before they were replaced: this one's (no id: the whole drive's), in the trash or not."}), m.purge),
+		module.Handle(mine(module.Contract{Verb: "drive.share.set", Mutates: true, Param: "{id, member, access: read | write | none}",
+			Doc: "Shares a folder or a file of yours with a named member, to read or to change, or ends that share. A folder's share covers what is under it, now and later."}), m.shareSet),
+		module.Handle(mine(module.Contract{Verb: "drive.share.list", Param: "{id}", Result: "[{member, access}]",
+			Doc: "The members a folder or a file of yours is shared with."}), m.shareList),
+		module.Handle(mine(module.Contract{Verb: "drive.quota", Result: "{allowed, used, reserved, trash, kept, nodes}",
+			Doc: "Your drive's figures, in bytes: what it may hold, what it holds, what uploads under way have reserved, and what you could purge: the trash, and the old contents of replaced files."}), m.quota),
+
+		module.Handle(admin(module.Contract{Verb: "drive.get", Discloses: module.Plain, Result: "{on}",
+			Doc: "Whether the drive is on, on this host."}), m.get),
+		module.Handle(admin(module.Contract{Verb: "drive.set", Mutates: true, Privileged: true, Param: "{on}", Result: "{on}",
+			Doc: "Turns the drive on or off for every member. Off, no member's verb answers; nothing is removed."}), m.set),
+		module.Handle(admin(module.Contract{Verb: "drive.usage", Discloses: module.Plain, Result: "[{member, allowed, used, reserved, trash, kept, nodes}]",
+			Doc: "Each drive's size, in bytes and in folders and files. No name of a file, and no file."}), m.usage),
+		module.Handle(admin(module.Contract{Verb: "drive.quota.set", Mutates: true, Param: "{name, allowed}", Result: "{member, allowed, used, reserved}",
+			Doc: "Sets how many bytes the drive of the member name may hold. A figure below what it holds is refused."}), m.quotaSet),
+		module.Handle(admin(module.Contract{Verb: "drive.remove", Mutates: true, Privileged: true, Param: "{name}",
+			Doc: "Removes the drive of the member name whole: every folder, file and share of it. It cannot be undone."}), m.remove),
+	}
+}
+
+// member is the caller of a member's verb, once the drive is on.
+func (m *Module) member(ctx context.Context) (Caller, error) {
+	on, err := m.sw.On(ctx)
+	switch {
+	case err != nil:
+		return Caller{}, err
+	case !on:
+		return Caller{}, ErrOff
+	}
+	return m.people.Caller(ctx)
+}
+
+// ListAsk is drive.list's param.
+type ListAsk struct {
+	Folder int64  `json:"folder"`
+	Of     string `json:"of"`
+	After  string `json:"after"`
+}
+
+func (m *Module) list(ctx context.Context, p ListAsk) (Listing, error) {
+	who, err := m.member(ctx)
+	if err != nil {
+		return Listing{}, err
+	}
+	return m.drive.List(ctx, who.ID, p.Of, p.Folder, p.After)
+}
+
+// NodeAsk names a node, and what a verb takes with it.
+type NodeAsk struct {
+	ID     int64  `json:"id"`
+	Folder int64  `json:"folder"`
+	To     int64  `json:"to"`
+	Name   string `json:"name"`
+	Old    bool   `json:"old"`
+}
+
+// NodeView is a node as a verb answers the one it changed.
+type NodeView struct {
+	ID      int64  `json:"id"`
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+	Size    int64  `json:"size"`
+	Changed int64  `json:"changed"`
+}
+
+// changed answers the node a verb changed.
+func changed(n Node, err error) (NodeView, error) {
+	if err != nil {
+		return NodeView{}, err
+	}
+	return NodeView{ID: n.ID, Kind: n.Kind, Name: n.Name, Size: n.Size, Changed: n.Changed}, nil
+}
+
+func (m *Module) folderAdd(ctx context.Context, p NodeAsk) (NodeView, error) {
+	who, err := m.member(ctx)
+	if err != nil {
+		return NodeView{}, err
+	}
+	return changed(m.drive.AddFolder(ctx, who.ID, p.Folder, p.Name))
+}
+
+func (m *Module) rename(ctx context.Context, p NodeAsk) (NodeView, error) {
+	who, err := m.member(ctx)
+	if err != nil {
+		return NodeView{}, err
+	}
+	return changed(m.drive.Rename(ctx, who.ID, p.ID, p.Name))
+}
+
+func (m *Module) move(ctx context.Context, p NodeAsk) (NodeView, error) {
+	who, err := m.member(ctx)
+	if err != nil {
+		return NodeView{}, err
+	}
+	return changed(m.drive.Move(ctx, who.ID, p.ID, p.To))
+}
+
+func (m *Module) trash(ctx context.Context, p NodeAsk) (struct{}, error) {
+	who, err := m.member(ctx)
+	if err != nil {
+		return struct{}{}, err
+	}
+	return struct{}{}, m.drive.Trash(ctx, who.ID, p.ID)
+}
+
+func (m *Module) restore(ctx context.Context, p NodeAsk) (NodeView, error) {
+	who, err := m.member(ctx)
+	if err != nil {
+		return NodeView{}, err
+	}
+	return changed(m.drive.Restore(ctx, who.ID, p.ID))
+}
+
+func (m *Module) purge(ctx context.Context, p NodeAsk) (struct{}, error) {
+	who, err := m.member(ctx)
+	if err != nil {
+		return struct{}{}, err
+	}
+	return struct{}{}, m.drive.Purge(ctx, who.ID, p.ID, p.Old)
+}
+
+// ShareAsk is drive.share.set's param, and drive.share.list's.
+type ShareAsk struct {
+	ID     int64  `json:"id"`
+	Member string `json:"member"`
+	Access string `json:"access"`
+}
+
+func (m *Module) shareSet(ctx context.Context, p ShareAsk) (struct{}, error) {
+	who, err := m.member(ctx)
+	if err != nil {
+		return struct{}{}, err
+	}
+	return struct{}{}, m.drive.SetShare(ctx, who.ID, p.ID, p.Member, p.Access)
+}
+
+func (m *Module) shareList(ctx context.Context, p ShareAsk) ([]Shared, error) {
+	who, err := m.member(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return m.drive.Shares(ctx, who.ID, p.ID)
+}
+
+func (m *Module) quota(ctx context.Context, _ struct{}) (Usage, error) {
+	who, err := m.member(ctx)
+	if err != nil {
+		return Usage{}, err
+	}
+	return m.drive.QuotaOf(ctx, who.ID)
+}
+
+// State is drive.get's answer, and drive.set's param and answer.
+type State struct {
+	On bool `json:"on"`
+}
+
+func (m *Module) get(ctx context.Context, _ struct{}) (State, error) {
+	on, err := m.sw.On(ctx)
+	return State{On: on}, err
+}
+
+func (m *Module) set(ctx context.Context, p State) (State, error) {
+	return p, m.sw.Set(ctx, p.On)
+}
+
+func (m *Module) usage(ctx context.Context, _ struct{}) ([]Usage, error) {
+	return m.drive.Usages(ctx)
+}
+
+// QuotaAsk names a member's drive, and for drive.quota.set what it may hold.
+// The member is "name" so that the audit log's entry of an administrator's
+// act names whose drive it was.
+type QuotaAsk struct {
+	Name    string `json:"name"`
+	Allowed int64  `json:"allowed"`
+}
+
+func (m *Module) quotaSet(ctx context.Context, p QuotaAsk) (Usage, error) {
+	who, err := m.people.Caller(ctx)
+	if err != nil {
+		return Usage{}, err
+	}
+	if p.Allowed < 0 {
+		return Usage{}, module.ErrInvalidParams
+	}
+	return m.drive.SetQuota(ctx, who.ID, p.Name, p.Allowed)
+}
+
+func (m *Module) remove(ctx context.Context, p QuotaAsk) (struct{}, error) {
+	who, err := m.people.Caller(ctx)
+	if err != nil {
+		return struct{}{}, err
+	}
+	return struct{}{}, m.drive.RemoveDrive(ctx, who.ID, p.Name)
+}

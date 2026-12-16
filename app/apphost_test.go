@@ -563,20 +563,28 @@ func TestTheSessionVerbsAreExactlyThese(t *testing.T) {
 	if err := m.serve(append(mods, m)...); err != nil {
 		t.Fatal(err)
 	}
-	want := "auth.passphrase.change auth.session.end auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.whoami"
-	var got []string
+	want := "auth.passphrase.change auth.session.end auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.whoami" +
+		" drive.folder.add drive.get drive.list drive.node.move drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.quota.set drive.remove drive.set drive.share.list drive.share.set drive.usage"
+	// The drive's administration is the admin host's: an app host's session
+	// never reaches it, whatever its role.
+	adminOnly := "drive.get drive.quota.set drive.remove drive.set drive.usage"
+	var got, kept []string
 	for v := range m.sessionVerbs {
 		got = append(got, v)
 		if m.sessionVerbs[v].Public {
 			t.Errorf("%s: a session-only verb a token may call", v)
 		}
+		if _, ok := m.appVerbSet[v]; !ok {
+			kept = append(kept, v)
+		}
 	}
 	sort.Strings(got)
+	sort.Strings(kept)
 	if strings.Join(got, " ") != want {
 		t.Fatalf("the session verbs:\n got %s\nwant %s", strings.Join(got, " "), want)
 	}
-	if len(m.appVerbSet) != len(m.sessionVerbs) {
-		t.Fatal("a self-service verb is kept from the app host")
+	if strings.Join(kept, " ") != adminOnly {
+		t.Fatalf("the verbs kept from the app host:\n got %s\nwant %s", strings.Join(kept, " "), adminOnly)
 	}
 }
 

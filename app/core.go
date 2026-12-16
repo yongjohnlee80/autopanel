@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
 	"github.com/yongjohnlee80/autopanel/core/forward"
 	coresite "github.com/yongjohnlee80/autopanel/core/site"
 	coretunnel "github.com/yongjohnlee80/autopanel/core/tunnel"
@@ -392,7 +393,10 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 		return fmt.Errorf("the site's auth socket: %w", err)
 	}
 	keepSiteUnit(ctx, st.Sites().Sites, log)
-	mods := []module.Module{am, gm, fm, tm, &certsModule{sw: sw}, sys, firewallModule{fwm}, servicesModule{svcs}, mailMod, apiMod, siteMod}
+	// The drive: its folders, shares and quotas, and the life of an upload.
+	// It is off until an administrator turns it on.
+	driveMod := coredrive.NewModule(coredrive.New(st.Drives(), coredrive.DefaultLimits(), driveSessionLive), drivePeople{am}, driveSwitch{st})
+	mods := []module.Module{am, gm, fm, tm, &certsModule{sw: sw}, sys, firewallModule{fwm}, servicesModule{svcs}, mailMod, apiMod, siteMod, driveMod}
 	if err := apiMod.serve(mods...); err != nil {
 		return err
 	}

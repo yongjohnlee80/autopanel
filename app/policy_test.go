@@ -74,6 +74,13 @@ func TestEveryVerbHasADecision(t *testing.T) {
 		"site.node.protect": {"site", true, false}, "site.node.unprotect": {"site", true, false},
 		"site.doc.remove": {"site", true, false},
 		"site.asset.put":  {"site", true, false}, "site.asset.list": {"site", false, false}, "site.asset.get": {"site", false, false}, "site.asset.remove": {"site", true, false},
+
+		"drive.list": {"drive", false, false}, "drive.folder.add": {"drive", true, false}, "drive.node.rename": {"drive", true, false},
+		"drive.node.move": {"drive", true, false}, "drive.node.trash": {"drive", true, false}, "drive.node.restore": {"drive", true, false},
+		"drive.node.purge": {"drive", true, false}, "drive.share.set": {"drive", true, false}, "drive.share.list": {"drive", false, false},
+		"drive.quota": {"drive", false, false},
+		"drive.get":   {"drive.admin", false, true}, "drive.set": {"drive.admin", true, false}, "drive.usage": {"drive.admin", false, true},
+		"drive.quota.set": {"drive.admin", true, false}, "drive.remove": {"drive.admin", true, false},
 	}
 	seen := map[string]bool{}
 	var unplaced []string
@@ -125,6 +132,13 @@ func TestWhatEachRoleReaches(t *testing.T) {
 		{auth.RoleOperator, "sys.gate.stop", false}, {auth.RoleOperator, "auth.user.add", false}, {auth.RoleOperator, "mail.setup", true},
 		{auth.RoleAdmin, "auth.user.add", true}, {auth.RoleAdmin, "sys.gate.stop", true},
 		{auth.RoleViewer, "auth.passphrase.change", true}, {auth.RoleViewer, "auth.user.list", false},
+		// The drive: every role has one, and changes its own; only an
+		// administrator turns it on, sets a quota or removes a drive.
+		{auth.RoleMember, "drive.list", true}, {auth.RoleMember, "drive.folder.add", true}, {auth.RoleMember, "drive.node.purge", true},
+		{auth.RoleViewer, "drive.share.set", true}, {auth.RoleMail, "drive.quota", true}, {auth.RoleOperator, "drive.node.move", true},
+		{auth.RoleMember, "drive.set", false}, {auth.RoleMember, "drive.get", false}, {auth.RoleMember, "drive.usage", false},
+		{auth.RoleViewer, "drive.usage", false}, {auth.RoleOperator, "drive.quota.set", false}, {auth.RoleOperator, "drive.remove", false},
+		{auth.RoleAdmin, "drive.set", true}, {auth.RoleAdmin, "drive.remove", true}, {auth.RoleAdmin, "drive.list", true},
 	} {
 		if got := auth.Allows(x.role, c[x.verb]); got != x.want {
 			t.Errorf("%s calling %s: %v, want %v", x.role, x.verb, got, x.want)

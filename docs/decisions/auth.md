@@ -7,7 +7,8 @@ what the code relies on.
 
 **Decided:** every panel user has a role, `admin`, `operator`, `mail`, `viewer` or `member`. Each verb is
 allowed to a role by its contract: its **area** (`sys`, `sys.admin`, `gate`, `certs`, `services`,
-`mail`, `mail.admin`, `auth`), whether it **mutates**, and whether its answer is **sensitive**.
+`mail`, `mail.admin`, `auth`, `site`, `site.admin`, `drive`, `drive.admin`), whether it **mutates**, and
+whether its answer is **sensitive**.
 
 | Area | admin | operator | mail | viewer | member |
 |---|---|---|---|---|---|
@@ -19,12 +20,17 @@ allowed to a role by its contract: its **area** (`sys`, `sys.admin`, `gate`, `ce
 | mail (domains, accounts, records) | all | all | all | read | none |
 | mail.admin (setting mail up, repairing it) | all | all | none | none | none |
 | auth (users, tokens) | all | own account | own account | own account | own account |
+| drive (one's own folders and files, and what is shared with one) | all | all | all | all | all |
+| drive.admin (turning the drive on, quotas, removing a drive) | all | none | none | none | none |
 
 - **Read** means a verb that changes nothing and is not sensitive.
 - **Sensitive** is the default: a verb nobody marked is kept from the read-only roles, so a new
   verb fails closed. Stack logs (a journal can hold a secret a service printed), the file browser and
   preview (the host's files), login sources (people's addresses) and the audit log are sensitive:
   the admin's and the operator's only. Every other read verb is marked plain, one by one.
+- **The drive is every role's.** What a caller may do to a folder or a file is decided by the
+  drive's own table, by owner and share, and the role gives nothing there, an administrator's
+  included ([The drive](drive.md#who-may-do-what)).
 - **Own account** is `auth.whoami`, changing one's own passphrase, one's own two-factor, and one's
   own API tokens.
 
