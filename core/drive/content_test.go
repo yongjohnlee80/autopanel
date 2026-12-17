@@ -1,6 +1,7 @@
 package drive_test
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"sync"
@@ -391,6 +392,56 @@ func TestALeaseSaysAnUploadIsAlive(t *testing.T) {
 		}
 		r.holds("ann", 10, 0)
 	})
+}
+
+// listedThen is a store where something happens between the expiry's list of
+// the uploads that are due and its first change.
+type listedThen struct {
+	drive.Store
+	then func()
+}
+
+func (s listedThen) Due(ctx context.Context, begun, lease, oldest int64, limit int) ([]int64, error) {
+	ids, err := s.Store.Due(ctx, begun, lease, oldest, limit)
+	s.then()
+	return ids, err
+}
+
+// TestAnExpiryReadsTheContentAgain: the expiry lists what is due without
+// holding any drive, so a sender can be heard from before its content is
+// ended. What ends a content is what is true once the expiry holds its drive:
+// one that was renewed, committed or aborted meanwhile is left as it is.
+func TestAnExpiryReadsTheContentAgain(t *testing.T) {
+	for how, c := range map[string]struct {
+		then           func(r *rig, up drive.Claimed) error
+		ended          int
+		state          string
+		used, reserved int64
+	}{
+		"nothing":   {func(*rig, drive.Claimed) error { return nil }, 1, drive.Dead, 0, 0}, // the control: it was due
+		"renewed":   {func(r *rig, up drive.Claimed) error { return r.d.Renew(r.ctx, up.Content, up.Attempt) }, 0, drive.Sending, 0, 10},
+		"committed": {func(r *rig, up drive.Claimed) error { return second(r.commit(up)) }, 0, drive.Whole, 10, 0},
+		"aborted":   {func(r *rig, up drive.Claimed) error { return r.d.Abort(r.ctx, up.Content, up.Attempt) }, 0, drive.Dead, 0, 0},
+	} {
+		each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+			up := r.sent("ann", drive.Upload{Name: "x", Size: 10})
+			// Older than a ticket may be, so that its age alone would end it
+			// if the ticket's time were still asked about; then its lease runs out.
+			for range 20 {
+				r.pass(time.Minute)
+				r.must(r.d.Renew(r.ctx, up.Content, up.Attempt))
+			}
+			r.pass(3 * time.Minute)
+			listed := 0
+			d := drive.New(listedThen{r.drives(), func() { listed++; r.must(c.then(r, up)) }}, r.limits(), live)
+			d.SetNow(func() time.Time { return time.Unix(r.now(), 0) })
+			n, err := d.Expire(r.ctx)
+			if err != nil || n != c.ended || listed != 1 || r.state(up.Content) != c.state {
+				t.Fatalf("%s meanwhile: ended %d (listed %d times), the content is %q: %v", how, n, listed, r.state(up.Content), err)
+			}
+			r.holds("ann", c.used, c.reserved)
+		})
+	}
 }
 
 // TestAnAbortAndAnExpiryInBothOrders: the reservation is given back once.
