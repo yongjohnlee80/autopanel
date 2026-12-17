@@ -232,8 +232,9 @@ or off, setting a quota and removing a drive are in the audit log.
   on the application host.
 - **Removing a drive makes every content of it dead in that transaction,** so every key is erased
   there and an upload under way is refused at its sender's next word.
-- **A member with a drive is not removed.** Once the drive is removed the member can be: the dead
-  rows that are left name no one.
+- **A member whose drive holds anything is not removed,** and the refusal says so
+  (`auth.has_drive`). Once the drive is removed the member can be: the dead rows that are left name
+  no one.
 
 **In the code:** `core/drive/list.go` (`SetQuota`, `Usages`, `RemoveDrive`), `core/drive/module.go`,
 `app/drive.go`.
