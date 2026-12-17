@@ -2,6 +2,7 @@ package drive_test
 
 import (
 	"errors"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
@@ -379,6 +380,7 @@ func TestACommitAgainstAChangeOfRights(t *testing.T) {
 		r                 *rig
 		ann               int64
 		team, sub, hidden int64
+		doc               drive.File // the file a replacement is for
 	}
 	changes := map[string]func(w world){
 		"the share removed":                 func(w world) { w.r.share("ann", w.team, "wim", drive.AccessNone) },
@@ -427,6 +429,64 @@ func TestACommitAgainstAChangeOfRights(t *testing.T) {
 			}
 			r.holds("ann", 10, 0)
 		})
+	}
+	// The same for an upload that replaces a file, and for that file moved out
+	// of the share by itself: refused, the file keeps the content it had.
+	replacing := maps.Clone(changes)
+	replacing["the file moved out of the share"] = func(w world) {
+		_, err := w.r.d.Move(w.r.ctx, w.ann, w.doc.ID, w.hidden)
+		w.r.must(err)
+	}
+	begins := map[string]func(w world) drive.Upload{
+		"by its name": func(w world) drive.Upload {
+			return drive.Upload{Folder: w.sub, Name: "doc.txt", Size: 10, Replace: true}
+		},
+		"by its number": func(w world) drive.Upload { return drive.Upload{File: w.doc.ID, Size: 10} },
+	}
+	for begun, ask := range begins {
+		for how, change := range replacing {
+			how := begun + ", " + how
+			setup := func(r *rig) (world, drive.Claimed) {
+				w := world{r: r, ann: r.who("ann")}
+				w.team, w.hidden = r.mkdir("ann", 0, "team"), r.mkdir("ann", 0, "hidden")
+				w.sub = r.mkdir("ann", w.team, "sub")
+				w.doc = r.put("ann", w.sub, "doc.txt", 100)
+				r.share("ann", w.team, "wim", drive.AccessWrite)
+				return w, r.sent("wim", ask(w))
+			}
+			each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+				w, up := setup(r)
+				r.holds("ann", 100, 10)
+				was, _ := r.node(w.doc.ID)
+				change(w)
+				if r.state(up.Content) != drive.Sending { // the control: nothing but the commit ends it
+					t.Fatalf("%s: the content is %q before its commit", how, r.state(up.Content))
+				}
+				if _, err := r.commit(up); !errors.Is(err, drive.ErrStopped) {
+					t.Fatalf("%s before the commit: %v", how, err)
+				}
+				if r.state(up.Content) != drive.Dead {
+					t.Fatalf("%s: the content is %q", how, r.state(up.Content))
+				}
+				n, there := r.node(w.doc.ID)
+				if !there || n.Content != was.Content || n.Size != 100 || r.state(was.Content) != drive.Whole {
+					t.Fatalf("%s: the file is %+v, %v; it was %+v", how, n, there, was)
+				}
+				r.holds("ann", 100, 0)
+			})
+			each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+				w, up := setup(r)
+				if _, err := r.commit(up); err != nil {
+					t.Fatal(err)
+				}
+				change(w)
+				n, there := r.node(w.doc.ID)
+				if !there || n.Owner != w.ann || n.Content != up.Content || n.Size != 10 {
+					t.Fatalf("%s after the commit: the file %+v, %v", how, n, there)
+				}
+				r.holds("ann", 110, 0) // the content it had is kept, and counted
+			})
+		}
 	}
 	// A member disabled and enabled again before the commit, with the session
 	// still theirs: the commit is taken. What refuses is what is true when the
