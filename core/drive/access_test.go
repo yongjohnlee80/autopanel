@@ -152,6 +152,13 @@ func TestWhereANodeMayMove(t *testing.T) {
 	second := func(who int64) drive.Place { return place(who, twoShares, folder(60, 0)) }
 	inTeamTwo := func(who int64) drive.Place { return place(who, twoShares, folder(20, 0), file(21, 20)) }
 	elsewhere := drive.Place{Owner: other, Chain: []drive.Node{{ID: 70, Owner: other, Kind: drive.KindFolder}}}
+	// the same folder of another member's, shared with the owner to change:
+	// they may add a file there, and still move none of their own into it
+	shared := elsewhere
+	shared.Shared = map[int64]bool{70: true}
+	if !drive.May(owner, drive.ActAdd, shared) { // the control: only its being another drive refuses the move
+		t.Fatal("a writer may not add to the folder shared with them")
+	}
 
 	for _, c := range []struct {
 		name     string
@@ -163,6 +170,7 @@ func TestWhereANodeMayMove(t *testing.T) {
 		{"the owner, to the root", owner, inSub(owner), root(owner), true},
 		{"the owner, a shared folder itself", owner, team(owner), private(owner), true},
 		{"the owner, into another member's drive", owner, inTeam(owner), elsewhere, false},
+		{"the owner, into a folder another member shared with them", owner, inTeam(owner), shared, false},
 		{"a writer, deeper within the folder given", writer, inTeam(writer), sub(writer), true},
 		{"a writer, up within the folder given", writer, inSub(writer), team(writer), true},
 		{"a writer, out to the root", writer, inTeam(writer), root(writer), false},
