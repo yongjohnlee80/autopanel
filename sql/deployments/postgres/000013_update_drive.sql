@@ -45,6 +45,9 @@
 --                for_file the file it replaces when begun as a replacement.
 --                Plain numbers: the commit reads what is there then
 --   ticket       SHA-256 of its ticket; the ticket itself is kept nowhere
+--   committed_as the name its file had at the commit: what the commit answered,
+--                and answers again whatever the file is called since; whole
+--                and kept only
 --   session      SHA-256 of the cookie of the session that began it
 --   attempt      random, set when its one sender claims it
 --   lease_until  until when its sender is taken to be alive
@@ -106,6 +109,7 @@ CREATE TABLE IF NOT EXISTS drive_content (
   for_parent   bigint NOT NULL DEFAULT 0,
   for_name     text COLLATE "C" NOT NULL DEFAULT '',
   for_file     bigint NOT NULL DEFAULT 0,
+  committed_as text COLLATE "C" NOT NULL DEFAULT '',
   ticket       bytea NOT NULL UNIQUE,
   session      bytea NOT NULL,
   attempt      bytea NOT NULL DEFAULT ''::bytea,
@@ -122,6 +126,7 @@ CREATE TABLE IF NOT EXISTS drive_content (
   CHECK ((state = 'dead') = (died_at > 0)),
   CHECK ((state IN ('whole', 'kept')) = (node_id IS NOT NULL)),
   CHECK ((state IN ('whole', 'kept')) = (length(wrapped_key) > 0)),
+  CHECK ((state IN ('whole', 'kept')) = (committed_as <> '')),
   CHECK (state = 'dead' OR (state = 'pending') = (length(attempt) = 0)),
   CHECK (state = 'dead' OR (state = 'kept') = (kept_at > 0))
 );

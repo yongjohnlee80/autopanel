@@ -374,7 +374,7 @@ func (t *driveTx) noBytes() string {
 
 // deaden is what makes contents dead: no owner, no file, no key.
 func (t *driveTx) deaden() string {
-	return "UPDATE drive_content SET state = 'dead', owner_id = NULL, node_id = NULL, wrapped_key = " + t.noBytes() + ", died_at = ? "
+	return "UPDATE drive_content SET state = 'dead', owner_id = NULL, node_id = NULL, committed_as = '', wrapped_key = " + t.noBytes() + ", died_at = ? "
 }
 
 func (t *driveTx) freed(stmt string, args ...any) (bytes int64) {
@@ -411,13 +411,13 @@ func (t *driveTx) RemoveShare(node, member int64) {
 	t.exec("DELETE FROM drive_share WHERE node_id = ? AND member_id = ?", node, member)
 }
 
-const driveContentCols = "id, COALESCE(owner_id, 0), COALESCE(by_id, 0), COALESCE(node_id, 0), object, wrapped_key, key_gen, format, size, chunk, state, for_parent, for_name, for_file, ticket, session, attempt, lease_until, begun_at, committed_at, kept_at, died_at"
+const driveContentCols = "id, COALESCE(owner_id, 0), COALESCE(by_id, 0), COALESCE(node_id, 0), object, wrapped_key, key_gen, format, size, chunk, state, for_parent, for_name, for_file, committed_as, ticket, session, attempt, lease_until, begun_at, committed_at, kept_at, died_at"
 
 func (t *driveTx) contents(where string, args ...any) (out []drive.Content) {
 	t.query("SELECT "+driveContentCols+" FROM drive_content WHERE "+where, args, func(rows dao.Rows) error {
 		var c drive.Content
 		err := rows.Scan(&c.ID, &c.Owner, &c.By, &c.Node, &c.Object, &c.Key, &c.KeyGen, &c.Format, &c.Size, &c.Chunk, &c.State,
-			&c.For.Parent, &c.For.Name, &c.For.File, &c.Ticket, &c.Session, &c.Attempt, &c.Lease, &c.Begun, &c.Whole, &c.Kept, &c.Died)
+			&c.For.Parent, &c.For.Name, &c.For.File, &c.Name, &c.Ticket, &c.Session, &c.Attempt, &c.Lease, &c.Begun, &c.Whole, &c.Kept, &c.Died)
 		out = append(out, c)
 		return err
 	})
@@ -454,8 +454,8 @@ func (t *driveTx) SetContent(c drive.Content) {
 		return "?"
 	}
 	stmt := "UPDATE drive_content SET owner_id = ?, node_id = ?, wrapped_key = " + bytes(c.Key) + ", attempt = " + bytes(c.Attempt) +
-		", key_gen = ?, state = ?, lease_until = ?, committed_at = ?, kept_at = ?, died_at = ? WHERE id = ?"
-	t.exec(stmt, append(args, c.KeyGen, c.State, c.Lease, c.Whole, c.Kept, c.Died, c.ID)...)
+		", key_gen = ?, committed_as = ?, state = ?, lease_until = ?, committed_at = ?, kept_at = ?, died_at = ? WHERE id = ?"
+	t.exec(stmt, append(args, c.KeyGen, c.Name, c.State, c.Lease, c.Whole, c.Kept, c.Died, c.ID)...)
 }
 
 // driveUploadsLock is the advisory lock that makes the count of uploads at

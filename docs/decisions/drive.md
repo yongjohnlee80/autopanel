@@ -81,9 +81,12 @@ reads what it decides from.
   and the session after it holds the row, as they are committed then. A test makes a commit wait
   for the row on PostgreSQL, disables the member meanwhile, and checks the commit is refused.
 - **A read takes no row.** It runs over one moment of the store: a repeatable-read transaction
-  on PostgreSQL, so a list never shows a folder as it was and its contents as they are now.
+  on PostgreSQL, so a list never shows a folder as it was and its contents as they are now. A test
+  ends a share and moves a hidden file into the folder between a list's two reads: the reader is not
+  shown it.
 - **The count of uploads at once spans drives,** so a begin also takes one lock of its own for
-  the count (an advisory lock on PostgreSQL), after the drive's row and never before it.
+  the count (an advisory lock on PostgreSQL), after the drive's row and never before it. A test
+  holds that lock, and two begins wait for it; one gets the last place.
 - **A transaction's first failure ends it.** The store's side of a transaction answers no error
   from a call: after a failure every call does nothing, and the transaction is rolled back with
   that failure whatever the rule went on to decide. A name that is taken is looked for, never
@@ -158,8 +161,9 @@ and works out where the file goes.
 - **A replaced file keeps its old content until the new one is whole.** A failed upload over a
   file changes nothing. The old content is then kept, and still counted, until it is purged.
 - **A commit said again gives the same answer and changes nothing,** while its content is whole
-  and after a newer upload replaced it: the upload did succeed. Once that content is dead the
-  commit is refused.
+  and after a newer upload replaced it: the upload did succeed. The answer is kept with the content,
+  so it is the name the file had then: a sender whose right was taken away since learns no later
+  one. Once that content is dead the commit is refused.
 - **Each row is tested in both orders:** the change before the commit, and after it.
 
 **In the code:** `core/drive/content.go` (`Commit`, `target`), `core/drive/commit_test.go`.

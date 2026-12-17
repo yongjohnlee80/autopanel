@@ -55,7 +55,7 @@ func (d *Drive) signedIn(r Reads, who int64, session []byte) bool {
 // died is c made dead at a time: nothing may read it, its key is erased, it
 // counts against no drive, and its object is owed a delete.
 func died(c Content, at int64) Content {
-	c.State, c.Owner, c.Node, c.Key, c.Died = Dead, 0, 0, nil, at
+	c.State, c.Owner, c.Node, c.Name, c.Key, c.Died = Dead, 0, 0, "", nil, at
 	return c
 }
 
@@ -297,8 +297,9 @@ func (d *Drive) Commit(ctx context.Context, id int64, attempt, wrapped []byte, k
 	err = d.sending(ctx, id, attempt, func(tx Tx, c Content) error {
 		switch c.State {
 		case Whole, Kept:
-			n, _ := tx.Node(c.Node)
-			out = File{ID: n.ID, Name: n.Name, Size: c.Size}
+			// What it answered then, from its own row: since, the file may have
+			// been renamed by an owner who took the sender's right away.
+			out = File{ID: c.Node, Name: c.Name, Size: c.Size}
 			return nil
 		case Sending:
 		default:
@@ -325,7 +326,7 @@ func (d *Drive) Commit(ctx context.Context, id int64, attempt, wrapped []byte, k
 			file, _ = tx.AddNode(Node{Owner: c.Owner, Parent: parent, Kind: KindFile, Name: name, AddedBy: c.By, Created: now, Changed: now})
 			q.Nodes++
 		}
-		c.State, c.Node, c.Key, c.KeyGen, c.Whole = Whole, file.ID, wrapped, keyGen, now
+		c.State, c.Node, c.Name, c.Key, c.KeyGen, c.Whole = Whole, file.ID, file.Name, wrapped, keyGen, now
 		tx.SetContent(c)
 		q.Reserved -= c.Size
 		q.Used += c.Size

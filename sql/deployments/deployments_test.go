@@ -612,8 +612,12 @@ func checkDrive(t *testing.T, ctx context.Context, db dao.DataConn) {
 	node := func(name string) string { return "(SELECT id FROM drive_node WHERE name = '" + name + "')" }
 	// a content of ann's: its file, object, state, ticket, attempt and key
 	content := func(file, object, state, ticket, attempt, key string) string {
-		return "INSERT INTO drive_content(owner_id, by_id, node_id, object, wrapped_key, format, size, chunk, state, ticket, session, attempt, begun_at) VALUES (" +
-			user("ann") + ", " + user("ann") + ", " + file + ", '" + object + "', " + key + ", 1, 10, 4, '" + state + "', " + ticket + ", " + bytes("s", 32) + ", " + attempt + ", 0)"
+		as := "''"
+		if state == "whole" {
+			as = "'a.txt'"
+		}
+		return "INSERT INTO drive_content(owner_id, by_id, node_id, object, wrapped_key, committed_as, format, size, chunk, state, ticket, session, attempt, begun_at) VALUES (" +
+			user("ann") + ", " + user("ann") + ", " + file + ", '" + object + "', " + key + ", " + as + ", 1, 10, 4, '" + state + "', " + ticket + ", " + bytes("s", 32) + ", " + attempt + ", 0)"
 	}
 	for _, q := range []string{
 		"INSERT INTO app_user(name, created_at) VALUES ('ann', 0)",
@@ -630,7 +634,7 @@ func checkDrive(t *testing.T, ctx context.Context, db dao.DataConn) {
 	} {
 		must(q)
 	}
-	dead := "state = 'dead', owner_id = NULL, node_id = NULL, wrapped_key = '', died_at = 5"
+	dead := "state = 'dead', owner_id = NULL, node_id = NULL, wrapped_key = '', committed_as = '', died_at = 5"
 	for what, q := range map[string]string{
 		"a drive above what it is allowed":              "UPDATE drive_quota SET used = 11 WHERE owner_id = " + user("ann"),
 		"a reservation above what it is allowed":        "UPDATE drive_quota SET reserved = 91 WHERE owner_id = " + user("ann"),
@@ -670,10 +674,13 @@ func checkDrive(t *testing.T, ctx context.Context, db dao.DataConn) {
 		"a size below nothing":                          "UPDATE drive_content SET size = -1 WHERE object = 'whole'",
 		"a kept content with no time":                   "UPDATE drive_content SET state = 'kept' WHERE object = 'whole'",
 		"a whole content with a time it was kept":       "UPDATE drive_content SET kept_at = 5 WHERE object = 'whole'",
-		"a dead content with an owner":                  "UPDATE drive_content SET state = 'dead', node_id = NULL, wrapped_key = '', died_at = 5 WHERE object = 'whole'",
-		"a dead content with a file":                    "UPDATE drive_content SET state = 'dead', owner_id = NULL, wrapped_key = '', died_at = 5 WHERE object = 'whole'",
-		"a dead content with a key":                     "UPDATE drive_content SET state = 'dead', owner_id = NULL, node_id = NULL, died_at = 5 WHERE object = 'whole'",
-		"a dead content that never died":                "UPDATE drive_content SET state = 'dead', owner_id = NULL, node_id = NULL, wrapped_key = '' WHERE object = 'whole'",
+		"a dead content with an owner":                  "UPDATE drive_content SET state = 'dead', committed_as = '', node_id = NULL, wrapped_key = '', died_at = 5 WHERE object = 'whole'",
+		"a dead content with a file":                    "UPDATE drive_content SET state = 'dead', committed_as = '', owner_id = NULL, wrapped_key = '', died_at = 5 WHERE object = 'whole'",
+		"a dead content with a key":                     "UPDATE drive_content SET state = 'dead', committed_as = '', owner_id = NULL, node_id = NULL, died_at = 5 WHERE object = 'whole'",
+		"a dead content that never died":                "UPDATE drive_content SET state = 'dead', committed_as = '', owner_id = NULL, node_id = NULL, wrapped_key = '' WHERE object = 'whole'",
+		"a dead content with the name it had":           "UPDATE drive_content SET state = 'dead', owner_id = NULL, node_id = NULL, wrapped_key = '', died_at = 5 WHERE object = 'whole'",
+		"a whole content that was committed as nothing": "UPDATE drive_content SET committed_as = '' WHERE object = 'whole'",
+		"a content being sent that was committed":       "UPDATE drive_content SET committed_as = 'a.txt' WHERE object = 'sending'",
 		"a content that died and is not dead":           "UPDATE drive_content SET died_at = 5 WHERE object = 'whole'",
 		"a member with a drive removed":                 "DELETE FROM app_user WHERE name = 'ann'",
 	} {
