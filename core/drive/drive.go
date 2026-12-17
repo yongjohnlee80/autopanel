@@ -79,6 +79,7 @@ type Content struct {
 	Chunk   int   // plaintext bytes a chunk
 	State   string
 	For     Target
+	Name    string // the name its file had at the commit, which is the commit's answer for good; whole and kept
 	Ticket  []byte // the SHA-256 of its ticket; the ticket is kept nowhere
 	Session []byte // the SHA-256 of the cookie of the session that began it
 	Attempt []byte // 16 random bytes, set when its one sender claims it

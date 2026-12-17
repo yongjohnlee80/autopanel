@@ -501,6 +501,41 @@ func TestACommitAgainstAChangeOfRights(t *testing.T) {
 	})
 }
 
+// TestACommitSaidAgainGivesItsFirstAnswer: the answer is what the commit
+// made, for good. Its sender may have lost the right since, and the file may
+// have been renamed for that very reason: the new name is not theirs to know.
+func TestACommitSaidAgainGivesItsFirstAnswer(t *testing.T) {
+	for _, state := range []string{drive.Whole, drive.Kept} {
+		each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+			ann := r.who("ann")
+			team := r.mkdir("ann", 0, "team")
+			r.share("ann", team, "wim", drive.AccessWrite)
+			up := r.sent("wim", drive.Upload{Folder: team, Name: "final.txt", Size: 10})
+			// taken meanwhile, so the name it gets is not the one it asked for
+			r.mkdir("ann", team, "FINAL.TXT")
+			first, err := r.commit(up)
+			if err != nil || first.Name != "final (2).txt" || first.Size != 10 {
+				t.Fatalf("the commit: %+v, %v", first, err)
+			}
+			r.share("ann", team, "wim", drive.AccessNone)
+			if state == drive.Kept {
+				if _, err := r.commit(r.sent("ann", drive.Upload{File: first.ID, Size: 11})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := r.d.Rename(r.ctx, ann, first.ID, "private.txt"); err != nil {
+				t.Fatal(err)
+			}
+			if r.state(up.Content) != state { // the control: the state the case is about
+				t.Fatalf("the content is %q, want %q", r.state(up.Content), state)
+			}
+			if again, err := r.commit(up); err != nil || again != first {
+				t.Fatalf("%s: said again the commit answers %+v, %v; it answered %+v", state, again, err, first)
+			}
+		})
+	}
+}
+
 // TestACommitReadsAfterItHoldsTheDrive: disabling a member and ending a
 // session take no drive's lock. A commit that is waiting for the drive when
 // one of them is committed must see it: what it decides from, it reads after
