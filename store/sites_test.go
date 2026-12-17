@@ -11,6 +11,7 @@ import (
 	"github.com/yongjohnlee80/golib/dao"
 
 	"github.com/yongjohnlee80/autopanel/core/site"
+	"github.com/yongjohnlee80/autopanel/internal/auth"
 )
 
 // testUser makes a user and answers its id.
@@ -211,6 +212,13 @@ func TestSiteDocumentsKeepTheirIdentity(t *testing.T) {
 			if _, err := s.conn.ExecContext(ctx, s.q("DELETE FROM app_user WHERE id = ?"), ann); err == nil {
 				t.Fatal("a user who owns a document was removed")
 			}
+			// The panel says what is in the way. Not asked of ann: the first user is never removed, documents or not.
+			if _, err := ss.Create(ctx, site.Doc{Site: blog.ID, Parent: rootOf(t, ss, blog.ID), Kind: site.KindDoc, Slug: "cyds", Format: site.Markdown, Owner: cyd, Visibility: site.Private}, src); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Users().RemoveUser(ctx, cyd); !errors.Is(err, auth.ErrHasDocs) {
+				t.Fatalf("removing a user who owns a document: %v", err)
+			}
 			if _, err := s.conn.ExecContext(ctx, s.q("DELETE FROM app_user WHERE id = ?"), bob); err != nil {
 				t.Fatalf("removing a user a document is shared with: %v", err)
 			}
@@ -219,6 +227,9 @@ func TestSiteDocumentsKeepTheirIdentity(t *testing.T) {
 			}
 			if err := ss.RemoveSite(ctx, blog.ID); err != nil {
 				t.Fatal(err)
+			}
+			if err := s.Users().RemoveUser(ctx, cyd); err != nil {
+				t.Fatalf("removing a user whose documents went with their site: %v", err)
 			}
 			if _, err := ss.DocByID(ctx, keep.ID); !errors.Is(err, site.ErrNotFound) {
 				t.Fatalf("a document outlived its site: %v", err)

@@ -134,6 +134,29 @@ func (us userStore) othersLeft(ctx context.Context, tx dao.TxConn, id int64) (in
 	return n, rows.Scan(&n)
 }
 
+// ownsNothing refuses to remove a user whose files or documents are still
+// there. The tables refuse it too, whatever happens between this read and the
+// delete; their refusal says nothing an administrator could act on.
+func (us userStore) ownsNothing(ctx context.Context, tx dao.TxConn, id int64) error {
+	for _, owned := range []struct {
+		table string
+		held  error
+	}{{"drive_node", auth.ErrHasDrive}, {"drive_content", auth.ErrHasDrive}, {"site_node", auth.ErrHasDocs}} {
+		rows, err := tx.QueryContext(ctx, us.s.q("SELECT 1 FROM "+owned.table+" WHERE owner_id = ? LIMIT 1"), id)
+		if err != nil {
+			return err
+		}
+		found := rows.Next()
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+		if found {
+			return owned.held
+		}
+	}
+	return nil
+}
+
 func (us userStore) setSlot(ctx context.Context, tx dao.TxConn, id int64, slot *keyslot.PassphraseSlot) error {
 	if _, err := tx.ExecContext(ctx, us.s.q("DELETE FROM keyslot WHERE kind = 'passphrase' AND user_id = ?"), id); err != nil {
 		return err
@@ -275,6 +298,9 @@ func (us userStore) RemoveUser(ctx context.Context, id int64) error {
 			} else if n == 0 {
 				return auth.ErrLastAdmin
 			}
+		}
+		if err := us.ownsNothing(ctx, tx, id); err != nil {
+			return err
 		}
 		for _, stmt := range []string{"DELETE FROM api_token WHERE user_id = ?", "DELETE FROM recovery_code WHERE user_id = ?",
 			"DELETE FROM keyslot WHERE user_id = ?", "DELETE FROM app_user WHERE id = ?"} {

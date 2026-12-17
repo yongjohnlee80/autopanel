@@ -117,6 +117,8 @@ var (
 	ErrUserExists  = errors.New("auth: a user of that name exists")
 	ErrLastAdmin   = errors.New("auth: that would leave no admin")
 	ErrRootUser    = errors.New("auth: root is never removed or demoted")
+	ErrHasDrive    = errors.New("auth: the user's drive still holds something")
+	ErrHasDocs     = errors.New("auth: the user still owns documents or folders on a site")
 	ErrBadName     = errors.New("auth: a user's name is a lower-case letter, then letters, digits, . _ -, 32 at most")
 	ErrBadRole     = errors.New("auth: no such role")
 	ErrWeak        = errors.New("auth: that passphrase is too easy to guess")

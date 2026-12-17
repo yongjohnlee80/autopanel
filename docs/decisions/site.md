@@ -37,8 +37,8 @@ writes, and nothing in a published file, is believed about them.
 - **The ID is never used again.** A slug may be reused after a removal; the new document has a new
   ID, and nothing that named the old one (a grant, a path) opens the new.
 - **The owner is the user who first published it, and never changes.** A user who owns documents
-  cannot be removed until the documents are. There is no transfer: a way to give a document
-  another owner would be a way to read it.
+  cannot be removed until the documents are, and the refusal says so (`auth.has_documents`). There
+  is no transfer: a way to give a document another owner would be a way to read it.
 - **An update cannot move, rename or reassign a document:** it runs in one transaction with the
   read it was decided from, and the store keeps the ID, the site, the folder, the slug and the
   owner whatever the update says. Moving is its own verb (below).

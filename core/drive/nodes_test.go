@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/yongjohnlee80/autopanel/core/drive"
+	"github.com/yongjohnlee80/autopanel/internal/auth"
 )
 
 // TestFoldersAndTheirNames: a folder is made in the caller's root or in a
@@ -600,8 +601,20 @@ func TestAnAdministratorsPart(t *testing.T) {
 		}
 
 		// A member with a drive is not removed; one whose drive was removed is.
-		if err := r.st.Users().RemoveUser(r.ctx, ann); err == nil {
-			t.Fatal("a member with a drive was removed")
+		// The refusal says what is in the way, when it is only a folder or only
+		// an upload under way too.
+		r.mkdir("dan", 0, "a folder")
+		if err := r.st.Users().RemoveUser(r.ctx, r.who("dan")); !errors.Is(err, auth.ErrHasDrive) {
+			t.Fatalf("removing a member with only a folder: %v", err)
+		}
+		if err := r.st.Users().RemoveUser(r.ctx, ann); !errors.Is(err, auth.ErrHasDrive) {
+			t.Fatalf("removing a member with a drive: %v", err)
+		}
+		if _, err := r.begin("cat", drive.Upload{Name: "c.txt", Size: 0}); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.st.Users().RemoveUser(r.ctx, r.who("cat")); !errors.Is(err, auth.ErrHasDrive) {
+			t.Fatalf("removing a member whose upload is under way: %v", err)
 		}
 		if err := r.d.RemoveDrive(r.ctx, adm, "nobody"); !errors.Is(err, drive.ErrNoMember) {
 			t.Fatalf("removing nobody's drive: %v", err)
