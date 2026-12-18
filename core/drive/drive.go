@@ -11,6 +11,8 @@ import (
 	"errors"
 	"strconv"
 	"time"
+
+	"github.com/yongjohnlee80/autopanel/core/drive/format"
 )
 
 // What a node is.
@@ -54,8 +56,8 @@ const (
 // WrappedKey the length of a content's key as that format wraps it: a
 // 12-byte nonce, the 32-byte key and a 16-byte tag.
 const (
-	Format     = 1
-	WrappedKey = 12 + 32 + 16
+	Format     = format.Version
+	WrappedKey = format.Wrapped
 )
 
 // Target is where an upload was asked to go.
@@ -146,7 +148,7 @@ func DefaultLimits() Limits {
 	return Limits{
 		File:          5 << 30,
 		Quota:         5 << 30,
-		Chunk:         4 << 20,
+		Chunk:         format.Chunk,
 		UploadsMember: 2,
 		UploadsAll:    4,
 		Ticket:        15 * time.Minute,
