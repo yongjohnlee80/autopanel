@@ -1,10 +1,11 @@
 # The drive
 
 Each member has a drive: folders and files, shared with other members by name. This page grows
-with the feature. So far the store and the rules exist: folders, shares, quotas, the trash, and
-the life of an upload from the moment it is asked for. **No file can be uploaded or downloaded
-yet:** nothing here moves a byte, and no bucket is used. The drive is off on a host until an
-administrator turns it on (`drive.set`).
+with the feature. So far the store and the rules exist (folders, shares, quotas, the trash, and
+the life of an upload from the moment it is asked for), and so do the format a content's bytes
+are encrypted in and the storage that keeps them. **No file can be uploaded or downloaded yet:**
+no process moves a member's bytes, and no host is given a bucket. The drive is off on a host
+until an administrator turns it on (`drive.set`).
 
 ## The structure is the store's; a file's bytes are never in it
 
@@ -201,6 +202,114 @@ folder it was in, or purged.
   contents hold.
 
 **In the code:** `core/drive/nodes.go` (`Trash`, `Restore`, `Purge`).
+
+## How a content is encrypted
+
+**Decided:** a content's bytes are encrypted on the host, before they go anywhere, under a key of
+the content's own, in chunks that each carry their place. A bucket can hand back nothing but the
+bytes that were written, in their order and to their end, without the read failing. The format is
+fixed: what format 1 wrote, every later version reads.
+
+```
+content key  K  = 32 random bytes, a new one for every content
+wrapped key     = nonce | AES-256-GCM(drive key, nonce = 12 random bytes,
+                    aad = "autopanel-drive-key" | uint32(format) | uint64(content) | uint64(size) | uint32(C)) over K
+chunk i         = AES-256-GCM(K, nonce = uint32(0) | uint64(i),
+                    aad = "APD" | uint8(format) | uint64(content) | uint64(i) | uint8(last: 1 or 0)) over plaintext[i*C : (i+1)*C]
+object          = chunk 0 | chunk 1 | ... each C+16 bytes but the last
+C               = 4 MiB for a new content; a content's row says its own, never more
+n (chunks)      = 1 when size is 0, else ceil(size / C)
+object's bytes  = size + 16*n
+```
+
+Every integer is big-endian and of the width written. `content` is the content's number in the
+store.
+
+- **A key seals one content, each chunk once,** so a chunk's number is a safe nonce. The writer
+  goes forward only and seals nothing after a failure. A part the bucket did not take is sent
+  again as the same bytes; nothing is sealed twice under one key and number.
+- **A chunk carries its place:** which content, which chunk, and whether it is the last. A chunk
+  of another content, one out of its order, one repeated, or an object whose last chunk is gone
+  fails the read.
+- **The reader knows what to expect before it reads.** A content's size and chunk size are in its
+  row and bound into its wrapped key, so a row whose figures were changed opens nothing. An object
+  of another length than the content's is refused before a byte of it is read.
+- **No byte of a chunk is given out before the whole chunk passed its check.**
+- **A range is found by arithmetic:** the chunks that cover it, asked of the bucket once, and no
+  other byte. A ranged read shows that those chunks are right. It says nothing of the others.
+- **The edges are fixed.** An empty file is one chunk of no bytes, a 16-byte object, and it is
+  checked like any other. A file of exactly k chunks has k, with no empty one after.
+- **A part of an upload is two chunks,** so every part but the last is of one size, above the
+  5 MiB a bucket asks, and a chunk never lies across two parts. The plaintext is read into the part and sealed where
+  it lies, so an upload holds one part and no more.
+- **A body is exactly the size the content was begun with.** One that ends sooner or goes on is
+  refused, and the last part is never given for one that goes on.
+- **Only what the object holds makes it damaged.** A bucket that failed or a connection that broke
+  is its own error and says nothing of the object.
+- **The size is not hidden.** The object's length gives the file's size to the byte.
+- **The drive's key has generations.** A content's row says which one wrapped its key, and that
+  one opens it after a newer one exists.
+- **The standard library alone** does the encrypting.
+- **The tests hold an object that a second implementation wrote,** from the description above and
+  sharing no code with this one. It reads here, and the same key and bytes write the same object
+  here, byte for byte: the format cannot change unnoticed.
+
+**In the code:** `core/drive/format/format.go`, `core/drive/format/format_test.go`.
+
+## Where contents are kept
+
+**Decided:** contents are kept in an S3-compatible bucket, behind one interface that knows objects
+and their bytes and nothing else: no name, no folder, no member, no key. The drive's rules name no
+bucket, and one package speaks the protocol.
+
+| Verb | What the bucket is asked |
+| --- | --- |
+| put | write an object whole, in one call: a content of one part |
+| begin, part, finish, abort | write an object in parts, one after another from 1 |
+| read | the bytes of a range, and the object's whole length, in one answer |
+| length | how long the object is |
+| remove | delete the object; done also when there was none |
+| unfinished | list the uploads begun and neither finished nor aborted, a page at a time |
+| abort by name | end an upload from that list; done also when it is already gone |
+| objects | list every object, a page at a time |
+
+- **Every verb asks the bucket one thing, and none decides anything.** What is alive, what is
+  removed and when are the core's to say. The storage lists what the bucket holds and does what
+  it is told.
+- **The storage holds no bytes of its own.** A content of one part is put whole and a larger one
+  is sent in parts, by two verbs, so the one part an upload holds is its sender's and nothing is
+  kept twice.
+- **Any failure of a part means it was not taken,** however the failure came: the bucket's own
+  refusal, or a connection that closed while the part was sent. The same bytes are sent again.
+- **A finish's answer is not the last word.** A bucket can answer a finish as done with an error
+  inside, and an answer can be lost after the bucket carried the finish out. A finish says done
+  only when the bucket did; after any other answer the object's length settles it.
+- **"No object" is the bucket's own answer and nothing else.** A bucket that cannot be reached,
+  that is not there, or that failed is an error, never "no object" and never "done": a caller
+  that heard either would forget objects the bucket still keeps. The length of an object asks
+  twice before it says there is none, because the first answer carries no body and a bucket that
+  is not there gives the same one.
+- **Lists go on from the bucket's own place,** given back as it came. A page of unfinished
+  uploads can end among one object's uploads, and each upload is still listed once.
+- **Everything is given explicitly:** the endpoint, the region, the bucket, the key, and how the
+  bucket is addressed. Nothing is read from the environment, from a shared configuration file or
+  from a proxy setting. A request carries a checksum only where the protocol requires one, a call
+  is tried twice at most, and a call's time is its caller's to set.
+- **A connection a transfer,** over HTTP/1.1: what a transfer holds is its part and the socket's
+  buffers, and a slow transfer does not hold up another.
+- **The protocol is spoken by the AWS SDK for Go v2,** in `sdk/s3` and nowhere else: a test fails
+  when any other package imports it, or when the rules come to depend on it. A maintained client
+  signs the requests and reads the answers; the drive adds no code of its own for either.
+- **One suite says what a storage must do,** and every storage passes it: the one in memory, which
+  the drive's own tests run on; the S3 one against a bucket of the test's own, which behaves as
+  Garage v2.6.0 did on a test host; and the S3 one against a real bucket, when one is given.
+  The suite includes a finish answered as done with an error inside, a finish whose answer is
+  lost, a part cut off while it is sent, a bucket out of reach and a bucket that is not there.
+- **A bucket is used for the drive when the suite passes against it.** It passes against Garage
+  v2.6.0. It has been run against no other bucket yet.
+
+**In the code:** `core/drive/storage/storage.go`, `core/drive/storage/memory/memory.go`,
+`core/drive/storage/conformance/conformance.go`, `sdk/s3/s3.go`, `core/drive/boundary_test.go`.
 
 ## The bounds
 
