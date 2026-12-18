@@ -36,6 +36,11 @@
   server is a change to the provider interface and to the conformance suite
   (`core/mail/provider/conformance`), which every SDK, and the server in memory, must pass.
   `core/mail/boundary_test.go` enforces it.
+- **The drive's rules name no bucket.** `core/drive` and what is under it reach a bucket only
+  through `storage.Store`; the protocol a bucket speaks, and the client that speaks it, belong in
+  `sdk/s3` and are imported nowhere else. A change the drive needs of a bucket is a change to the
+  interface and to the conformance suite (`core/drive/storage/conformance`), which every storage,
+  and the one in memory, must pass. `core/drive/boundary_test.go` enforces it.
 - **Two modules that call each other are tested together.** A fake answers for one module only:
   where a module's port is another of AutoPanel's modules (mail's `Stacks` is the services
   module, the services module's `Guard` is mail), at least one test wires the real modules and
