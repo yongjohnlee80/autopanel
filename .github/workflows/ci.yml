@@ -106,6 +106,7 @@ jobs:
             --require-changed-files \
             --exclude '/testdata/' \
             --exclude 'core/mail/provider/conformance/' \
+            --exclude 'core/drive/storage/conformance/' \
             --format markdown > "$RUNNER_TEMP/coverage-report.md"
           status=$?
           cat "$RUNNER_TEMP/coverage-report.md" >> "$GITHUB_STEP_SUMMARY"
