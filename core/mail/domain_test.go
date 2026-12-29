@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,7 +17,17 @@ import (
 // example.org that AutoPanel did not write.
 func twoDomains(t *testing.T) (*Module, *fakeStore, *fakeDNS, State) {
 	t.Helper()
-	m, st, v, _, _, _ := newTestModule(t)
+	m, st, zone, state, _, _ := twoDomainsUp(t)
+	return m, st, zone, state
+}
+
+// twoDomainsUp is twoDomains with what a removal of mail takes down first: the
+// stack's definition on the host, and the gate's mail streams.
+func twoDomainsUp(t *testing.T) (*Module, *fakeStore, *fakeDNS, State, *fakeHost, *atomic.Bool) {
+	t.Helper()
+	m, st, v, _, h, on := newTestModule(t)
+	h.definition = []byte("the mail stack")
+	on.Store(true)
 	state := State{Host: "mail.example.net", CreatedAt: 1, Bootstrapped: 1}
 	st.state = &state
 	st.domains = []string{"example.net", "example.org"}
@@ -28,7 +39,7 @@ func twoDomains(t *testing.T) (*Module, *fakeStore, *fakeDNS, State) {
 	}
 	zone := newFakeDNS(Record{Name: "example.org", Type: "TXT", Value: "google-site-verification=abc"})
 	m.SetDNS(zone)
-	return m, st, zone, state
+	return m, st, zone, state, h, on
 }
 
 // keysOf are the selectors of the DKIM keys the mail server holds for a domain.
@@ -336,4 +347,135 @@ func TestADomainIsNotAddedAgainWhileItsRecordsAreWithdrawn(t *testing.T) {
 	if zone.published("example.org") == 0 {
 		t.Fatal("the pass after published nothing for the domain that is mail's again")
 	}
+}
+
+// TestRemovingMailIsRefusedWhileItHasNoTokenToWithdrawWith: with no DNS token
+// nothing can be withdrawn. Nothing is lost by that for records published by
+// hand, which the store does not name. A record it names is AutoPanel's:
+// removing mail drops the row that names it, and the record would stay
+// published with nothing left to say whose it is. So mail is not removed
+// then, and the refusal comes before any of it is taken down. With a token
+// again, asking again removes it and withdraws every record: a current
+// domain's, the mail host's, and those of a domain removed while there was no
+// token.
+func TestRemovingMailIsRefusedWhileItHasNoTokenToWithdrawWith(t *testing.T) {
+	m, st, zone, state, h, on := twoDomainsUp(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	zone.noToken(true)
+	if _, err := m.domainRemove(ctx, Name{Name: "example.org"}); err != nil {
+		t.Fatalf("removing a domain with no token: %v; want it removed, its records left for a later pass", err)
+	}
+	org, net := zone.published("example.org"), zone.published("example.net")
+	if org == 0 || net == 0 {
+		t.Fatalf("published before mail is removed: %d and %d; want some of each", org, net)
+	}
+
+	if _, err := m.remove(ctx, RemoveAsk{}); !errors.Is(err, ErrRecordsPublished) {
+		t.Fatalf("removing mail with records published and no token: %v; want it refused", err)
+	}
+	if _, ok, _ := st.State(ctx); !ok {
+		t.Fatal("mail's record was dropped though records it published are left")
+	}
+	if owners, _ := st.Owners(ctx); !slices.Contains(owners, "example.org") || !slices.Contains(owners, "example.net") {
+		t.Fatalf("after the refusal the store names records of %v; want both domains still", owners)
+	}
+	if h.definition == nil || !on.Load() {
+		t.Fatalf("the refusal took mail down part of the way: definition %v, streams %v", h.definition != nil, on.Load())
+	}
+	if zone.published("example.org") != org || zone.published("example.net") != net {
+		t.Fatal("the refusal changed the zone")
+	}
+
+	zone.noToken(false)
+	if _, err := m.remove(ctx, RemoveAsk{}); err != nil {
+		t.Fatalf("removing mail once there is a token: %v", err)
+	}
+	if org, net := zone.published("example.org"), zone.published("example.net"); org != 0 || net != 0 {
+		t.Fatalf("after mail is removed: %d records of the removed domain and %d of the other are published still", org, net)
+	}
+	if _, ok, _ := st.State(ctx); ok {
+		t.Fatal("mail's record is left")
+	}
+}
+
+// TestATokenGoneWhileMailIsRemovedLosesNoRecord: the token can go between the
+// refusal's check and the withdrawal. The withdrawal then meets no token, and
+// mail's rows are not dropped for it: asking again with a token finishes.
+func TestATokenGoneWhileMailIsRemovedLosesNoRecord(t *testing.T) {
+	m, st, zone, state, _, _ := twoDomainsUp(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	published := zone.published("example.org") + zone.published("example.net")
+	zone.noTokenAfter(1) // the check is answered; the withdrawal is not
+
+	if _, err := m.remove(ctx, RemoveAsk{}); !errors.Is(err, ErrRecordsPublished) {
+		t.Fatalf("removing mail as the token goes: %v; want it refused", err)
+	}
+	if _, ok, _ := st.State(ctx); !ok {
+		t.Fatal("mail's record was dropped though records it published are left")
+	}
+	if owners, _ := st.Owners(ctx); len(owners) == 0 || zone.published("example.org")+zone.published("example.net") != published {
+		t.Fatalf("after the refusal: the store names records of %v, and the zone holds %d of %d", owners, zone.published("example.org")+zone.published("example.net"), published)
+	}
+
+	zone.noToken(false)
+	if _, err := m.remove(ctx, RemoveAsk{}); err != nil {
+		t.Fatalf("removing mail once there is a token: %v", err)
+	}
+	if left := zone.published("example.org") + zone.published("example.net"); left != 0 {
+		t.Fatalf("after mail is removed %d records are published still", left)
+	}
+}
+
+// TestRemovingMailNeedsNoDNSForWhatItDidNotPublish: what a removal has to
+// withdraw is what the store names, and nothing else needs the DNS provider.
+// Mail whose records were all published by hand is removed with no token. A
+// domain in a zone the token does not reach has no record of AutoPanel's, and
+// does not keep mail from being removed. An SPF record AutoPanel added itself
+// to is left as it is, so it takes no token to forget.
+func TestRemovingMailNeedsNoDNSForWhatItDidNotPublish(t *testing.T) {
+	ctx := context.Background()
+	t.Run("no token ever", func(t *testing.T) {
+		m, st, zone, state, _, _ := twoDomainsUp(t)
+		zone.noToken(true)
+		m.syncAll(ctx, state)
+		if owners, _ := st.Owners(ctx); len(owners) != 0 {
+			t.Fatalf("with no token the store names records of %v", owners)
+		}
+		if _, err := m.remove(ctx, RemoveAsk{}); err != nil {
+			t.Fatalf("removing mail: %v", err)
+		}
+		if _, ok, _ := st.State(ctx); ok {
+			t.Fatal("mail's record is left")
+		}
+	})
+	t.Run("a zone out of the token's reach", func(t *testing.T) {
+		m, st, zone, state, _, _ := twoDomainsUp(t)
+		zone.losesZone("example.org", errors.New("the account has no zone of that name"))
+		m.syncAll(ctx, state)
+		if zone.published("example.org") != 0 || zone.published("example.net") == 0 {
+			t.Fatalf("published: %d in the zone out of reach, %d in the other", zone.published("example.org"), zone.published("example.net"))
+		}
+		if _, err := m.remove(ctx, RemoveAsk{}); err != nil {
+			t.Fatalf("removing mail with a domain whose zone the token does not reach: %v; want it removed, for nothing was published there", err)
+		}
+		if _, ok, _ := st.State(ctx); ok || zone.published("example.net") != 0 {
+			t.Fatalf("after: mail recorded %v, %d records published still", ok, zone.published("example.net"))
+		}
+	})
+	t.Run("a record only added to", func(t *testing.T) {
+		m, st, zone, _, _, _ := twoDomainsUp(t)
+		zone.noToken(true)
+		spf := Record{Name: "example.net", Type: "TXT", Value: "v=spf1 include:_spf.example.com a:mail.example.net -all"}
+		if err := st.PutOwned(ctx, "example.net", Owned{Record: spf, RemoteID: "foreign7", Merged: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.remove(ctx, RemoveAsk{}); err != nil {
+			t.Fatalf("removing mail that only added itself to a record: %v", err)
+		}
+		if _, ok, _ := st.State(ctx); ok {
+			t.Fatal("mail's record is left")
+		}
+	})
 }

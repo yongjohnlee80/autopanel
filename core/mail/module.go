@@ -349,6 +349,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrServer, Code: -32144, Name: "mail.refused", Message: "the mail server refused the change"},
 		{Err: ErrNoRecord, Code: -32146, Name: "mail.no_record", Message: "no needed record of that name and type is held by one AutoPanel did not write"},
 		{Err: ErrNoDNS, Code: -32147, Name: "mail.no_dns", Message: "no DNS token: set one (certs.cloudflare.set) for AutoPanel to publish records"},
+		{Err: ErrRecordsPublished, Code: -32226, Name: "mail.records_published", Message: "AutoPanel published DNS records for mail and has no DNS token to withdraw them with: set one (certs.cloudflare.set), then remove mail again"},
 		{Err: ErrWeakSecret, Code: -32175, Name: "mail.weak_secret", Message: "the mail server made an app password weaker than 128 bits; it is not handed out and stops signing in within ten minutes, and none is handed out until the server is fixed"},
 		{Err: ErrExpired, Code: -32176, Name: "mail.expired", Message: "the app password expired before it was kept, and was destroyed: add another"},
 		{Err: ErrNoAppPassword, Code: -32177, Name: "mail.no_app_password", Message: "the account has no such app password"},
@@ -1712,7 +1713,9 @@ func (m *Module) portsOpen(ctx context.Context, p PortsAsk) (struct{}, error) {
 // through the lockout guard, the stack, the loopback rule, the definition,
 // the DNS records AutoPanel published for each domain, the mail host and any
 // domain removed before whose records are still to withdraw, the settings,
-// and last the record that says mail is set up.
+// and last the record that says mail is set up. It is refused, before any
+// step, while such records are published and there is no token to withdraw
+// them with.
 //
 // Decision: docs/decisions/mail.md#removing-mail
 func (m *Module) remove(ctx context.Context, p RemoveAsk) (struct{}, error) {
@@ -1736,6 +1739,13 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (struct{}, error) {
 			return struct{}{}, ErrHasAccounts
 		}
 	}
+	// Refused before anything is taken down, where it is known already that
+	// the removal cannot finish: records to withdraw, and no token.
+	if owners, err := m.published(ctx); err != nil {
+		return struct{}{}, err
+	} else if len(owners) > 0 && m.tokenless(ctx, owners[0]) {
+		return struct{}{}, ErrRecordsPublished
+	}
 	m.streams(false)
 	if m.firewall != nil {
 		if err := m.firewall.Close(ctx, corefw.OwnerMail, nil); err != nil {
@@ -1756,26 +1766,20 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (struct{}, error) {
 	if err := m.host.RemoveDefinition(ctx); err != nil {
 		return struct{}{}, err
 	}
-	domains, err := m.store.Domains(ctx)
+	// What is to withdraw is what the store names: the records AutoPanel
+	// published for a domain, for the mail host, or for a domain removed
+	// before. Drop forgets them all, so none may be left published: it would
+	// be a stranger's later. A domain whose records were published by hand has
+	// none, and its zone is not asked for.
+	owners, err := m.published(ctx)
 	if err != nil {
 		return struct{}{}, err
-	}
-	// Every owner of a record: the domains, the mail host, and a domain
-	// removed before whose records are not withdrawn yet. Drop forgets them
-	// all, so none may be left published.
-	left, err := m.store.Owners(ctx)
-	if err != nil {
-		return struct{}{}, err
-	}
-	owners := append(domains, st.Host)
-	for _, o := range left {
-		if !slices.Contains(owners, o) {
-			owners = append(owners, o)
-		}
 	}
 	for _, owner := range owners {
-		if _, err := m.keep(ctx, owner, nil); err != nil && !errors.Is(err, ErrNoDNS) {
-			return struct{}{}, err // a record left published would be a stranger's later
+		if _, err := m.keep(ctx, owner, nil); errors.Is(err, ErrNoDNS) {
+			return struct{}{}, ErrRecordsPublished // the token went since the check above
+		} else if err != nil {
+			return struct{}{}, err
 		}
 	}
 	for _, name := range []string{sealedConfig, sealedKey} {

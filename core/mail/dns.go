@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -42,6 +43,10 @@ type DNS interface {
 
 // ErrNoDNS is a DNS with no token to publish with: every record is manual.
 var ErrNoDNS = errors.New("mail: no DNS token: records are published by hand")
+
+// ErrRecordsPublished refuses to remove mail while records AutoPanel
+// published are in a zone and there is no token to withdraw them with.
+var ErrRecordsPublished = errors.New("mail: records AutoPanel published cannot be withdrawn: no DNS token")
 
 // Owned is a record AutoPanel published, as the store keeps it.
 type Owned struct {
@@ -276,6 +281,38 @@ func (m *Module) keep(ctx context.Context, owner string, want []Record) ([]Recor
 		}
 	}
 	return views, nil
+}
+
+// published answers the owners of the records AutoPanel created in a zone and
+// has not withdrawn: what removing mail has to withdraw. A record it only
+// added itself to (someone's SPF) is left as it is, and takes no DNS to
+// forget.
+func (m *Module) published(ctx context.Context) ([]string, error) {
+	owners, err := m.store.Owners(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, o := range owners {
+		owned, err := m.store.Owned(ctx, o)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(owned, func(r Owned) bool { return !r.Merged }) {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+// tokenless reports whether there is no DNS token to reach name's zone with.
+// A provider that fails some other way is not that: it may answer next time.
+func (m *Module) tokenless(ctx context.Context, name string) bool {
+	if m.dns == nil {
+		return true
+	}
+	_, err := m.dns.Zone(ctx, name)
+	return errors.Is(err, ErrNoDNS)
 }
 
 // notFound reports a provider's answer that the record is gone already.

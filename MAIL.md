@@ -475,6 +475,11 @@ ports AutoPanel opened for mail, removes the stack, the loopback rule and the DN
 AutoPanel published, and forgets the setup. If a step fails it says which; running it again
 finishes. Removing the `mail` stack under **Services** is refused: this is the way.
 
+It is also refused, before anything is taken down, while records AutoPanel published are still in
+a zone and there is no Cloudflare token to withdraw them with. Set one under **Certs → Cloudflare
+token…**, then run it again. Records you entered yourself are yours to take out, and never hold
+a removal up.
+
 ## From the command line
 
 Every screen reads and writes through the same calls, as root or with an API token:

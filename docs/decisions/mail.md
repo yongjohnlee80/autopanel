@@ -201,7 +201,8 @@ left, it would be a stranger's later, when the name is someone else's.
   it anew. A reading that fails withdraws nothing.
 - **Removing mail withdraws them too,** with each current domain's and the mail host's, and is
   refused while one cannot be withdrawn: it drops the store's rows, and a record dropped
-  unwithdrawn would stay published with nothing left that names it.
+  unwithdrawn would stay published with nothing left that names it. That holds with no DNS token
+  as well ([Removing mail](#removing-mail)).
 - **A record is AutoPanel's until it is withdrawn, whatever was done to it since.** It is deleted
   by the id the DNS provider gave it. Someone who changes such a record in place, in the time
   between a removal and its withdrawal, has changed a record that will be deleted. To keep a
@@ -218,10 +219,9 @@ or off.
 **Not handled:**
 
 - A removed domain whose zone the token can no longer reach is reported by every pass, until a
-  token reaches it or mail is removed.
-- With no DNS token, nothing is withdrawn and no pass says so: the records are then the
-  administrator's to take out, as they are to publish. The store keeps naming the ones AutoPanel
-  wrote, and a pass withdraws them once a token is set.
+  token reaches it. Mail cannot be removed until then either.
+- With no DNS token, nothing is withdrawn and no pass says so. The store keeps naming the records
+  AutoPanel wrote, and a pass withdraws them once a token is set.
 - The SDK looks for accounts, groups and aliases. Were a domain held at the mail server by
   something else, its keys would be removed and the domain then refused, with the server's words:
   it would stay and sign nothing, until what holds it is removed and the removal asked again. No
@@ -235,7 +235,8 @@ suite's `RemovingADomainTakesItsDKIMKeys`, `TestARemovedDomainsRecordsAreWithdra
 `TestAPassThatCannotReadTheDomainsWithdrawsNothing`,
 `TestADomainAddedAgainDuringAPassKeepsItsRecords`,
 `TestADomainIsNotAddedAgainWhileItsRecordsAreWithdrawn`,
-`TestRemovingMailWithdrawsWhatARemovedDomainLeft`, `TestAMailDomainGoesWithItsDKIMRows`.
+`TestRemovingMailWithdrawsWhatARemovedDomainLeft`,
+`TestRemovingMailIsRefusedWhileItHasNoTokenToWithdrawWith`, `TestAMailDomainGoesWithItsDKIMRows`.
 
 ## The mail host's certificate is AutoPanel's
 
@@ -489,8 +490,30 @@ The server's API key stays unless `purge` is given, since its data stays too. `s
 refuses the mail stack: removed from Services, it would leave mail's record, loopback rule and
 firewall rules behind.
 
-**In the code:** `core/mail/module.go` (`remove`), `core/services/module.go` (`RemoveOwned`),
-`store/mail.go` (`Drop`); `TestMailIsRemovedWholeAndOnlyByMail`.
+**What is withdrawn is what the store names.** A record AutoPanel created is named there until it
+is withdrawn; the last step drops those rows, so each record is withdrawn first. A domain whose
+records were all published by hand has none, and its zone is not asked for: mail set up with no
+token is removed with no token, and a domain in a zone the token does not reach does not keep
+mail from being removed. An SPF record AutoPanel only added itself to is left as it is, so
+forgetting it takes no DNS.
+
+**A removal that cannot withdraw a record is refused.** Mail's rows stay, so asking again
+finishes it:
+
+- With records to withdraw and **no DNS token**, it is refused before anything is taken down
+  (`mail.records_published`): mail keeps running while a token is found. The same answer comes
+  from the withdrawal itself, should the token go between the two.
+- A DNS provider that fails is met at the withdrawal, after the stack is gone. Asking again once
+  it answers finishes the removal.
+
+**Not handled:** there is no way to remove mail and leave its published records behind on
+purpose. An administrator whose token is gone for good, or whose zone has left the account,
+deletes the records at the DNS provider and still cannot have AutoPanel forget them.
+
+**In the code:** `core/mail/module.go` (`remove`), `core/mail/dns.go` (`published`, `tokenless`),
+`core/services/module.go` (`RemoveOwned`), `store/mail.go` (`Drop`);
+`TestMailIsRemovedWholeAndOnlyByMail`, `TestRemovingMailIsRefusedWhileItHasNoTokenToWithdrawWith`,
+`TestATokenGoneWhileMailIsRemovedLosesNoRecord`, `TestRemovingMailNeedsNoDNSForWhatItDidNotPublish`.
 
 ## Repairing access
 

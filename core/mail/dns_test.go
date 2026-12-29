@@ -109,6 +109,13 @@ type fakeDNS struct {
 	held    chan struct{}
 	release chan struct{}
 	holdOne sync.Once
+
+	// No token: Zone answers ErrNoDNS, as the provider's client does with none
+	// sealed. tokenFor, when above 0, is how many Zones are answered first.
+	tokenless bool
+	tokenFor  int
+	lostAt    string // when set, Zone fails for this owner: its zone is out of the token's reach
+	lost      error
 }
 
 func newFakeDNS(rs ...Record) *fakeDNS {
@@ -123,7 +130,19 @@ func newFakeDNS(rs ...Record) *fakeDNS {
 func (d *fakeDNS) Zone(_ context.Context, owner string) (string, error) {
 	d.mu.Lock()
 	at, held, release := d.holdAt, d.held, d.release
+	tokenless := d.tokenless
+	if tokenless && d.tokenFor > 0 {
+		d.tokenFor--
+		tokenless = false
+	}
+	lostAt, lost := d.lostAt, d.lost
 	d.mu.Unlock()
+	if tokenless {
+		return "", ErrNoDNS
+	}
+	if lostAt != "" && owner == lostAt {
+		return "", lost
+	}
 	if at != "" && owner == at {
 		d.holdOne.Do(func() {
 			close(held)
@@ -188,6 +207,28 @@ func (d *fakeDNS) failsAt(domain string, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.deleteErr, d.failAt = err, domain
+}
+
+// noToken takes the token away, or gives it back.
+func (d *fakeDNS) noToken(gone bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.tokenless, d.tokenFor = gone, 0
+}
+
+// noTokenAfter takes the token away once n more Zones have been answered.
+func (d *fakeDNS) noTokenAfter(n int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.tokenless, d.tokenFor = true, n
+}
+
+// losesZone makes Zone answer err for one owner: the token does not reach
+// its zone.
+func (d *fakeDNS) losesZone(owner string, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.lostAt, d.lost = owner, err
 }
 
 // published counts the records AutoPanel made (not the ones the zone began
