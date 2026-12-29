@@ -419,9 +419,11 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 	// stopped in.
 	var src *Source
 	if from != "" {
-		at := time.Now().Unix()
-		src = &Source{Path: from, ImportedAt: time.Unix(at, 0), SHA256: rev.manifest.SHA256}
-		err = m.host.Adopt(ctx, p.Name, !isNew, Adoption{SHA256: src.SHA256, At: at})
+		var at int64
+		if at, err = m.attempt(ctx, p.Name); err == nil {
+			src = &Source{Path: from, ImportedAt: time.Unix(at, 0), SHA256: rev.manifest.SHA256}
+			err = m.host.Adopt(ctx, p.Name, !isNew, Adoption{SHA256: src.SHA256, At: at})
+		}
 	}
 	if err == nil {
 		err = m.store.Accept(ctx, p.Name, isNew, src, pend)

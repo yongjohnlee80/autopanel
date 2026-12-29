@@ -231,6 +231,7 @@ type Module struct {
 	// this core drives no firewall.
 	firewall Firewall
 	sealed   func(ctx context.Context, name string) ([]byte, error) // nil: no definition may reference one
+	now      func() time.Time                                       // the clock; a test sets it
 }
 
 // Firewall is the core's firewall as an owner of rules uses it.
@@ -258,7 +259,7 @@ func (m *Module) SetGuard(g Guard) { m.guard = g }
 
 // NewModule returns the verbs.
 func NewModule(store Store, host Host) *Module {
-	return &Module{store: store, host: host, locks: map[string]*sync.Mutex{}, busy: map[string]bool{}}
+	return &Module{store: store, host: host, locks: map[string]*sync.Mutex{}, busy: map[string]bool{}, now: time.Now}
 }
 
 func (m *Module) Name() string { return "services" }

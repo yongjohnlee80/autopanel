@@ -519,9 +519,26 @@ func (h *Host) leftovers(name string, others ...string) error {
 // forgotten, and the definition it wrote stays. The record goes last, so a
 // Settle that stopped is finished by another. With no adoption it does
 // nothing.
+//
+// Forward is asked only of an adoption whose plan was written, and that one's
+// definition is in place. Should it not be, the one kept aside is the stack's
+// definition still, and goes back: going forward never leaves a stack that
+// had a definition without one.
 func (h *Host) Settle(_ context.Context, name string) error {
 	if !services.ValidName(name) {
 		return services.ErrBadName
+	}
+	final := filepath.Join(h.defs, name)
+	if in, err := there(final); err != nil {
+		return err
+	} else if !in {
+		if kept, err := there(h.kept(name)); err != nil {
+			return err
+		} else if kept {
+			if err := os.Rename(h.kept(name), final); err != nil {
+				return err
+			}
+		}
 	}
 	if err := h.leftovers(name, h.begun(name)); err != nil {
 		return err
@@ -533,20 +550,30 @@ func (h *Host) Settle(_ context.Context, name string) error {
 // definition it replaced is put back, or the one it wrote is removed when it
 // replaced none. The record goes last, so a Restore that stopped is finished
 // by another. With no adoption it does nothing: a definition is never removed
-// on its word alone.
+// on its word alone. What it cannot look at it does not take for absent:
+// nothing is removed then.
 func (h *Host) Restore(_ context.Context, name string) error {
 	if !services.ValidName(name) {
 		return services.ErrBadName
 	}
 	final := filepath.Join(h.defs, name)
-	if _, err := os.Lstat(h.kept(name)); err == nil {
+	kept, err := there(h.kept(name))
+	if err != nil {
+		return err
+	}
+	none, err := there(h.unkept(name))
+	if err != nil {
+		return err
+	}
+	switch {
+	case kept:
 		if err := os.RemoveAll(final); err != nil {
 			return err
 		}
 		if err := os.Rename(h.kept(name), final); err != nil {
 			return err
 		}
-	} else if _, err := os.Lstat(h.unkept(name)); err == nil {
+	case none:
 		if err := os.RemoveAll(final); err != nil {
 			return err
 		}
@@ -555,6 +582,18 @@ func (h *Host) Restore(_ context.Context, name string) error {
 		return err
 	}
 	return removeIfThere(h.begun(name))
+}
+
+// there reports whether p exists. An error that is not its absence is
+// answered, and never read as absence.
+func there(p string) (bool, error) {
+	if _, err := os.Lstat(p); err == nil {
+		return true, nil
+	} else if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else {
+		return false, err
+	}
 }
 
 func removeIfThere(p string) error {
