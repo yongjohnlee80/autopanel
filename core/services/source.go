@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path"
 	"regexp"
 	"slices"
@@ -55,6 +56,62 @@ type Source struct {
 	Path       string    `json:"path"`
 	ImportedAt time.Time `json:"imported_at"`
 	SHA256     string    `json:"sha256"` // the manifest as it was imported
+}
+
+// Adoption is an adoption begun, as the host writes it down beside the
+// definitions before it changes one: what the source's record will say once
+// the plan the definition was accepted with is written. The two are written
+// in one transaction, so that record tells an adoption whose plan was written
+// from one the core stopped in before.
+type Adoption struct {
+	SHA256 string `json:"sha256"` // the manifest that was accepted
+	At     int64  `json:"at"`     // the import's time, Unix seconds
+}
+
+// of reports whether src is the record this adoption's plan was written with.
+// Another import of the same manifest in the same second answers true as
+// well: it wrote the same files, so the definition is right either way.
+func (a Adoption) of(src Source) bool {
+	return a.SHA256 != "" && a.SHA256 == src.SHA256 && a.At == src.ImportedAt.Unix()
+}
+
+// settle ends the adoption of name that is begun, if there is one: forward
+// when the plan it was accepted with is written, back when it is not. The
+// caller holds name's lock.
+func (m *Module) settle(ctx context.Context, name string) error {
+	a, ok, err := m.host.Adopting(ctx, name)
+	if err != nil || !ok {
+		return err
+	}
+	src, has, err := m.store.Source(ctx, name)
+	if err != nil {
+		return err
+	}
+	if has && a.of(src) {
+		return m.host.Settle(ctx, name)
+	}
+	return m.host.Restore(ctx, name)
+}
+
+// Settle ends the adoptions the core stopped in. It runs at the core's start;
+// each add, prepare and apply settles its own stack's first, under its lock.
+// A read never does.
+//
+// Decision: docs/decisions/services.md#a-stack-is-imported-from-anywhere
+func (m *Module) Settle(ctx context.Context) error {
+	names, err := m.host.Unsettled(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, name := range names {
+		unlock := m.lock(name)
+		if err := m.settle(ctx, name); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+		}
+		unlock()
+	}
+	return errors.Join(errs...)
 }
 
 // SourceView is a stack's source as a client sees it.

@@ -72,12 +72,12 @@ func TestAFolderIsStagedWhereItIsAndWrittenOnlyWhenAdopted(t *testing.T) {
 
 	// The folder changes after it was staged: what is adopted is what was staged.
 	tree(t, src, map[string]string{"conf/a.conf": "changed after the review\n"})
-	if err := h.Adopt(ctx, "blog", false); err != nil {
+	if err := h.Adopt(ctx, "blog", false, services.Adoption{SHA256: staged.SHA256, At: 1}); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{"blog/compose.yaml": "services: {}\n", "blog/.env": "TOKEN=secret\n", "blog/conf/a.conf": "a\n"}
 	got := texts(t, defs)
-	delete(got, filepath.Join(importDir, "blog.none")) // a folder, never a file; kept for clarity
+	delete(got, filepath.Join(importDir, "blog.adopt")) // the adoption's record, until it is settled or undone
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the definition written = %v; want %v", got, want)
 	}
@@ -141,14 +141,14 @@ func TestAnAdoptionKeepsWhatItReplacesUntilSettled(t *testing.T) {
 	}
 
 	stage()
-	if err := h.Adopt(ctx, "blog", false); !errors.Is(err, services.ErrDuplicate) {
+	if err := h.Adopt(ctx, "blog", false, services.Adoption{SHA256: "aa", At: 1}); !errors.Is(err, services.ErrDuplicate) {
 		t.Fatalf("an adoption over a definition, not asked to replace it = %v; want ErrDuplicate", err)
 	}
 	if got := definitions(); !reflect.DeepEqual(got, old) {
 		t.Fatalf("a refused adoption changed the definition: %v", got)
 	}
 
-	if err := h.Adopt(ctx, "blog", true); err != nil {
+	if err := h.Adopt(ctx, "blog", true, services.Adoption{SHA256: "aa", At: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if got := definitions(); !reflect.DeepEqual(got, map[string]string{"blog/compose.yaml": "services: {new: {}}\n"}) {
@@ -162,7 +162,7 @@ func TestAnAdoptionKeepsWhatItReplacesUntilSettled(t *testing.T) {
 	}
 
 	stage()
-	if err := h.Adopt(ctx, "blog", true); err != nil {
+	if err := h.Adopt(ctx, "blog", true, services.Adoption{SHA256: "aa", At: 1}); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.Settle(ctx, "blog"); err != nil {
@@ -179,5 +179,152 @@ func TestAnAdoptionKeepsWhatItReplacesUntilSettled(t *testing.T) {
 	}
 	if got, err := h.Available(ctx); err != nil || !reflect.DeepEqual(got, []string{"blog"}) {
 		t.Fatalf("Available = %v, %v", got, err)
+	}
+}
+
+// TestAnAdoptionStoppedAnywhereIsFoundAndGoesBackWhole: an adoption writes
+// its record down before it changes anything, and takes nothing back itself.
+// So wherever the core stops in one, its next start finds it by that record,
+// and going back leaves the stacks' directory as it was before: the old
+// definition whole, or none. Until then another adoption of the name is
+// refused, and takes nothing of the first away.
+func TestAnAdoptionStoppedAnywhereIsFoundAndGoesBackWhole(t *testing.T) {
+	ctx := context.Background()
+	old := map[string]string{"blog/compose.yaml": "services: {old: {}}\n", "blog/extra.conf": "the old one's\n"}
+	for _, replace := range []bool{false, true} {
+		for _, at := range []string{"recorded", "built", "aside"} {
+			name := "a new definition, stopped once " + at
+			if replace {
+				name = "over a definition, stopped once " + at
+			}
+			t.Run(name, func(t *testing.T) {
+				root, defs, src := filepath.Join(t.TempDir(), "services"), filepath.Join(t.TempDir(), "stacks"), filepath.Join(t.TempDir(), "blog")
+				h := New(root, defs)
+				before := map[string]string{}
+				if replace {
+					before = old
+					tree(t, defs, old)
+				}
+				tree(t, src, map[string]string{"compose.yaml": "services: {new: {}}\n"})
+				stage := func() {
+					t.Helper()
+					if _, _, err := h.StageSource(ctx, "blog", src); err != nil {
+						t.Fatal(err)
+					}
+					if _, _, _, err := h.StageSourcePaths(ctx, "blog", src, nil); err != nil {
+						t.Fatal(err)
+					}
+				}
+				definitions := func() map[string]string {
+					t.Helper()
+					out := map[string]string{}
+					for p, text := range texts(t, filepath.Join(defs, "blog")) {
+						out["blog/"+p] = text
+					}
+					return out
+				}
+
+				stage()
+				a := services.Adoption{SHA256: "the manifest accepted", At: 1234}
+				h.stopAt = at
+				if err := h.Adopt(ctx, "blog", replace, a); !errors.Is(err, errStopped) {
+					t.Fatalf("the adoption = %v; want it stopped once %s", err, at)
+				}
+				h.stopAt = ""
+				if got, ok, err := h.Adopting(ctx, "blog"); err != nil || !ok || got != a {
+					t.Fatalf("the adoption found = %+v, %v, %v; want the one written down", got, ok, err)
+				}
+				if got, err := h.Unsettled(ctx); err != nil || !reflect.DeepEqual(got, []string{"blog"}) {
+					t.Fatalf("Unsettled = %v, %v", got, err)
+				}
+
+				stage()
+				if err := h.Adopt(ctx, "blog", true, services.Adoption{SHA256: "another", At: 5678}); err == nil {
+					t.Fatal("a second adoption began while the first is not ended")
+				}
+				if got, _, _ := h.Adopting(ctx, "blog"); got != a {
+					t.Fatalf("the refused adoption changed the first's record: %+v", got)
+				}
+
+				for range 2 { // going back, and going back again
+					if err := h.Restore(ctx, "blog"); err != nil {
+						t.Fatal(err)
+					}
+					if got := definitions(); !reflect.DeepEqual(got, before) {
+						t.Fatalf("the definition after going back: %v; want %v", got, before)
+					}
+					if left, _ := os.ReadDir(filepath.Join(defs, importDir)); len(left) != 0 {
+						t.Fatalf("what the adoption left after going back: %v", left)
+					}
+					if _, ok, err := h.Adopting(ctx, "blog"); err != nil || ok {
+						t.Fatalf("an adoption is found still (%v)", err)
+					}
+				}
+
+				// The name is free for an adoption again.
+				stage()
+				if err := h.Adopt(ctx, "blog", replace, a); err != nil {
+					t.Fatalf("an adoption after the first went back: %v", err)
+				}
+				if got := definitions(); !reflect.DeepEqual(got, map[string]string{"blog/compose.yaml": "services: {new: {}}\n"}) {
+					t.Fatalf("the definition adopted: %v", got)
+				}
+			})
+		}
+	}
+}
+
+// TestAnAdoptionThatFinishedGoesForwardOrBack: an adoption that wrote its
+// definition is still begun, for the core decides by its plan which way it
+// goes. Forward, the new definition stays and nothing else is left. A record
+// that cannot be read is an adoption all the same. What is in the import
+// folder under no stack's name is not one.
+func TestAnAdoptionThatFinishedGoesForwardOrBack(t *testing.T) {
+	ctx := context.Background()
+	root, defs, src := filepath.Join(t.TempDir(), "services"), filepath.Join(t.TempDir(), "stacks"), filepath.Join(t.TempDir(), "blog")
+	h := New(root, defs)
+	tree(t, defs, map[string]string{"blog/compose.yaml": "services: {old: {}}\n"})
+	tree(t, src, map[string]string{"compose.yaml": "services: {new: {}}\n"})
+	if _, _, err := h.StageSource(ctx, "blog", src); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := h.StageSourcePaths(ctx, "blog", src, nil); err != nil {
+		t.Fatal(err)
+	}
+	a := services.Adoption{SHA256: "the manifest accepted", At: 1234}
+	if err := h.Adopt(ctx, "blog", true, a); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := h.Adopting(ctx, "blog"); err != nil || !ok || got != a {
+		t.Fatalf("after an adoption that finished, the adoption found = %+v, %v, %v", got, ok, err)
+	}
+	tree(t, filepath.Join(defs, importDir), map[string]string{"README": "not a stack's\n", "Not-A-Name.old/x": "nor this\n"})
+	if got, err := h.Unsettled(ctx); err != nil || !reflect.DeepEqual(got, []string{"blog"}) {
+		t.Fatalf("Unsettled = %v, %v; want the stack alone", got, err)
+	}
+
+	for range 2 { // forward, and forward again
+		if err := h.Settle(ctx, "blog"); err != nil {
+			t.Fatal(err)
+		}
+		if got := texts(t, filepath.Join(defs, "blog")); !reflect.DeepEqual(got, map[string]string{"compose.yaml": "services: {new: {}}\n"}) {
+			t.Fatalf("the definition after going forward: %v", got)
+		}
+		if got, err := h.Unsettled(ctx); err != nil || len(got) != 0 {
+			t.Fatalf("Unsettled after going forward = %v, %v", got, err)
+		}
+	}
+
+	// A record that is not what Adopt writes: the adoption is found, with an
+	// empty record, which no plan was written with.
+	tree(t, filepath.Join(defs, importDir), map[string]string{"blog.adopt": "{not json"})
+	if got, ok, err := h.Adopting(ctx, "blog"); err != nil || !ok || got != (services.Adoption{}) {
+		t.Fatalf("an adoption whose record cannot be read = %+v, %v, %v", got, ok, err)
+	}
+	if err := h.Restore(ctx, "blog"); err != nil {
+		t.Fatal(err)
+	}
+	if got := texts(t, filepath.Join(defs, "blog")); !reflect.DeepEqual(got, map[string]string{"compose.yaml": "services: {new: {}}\n"}) {
+		t.Fatalf("going back from a record alone changed the definition: %v", got)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"path"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -34,14 +35,44 @@ type machine struct {
 	changed  bool
 	src      map[string]map[string]string // the host's folders, for the browser and the import
 	aside    map[string]map[string]string // stack → the definition an Adopt replaced, until Settle or Restore; nil for none
+	begun    map[string]Adoption          // stack → the adoption begun and not ended
 	fail     map[string]error             // a method's name → the error its next call answers
+	die      string                       // the step the core stops at: see stop
 	log      []string
+}
+
+// died is what a fake panics with to play the core stopping: nothing after
+// the step runs, as nothing does in a process that ended there.
+type died struct{ at string }
+
+// stopped runs fn and answers the step the core stopped at in it, or "".
+func stopped(fn func()) (at string) {
+	defer func() {
+		switch r := recover().(type) {
+		case nil:
+		case died:
+			at = r.at
+		default:
+			panic(r)
+		}
+	}()
+	fn()
+	return ""
+}
+
+// stop plays the core stopping at a step, when die names it.
+func (h *machine) stop(at string) {
+	if h.die == at {
+		h.die = ""
+		panic(died{at})
+	}
 }
 
 func newMachine() *machine {
 	return &machine{podman: [2]int{4, 9}, defs: map[string]map[string]string{}, staged: map[string]map[string]string{},
 		folder: map[string]map[string]string{}, units: map[string]map[string]string{}, users: map[string]bool{},
-		registry: map[string]string{}, held: map[string]map[string]bool{}, fail: map[string]error{}, src: map[string]map[string]string{}}
+		registry: map[string]string{}, held: map[string]map[string]bool{}, fail: map[string]error{}, src: map[string]map[string]string{},
+		aside: map[string]map[string]string{}, begun: map[string]Adoption{}}
 }
 
 // failing answers the error set for method, once.
@@ -399,31 +430,62 @@ func (h *machine) StageSourcePaths(_ context.Context, name, from string, paths [
 	return files, missing, nil, nil
 }
 
-// Adopt writes the staged copy as the definition, the one it replaces kept
-// aside: h.aside holds it, and an empty map for a name that had none.
-func (h *machine) Adopt(_ context.Context, name string, replace bool) error {
+// Adopt writes the staged copy as the definition in the host's steps: the
+// adoption written down, the definition it replaces moved aside (h.aside holds
+// it, and nil for a name that had none), the new one in. It can fail, or the
+// core can stop, after each.
+func (h *machine) Adopt(_ context.Context, name string, replace bool, a Adoption) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if err := h.failing("Adopt"); err != nil {
-		return err
+	if _, open := h.begun[name]; open {
+		return errors.New("an import of the stack is not settled yet")
 	}
 	old, has := h.defs[name]
 	if has && !replace {
 		return ErrDuplicate
 	}
-	if h.aside == nil {
-		h.aside = map[string]map[string]string{}
+	h.begun[name] = a
+	h.stop("Adopt:recorded")
+	if err := h.failing("Adopt"); err != nil {
+		return err
 	}
 	h.aside[name] = old // nil when there was none
+	delete(h.defs, name)
+	h.stop("Adopt:aside")
 	h.defs[name] = maps.Clone(h.staged[name])
 	h.said("adopt %s", name)
 	return nil
 }
 
+func (h *machine) Adopting(_ context.Context, name string) (Adoption, bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.failing("Adopting"); err != nil {
+		return Adoption{}, false, err
+	}
+	a, ok := h.begun[name]
+	return a, ok, nil
+}
+
+func (h *machine) Unsettled(context.Context) ([]string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := slices.Collect(maps.Keys(h.begun))
+	sort.Strings(out)
+	return out, nil
+}
+
 func (h *machine) Settle(_ context.Context, name string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if _, open := h.begun[name]; !open {
+		return nil
+	}
+	if err := h.failing("Settle"); err != nil {
+		return err
+	}
 	delete(h.aside, name)
+	delete(h.begun, name)
 	h.said("settle %s", name)
 	return nil
 }
@@ -431,16 +493,19 @@ func (h *machine) Settle(_ context.Context, name string) error {
 func (h *machine) Restore(_ context.Context, name string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	old, kept := h.aside[name]
-	if !kept {
+	if _, open := h.begun[name]; !open {
 		return nil
 	}
-	if old == nil {
+	if err := h.failing("Restore"); err != nil {
+		return err
+	}
+	if old, kept := h.aside[name]; kept && old == nil {
 		delete(h.defs, name)
-	} else {
+	} else if kept {
 		h.defs[name] = old
 	}
 	delete(h.aside, name)
+	delete(h.begun, name)
 	h.said("restore %s", name)
 	return nil
 }
@@ -451,6 +516,7 @@ type rows struct {
 	all     map[string]Service
 	sources map[string]Source
 	fail    map[string]error // a method's name → the error its next call answers
+	die     string           // "Accept:before" or "Accept:after": the core stops there
 }
 
 // failing answers the error set for method, once. The caller holds mu.
@@ -481,17 +547,41 @@ func (r *rows) Get(_ context.Context, name string) (Service, error) {
 	return s, nil
 }
 
-func (r *rows) Add(_ context.Context, name string) error {
+// Accept writes the row, the source and the plan, or none of them. Its
+// answer can be lost after it wrote ("Accept:lost"), and the core can stop
+// before or after it.
+func (r *rows) Accept(_ context.Context, name string, isNew bool, src *Source, p Pending) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err := r.failing("Add"); err != nil {
+	if r.die == "Accept:before" {
+		r.die = ""
+		panic(died{"Accept:before"})
+	}
+	if err := r.failing("Accept"); err != nil {
 		return err
 	}
-	if _, ok := r.all[name]; ok {
+	s, has := r.all[name]
+	switch {
+	case isNew && has:
 		return ErrDuplicate
+	case !isNew && !has:
+		return ErrNotFound
+	case isNew:
+		s = Service{Name: name, State: Deploying}
 	}
-	r.all[name] = Service{Name: name, State: Deploying}
-	return nil
+	if src != nil {
+		if r.sources == nil {
+			r.sources = map[string]Source{}
+		}
+		r.sources[name] = *src
+	}
+	s.Pending = &p
+	r.all[name] = s
+	if r.die == "Accept:after" {
+		r.die = ""
+		panic(died{"Accept:after"})
+	}
+	return r.failing("Accept:lost")
 }
 
 func (r *rows) set(name string, fn func(*Service)) error {
@@ -535,6 +625,7 @@ func (r *rows) Source(_ context.Context, name string) (Source, bool, error) {
 	return s, ok, nil
 }
 
+// SetSource writes a source's record by itself, as only a test does.
 func (r *rows) SetSource(_ context.Context, name string, s Source) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -86,16 +86,43 @@ func (r serviceRows) Get(ctx context.Context, name string) (services.Service, er
 	return scanService(rows)
 }
 
-// Add writes a stack's row, in the state deploying. template and options are
-// an older AutoPanel's columns: a stack leaves them empty.
-func (r serviceRows) Add(ctx context.Context, name string) error {
-	now := r.s.now().Unix()
-	_, err := r.s.conn.ExecContext(ctx, r.s.q("INSERT INTO service(name, template, options, state, created_at, updated_at) VALUES (?, '', '{}', ?, ?, ?)"),
-		name, string(services.Deploying), now, now)
-	if err != nil && errors.Is(r.s.translate(err), dao.ErrDuplicate) {
-		return services.ErrDuplicate
+// Accept records an accepted plan in one transaction: the stack's row when
+// it is new, in the state deploying; where its definition was imported from,
+// when it was; and the plan. template and options are an older AutoPanel's
+// columns: a stack leaves them empty.
+func (r serviceRows) Accept(ctx context.Context, name string, isNew bool, src *services.Source, p services.Pending) error {
+	plan, err := json.Marshal(p)
+	if err != nil {
+		return err
 	}
-	return err
+	now := r.s.now().Unix()
+	return r.s.tx(ctx, func(tx dao.TxConn) error {
+		if src != nil {
+			_, err := tx.ExecContext(ctx, r.s.q("INSERT INTO stack_source(name, path, imported_at, sha256) VALUES (?, ?, ?, ?) "+
+				"ON CONFLICT (name) DO UPDATE SET path = excluded.path, imported_at = excluded.imported_at, sha256 = excluded.sha256"),
+				name, src.Path, src.ImportedAt.Unix(), src.SHA256)
+			if err != nil {
+				return err
+			}
+		}
+		if isNew {
+			_, err := tx.ExecContext(ctx, r.s.q("INSERT INTO service(name, template, options, state, created_at, updated_at) VALUES (?, '', '{}', ?, ?, ?)"),
+				name, string(services.Deploying), now, now)
+			if err != nil && errors.Is(r.s.translate(err), dao.ErrDuplicate) {
+				return services.ErrDuplicate
+			} else if err != nil {
+				return err
+			}
+		}
+		res, err := tx.ExecContext(ctx, r.s.q("UPDATE service SET pending = ?, updated_at = ? WHERE name = ?"), string(plan), now, name)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return services.ErrNotFound
+		}
+		return nil
+	})
 }
 
 // changed runs an UPDATE or DELETE of one stack, and answers
@@ -167,12 +194,4 @@ func (r serviceRows) Source(ctx context.Context, name string) (services.Source, 
 	}
 	src.ImportedAt = time.Unix(at, 0)
 	return src, true, nil
-}
-
-// SetSource records, or replaces, where a stack's definition came from.
-func (r serviceRows) SetSource(ctx context.Context, name string, src services.Source) error {
-	_, err := r.s.conn.ExecContext(ctx, r.s.q("INSERT INTO stack_source(name, path, imported_at, sha256) VALUES (?, ?, ?, ?) "+
-		"ON CONFLICT (name) DO UPDATE SET path = excluded.path, imported_at = excluded.imported_at, sha256 = excluded.sha256"),
-		name, src.Path, src.ImportedAt.Unix(), src.SHA256)
-	return err
 }
