@@ -180,6 +180,8 @@ func Run(ctx context.Context, dial Dialer, log *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	g.tunnels.ctx = ctx
+	// The tunnels are closed last, when the servers below have finished the
+	// requests they were serving: a tunnel is held until then (letFinish).
 	defer g.tunnels.stopAll()
 	var wg sync.WaitGroup
 	errs := make(chan error, 6)

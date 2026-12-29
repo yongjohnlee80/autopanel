@@ -233,11 +233,15 @@ time the gate's own servers give the requests they are serving.
 - **The agent** takes no new stream once it is told to stop, and ends when the last one in
   flight has, or after five seconds, closing what is left. A stream that never ends by itself (an
   SSH session through a forward) is cut then.
-- **The gate** keeps a tunnel while a stream is in flight on it, for the same five seconds, and
-  closes it when the last has ended. A tunnel with no stream ends at once. So a request that a
-  site behind an agent is still answering when the gate restarts arrives whole, as one to a
-  local upstream does. A forward's connections are closed when the gate stops, through a tunnel
-  or not: that is the forwards' own rule, and it is not changed here.
+- **The gate** keeps its tunnels while its servers finish the requests they were serving, and
+  closes them when those servers are done: five seconds at most, and at once when nothing was
+  in flight. So a request that a site behind an agent is still answering when the gate restarts
+  arrives whole, as one to a local upstream does. That holds for a request whose stream is still
+  being opened, the agent dialling its target: the gate does not go by how many streams are
+  open, which would not show that one.
+- A forward's connections are closed when the gate stops, through a tunnel or not: that is the
+  forwards' own rule, and it is not changed here. So a raw TCP connection through a forward is
+  let finish when the agent restarts, and cut when the gate does.
 - While the agent drains, the gate still lists its tunnel, and its connection takes no new
   stream: a new request through it is answered `502`, and a forward's new connection is closed.
   It is the answer of an agent that is away, a few seconds early.
