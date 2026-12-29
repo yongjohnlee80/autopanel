@@ -570,6 +570,12 @@ func (m *Module) passphraseChange(ctx context.Context, p PassphraseAsk) (struct{
 func totpSecret(id int64) string        { return "auth/totp/" + strconv.FormatInt(id, 10) }         // L3: bound to the user's id
 func totpPendingSecret(id int64) string { return "auth/totp-pending/" + strconv.FormatInt(id, 10) } // until a code confirms it
 
+// UserSecrets names the vault's entries that are one user's: the second
+// factor's seed, and the seed of an enrolment begun and not confirmed. A
+// store that removes the user removes them all, in the same transaction: a
+// seed left behind would wait for whoever is next given that id.
+func UserSecrets(id int64) []string { return []string{totpSecret(id), totpPendingSecret(id)} }
+
 // Enrol is auth.totp.begin's answer: the seed, shown once.
 type Enrol struct {
 	Secret string `json:"secret"` // base32, in groups of four

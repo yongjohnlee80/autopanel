@@ -308,8 +308,10 @@ func (us userStore) RemoveUser(ctx context.Context, id int64) error {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, us.s.q("DELETE FROM secret WHERE name = ?"), "auth/totp/"+strconv.FormatInt(id, 10)); err != nil {
-			return err
+		for _, name := range auth.UserSecrets(id) {
+			if _, err := tx.ExecContext(ctx, us.s.q("DELETE FROM secret WHERE name = ?"), name); err != nil {
+				return err
+			}
 		}
 		return us.audit(ctx, tx, "auth.user.remove", "user "+u.Name)
 	})
