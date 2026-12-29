@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -82,6 +83,7 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 
 	cfg, _ := m.config(ctx)
 	domains, err := m.store.Domains(ctx)
+	known := err == nil // which domains are mail's: without it, none is taken for removed
 	if err != nil {
 		fail("the domains", err)
 	}
@@ -134,6 +136,9 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 		fail(st.Host+" DNS", err)
 	}
 	out.Records[st.Host] = views
+	if known {
+		m.withdrawRemoved(ctx, domains, st.Host, fail)
+	}
 	m.syncReachability(ctx, &out, ip)
 
 	if err := m.sweepAppPasswords(ctx, c); err != nil {
@@ -154,6 +159,26 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 	m.sync.last = out
 	m.sync.mu.Unlock()
 	return out
+}
+
+// withdrawRemoved withdraws the records AutoPanel published for a domain that
+// is no longer mail's: the ones its removal could not withdraw (the DNS
+// provider failed then), which the store names until each is gone. A record
+// left published would be a stranger's later.
+func (m *Module) withdrawRemoved(ctx context.Context, domains []string, host string, fail func(string, error)) {
+	owners, err := m.store.Owners(ctx)
+	if err != nil {
+		fail("the published records' owners", err)
+		return
+	}
+	for _, o := range owners {
+		if o == host || slices.Contains(domains, o) {
+			continue
+		}
+		if _, err := m.keep(ctx, o, nil); err != nil && !errors.Is(err, ErrNoDNS) {
+			fail(o+" DNS, after its removal", err)
+		}
+	}
 }
 
 // config is mail's sealed settings.

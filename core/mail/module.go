@@ -41,10 +41,16 @@ type Store interface {
 	SetBootstrapped(ctx context.Context, at int64) error
 	Domains(ctx context.Context) ([]string, error)
 	AddDomain(ctx context.Context, name string) error
+	// RemoveDomain removes a domain with its DKIM rows, in one transaction:
+	// a row left behind would be taken for a key when the domain is added
+	// again. The records it published stay until each is withdrawn.
 	RemoveDomain(ctx context.Context, name string) error
 
 	// The DNS records AutoPanel published, by owner (a domain, or the mail
-	// host), and each DKIM key's place in its rotation.
+	// host), and each DKIM key's place in its rotation. Owners are the owners
+	// that have a record: a domain no longer mail's among them, until its
+	// records are withdrawn.
+	Owners(ctx context.Context) ([]string, error)
 	Owned(ctx context.Context, owner string) ([]Owned, error)
 	PutOwned(ctx context.Context, owner string, o Owned) error
 	DeleteOwned(ctx context.Context, owner, name, typ string) error
@@ -374,7 +380,7 @@ func (m *Module) Verbs() []module.Verb {
 			"Removes mail: its ports closed (each through the lockout guard), its stack (with purge, its mailboxes too), the loopback rule, the definition, the DNS records AutoPanel published, and its record. Refused while it has accounts. A step that fails says which; asking again finishes."), m.remove),
 		module.Handle(module.Contract{Verb: "mail.domain.list", Discloses: module.Plain, Since: 6, Result: "[{name}]", Doc: "The domains that receive mail."}, m.domainList),
 		module.Handle(change("mail.domain.add", "{name}", "Has a registry domain receive mail."), m.domainAdd),
-		module.Handle(change("mail.domain.remove", "{name}", "Stops a domain receiving mail; refused while it has accounts."), m.domainRemove),
+		module.Handle(change("mail.domain.remove", "{name}", "Stops a domain receiving mail, and withdraws the DNS records AutoPanel published for it; refused while it has accounts, or aliases of accounts."), m.domainRemove),
 		module.Handle(module.Contract{Verb: "mail.account.list", Discloses: module.Plain, Since: 6, Param: "{domain?}", Result: "[{address, quota, used, aliases, disabled, forward?: {to, keep}, forward_other?, forward_max}]",
 			Doc: "The mail accounts, of one domain or of all."}, m.accountList),
 		module.Handle(change("mail.account.add", "{address, quota?}", "Makes a mail account. Its own password is generated and told to no one: mail apps sign in with its app passwords."), m.accountAdd),
@@ -1125,6 +1131,15 @@ func (m *Module) domainAdd(ctx context.Context, p Name) (DomainView, error) {
 	return DomainView{Name: name}, nil
 }
 
+// domainRemove takes a mail domain down, each step one that asking again
+// finishes: the accounts and aliases are checked while the mail server holds
+// the domain (once it is gone there, the check was passed); the mail server
+// removes it with its keys; the records AutoPanel published for it are
+// withdrawn; and last its rows go. A record that cannot be withdrawn now does
+// not keep the domain: the store still names it, and each pass tries again
+// (syncAll).
+//
+// Decision: docs/decisions/mail.md#removing-a-mail-domain
 func (m *Module) domainRemove(ctx context.Context, p Name) (struct{}, error) {
 	c, err := m.ready(ctx)
 	if err != nil {
@@ -1165,17 +1180,12 @@ func (m *Module) domainRemove(ctx context.Context, p Name) (struct{}, error) {
 			return struct{}{}, serverErr(err)
 		}
 	}
-	if err := m.store.RemoveDomain(ctx, name); err != nil {
-		return struct{}{}, err
-	}
 	// Its records go with it: only the ones AutoPanel published.
 	if _, err := m.keep(ctx, name, nil); err != nil && !errors.Is(err, ErrNoDNS) {
-		m.log.Warn("mail: removing a domain's records", "domain", name, "err", err)
+		m.log.Warn("mail: a removed domain's records stay until a pass withdraws them", "domain", name, "err", err)
 	}
-	if rows, err := m.store.DKIM(ctx, name); err == nil {
-		for _, r := range rows {
-			_ = m.store.DeleteDKIM(ctx, name, r.Selector)
-		}
+	if err := m.store.RemoveDomain(ctx, name); err != nil {
+		return struct{}{}, err
 	}
 	m.kickSync()
 	return struct{}{}, nil

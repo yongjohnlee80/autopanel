@@ -96,10 +96,11 @@ func TestMergeSPF(t *testing.T) {
 
 // fakeDNS is a zone in memory.
 type fakeDNS struct {
-	mu      sync.Mutex
-	records map[string]Remote
-	next    int
-	creates int
+	mu        sync.Mutex
+	records   map[string]Remote
+	next      int
+	creates   int
+	deleteErr error // what Delete answers, when set: the provider failing
 }
 
 func newFakeDNS(rs ...Record) *fakeDNS {
@@ -139,8 +140,32 @@ func (d *fakeDNS) Update(_ context.Context, _ string, id string, r Record) error
 func (d *fakeDNS) Delete(_ context.Context, _ string, id string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.deleteErr != nil {
+		return d.deleteErr
+	}
 	delete(d.records, id)
 	return nil
+}
+
+// fails makes every Delete answer err, until it is nil again.
+func (d *fakeDNS) fails(err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.deleteErr = err
+}
+
+// published counts the records AutoPanel made (not the ones the zone began
+// with) at a domain's name or beneath it.
+func (d *fakeDNS) published(domain string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := 0
+	for id, r := range d.records {
+		if strings.HasPrefix(id, "r") && (r.Name == domain || strings.HasSuffix(r.Name, "."+domain)) {
+			n++
+		}
+	}
+	return n
 }
 func (d *fakeDNS) has(typ, name string) []string {
 	d.mu.Lock()

@@ -263,7 +263,9 @@ func (m *Module) keep(ctx context.Context, owner string, want []Record) ([]Recor
 		if o.Merged {
 			// AutoPanel added to someone else's record: it gives the record back
 			// as it found it is beyond what it knows, so it leaves it.
-			_ = m.store.DeleteOwned(ctx, owner, o.Name, o.Type)
+			if err := m.store.DeleteOwned(ctx, owner, o.Name, o.Type); err != nil {
+				return views, err
+			}
 			continue
 		}
 		if err := m.dns.Delete(ctx, zone, o.RemoteID); err != nil && !notFound(err) {

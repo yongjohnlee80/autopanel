@@ -180,7 +180,7 @@ it holds the mail host's own records (its address, its SPF).
 | Key | Button | Does |
 | --- | --- | --- |
 | `a` | Add… | receive mail for another registered domain |
-| `r` | Remove… | stop receiving mail for the selected domain. Refused while it has accounts |
+| `r` | Remove… | stop receiving mail for the selected domain, and withdraw the records AutoPanel published for it. Refused while it has accounts or aliases. If the DNS provider fails then, the domain is still removed, and each pass tries its records again until they are gone |
 | `t` | Take over… | replace a record someone else wrote that holds the selected record's place |
 | `s` | Sync | run the pass now |
 | `n` | DNS records… | every record in the form a DNS provider's page asks for, with **Copy value** (`c`) |

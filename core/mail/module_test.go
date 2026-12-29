@@ -22,11 +22,12 @@ import (
 // --- fakes ---------------------------------------------------------------------
 
 type fakeStore struct {
-	mu      sync.Mutex
-	state   *State
-	domains []string
-	owned   map[string]map[string]Owned
-	dkim    map[string]map[string]DKIMRow
+	mu         sync.Mutex
+	state      *State
+	domains    []string
+	domainsErr error // what Domains answers, when set
+	owned      map[string]map[string]Owned
+	dkim       map[string]map[string]DKIMRow
 }
 
 func (f *fakeStore) State(context.Context) (State, bool, error) {
@@ -71,6 +72,9 @@ func (f *fakeStore) SetBootstrapped(_ context.Context, at int64) error {
 func (f *fakeStore) Domains(context.Context) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.domainsErr != nil {
+		return nil, f.domainsErr
+	}
 	return slices.Clone(f.domains), nil
 }
 func (f *fakeStore) AddDomain(_ context.Context, n string) error {
@@ -83,9 +87,22 @@ func (f *fakeStore) RemoveDomain(_ context.Context, n string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.domains = slices.DeleteFunc(f.domains, func(d string) bool { return d == n })
+	delete(f.dkim, n)
 	return nil
 }
 
+func (f *fakeStore) Owners(context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for owner, rs := range f.owned {
+		if len(rs) > 0 {
+			out = append(out, owner)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
 func (f *fakeStore) Owned(_ context.Context, owner string) ([]Owned, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

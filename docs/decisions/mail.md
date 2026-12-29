@@ -176,6 +176,52 @@ module through `DomainUsers`, and imports nothing of it. A mail domain with acco
 **In the code:** `core/gate/domain.go` (`DomainUsers`), `core/mail/module.go` (`Uses`,
 `domainRemove`).
 
+## Removing a mail domain
+
+**Decided:** `mail.domain.remove` takes a domain down in an order that asking again finishes:
+
+1. The accounts and aliases are checked while the mail server holds the domain: a domain with an
+   account, or an alias of another domain's account, is refused. Once the server no longer holds
+   it, the check was passed.
+2. The mail server removes the domain **with its DKIM keys**. A domain that is refused keeps its
+   keys, so it signs as it did.
+3. The DNS records AutoPanel published for it are withdrawn: those and no others.
+4. Last, its row goes, and its DKIM rows in the same transaction.
+
+**A record that cannot be withdrawn does not keep the domain.** The DNS provider may be failing,
+or the zone may be beyond the token's reach. The removal goes on, and the store keeps naming each
+record until it is withdrawn. Every pass withdraws the records of a domain that is no longer
+mail's, and says so among its errors while it cannot. So a record is not left published for good:
+left, it would be a stranger's later, when the name is someone else's. A pass takes a domain for
+removed only when the store answered which domains are mail's.
+
+**Why the keys go with the domain, and why the order.** Stalwart keeps a domain that anything
+names, and a DKIM key names its domain; its refusal (`objectIsLinked`) does not say what holds
+the domain. AutoPanel makes a domain's first keys within a minute of adding it, so without this a
+domain could be removed only in its first minute. The keys cannot be given back: nobody holds
+their private halves but the server. So the SDK removes them only once it has seen that nothing
+else holds the domain. A user or a group in it holds it, and so does an alias in it, switched on
+or off.
+
+**Not handled:**
+
+- A removed domain whose zone the token can no longer reach is reported by every pass, until a
+  token reaches it or mail is removed.
+- With no DNS token, nothing is withdrawn and no pass says so: the records are then the
+  administrator's to take out, as they are to publish. The store keeps naming the ones AutoPanel
+  wrote, and a pass withdraws them once a token is set.
+- The SDK looks for accounts, groups and aliases. Were a domain held at the mail server by
+  something else, its keys would be removed and the domain then refused, with the server's words:
+  it would stay and sign nothing, until what holds it is removed and the removal asked again. No
+  such object is known; the rotation does not yet start a domain's keys afresh when the server
+  holds none of them.
+
+**In the code:** `core/mail/module.go` (`domainRemove`), `core/mail/sync.go` (`withdrawRemoved`),
+`store/mail.go` (`RemoveDomain`, `Owners`), `sdk/stalwart/server.go` (`RemoveDomain`),
+`sdk/stalwart/jmap.go` (`InDomain`); the conformance suite's `RemovingADomainTakesItsDKIMKeys`,
+`TestARemovedDomainsRecordsAreWithdrawnByALaterPass`,
+`TestAPassThatCannotReadTheDomainsWithdrawsNothing`, `TestAMailDomainGoesWithItsDKIMRows`.
+
 ## The mail host's certificate is AutoPanel's
 
 **Decided:** the mail host's certificate comes from AutoPanel's own certificate manager, which
