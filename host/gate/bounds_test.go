@@ -409,6 +409,56 @@ func TestARequestThatStopsMovingIsEnded(t *testing.T) {
 	}
 }
 
+// endless is a reader of zero bytes that never ends.
+type endless struct{}
+
+func (endless) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+// TestAClientAndAnUpstreamThatWaitForEachOtherAreEnded: a proxied request is
+// read and answered at the same time, so a client that sends its whole
+// request before it reads anything can meet an upstream that answers at
+// length without reading it. Each then waits for the other, and no byte
+// moves either way. That is a request that has stopped moving: it is ended at
+// the limit, and its place given back.
+func TestAClientAndAnUpstreamThatWaitForEachOtherAreEnded(t *testing.T) {
+	const stall = 300 * time.Millisecond
+	const big = 64 << 20 // more than the sockets between them hold, each way
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(w, io.LimitReader(endless{}, big)) // answers at length, and reads nothing
+	}))
+	defer up.Close()
+	srv, f := proxyTo(t, up.URL, stall, time.Minute)
+	conn, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := fmt.Fprintf(conn, "POST /both HTTP/1.1\r\nHost: gate.test\r\nContent-Length: %d\r\n\r\n", big); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	sent := make(chan error, 1)
+	go func() { // sends its whole request, and reads nothing of the answer
+		n, err := io.Copy(conn, io.LimitReader(endless{}, big))
+		if err == nil && n == big {
+			err = nil
+		}
+		sent <- err
+	}()
+	select {
+	case err := <-sent:
+		if err == nil {
+			t.Fatal("the whole request was taken, though its upstream read none of it")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("a client and an upstream that wait for each other were never ended")
+	}
+	if d := time.Since(start); d < stall {
+		t.Fatalf("it was ended after %s, before the limit of %s: something else ended it", d, stall)
+	}
+	until(t, "the request kept its place", func() bool { return f.now() == 0 })
+}
+
 // TestAnUpgradedConnectionHasItsOwnLimit: once a connection is upgraded (a
 // WebSocket) it may be quiet for longer than a request, bytes either way keep
 // it, and with none for its own limit it is closed and its place freed.
