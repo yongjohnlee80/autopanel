@@ -227,6 +227,21 @@ microseconds, and the panel shows it beside the tunnel.
 - It is the time to the agent and back, through the tunnel. It says nothing of the target
   behind the agent.
 
+**An end that is told to stop lets its streams in flight finish, for five seconds.** It is the
+time the gate's own servers give the requests they are serving.
+
+- **The agent** takes no new stream once it is told to stop, and ends when the last one in
+  flight has, or after five seconds, closing what is left. A stream that never ends by itself (an
+  SSH session through a forward) is cut then.
+- **The gate** keeps a tunnel while a stream is in flight on it, for the same five seconds, and
+  closes it when the last has ended. A tunnel with no stream ends at once. So a request that a
+  site behind an agent is still answering when the gate restarts arrives whole, as one to a
+  local upstream does. A forward's connections are closed when the gate stops, through a tunnel
+  or not: that is the forwards' own rule, and it is not changed here.
+- While the agent drains, the gate still lists its tunnel, and its connection takes no new
+  stream: a new request through it is answered `502`, and a forward's new connection is closed.
+  It is the answer of an agent that is away, a few seconds early.
+
 **A route through a tunnel** sends each request as a stream, and the target sees an ordinary HTTP
 request with the forwarded headers the gate sets. No connection is kept idle on one of the
 agent's streams. With the agent away the answer is `502`, on a page that names neither the agent

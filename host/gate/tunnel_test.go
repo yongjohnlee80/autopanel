@@ -68,6 +68,14 @@ func echoTarget(t *testing.T) string {
 // a core in memory: what the gate's :443 does for an agent, and nothing else.
 func tunnelServer(t *testing.T, f *fakeCore) (*tunnels, *httptest.Server, *x509.CertPool) {
 	t.Helper()
+	ts, srv, pool, _ := stoppableTunnelServer(t, f)
+	return ts, srv, pool
+}
+
+// stoppableTunnelServer is tunnelServer with the gate's own stop: what ends
+// the gate's context when it is told to stop, its listeners still up.
+func stoppableTunnelServer(t *testing.T, f *fakeCore) (*tunnels, *httptest.Server, *x509.CertPool, context.CancelFunc) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	ts := newTunnels(&link{dial: f.dial}, quiet())
 	ts.ctx = ctx
@@ -86,7 +94,7 @@ func tunnelServer(t *testing.T, f *fakeCore) (*tunnels, *httptest.Server, *x509.
 	t.Cleanup(func() { cancel(); ts.stopAll(); srv.Close() })
 	pool := x509.NewCertPool()
 	pool.AddCert(srv.Certificate())
-	return ts, srv, pool
+	return ts, srv, pool, cancel
 }
 
 // runAgent runs an agent against srv until the test ends.
@@ -489,4 +497,81 @@ func TestAnAgentsNewKeyEndsTheOldKeysTunnel(t *testing.T) {
 	}
 	runAgent(t, srv, pool, newKey, nil)
 	until(t, "the new key got no tunnel", up(ts, "nas"))
+}
+
+// TestStreamsInFlightFinishWhenTheGateStops: a gate that is told to stop
+// keeps a tunnel while a stream is in flight on it, for tunnel.Drain at most:
+// its servers give the requests they are serving that long, and a request
+// through a tunnel is over when its stream is cut. The tunnel ends when its
+// last stream has, well before the drain is over; one with a stream that
+// never ends is closed when the drain is.
+func TestStreamsInFlightFinishWhenTheGateStops(t *testing.T) {
+	old := tunnel.Drain
+	tunnel.Drain = 2 * time.Second
+	t.Cleanup(func() { tunnel.Drain = old })
+	f := newFakeCore(t, "", "")
+	ts, srv, pool, stopGate := stoppableTunnelServer(t, f)
+	key := newKey(t)
+	f.setAgents(AgentKey{Name: "nas", Key: digestOf(t, key)})
+	until(t, "the gate never heard of the agent's key", func() bool { _, ok := ts.nameOf(digestOf(t, key)); return ok })
+	runAgent(t, srv, pool, key, map[string]agent.Target{"echo": {To: echoTarget(t)}})
+	until(t, "the tunnel never came up", up(ts, "nas"))
+
+	echoes := func(c net.Conn, text string) {
+		t.Helper()
+		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+		if _, err := c.Write([]byte(text)); err != nil {
+			t.Fatalf("%s: write: %v", text, err)
+		}
+		got := make([]byte, len(text))
+		if _, err := io.ReadFull(c, got); err != nil || string(got) != text {
+			t.Fatalf("%s: read %q, %v", text, got, err)
+		}
+	}
+	held, err := ts.dial(context.Background(), "nas", "echo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	echoes(held, "before the gate is told to stop")
+
+	began := time.Now()
+	stopGate()
+	time.Sleep(200 * time.Millisecond) // the tunnel has heard
+	if !up(ts, "nas")() {
+		t.Fatal("a gate told to stop dropped a tunnel with a stream in flight")
+	}
+	echoes(held, "a stream in flight still carries bytes")
+	_ = held.Close()
+	until(t, "the tunnel of a gate that stopped outlived its last stream", func() bool { return !up(ts, "nas")() })
+	if d := time.Since(began); d > tunnel.Drain-500*time.Millisecond {
+		t.Fatalf("the tunnel ended %v after the gate was told to stop: its last stream had ended, and the drain is %v", d, tunnel.Drain)
+	}
+}
+
+// TestAGateThatStopsWaitsNoLongerThanItsDrain: a stream that never ends does
+// not keep the tunnel of a gate that is stopping past tunnel.Drain.
+func TestAGateThatStopsWaitsNoLongerThanItsDrain(t *testing.T) {
+	old := tunnel.Drain
+	tunnel.Drain = 500 * time.Millisecond
+	t.Cleanup(func() { tunnel.Drain = old })
+	f := newFakeCore(t, "", "")
+	ts, srv, pool, stopGate := stoppableTunnelServer(t, f)
+	key := newKey(t)
+	f.setAgents(AgentKey{Name: "nas", Key: digestOf(t, key)})
+	until(t, "the gate never heard of the agent's key", func() bool { _, ok := ts.nameOf(digestOf(t, key)); return ok })
+	runAgent(t, srv, pool, key, map[string]agent.Target{"echo": {To: echoTarget(t)}})
+	until(t, "the tunnel never came up", up(ts, "nas"))
+	held, err := ts.dial(context.Background(), "nas", "echo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+
+	began := time.Now()
+	stopGate()
+	until(t, "the tunnel of a gate that stopped was never closed", func() bool { return !up(ts, "nas")() })
+	if d := time.Since(began); d < tunnel.Drain/2 || d > tunnel.Drain+3*time.Second {
+		t.Fatalf("the tunnel ended %v after the gate was told to stop, a stream held open; the drain is %v", d, tunnel.Drain)
+	}
 }
