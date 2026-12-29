@@ -479,3 +479,82 @@ func TestRemovingMailNeedsNoDNSForWhatItDidNotPublish(t *testing.T) {
 		}
 	})
 }
+
+// TestMailIsRemovedWithItsRecordsLeftWhenItIsToldTo: an administrator whose
+// token is gone for good, or whose zone has left the account, could not
+// remove mail at all. Told to leave the records, the removal goes on: it
+// still withdraws what it can, and answers each record it left published, for
+// the administrator to delete at the DNS provider. Not told to, it is refused
+// as before.
+func TestMailIsRemovedWithItsRecordsLeftWhenItIsToldTo(t *testing.T) {
+	ctx := context.Background()
+	t.Run("no token", func(t *testing.T) {
+		m, st, zone, state, _, _ := twoDomainsUp(t)
+		m.syncAll(ctx, state)
+		zone.noToken(true)
+		if _, err := m.domainRemove(ctx, Name{Name: "example.org"}); err != nil {
+			t.Fatal(err)
+		}
+		published := zone.published("example.org") + zone.published("example.net")
+		if _, err := m.remove(ctx, RemoveAsk{}); !errors.Is(err, ErrRecordsPublished) {
+			t.Fatalf("removing mail, not told to leave its records: %v; want it refused", err)
+		}
+		out, err := m.remove(ctx, RemoveAsk{LeaveRecords: true})
+		if err != nil {
+			t.Fatalf("removing mail, told to leave its records: %v", err)
+		}
+		if len(out.Left) != published || published == 0 {
+			t.Fatalf("it answers %d records left; the zone holds %d that AutoPanel published", len(out.Left), published)
+		}
+		for _, r := range out.Left {
+			if !slices.Contains(zone.has(r.Type, r.Name), r.Value) {
+				t.Errorf("it answers %s %s as left, and the zone does not hold it so", r.Type, r.Name)
+			}
+		}
+		if _, ok, _ := st.State(ctx); ok {
+			t.Fatal("mail's record is left")
+		}
+		if got := zone.published("example.org") + zone.published("example.net"); got != published {
+			t.Fatalf("with no token the zone changed: %d records, were %d", got, published)
+		}
+	})
+	t.Run("a zone the provider refuses", func(t *testing.T) {
+		m, st, zone, state, _, _ := twoDomainsUp(t)
+		m.syncAll(ctx, state)
+		down := errors.New("the DNS provider refuses this zone")
+		zone.failsAt("example.org", down)
+		org := zone.published("example.org")
+		if _, err := m.remove(ctx, RemoveAsk{}); !errors.Is(err, down) {
+			t.Fatalf("removing mail, not told to leave its records: %v; want it refused", err)
+		}
+		out, err := m.remove(ctx, RemoveAsk{LeaveRecords: true})
+		if err != nil {
+			t.Fatalf("removing mail, told to leave its records: %v", err)
+		}
+		if len(out.Left) != org || org == 0 || zone.published("example.org") != org {
+			t.Fatalf("it answers %d records left; the refused zone holds %d of the %d it held", len(out.Left), zone.published("example.org"), org)
+		}
+		for _, r := range out.Left {
+			if r.Name != "example.org" && !strings.HasSuffix(r.Name, ".example.org") {
+				t.Errorf("it answers %s %s as left: that zone was not refused", r.Type, r.Name)
+			}
+		}
+		if got := zone.published("example.net"); got != 0 {
+			t.Fatalf("%d records of the zone that answers are published still: what can be withdrawn is", got)
+		}
+		if _, ok, _ := st.State(ctx); ok {
+			t.Fatal("mail's record is left")
+		}
+	})
+	t.Run("nothing in the way", func(t *testing.T) {
+		m, _, zone, state, _, _ := twoDomainsUp(t)
+		m.syncAll(ctx, state)
+		out, err := m.remove(ctx, RemoveAsk{LeaveRecords: true})
+		if err != nil || len(out.Left) != 0 {
+			t.Fatalf("removing mail with a token that works: %v, %d left; want everything withdrawn", err, len(out.Left))
+		}
+		if got := zone.published("example.org") + zone.published("example.net"); got != 0 {
+			t.Fatalf("%d records are published still", got)
+		}
+	})
+}

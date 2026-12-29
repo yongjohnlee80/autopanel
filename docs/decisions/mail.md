@@ -219,7 +219,8 @@ or off.
 **Not handled:**
 
 - A removed domain whose zone the token can no longer reach is reported by every pass, until a
-  token reaches it. Mail cannot be removed until then either.
+  token reaches it. Mail is not removed until then either, unless it is told to leave records
+  ([Removing mail](#removing-mail)).
 - With no DNS token, nothing is withdrawn and no pass says so. The store keeps naming the records
   AutoPanel wrote, and a pass withdraws them once a token is set.
 - The SDK looks for accounts, groups and aliases. Were a domain held at the mail server by
@@ -506,14 +507,25 @@ finishes it:
 - A DNS provider that fails is met at the withdrawal, after the stack is gone. Asking again once
   it answers finishes the removal.
 
-**Not handled:** there is no way to remove mail and leave its published records behind on
-purpose. An administrator whose token is gone for good, or whose zone has left the account,
-deletes the records at the DNS provider and still cannot have AutoPanel forget them.
+**Told to leave records, the removal goes on.** A token can be gone for good, and a zone can
+leave the account: without a way out, such a host could never remove mail. `mail.remove` with
+`leave_records` is that way out, and it is asked for in so many words, never assumed:
 
-**In the code:** `core/mail/module.go` (`remove`), `core/mail/dns.go` (`published`, `tokenless`),
-`core/services/module.go` (`RemoveOwned`), `store/mail.go` (`Drop`);
+- it still withdraws every record it can;
+- each record it leaves published is in its answer (`left`: the type, the name and the value) and
+  in the core's log, since the rows that named it are dropped with the rest;
+- from then on those records are the administrator's to delete at the DNS provider. AutoPanel no
+  longer knows them.
+
+**Why an option and not the default:** a record left published is a stranger's later, when the
+name or the address behind it is someone else's. Leaving one is a choice somebody made, with the
+list in hand.
+
+**In the code:** `core/mail/module.go` (`remove`, `RemoveAsk`, `Removed`), `core/mail/dns.go`
+(`published`, `tokenless`), `core/services/module.go` (`RemoveOwned`), `store/mail.go` (`Drop`);
 `TestMailIsRemovedWholeAndOnlyByMail`, `TestRemovingMailIsRefusedWhileItHasNoTokenToWithdrawWith`,
-`TestATokenGoneWhileMailIsRemovedLosesNoRecord`, `TestRemovingMailNeedsNoDNSForWhatItDidNotPublish`.
+`TestATokenGoneWhileMailIsRemovedLosesNoRecord`, `TestRemovingMailNeedsNoDNSForWhatItDidNotPublish`,
+`TestMailIsRemovedWithItsRecordsLeftWhenItIsToldTo`.
 
 ## Repairing access
 

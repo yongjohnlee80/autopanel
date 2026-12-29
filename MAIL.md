@@ -480,6 +480,15 @@ a zone and there is no Cloudflare token to withdraw them with. Set one under **C
 token…**, then run it again. Records you entered yourself are yours to take out, and never hold
 a removal up.
 
+If the token is gone for good, or the zone is no longer in its account, tell it to leave them:
+
+```sh
+sudo autopanel --call mail.remove '{"leave_records":true}'
+```
+
+It withdraws what it can and answers the records it left published (`left`). Delete those at your
+DNS provider: a record left pointing at this host is someone else's later.
+
 ## From the command line
 
 Every screen reads and writes through the same calls, as root or with an API token:
