@@ -73,7 +73,7 @@ func TestAStackOpensWhatItChoseAndClosesWhatItDrops(t *testing.T) {
 	f.m.SetFirewall(fw)
 	ctx := context.Background()
 	f.h.defs["relay"] = map[string]string{"compose.yaml": public}
-	r, err := f.m.check(ctx, Ref{Name: "relay"})
+	r, err := f.m.check(ctx, CheckAsk{Name: "relay"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,8 +191,15 @@ func TestAStackMayNotTakeAutoPanelsOwnUser(t *testing.T) {
 	if !BuiltIn("site") || BuiltIn("shop") {
 		t.Fatal("the built-in names")
 	}
-	if _, err := f.m.importFrom(ctx, t.TempDir(), "site", false); !errors.Is(err, ErrReserved) {
+	folder := Origin{From: t.TempDir()}
+	if _, err := f.m.importVerb(ctx, Import{From: folder.From, Name: "site"}); !errors.Is(err, ErrReserved) {
 		t.Fatalf("importing a stack named site: %v", err)
+	}
+	if _, err := f.m.check(ctx, CheckAsk{Name: "site", Origin: folder}); !errors.Is(err, ErrReserved) {
+		t.Fatalf("reviewing a folder as a stack named site: %v", err)
+	}
+	if _, err := f.m.add(ctx, Accept{Name: "site", Accept: "any", Origin: folder}); !errors.Is(err, ErrReserved) {
+		t.Fatalf("adding a folder as a stack named site: %v", err)
 	}
 	if _, err := f.m.remove(ctx, Remove{Name: "site"}); !errors.Is(err, ErrReserved) {
 		t.Fatalf("removing a stack named site: %v", err)

@@ -103,25 +103,65 @@ memory limit and loopback ports; the examples are written that way.
 `compose.yaml` **imports** it: its definition (`compose.yaml`, `.env`, every `env_file`, every file
 under a read-only mount) is copied into `/etc/autopanel/stacks/<name>/`, root's alone, and the stack
 records where it came from: the path, when, and the hash of what was copied. Its data folders are
-not copied. `services.reimport` copies it again from the same place.
+not copied.
 
 **Why a copy, not the path:** the core is root. A stack that pointed at a folder would let whoever
 can write that folder (for a folder in a home directory, an ordinary user) decide what root runs at
 the next apply, and a moved or deleted folder would break the stack. The copy is root's, the review's
 hash still binds it, and the stack runs on if its source goes away.
 
+**Nothing is copied until its review is accepted.** An import is a flow of three steps, and only
+the last writes:
+
+1. `services.import` reads the folder, refuses what an import refuses (a bad `.env` line, a missing
+   file, a link), and answers what it would copy. It writes nothing and keeps nothing.
+2. `services.check` with `from` reviews the folder where it is: it is staged as any definition is,
+   into a folder only root reaches.
+3. `services.add` (or `services.prepare`) with `from` and the review's hash stages the folder again,
+   is refused if it is not what was reviewed, and only then writes the definition into the stacks'
+   directory, **from the staged copy**: what was reviewed is what is written, whatever the folder
+   holds a moment later. The source is recorded, and the stack's row is written last.
+
+So a review that is closed leaves nothing: no folder, no record, no name taken. Before this, the
+copy and the record were made at step 1, and an import left at its review blocked its own name.
+
+- **No step remembers the one before.** The call that reviews and the call that accepts each name
+  the folder. A note kept in the core between them would have had to be expired, and a stale one
+  would have made a later review of the stack read its source in place of its definition.
+- **If the row cannot be written, the copy is undone:** the definition is taken out again, or the
+  one it replaced is put back, with the source's record. Once the row is written the stack is a
+  stack like any other: an apply that fails is finished by asking again, and stages the
+  definition as written.
+- **Importing never writes over a definition,** under a registered stack's name or one that is
+  AutoPanel's own. A folder put in the stacks' directory by hand is still offered under Add…; a
+  folder that was only reviewed is not, since nothing of it is there.
+
 **The source can change:** a stack's view says whether its source is the same as what was imported,
-changed, or missing. A reimport changes nothing that runs: the next apply shows the review first.
+changed, or missing. `services.reimport` reads the source again and answers what it holds now,
+writing nothing. `services.check` and `services.apply` with `source` then review it where it is,
+and write it over the stack's definition when that review is accepted: the definition that runs is
+the one on disk until then. The caller says only that it means the stack's source; where that is
+comes from the record, never from the call.
 
 **What the browser may read:** a listing of any folder (a link is listed, never followed), and the
 text of a file inside a stack's folder (one of its parents holds a `compose.yaml`), 64 KB at most.
 A preview hides every value of a `.env` file and the value of each line whose key names a secret
-(`secret`, `password`, `token`, `api_key` and the like), commented-out lines included. Only the
-import copies a file, and it refuses a source that is, or holds, a link out of it.
+(`secret`, `password`, `token`, `api_key` and the like), commented-out lines included. A review of
+a folder reads its files into root's staging folder, as a review of any definition does, and
+refuses a source that is, or holds, a link out of it.
 
-**In the code:** `core/services/source.go` (`importFrom`, `Mask`, `sourceView`),
-`host/services/source.go` (`Browse`, `Preview`, `Import`); `TestAStackIsImportedFromAnywhere`,
-`TestAPreviewMasksSecrets`.
+**Known and left:** a stack's source record is not removed when the stack is, and an add that
+failed between that record and its row leaves one too. It is read only for a registered stack of
+that name.
+
+**In the code:** `core/services/source.go` (`origin`, `manifestOf`, `importVerb`, `reimport`, `Mask`,
+`sourceView`), `core/services/apply.go` (`review`, `run`), `host/services/stage.go` (`StageSource`,
+`StageSourcePaths`), `host/services/source.go` (`Browse`, `Preview`, `Adopt`, `Settle`, `Restore`);
+`TestAStackIsImportedFromAnywhere`, `TestAnImportThatIsQuitLeavesNothing`,
+`TestAReimportKeepsTheDefinitionUntilItsReviewIsAccepted`, `TestWhatIsWrittenIsWhatWasReviewed`,
+`TestAnImportIsUndoneWhenItsRowCannotBeWritten`, `TestASourceIsPutBackWhenItsPlanCannotBeWritten`,
+`TestAFolderIsTakenOnlyForANameThatIsFree`, `TestAFolderIsStagedWhereItIsAndWrittenOnlyWhenAdopted`,
+`TestAnAdoptionKeepsWhatItReplacesUntilSettled`, `TestAPreviewMasksSecrets`.
 
 ## A review comes first, and an apply names it
 

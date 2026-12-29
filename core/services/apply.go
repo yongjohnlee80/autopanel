@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	corefw "github.com/yongjohnlee80/autopanel/core/firewall"
 )
@@ -69,12 +70,19 @@ func base(svc Service) (Applied, []string) {
 // draft, when not nil, is the definition to review in place of the one in the
 // stacks' directory: one AutoPanel holds in memory until it is applied. It may
 // mount no file of its own.
-func (m *Module) review(ctx context.Context, name string, svc Service, draft []byte) (reviewed, error) {
+//
+// from, when not "", is a folder of the host to read the definition from in
+// place of the stacks' directory: an import, or a stack's source asked for
+// again, reviewed where it is.
+func (m *Module) review(ctx context.Context, name string, svc Service, draft []byte, from string) (reviewed, error) {
 	compose, envText := draft, []byte(nil)
 	var err error
-	if draft != nil {
+	switch {
+	case draft != nil:
 		err = m.host.StageDraft(ctx, name, draft)
-	} else {
+	case from != "":
+		compose, envText, err = m.host.StageSource(ctx, name, from)
+	default:
 		compose, envText, err = m.host.Stage(ctx, name)
 	}
 	if err != nil {
@@ -89,7 +97,13 @@ func (m *Module) review(ctx context.Context, name string, svc Service, draft []b
 	if draft != nil && len(managed) > 0 {
 		return reviewed{}, fmt.Errorf("services: a draft definition mounts files of its own: %v", managed)
 	}
-	files, missing, links, err := m.host.StagePaths(ctx, name, managed)
+	var files []Input
+	var missing, links []string
+	if from != "" {
+		files, missing, links, err = m.host.StageSourcePaths(ctx, name, from, managed)
+	} else {
+		files, missing, links, err = m.host.StagePaths(ctx, name, managed)
+	}
 	if err != nil {
 		return reviewed{}, err
 	}
@@ -168,14 +182,14 @@ func planned(s Spec) Planned {
 	return p
 }
 
-func (m *Module) check(ctx context.Context, r Ref) (Review, error) {
-	return m.checkDraft(ctx, r.Name, nil)
+func (m *Module) check(ctx context.Context, a CheckAsk) (Review, error) {
+	return m.checkOf(ctx, a.Name, nil, a.Origin)
 }
 
 // Check is services.check for another module: the review of name's
 // definition as it is written, registered or not.
 func (m *Module) Check(ctx context.Context, name string) (Review, error) {
-	return m.check(ctx, Ref{Name: name})
+	return m.check(ctx, CheckAsk{Name: name})
 }
 
 // CheckDraft reviews compose as name's definition without writing it where
@@ -189,7 +203,7 @@ func (m *Module) CheckDraft(ctx context.Context, name string, compose []byte) (R
 	if compose == nil {
 		compose = []byte{}
 	}
-	return m.checkDraft(ctx, name, compose)
+	return m.checkOf(ctx, name, compose, Origin{})
 }
 
 // Add is services.add for another module: it registers and applies name.
@@ -210,12 +224,15 @@ func (m *Module) Apply(ctx context.Context, name, accept string) error {
 	return err
 }
 
-func (m *Module) checkDraft(ctx context.Context, name string, draft []byte) (Review, error) {
+// checkOf is a review of name's definition: the one in the stacks' directory,
+// a draft held in memory, or the folder o names.
+func (m *Module) checkOf(ctx context.Context, name string, draft []byte, o Origin) (Review, error) {
 	if !ValidName(name) {
 		return Review{}, ErrBadName
 	}
 	defer m.lock(name)()
 	svc, err := m.store.Get(ctx, name)
+	registered := err == nil
 	switch {
 	case errors.Is(err, ErrNotFound):
 		svc = Service{Name: name}
@@ -226,8 +243,12 @@ func (m *Module) checkDraft(ctx context.Context, name string, draft []byte) (Rev
 	case svc.Legacy:
 		return Review{}, ErrLegacy
 	}
+	from, err := m.origin(ctx, name, registered, o)
+	if err != nil {
+		return Review{}, err
+	}
 	r := Ref{Name: name}
-	rev, err := m.review(ctx, r.Name, svc, draft)
+	rev, err := m.review(ctx, r.Name, svc, draft, from)
 	if err != nil {
 		return Review{}, err
 	}
@@ -345,11 +366,15 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 		return View{}, ErrDuplicate
 	}
 	isNew := errors.Is(err, ErrNotFound)
+	from, err := m.origin(ctx, p.Name, !isNew, p.Origin)
+	if err != nil {
+		return View{}, err
+	}
 
 	// The ports are claimed under one lock: the check that finds them free
 	// and the record that claims them are one step to every other stack.
 	m.ports.Lock()
-	rev, err := m.review(ctx, p.Name, svc, nil)
+	rev, err := m.review(ctx, p.Name, svc, nil, from)
 	if err == nil && rev.manifest.SHA256 != p.Accept {
 		err = ErrChanged
 	}
@@ -376,13 +401,43 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 	plan := Applied{Manifest: rev.manifest, Units: next, Data: dataPaths(rev.stack), Roots: managedPaths(rev.stack), Open: p.Open}
 	pend := Pending{Step: "user"}
 	pend.Applied, pend.Managed = union(before, managedBefore, plan, nil)
+	// A definition read from a folder is written now, and not before: the
+	// review was accepted, and from here on the stack has a row, whose apply
+	// is finished by asking again and stages the definition as written. It is
+	// written from the staged copy, so what was reviewed is what is kept. The
+	// definition it replaces is kept aside until the row holds the new plan,
+	// and put back, with the source's record, if the row cannot be written.
+	adopted, hadSource := false, false
+	var sourceBefore Source
+	if from != "" {
+		if sourceBefore, hadSource, err = m.store.Source(ctx, p.Name); err == nil {
+			err = m.host.Adopt(ctx, p.Name, !isNew)
+			adopted = err == nil
+		}
+		if err == nil {
+			err = m.store.SetSource(ctx, p.Name, Source{Path: from, ImportedAt: time.Now(), SHA256: rev.manifest.SHA256})
+		}
+	}
 	// The row first, then the plan: a crash from here on leaves a row the
 	// panel shows, with everything the apply may have made on record.
-	if isNew {
+	if err == nil && isNew {
 		err = m.store.Add(ctx, p.Name)
 	}
 	if err == nil {
 		err = m.store.SetPending(ctx, p.Name, pend)
+	}
+	if adopted {
+		undo := context.WithoutCancel(ctx)
+		if err == nil {
+			// What it replaced is no longer needed. Left behind, it is cleared
+			// by the next adoption: not a reason to stop an accepted apply.
+			_ = m.host.Settle(undo, p.Name)
+		} else {
+			_ = m.host.Restore(undo, p.Name)
+			if hadSource {
+				_ = m.store.SetSource(undo, p.Name, sourceBefore)
+			}
+		}
 	}
 	m.ports.Unlock()
 	if err != nil {

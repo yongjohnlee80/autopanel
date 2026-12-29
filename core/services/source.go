@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -152,16 +153,54 @@ func (m *Module) sourceFiles(ctx context.Context, from string) ([]string, error)
 	return managedPaths(st), nil
 }
 
-// importFrom copies from into the stacks' directory as name, and records it.
-func (m *Module) importFrom(ctx context.Context, from, name string, replace bool) (Imported, error) {
-	if m.owned(name) {
-		return Imported{}, ErrReserved
+// origin is the folder a definition is read from when a call says so, or ""
+// for the one in the stacks' directory. A folder is taken for a stack that is
+// not registered and has no definition of its name there: importing never
+// writes over a definition, or under a name that is AutoPanel's own. A
+// registered stack's own source is the one recorded when it was imported:
+// the caller says only that it means it, never where it is.
+func (m *Module) origin(ctx context.Context, name string, registered bool, o Origin) (string, error) {
+	switch {
+	case o.From == "" && !o.Source:
+		return "", nil
+	case o.From != "" && o.Source:
+		return "", ErrBadPath
+	case o.Source:
+		if !registered {
+			return "", ErrNotFound
+		}
+		src, ok, err := m.store.Source(ctx, name)
+		switch {
+		case err != nil:
+			return "", err
+		case !ok:
+			return "", ErrNoSource
+		}
+		return src.Path, nil
+	case m.owned(name):
+		return "", ErrReserved
+	case registered:
+		return "", ErrDuplicate
 	}
+	have, err := m.host.Available(ctx)
+	if err != nil {
+		return "", err
+	}
+	if slices.Contains(have, name) {
+		return "", ErrDuplicate
+	}
+	return o.From, nil
+}
+
+// manifestOf reads the folder from as name's definition and answers what an
+// import of it would copy. It refuses what an import refuses, and writes
+// nothing.
+func (m *Module) manifestOf(ctx context.Context, from, name string) (Imported, error) {
 	paths, err := m.sourceFiles(ctx, from)
 	if err != nil {
 		return Imported{}, err
 	}
-	files, missing, links, err := m.host.Import(ctx, from, name, paths, replace)
+	files, missing, links, err := m.host.SourceManifest(ctx, from, paths)
 	switch {
 	case err != nil:
 		return Imported{}, err
@@ -171,12 +210,14 @@ func (m *Module) importFrom(ctx context.Context, from, name string, replace bool
 		return Imported{}, with(ErrRefused, "symlink "+links[0])
 	}
 	man := NewManifest(files)
-	if err := m.store.SetSource(ctx, name, Source{Path: from, ImportedAt: time.Now(), SHA256: man.SHA256}); err != nil {
-		return Imported{}, err
-	}
 	return Imported{Name: name, From: from, SHA256: man.SHA256, Files: man.Files}, nil
 }
 
+// importVerb reads a folder as a stack to import, and answers what it holds.
+// It writes nothing and keeps nothing: the review that follows reads the
+// folder where it is (services.check with from), and the definition is copied
+// into the stacks' directory when that review is accepted (services.add with
+// from). A review that is left leaves no trace.
 func (m *Module) importVerb(ctx context.Context, p Import) (Imported, error) {
 	name := p.Name
 	if name == "" {
@@ -186,29 +227,38 @@ func (m *Module) importVerb(ctx context.Context, p Import) (Imported, error) {
 		return Imported{}, ErrBadName
 	}
 	defer m.lock(name)()
-	if _, err := m.store.Get(ctx, name); err == nil {
-		return Imported{}, ErrDuplicate
-	} else if !errors.Is(err, ErrNotFound) {
+	_, err := m.store.Get(ctx, name)
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return Imported{}, err
 	}
-	return m.importFrom(ctx, p.From, name, false)
+	from, err := m.origin(ctx, name, err == nil, Origin{From: p.From})
+	if err != nil {
+		return Imported{}, err
+	}
+	return m.manifestOf(ctx, from, name)
 }
 
-// reimport copies a stack's definition from its source again. What runs does
-// not change until an apply, which shows the review first.
+// reimport reads a stack's source again and answers what it holds now. It
+// writes nothing: the definition in the stacks' directory is the one that
+// runs until a review of the source is accepted (services.check and
+// services.apply with source).
 func (m *Module) reimport(ctx context.Context, r Ref) (Imported, error) {
 	if !ValidName(r.Name) {
 		return Imported{}, ErrBadName
 	}
 	defer m.lock(r.Name)()
-	src, ok, err := m.store.Source(ctx, r.Name)
+	_, err := m.store.Get(ctx, r.Name)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return Imported{}, err
+	}
+	from, err := m.origin(ctx, r.Name, err == nil, Origin{Source: true})
+	if errors.Is(err, ErrNotFound) {
+		err = ErrNoSource // a stack that is not registered was not imported either
+	}
 	if err != nil {
 		return Imported{}, err
 	}
-	if !ok {
-		return Imported{}, ErrNoSource
-	}
-	return m.importFrom(ctx, src.Path, r.Name, true)
+	return m.manifestOf(ctx, from, r.Name)
 }
 
 // sourceView says whether a stack's source still matches what was imported.

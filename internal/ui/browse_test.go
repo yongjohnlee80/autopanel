@@ -109,8 +109,9 @@ func TestTheFileBrowser(t *testing.T) {
 }
 
 // TestImportFromTheBrowser: Import on a stack's folder asks the stack's name,
-// the folder's own first; the definition is copied in, and its review opens,
-// which adds it. A name the daemon has is refused in the prompt, as typed.
+// the folder's own first; the folder is read and its review opens, naming the
+// folder, and nothing is copied until the review is confirmed, which names it
+// again. A name the daemon has is refused in the prompt, as typed.
 func TestImportFromTheBrowser(t *testing.T) {
 	f := withStacks()
 	s := start(t, f)
@@ -140,15 +141,39 @@ func TestImportFromTheBrowser(t *testing.T) {
 	s.WaitForText(t, "Add stack blog: review")
 	gone(t, s, "Add a stack: choose its folder")
 	same(t, "imports", f.asked().imports, []string{"/home/ada/blog as taken", "/home/ada/blog as blog"})
-	same(t, "checks", f.asked().checks, []string{"blog"})
+	same(t, "checks", f.asked().checks, []string{"blog from /home/ada/blog"})
 
 	s.Keys(t, decltest.Rune('a'))
 	s.WaitForText(t, "blog is added and started")
-	same(t, "applies", f.asked().applies, []string{"add blog " + blogSHA})
+	same(t, "applies", f.asked().applies, []string{"add blog " + blogSHA + " from /home/ada/blog"})
 }
 
-// TestPrepareOnlyFromTheBrowser: "Prepare only" on a new stack's review asks
-// the daemon to prepare it; its review in the panel then starts it.
+// TestAnImportLeftAtItsReviewAsksNothingMore: the review of a folder is
+// closed. No stack was asked to be added, and the same folder is imported
+// again under the same name without a refusal.
+func TestAnImportLeftAtItsReviewAsksNothingMore(t *testing.T) {
+	f := withStacks()
+	s := start(t, f)
+	for range 2 {
+		openBrowser(t, s)
+		s.WaitForText(t, "blog/")
+		s.Keys(t, decltest.Rune('j')) // blog
+		waitFact(t, s, "Kind", "Folder that holds a compose.yaml: Import takes it")
+		s.Keys(t, decltest.Rune('i'))
+		s.WaitForText(t, "Import a stack")
+		s.Keys(t, enter)
+		s.WaitForText(t, "Add stack blog: review")
+		s.Keys(t, escape)
+		gone(t, s, "Add stack blog: review")
+	}
+	a := f.asked()
+	same(t, "imports", a.imports, []string{"/home/ada/blog as blog", "/home/ada/blog as blog"})
+	same(t, "applies", a.applies, nil)
+}
+
+// TestPrepareOnlyFromTheBrowser: "Prepare only" on the review of a folder asks
+// the daemon to prepare it from that folder, which is when it is copied in;
+// its review in the panel then starts it.
 func TestPrepareOnlyFromTheBrowser(t *testing.T) {
 	f := withStacks()
 	f.stacks = nil
@@ -164,5 +189,5 @@ func TestPrepareOnlyFromTheBrowser(t *testing.T) {
 	s.Keys(t, decltest.Rune('p'))
 	s.WaitForText(t, "blog is prepared and not started")
 	gone(t, s, "Add stack blog: review")
-	same(t, "applies", f.asked().applies, []string{"prepare blog " + blogSHA})
+	same(t, "applies", f.asked().applies, []string{"prepare blog " + blogSHA + " from /home/ada/blog"})
 }

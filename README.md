@@ -211,13 +211,15 @@ Docker is used.
    setting whose name says it is a secret.
 
 3. On the stack's folder, **Import…** asks the stack's name (the folder's own, unless you change it:
-   a lower-case letter, then letters, digits and hyphens) and **imports** it: AutoPanel copies the
-   definition (`compose.yaml`, `.env`, the `env_file`s and the read-only mounts, not the data) into
-   `/etc/autopanel/stacks/<name>/`, which only root can change, and remembers the folder it came
-   from. Then it shows a **review**: every file that defines the stack, each container it would run
-   (its image, user, ports, mounts and memory limit), and what AutoPanel refuses or warns of.
+   a lower-case letter, then letters, digits and hyphens) and shows a **review** of the folder:
+   every file that defines the stack (`compose.yaml`, `.env`, the `env_file`s and the read-only
+   mounts, not the data), each container it would run (its image, user, ports, mounts and memory
+   limit), and what AutoPanel refuses or warns of. **Nothing is copied yet:** close the review and
+   nothing was changed.
 
-4. Confirm. AutoPanel makes the stack's user (`ap-<name>`), copies the definition into that user's
+4. Confirm. AutoPanel **imports** the folder: it copies what you reviewed into
+   `/etc/autopanel/stacks/<name>/`, which only root can change, and remembers the folder it came
+   from. Then it makes the stack's user (`ap-<name>`), copies the definition into that user's
    directory (`/var/lib/autopanel-services/<name>`), pulls the images, writes the units and starts
    them. **Prepare only** does all of that but start them, so data can be put in place first.
 
@@ -241,7 +243,7 @@ row: a container's row on that service, a stack's row on the whole stack.
 | Restart | `e` | restart it |
 | Logs | `o` | its newest log lines |
 | Pull images | `u` | pull its images again, and restart what changed |
-| Update from source | `s` | copy the definition from its folder again, then review and apply it |
+| Update from source | `s` | review its folder as it is now; confirmed, it is copied over the definition and applied |
 | Remove… | `r` | remove the stack, after asking: keep its directory and data, as root's, or delete them |
 
 A stack whose definition changed is marked `*`; one whose source folder changed says so, and
@@ -251,9 +253,9 @@ The same from the command line:
 
 ```sh
 sudo autopanel --call services.browse '{"path":"/home/admin/services"}'          # a folder, for the browser
-sudo autopanel --call services.import '{"from":"/home/admin/services/site"}'    # copy the definition in
-sudo autopanel --call services.check '{"name":"site"}'            # the review; changes nothing
-sudo autopanel --call services.add '{"name":"site","accept":"<the review's sha256>"}'
+sudo autopanel --call services.import '{"from":"/home/admin/services/site"}'    # what an import would copy; writes nothing
+sudo autopanel --call services.check '{"name":"site","from":"/home/admin/services/site"}'   # the review of the folder; changes nothing
+sudo autopanel --call services.add '{"name":"site","from":"/home/admin/services/site","accept":"<the review's sha256>"}'   # copies it in, and starts it
 sudo autopanel --call services.list                               # each stack and its containers
 sudo autopanel --call services.logs '{"name":"site","service":"web"}'
 ```
@@ -265,7 +267,8 @@ reason.
 #### Changing a stack
 
 Edit the files in the stack's source folder, then **Update from source** (`s`) in the panel, or
-`services.reimport` then `services.check` and `services.apply`. A definition you keep in
+`services.check` and `services.apply` with `"source": true`. The folder is reviewed where it is,
+and copied over the stack's definition only when you confirm. A definition you keep in
 `/etc/autopanel/stacks/<name>/` by hand is edited there and applied with `p`. Nothing changes until
 you apply: an apply shows the review again, and then:
 

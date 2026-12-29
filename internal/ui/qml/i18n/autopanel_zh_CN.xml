@@ -2096,8 +2096,8 @@
         <translation>%1 不是有效的堆栈名称：以小写字母开头，后接字母、数字和连字符，最多 29 个字符。</translation>
     </message>
     <message id="autopanel.notice.import.done">
-        <source>%1 is imported: %2 files. Review it to add it.</source>
-        <translation>已导入 %1：%2 个文件。审查后即可添加。</translation>
+        <source>%1 is read: %2 files. Nothing is copied yet. Review it to add it.</source>
+        <translation>已读取 %1：%2 个文件。尚未复制任何内容。审查后即可添加。</translation>
     </message>
     <message id="autopanel.notice.import.exists">
         <source>A stack named %1 exists. Choose another name.</source>
@@ -2332,8 +2332,8 @@
         <translation>%1 已连同目录移除</translation>
     </message>
     <message id="autopanel.notice.stacks.reimported">
-        <source>%1: its definition is copied again from its source. Review it to apply it.</source>
-        <translation>%1：已从源重新复制其定义。审查后即可应用。</translation>
+        <source>%1: its source is read again. Nothing is copied yet. Review it to apply it.</source>
+        <translation>%1：已重新读取其源。尚未复制任何内容。审查后即可应用。</translation>
     </message>
     <message id="autopanel.notice.stacks.removeDone">
         <source>%1 removed; its directory is kept</source>
