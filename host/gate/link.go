@@ -56,6 +56,7 @@ type TunnelState struct {
 	From    string   `json:"from"`
 	Streams int      `json:"streams"`
 	Targets []string `json:"targets,omitempty"` // names only
+	RTT     int64    `json:"rtt_us,omitempty"`  // its last ping's round trip, in microseconds; 0 before the first
 }
 
 // Stream is one port the gate forwards byte for byte to a loopback port, each

@@ -244,6 +244,55 @@ func NewClient(ctx context.Context, conn net.Conn, maxStreams int) (*Client, err
 	return c, nil
 }
 
+// Ping is one round trip to the agent and back, and how long it took: a
+// request that names no target, which the agent refuses at once. The
+// connection's own keep-alive pings are HTTP/2's, which does not say how long
+// one took.
+//
+// It takes none of Open's places, so it never makes a stream ErrBusy. It asks
+// the connection for a place of its own without waiting: with every one in
+// use it is ErrBusy at once, since a ping that waited its turn would time the
+// wait. While it is out, a stream that needs the connection's last place
+// waits for it, one round trip at most.
+func (c *Client) Ping(ctx context.Context) (time.Duration, error) {
+	ended := func() bool {
+		select {
+		case <-c.closed:
+			return true
+		default:
+			return c.cc.Err() != nil
+		}
+	}
+	if ended() {
+		return 0, ErrClosed
+	}
+	if err := c.cc.Reserve(); err != nil {
+		if ended() {
+			return 0, ErrClosed
+		}
+		return 0, ErrBusy
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://agent/", http.NoBody)
+	if err != nil {
+		c.cc.Release()
+		return 0, err
+	}
+	start := time.Now()
+	res, err := c.cc.RoundTrip(req) // it uses the place reserved, whatever it answers
+	took := time.Since(start)
+	if err != nil {
+		if ended() {
+			return 0, ErrClosed
+		}
+		return 0, err
+	}
+	_ = res.Body.Close()
+	if res.StatusCode == http.StatusOK {
+		return 0, errors.New("tunnel: the agent opened a stream to no target")
+	}
+	return took, nil
+}
+
 // Done is closed when the tunnel's connection has ended.
 func (c *Client) Done() <-chan struct{} { return c.closed }
 

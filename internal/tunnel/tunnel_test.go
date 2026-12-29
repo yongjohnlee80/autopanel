@@ -539,3 +539,100 @@ func TestAStreamGivenUpAfterAHalfCloseFreesItsTarget(t *testing.T) {
 		t.Fatal("the target was left open on a stream nobody holds")
 	}
 }
+
+// slow is a connection whose every write waits first: a link with that much
+// delay in one direction.
+type slow struct {
+	net.Conn
+	by time.Duration
+}
+
+func (s slow) Write(p []byte) (int, error) {
+	time.Sleep(s.by)
+	return s.Conn.Write(p)
+}
+
+// TestAPingTimesARoundTripAndTakesNoStreamsPlace: Ping answers how long a
+// round trip to the agent took. It takes none of the streams' places, however
+// many pings there were; with every place in use it is ErrBusy at once, never
+// a wait it would then time; and on a tunnel that has ended it is ErrClosed.
+func TestAPingTimesARoundTripAndTakesNoStreamsPlace(t *testing.T) {
+	const max = 4
+	const delay = 30 * time.Millisecond
+	agent, gate := pair(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- Serve(ctx, agent, targets{"echo": echo}.dial(t), max) }()
+	c, err := NewClient(context.Background(), slow{gate, delay}, max)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = c.Close()
+		cancel()
+		select {
+		case <-served:
+		case <-time.After(5 * time.Second):
+			t.Error("the agent's side never ended")
+		}
+	})
+	pctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
+	defer stop()
+	for range 3 * max { // more pings than there are places
+		d, err := c.Ping(pctx)
+		if err != nil || d < delay || d > 5*time.Second {
+			t.Fatalf("a ping over a link %v slow one way: %v, %v", delay, d, err)
+		}
+	}
+	// While a ping is out, every place is still a stream's. The streams are
+	// opened together, a moment after the ping left: none is refused as busy,
+	// though the last waits for the ping to come back.
+	out := make(chan error, 1)
+	go func() {
+		_, err := c.Ping(pctx)
+		out <- err
+	}()
+	time.Sleep(delay / 3) // the ping has its place, and is on the slow way out
+	streams := make([]net.Conn, max)
+	opened := make([]error, max)
+	var wg sync.WaitGroup
+	for i := range streams {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			streams[i], opened[i] = c.Open(pctx, "echo")
+		}()
+	}
+	within(t, 10*time.Second, "every stream opened while a ping was out", wg.Wait)
+	for i, err := range opened {
+		if err != nil {
+			t.Fatalf("stream %d, opened while a ping was out: %v", i, err)
+		}
+		t.Cleanup(func() { _ = streams[i].Close() })
+	}
+	if err := <-out; err != nil {
+		t.Fatalf("the ping that was out while the streams opened: %v", err)
+	}
+	within(t, 2*time.Second, "a ping with every place in use", func() {
+		if _, err := c.Ping(pctx); !errors.Is(err, ErrBusy) {
+			t.Errorf("a ping with every place in use: %v, want ErrBusy", err)
+		}
+	})
+	_ = streams[0].Close()
+	within(t, 5*time.Second, "a ping once a place is free", func() {
+		for { // the connection frees a place a moment after its stream's owner lets go
+			if _, err := c.Ping(pctx); err == nil {
+				return
+			} else if !errors.Is(err, ErrBusy) {
+				t.Errorf("a ping once a place is free: %v", err)
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	})
+	echoes(t, open(t, c, "echo"), "the freed place is a stream's still")
+	_ = c.Close()
+	if _, err := c.Ping(pctx); !errors.Is(err, ErrClosed) {
+		t.Fatalf("a ping on a tunnel that has ended: %v, want ErrClosed", err)
+	}
+}

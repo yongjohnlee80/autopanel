@@ -1439,6 +1439,10 @@
         <source>Key</source>
         <translation>키</translation>
     </message>
+    <message id="autopanel.label.tunnels.ping">
+        <source>Round trip</source>
+        <translation>왕복 시간</translation>
+    </message>
     <message id="autopanel.label.tunnels.targets">
         <source>Targets</source>
         <translation>대상</translation>

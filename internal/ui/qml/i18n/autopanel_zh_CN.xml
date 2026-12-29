@@ -1439,6 +1439,10 @@
         <source>Key</source>
         <translation>密钥</translation>
     </message>
+    <message id="autopanel.label.tunnels.ping">
+        <source>Round trip</source>
+        <translation>往返时间</translation>
+    </message>
     <message id="autopanel.label.tunnels.targets">
         <source>Targets</source>
         <translation>目标</translation>
