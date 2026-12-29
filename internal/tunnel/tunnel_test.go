@@ -540,30 +540,39 @@ func TestAStreamGivenUpAfterAHalfCloseFreesItsTarget(t *testing.T) {
 	}
 }
 
-// slow is a connection whose every write waits first: a link with that much
-// delay in one direction.
-type slow struct {
+// slowToSend is a connection whose every write waits first: what is sent
+// leaves late, as a request does that waits its turn.
+type slowToSend struct {
 	net.Conn
 	by time.Duration
 }
 
-func (s slow) Write(p []byte) (int, error) {
+func (s slowToSend) Write(p []byte) (int, error) {
 	time.Sleep(s.by)
 	return s.Conn.Write(p)
 }
 
-// TestAPingTimesARoundTripAndTakesNoStreamsPlace: Ping answers how long a
-// round trip to the agent took. It takes none of the streams' places, however
-// many pings there were; with every place in use it is ErrBusy at once, never
-// a wait it would then time; and on a tunnel that has ended it is ErrClosed.
-func TestAPingTimesARoundTripAndTakesNoStreamsPlace(t *testing.T) {
-	const max = 4
-	const delay = 30 * time.Millisecond
+// slowToHear is a connection on which what arrives is handed over late: a
+// link with that much delay on the way back.
+type slowToHear struct {
+	net.Conn
+	by time.Duration
+}
+
+func (s slowToHear) Read(p []byte) (int, error) {
+	n, err := s.Conn.Read(p)
+	time.Sleep(s.by)
+	return n, err
+}
+
+// tunnelOver is a tunnel of max streams whose gate's end is wrapped by wrap.
+func tunnelOver(t *testing.T, max int, wrap func(net.Conn) net.Conn) *Client {
+	t.Helper()
 	agent, gate := pair(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
 	go func() { served <- Serve(ctx, agent, targets{"echo": echo}.dial(t), max) }()
-	c, err := NewClient(context.Background(), slow{gate, delay}, max)
+	c, err := NewClient(context.Background(), wrap(gate), max)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -576,23 +585,126 @@ func TestAPingTimesARoundTripAndTakesNoStreamsPlace(t *testing.T) {
 			t.Error("the agent's side never ended")
 		}
 	})
-	pctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
+	return c
+}
+
+// TestAPingTimesTheRoundTripAndNotTheWaitBeforeIt: what Ping answers is the
+// time from its request leaving to the answer arriving. A link that is slow on
+// the way back is in it; time the request waited before it left is not.
+func TestAPingTimesTheRoundTripAndNotTheWaitBeforeIt(t *testing.T) {
+	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
 	defer stop()
-	for range 3 * max { // more pings than there are places
-		d, err := c.Ping(pctx)
-		if err != nil || d < delay || d > 5*time.Second {
-			t.Fatalf("a ping over a link %v slow one way: %v, %v", delay, d, err)
+
+	const back = 40 * time.Millisecond
+	far := tunnelOver(t, 4, func(c net.Conn) net.Conn { return slowToHear{c, back} })
+	for range 3 {
+		d, err := far.Ping(ctx)
+		if err != nil || d < back || d > 5*time.Second {
+			t.Fatalf("a ping over a link %v slow on the way back: %v, %v", back, d, err)
 		}
 	}
-	// While a ping is out, every place is still a stream's. The streams are
-	// opened together, a moment after the ping left: none is refused as busy,
-	// though the last waits for the ping to come back.
+
+	const held = 300 * time.Millisecond
+	waits := tunnelOver(t, 4, func(c net.Conn) net.Conn { return slowToSend{c, held} })
+	for range 3 {
+		began := time.Now()
+		d, err := waits.Ping(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if whole := time.Since(began); whole < held {
+			t.Fatalf("the request was not held: the ping took %v in all, and the hold is %v", whole, held)
+		}
+		if d >= held/2 {
+			t.Fatalf("a ping whose request waited %v before it left answered %v: the wait is in it", held, d)
+		}
+	}
+}
+
+// TestAPingHoldsAPlaceThatAStreamTakesFromIt is the last place, in a set
+// order. A ping holds a place while it is out, so the tunnel never carries one
+// request more than it has places. A stream that then needs that place takes
+// it, and the ping is given up with nothing measured: it is not left waiting
+// its turn, to answer the wait as a round trip. The place taken is one place:
+// the tunnel carries as many streams as before, and no more.
+func TestAPingHoldsAPlaceThatAStreamTakesFromIt(t *testing.T) {
+	const max = 2
+	const held = 400 * time.Millisecond // a ping's request is that long in leaving: it is out for at least that
+	c := tunnelOver(t, max, func(c net.Conn) net.Conn { return slowToSend{c, held} })
+	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	defer stop()
+
+	first := open(t, c, "echo")
+	pinged := make(chan error, 1)
+	go func() {
+		_, err := c.Ping(ctx)
+		pinged <- err
+	}()
+	time.Sleep(held / 4) // the ping is out, in the last place
+	if _, err := c.Ping(ctx); !errors.Is(err, ErrBusy) {
+		t.Fatalf("a second ping while one is out: %v, want ErrBusy", err)
+	}
+	second, err := c.Open(ctx, "echo")
+	if err != nil {
+		t.Fatalf("a stream that needed the place a ping was out in: %v; want the place", err)
+	}
+	defer second.Close()
+	select {
+	case err := <-pinged:
+		if !errors.Is(err, ErrBusy) {
+			t.Fatalf("the ping whose place a stream took: %v; want it given up, ErrBusy", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the ping whose place a stream took never answered")
+	}
+	echoes(t, second, "the stream that took the ping's place")
+
+	// Two places, both streams': no third stream, and no ping.
+	if s, err := c.Open(ctx, "echo"); !errors.Is(err, ErrBusy) {
+		if err == nil {
+			_ = s.Close()
+		}
+		t.Fatalf("a third stream on a tunnel of two: %v, want ErrBusy", err)
+	}
+	if _, err := c.Ping(ctx); !errors.Is(err, ErrBusy) {
+		t.Fatalf("a ping with every place a stream's: %v, want ErrBusy", err)
+	}
+	// A place freed is a ping's to use, and it gives it back.
+	_ = first.Close()
+	for range 3 {
+		if _, err := c.Ping(ctx); err != nil {
+			t.Fatalf("a ping once a place is free: %v", err)
+		}
+	}
+	echoes(t, open(t, c, "echo"), "the place the pings used is a stream's again")
+	if s, err := c.Open(ctx, "echo"); !errors.Is(err, ErrBusy) {
+		if err == nil {
+			_ = s.Close()
+		}
+		t.Fatalf("a third stream after the pings: %v, want ErrBusy: a ping left a place behind or took one away", err)
+	}
+}
+
+// TestStreamsOpenedWhileAPingIsOutAreNeverRefused: every place is a stream's
+// whatever a ping is doing. As many streams as there are places are opened
+// together a moment after a ping left: none is ErrBusy.
+func TestStreamsOpenedWhileAPingIsOutAreNeverRefused(t *testing.T) {
+	const max = 4
+	const held = 30 * time.Millisecond
+	c := tunnelOver(t, max, func(c net.Conn) net.Conn { return slowToSend{c, held} })
+	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	defer stop()
+	for range 3 * max { // more pings than there are places: each gave its place back
+		if _, err := c.Ping(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 	out := make(chan error, 1)
 	go func() {
-		_, err := c.Ping(pctx)
+		_, err := c.Ping(ctx)
 		out <- err
 	}()
-	time.Sleep(delay / 3) // the ping has its place, and is on the slow way out
+	time.Sleep(held / 3)
 	streams := make([]net.Conn, max)
 	opened := make([]error, max)
 	var wg sync.WaitGroup
@@ -600,7 +712,7 @@ func TestAPingTimesARoundTripAndTakesNoStreamsPlace(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			streams[i], opened[i] = c.Open(pctx, "echo")
+			streams[i], opened[i] = c.Open(ctx, "echo")
 		}()
 	}
 	within(t, 10*time.Second, "every stream opened while a ping was out", wg.Wait)
@@ -610,29 +722,11 @@ func TestAPingTimesARoundTripAndTakesNoStreamsPlace(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = streams[i].Close() })
 	}
-	if err := <-out; err != nil {
-		t.Fatalf("the ping that was out while the streams opened: %v", err)
+	if err := <-out; err != nil && !errors.Is(err, ErrBusy) {
+		t.Fatalf("the ping that was out while the streams opened: %v; want its time, or ErrBusy if a stream took its place", err)
 	}
-	within(t, 2*time.Second, "a ping with every place in use", func() {
-		if _, err := c.Ping(pctx); !errors.Is(err, ErrBusy) {
-			t.Errorf("a ping with every place in use: %v, want ErrBusy", err)
-		}
-	})
-	_ = streams[0].Close()
-	within(t, 5*time.Second, "a ping once a place is free", func() {
-		for { // the connection frees a place a moment after its stream's owner lets go
-			if _, err := c.Ping(pctx); err == nil {
-				return
-			} else if !errors.Is(err, ErrBusy) {
-				t.Errorf("a ping once a place is free: %v", err)
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-	})
-	echoes(t, open(t, c, "echo"), "the freed place is a stream's still")
 	_ = c.Close()
-	if _, err := c.Ping(pctx); !errors.Is(err, ErrClosed) {
+	if _, err := c.Ping(ctx); !errors.Is(err, ErrClosed) {
 		t.Fatalf("a ping on a tunnel that has ended: %v, want ErrClosed", err)
 	}
 }

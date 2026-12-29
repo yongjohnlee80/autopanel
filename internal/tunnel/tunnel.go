@@ -21,8 +21,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -188,7 +190,13 @@ type Client struct {
 	cc     *http.ClientConn
 	conn   net.Conn
 	closed chan struct{}
-	slots  chan struct{} // one per stream open now
+	slots  chan struct{} // one per stream open now, and one while a ping is out
+
+	// The ping that is out, if one is: Ping and place.
+	pingMu  sync.Mutex
+	pinging bool
+	taken   bool               // a stream took the place of the ping that is out
+	giveUp  context.CancelFunc // ends the ping that is out
 }
 
 // NewClient takes the connection an agent dialled. The connection is used for
@@ -249,48 +257,114 @@ func NewClient(ctx context.Context, conn net.Conn, maxStreams int) (*Client, err
 // connection's own keep-alive pings are HTTP/2's, which does not say how long
 // one took.
 //
-// It takes none of Open's places, so it never makes a stream ErrBusy. It asks
-// the connection for a place of its own without waiting: with every one in
-// use it is ErrBusy at once, since a ping that waited its turn would time the
-// wait. While it is out, a stream that needs the connection's last place
-// waits for it, one round trip at most.
+// What is timed is from the request's last byte leaving to the answer's first
+// byte arriving. Time the request spent waiting to be sent is not in it.
+//
+// A ping holds one of the tunnel's places while it is out, so it is never one
+// request more than the connection carries, and waits for none: with no place
+// free, or another ping out, it is ErrBusy at once. It never costs a stream
+// its place, though. A stream that finds the ping in the last place takes the
+// place and the ping is given up: ErrBusy, and nothing measured.
 func (c *Client) Ping(ctx context.Context) (time.Duration, error) {
-	ended := func() bool {
-		select {
-		case <-c.closed:
-			return true
-		default:
-			return c.cc.Err() != nil
-		}
-	}
-	if ended() {
+	if c.ended() {
 		return 0, ErrClosed
 	}
-	if err := c.cc.Reserve(); err != nil {
-		if ended() {
-			return 0, ErrClosed
-		}
+	c.pingMu.Lock()
+	if c.pinging {
+		c.pingMu.Unlock()
 		return 0, ErrBusy
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://agent/", http.NoBody)
+	select {
+	case c.slots <- struct{}{}:
+	default:
+		c.pingMu.Unlock()
+		return 0, ErrBusy
+	}
+	pctx, giveUp := context.WithCancel(ctx)
+	c.pinging, c.taken, c.giveUp = true, false, giveUp
+	c.pingMu.Unlock()
+	taken := func() bool {
+		c.pingMu.Lock()
+		defer c.pingMu.Unlock()
+		return c.taken
+	}
+	defer func() {
+		c.pingMu.Lock()
+		if !c.taken {
+			<-c.slots // its place back, unless a stream has it now
+		}
+		c.pinging, c.giveUp = false, nil
+		c.pingMu.Unlock()
+		giveUp()
+	}()
+
+	// Each is the time since begun, in nanoseconds, and 0 until it happens.
+	begun := time.Now()
+	var sent, heard atomic.Int64
+	since := func() int64 { return max(1, int64(time.Since(begun))) }
+	trace := &httptrace.ClientTrace{
+		WroteRequest:         func(httptrace.WroteRequestInfo) { sent.CompareAndSwap(0, since()) },
+		GotFirstResponseByte: func() { heard.CompareAndSwap(0, since()) },
+	}
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(pctx, trace), http.MethodPost, "http://agent/", http.NoBody)
 	if err != nil {
-		c.cc.Release()
 		return 0, err
 	}
-	start := time.Now()
-	res, err := c.cc.RoundTrip(req) // it uses the place reserved, whatever it answers
-	took := time.Since(start)
+	res, err := c.cc.RoundTrip(req)
 	if err != nil {
-		if ended() {
+		switch {
+		case taken():
+			return 0, ErrBusy
+		case c.ended():
 			return 0, ErrClosed
 		}
 		return 0, err
 	}
 	_ = res.Body.Close()
-	if res.StatusCode == http.StatusOK {
+	s, h := sent.Load(), heard.Load()
+	switch {
+	case taken():
+		return 0, ErrBusy // a stream took its place while it was out: not a measurement to keep
+	case res.StatusCode == http.StatusOK:
 		return 0, errors.New("tunnel: the agent opened a stream to no target")
+	case s == 0 || h < s:
+		return 0, errors.New("tunnel: the ping was answered and not timed")
 	}
-	return took, nil
+	return time.Duration(h - s), nil
+}
+
+// ended reports whether the tunnel's connection is over.
+func (c *Client) ended() bool {
+	select {
+	case <-c.closed:
+		return true
+	default:
+		return c.cc.Err() != nil
+	}
+}
+
+// place takes a place for a stream: a free one, or the one a ping is out in,
+// which gives the ping up. A ping is a measurement, and a stream is what the
+// tunnel is for.
+func (c *Client) place() bool {
+	select {
+	case c.slots <- struct{}{}:
+		return true
+	default:
+	}
+	c.pingMu.Lock()
+	defer c.pingMu.Unlock()
+	if c.pinging && !c.taken {
+		c.taken = true
+		c.giveUp()
+		return true
+	}
+	select { // a ping that ended a moment ago gave its place back
+	case c.slots <- struct{}{}:
+		return true
+	default:
+		return false
+	}
 }
 
 // Done is closed when the tunnel's connection has ended.
@@ -312,9 +386,7 @@ func (c *Client) Open(ctx context.Context, target string) (net.Conn, error) {
 		return nil, ErrClosed
 	default:
 	}
-	select {
-	case c.slots <- struct{}{}:
-	default:
+	if !c.place() {
 		return nil, ErrBusy
 	}
 	pr, pw := io.Pipe()
