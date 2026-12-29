@@ -2,7 +2,8 @@
 # AutoPanel's gate on 443 and serves the services its own file lists
 # (/etc/autopanel-agent/agent.yaml). It listens on nothing.
 #
-# Set-up, as root on the agent's machine:
+# Set-up, as root on the agent's machine: install-agent.sh, beside this file in
+# a release, does it (sudo ./install-agent.sh panel.example.com). By hand:
 #   useradd --system --no-create-home --shell /usr/sbin/nologin autopanel-agent
 #   install -d -m 0700 -o autopanel-agent -g autopanel-agent /etc/autopanel-agent
 #   sudo -u autopanel-agent autopanel-agent enroll panel.example.com   # paste the token
