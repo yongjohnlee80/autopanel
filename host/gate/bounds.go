@@ -458,6 +458,16 @@ func proxied(f *inFlight, trusted func() Trusted, stall, upgraded time.Duration,
 		p.touch()
 		p.timer = time.AfterFunc(stall, p.check)
 		defer p.stop()
+		// A proxy reads a request's body and writes its answer at the same
+		// time, and over HTTP/1.1 the server has to be told. Left to itself it
+		// reads the rest of the body and closes it as the answer begins. The
+		// copy of the body to the upstream may not have learnt of its end yet:
+		// its next read then fails on a closed body, the transport closes the
+		// upstream's connection for that, and the answer is cut off where it
+		// was. (HTTP/2 always allows both at once, and refuses to be asked.)
+		if p.http1 {
+			_ = p.rc.EnableFullDuplex()
+		}
 		r = r.WithContext(ctx)
 		if r.Body != nil {
 			r.Body = &watchedBody{ReadCloser: r.Body, p: p}
