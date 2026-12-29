@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -661,6 +662,73 @@ func TestALargeDownloadWidensItsConnection(t *testing.T) {
 	}
 	tr.CloseIdleConnections()
 	until(t, "the grant outlived its connection", func() bool { return ln.wide.now() == 0 })
+}
+
+// lateToItsEnd is a request's body whose reader is held for a moment before
+// each read after the first: the read that only learns the body has ended.
+// It is what a busy machine does to the goroutine that copies a request's
+// body upstream, after the body's last byte has gone.
+type lateToItsEnd struct {
+	io.ReadCloser
+	wait  time.Duration
+	reads atomic.Int32
+}
+
+func (b *lateToItsEnd) Read(p []byte) (int, error) {
+	if b.reads.Add(1) > 1 {
+		time.Sleep(b.wait)
+	}
+	return b.ReadCloser.Read(p)
+}
+
+// TestAnAnswerBegunBeforeItsRequestWasReadToItsEndArrivesWhole: an upstream
+// answers as soon as it has a request's body, and that can be before the
+// copy of the body to it has been told the body ended. Over HTTP/1.1 the
+// server would then read the rest of the request's body itself and close it
+// as the answer begins; the copy's next read fails on a closed body, the
+// transport closes the upstream's connection for it, and the answer is cut
+// off where it was. So a proxied request reads and writes at once (full
+// duplex), and the answer arrives whole however late that read is.
+func TestAnAnswerBegunBeforeItsRequestWasReadToItsEndArrivesWhole(t *testing.T) {
+	const half = 64 << 10
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, _ := io.Copy(io.Discard, r.Body)
+		// The first half at once, and the second after the late read came.
+		_, _ = io.WriteString(w, strconv.FormatInt(n, 10)+" "+strings.Repeat("a", half))
+		_ = http.NewResponseController(w).Flush()
+		time.Sleep(600 * time.Millisecond)
+		_, _ = io.WriteString(w, strings.Repeat("b", half))
+	}))
+	defer up.Close()
+	u, _ := url.Parse(up.URL)
+	ln, err := listenBounded(context.Background(), "127.0.0.1:0", 16, 16, noTrust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newInFlight(8, 8)
+	rp := &httputil.ReverseProxy{Transport: newUpstreamTransport(), BufferPool: proxyBuffers, Rewrite: func(pr *httputil.ProxyRequest) {
+		pr.SetURL(u)
+		pr.Out.Body = &lateToItsEnd{ReadCloser: pr.Out.Body, wait: 200 * time.Millisecond}
+	}}
+	srv := &http.Server{Handler: proxied(f, noTrust, time.Minute, time.Minute, rp), ConnContext: connContext}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+	tr := &http.Transport{}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, Timeout: 10 * time.Second}
+
+	for _, upload := range []int{10, 100 << 10} {
+		res, err := client.Post("http://"+ln.Addr().String()+"/x", "application/octet-stream", strings.NewReader(strings.Repeat("u", upload)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		want := strconv.Itoa(upload) + " " + strings.Repeat("a", half) + strings.Repeat("b", half)
+		if err != nil || string(body) != want {
+			t.Fatalf("an upload of %d whose answer began before its body was read to its end: %d bytes of %d came back, and the error %v", upload, len(body), len(want), err)
+		}
+	}
 }
 
 // TestTheGateTurnsAwayWhatIsOverItsLimits drives the whole gate: one client
