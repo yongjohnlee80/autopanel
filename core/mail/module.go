@@ -254,6 +254,12 @@ type Module struct {
 	progress Progress
 	setupMu  sync.Mutex // one bootstrap at a time
 
+	// ownersMu orders a domain's coming back to mail with the withdrawal of
+	// the records its removal left. A pass withdraws them only while the
+	// domain is not mail's, read under this lock, and a domain is not made
+	// mail's again while a pass is withdrawing its records.
+	ownersMu sync.Mutex
+
 	// pending is a setup answered and reviewed but not applied: held here
 	// alone, so a setup left at its review leaves nothing behind (no row, no
 	// file, no rule). pendMu orders mail.setup and mail.setup.apply.
@@ -1124,7 +1130,10 @@ func (m *Module) domainAdd(ctx context.Context, p Name) (DomainView, error) {
 			return DomainView{}, serverErr(err)
 		}
 	}
-	if err := m.store.AddDomain(ctx, name); err != nil {
+	m.ownersMu.Lock() // not while a pass withdraws what this domain's removal left
+	err = m.store.AddDomain(ctx, name)
+	m.ownersMu.Unlock()
+	if err != nil {
 		return DomainView{}, err
 	}
 	m.kickSync()
@@ -1701,8 +1710,9 @@ func (m *Module) portsOpen(ctx context.Context, p PortsAsk) (struct{}, error) {
 // accounts checked while the server still runs (once its stack is gone the
 // check was passed), the gate's mail streams off, mail's firewall rules closed
 // through the lockout guard, the stack, the loopback rule, the definition,
-// the DNS records AutoPanel published for each domain and the mail host, the
-// settings, and last the record that says mail is set up.
+// the DNS records AutoPanel published for each domain, the mail host and any
+// domain removed before whose records are still to withdraw, the settings,
+// and last the record that says mail is set up.
 //
 // Decision: docs/decisions/mail.md#removing-mail
 func (m *Module) remove(ctx context.Context, p RemoveAsk) (struct{}, error) {
@@ -1750,7 +1760,20 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (struct{}, error) {
 	if err != nil {
 		return struct{}{}, err
 	}
-	for _, owner := range append(domains, st.Host) {
+	// Every owner of a record: the domains, the mail host, and a domain
+	// removed before whose records are not withdrawn yet. Drop forgets them
+	// all, so none may be left published.
+	left, err := m.store.Owners(ctx)
+	if err != nil {
+		return struct{}{}, err
+	}
+	owners := append(domains, st.Host)
+	for _, o := range left {
+		if !slices.Contains(owners, o) {
+			owners = append(owners, o)
+		}
+	}
+	for _, owner := range owners {
 		if _, err := m.keep(ctx, owner, nil); err != nil && !errors.Is(err, ErrNoDNS) {
 			return struct{}{}, err // a record left published would be a stranger's later
 		}

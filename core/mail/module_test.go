@@ -51,7 +51,7 @@ func (f *fakeStore) Create(_ context.Context, host, d string) error {
 func (f *fakeStore) Drop(context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.state, f.domains = nil, nil
+	f.state, f.domains, f.owned, f.dkim = nil, nil, nil, nil
 	return nil
 }
 func (f *fakeStore) Forget(context.Context) error {

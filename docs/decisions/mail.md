@@ -192,8 +192,20 @@ module through `DomainUsers`, and imports nothing of it. A mail domain with acco
 or the zone may be beyond the token's reach. The removal goes on, and the store keeps naming each
 record until it is withdrawn. Every pass withdraws the records of a domain that is no longer
 mail's, and says so among its errors while it cannot. So a record is not left published for good:
-left, it would be a stranger's later, when the name is someone else's. A pass takes a domain for
-removed only when the store answered which domains are mail's.
+left, it would be a stranger's later, when the name is someone else's.
+
+- **A domain added again is mail's again, at once.** A pass does not go by the list of domains it
+  read as it began: before it withdraws an owner's records it reads the domains anew, under the
+  lock a domain is added under. A domain added again before that keeps its records. One added
+  while its records are being withdrawn waits for that to end, and the pass after publishes for
+  it anew. A reading that fails withdraws nothing.
+- **Removing mail withdraws them too,** with each current domain's and the mail host's, and is
+  refused while one cannot be withdrawn: it drops the store's rows, and a record dropped
+  unwithdrawn would stay published with nothing left that names it.
+- **A record is AutoPanel's until it is withdrawn, whatever was done to it since.** It is deleted
+  by the id the DNS provider gave it. Someone who changes such a record in place, in the time
+  between a removal and its withdrawal, has changed a record that will be deleted. To keep a
+  record of that name, make a new one.
 
 **Why the keys go with the domain, and why the order.** Stalwart keeps a domain that anything
 names, and a DKIM key names its domain; its refusal (`objectIsLinked`) does not say what holds
@@ -216,11 +228,14 @@ or off.
   such object is known; the rotation does not yet start a domain's keys afresh when the server
   holds none of them.
 
-**In the code:** `core/mail/module.go` (`domainRemove`), `core/mail/sync.go` (`withdrawRemoved`),
-`store/mail.go` (`RemoveDomain`, `Owners`), `sdk/stalwart/server.go` (`RemoveDomain`),
-`sdk/stalwart/jmap.go` (`InDomain`); the conformance suite's `RemovingADomainTakesItsDKIMKeys`,
-`TestARemovedDomainsRecordsAreWithdrawnByALaterPass`,
-`TestAPassThatCannotReadTheDomainsWithdrawsNothing`, `TestAMailDomainGoesWithItsDKIMRows`.
+**In the code:** `core/mail/module.go` (`domainRemove`, `domainAdd`, `remove`), `core/mail/sync.go`
+(`withdrawRemoved`, `withdrawIfRemoved`), `store/mail.go` (`RemoveDomain`, `Owners`),
+`sdk/stalwart/server.go` (`RemoveDomain`), `sdk/stalwart/jmap.go` (`InDomain`); the conformance
+suite's `RemovingADomainTakesItsDKIMKeys`, `TestARemovedDomainsRecordsAreWithdrawnByALaterPass`,
+`TestAPassThatCannotReadTheDomainsWithdrawsNothing`,
+`TestADomainAddedAgainDuringAPassKeepsItsRecords`,
+`TestADomainIsNotAddedAgainWhileItsRecordsAreWithdrawn`,
+`TestRemovingMailWithdrawsWhatARemovedDomainLeft`, `TestAMailDomainGoesWithItsDKIMRows`.
 
 ## The mail host's certificate is AutoPanel's
 
@@ -465,8 +480,8 @@ has accounts, and once its stack is gone the check was passed. Then, in order:
 1. the gate's mail streams go off;
 2. mail's firewall rules are closed, each through the lockout guard;
 3. the stack is removed, and with `purge` its mailboxes too;
-4. the loopback rule, the definition, and the DNS records AutoPanel published for each domain and
-   the mail host;
+4. the loopback rule, the definition, and the DNS records AutoPanel published for each domain, the
+   mail host, and any domain removed before whose records are still to withdraw;
 5. the settings;
 6. last, the record that says mail is set up.
 

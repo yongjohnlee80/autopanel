@@ -100,7 +100,15 @@ type fakeDNS struct {
 	records   map[string]Remote
 	next      int
 	creates   int
-	deleteErr error // what Delete answers, when set: the provider failing
+	deleteErr error  // what Delete answers, when set: the provider failing
+	failAt    string // when set, Delete fails only for records at this domain's name or beneath it
+
+	// A barrier: the first Zone asked for holdAt waits for release, after
+	// closing held. A test stops a pass there, between two of its steps.
+	holdAt  string
+	held    chan struct{}
+	release chan struct{}
+	holdOne sync.Once
 }
 
 func newFakeDNS(rs ...Record) *fakeDNS {
@@ -112,7 +120,28 @@ func newFakeDNS(rs ...Record) *fakeDNS {
 	}
 	return d
 }
-func (d *fakeDNS) Zone(context.Context, string) (string, error) { return "z", nil }
+func (d *fakeDNS) Zone(_ context.Context, owner string) (string, error) {
+	d.mu.Lock()
+	at, held, release := d.holdAt, d.held, d.release
+	d.mu.Unlock()
+	if at != "" && owner == at {
+		d.holdOne.Do(func() {
+			close(held)
+			<-release
+		})
+	}
+	return "z", nil
+}
+
+// holdsAt arms the barrier: the first Zone asked for owner waits. It answers
+// what is closed when a caller is waiting there, and what lets it go on.
+func (d *fakeDNS) holdsAt(owner string) (held <-chan struct{}, release func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.holdAt, d.held, d.release = owner, make(chan struct{}), make(chan struct{})
+	rel := d.release
+	return d.held, func() { close(rel) }
+}
 func (d *fakeDNS) Records(context.Context, string) ([]Remote, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -140,7 +169,7 @@ func (d *fakeDNS) Update(_ context.Context, _ string, id string, r Record) error
 func (d *fakeDNS) Delete(_ context.Context, _ string, id string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.deleteErr != nil {
+	if r := d.records[id]; d.deleteErr != nil && (d.failAt == "" || r.Name == d.failAt || strings.HasSuffix(r.Name, "."+d.failAt)) {
 		return d.deleteErr
 	}
 	delete(d.records, id)
@@ -151,7 +180,14 @@ func (d *fakeDNS) Delete(_ context.Context, _ string, id string) error {
 func (d *fakeDNS) fails(err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.deleteErr = err
+	d.deleteErr, d.failAt = err, ""
+}
+
+// failsAt makes Delete answer err for one domain's records alone.
+func (d *fakeDNS) failsAt(domain string, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.deleteErr, d.failAt = err, domain
 }
 
 // published counts the records AutoPanel made (not the ones the zone began

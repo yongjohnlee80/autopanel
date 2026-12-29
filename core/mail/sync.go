@@ -83,7 +83,6 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 
 	cfg, _ := m.config(ctx)
 	domains, err := m.store.Domains(ctx)
-	known := err == nil // which domains are mail's: without it, none is taken for removed
 	if err != nil {
 		fail("the domains", err)
 	}
@@ -136,9 +135,7 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 		fail(st.Host+" DNS", err)
 	}
 	out.Records[st.Host] = views
-	if known {
-		m.withdrawRemoved(ctx, domains, st.Host, fail)
-	}
+	m.withdrawRemoved(ctx, st.Host, fail)
 	m.syncReachability(ctx, &out, ip)
 
 	if err := m.sweepAppPasswords(ctx, c); err != nil {
@@ -165,20 +162,39 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 // is no longer mail's: the ones its removal could not withdraw (the DNS
 // provider failed then), which the store names until each is gone. A record
 // left published would be a stranger's later.
-func (m *Module) withdrawRemoved(ctx context.Context, domains []string, host string, fail func(string, error)) {
+func (m *Module) withdrawRemoved(ctx context.Context, host string, fail func(string, error)) {
 	owners, err := m.store.Owners(ctx)
 	if err != nil {
 		fail("the published records' owners", err)
 		return
 	}
 	for _, o := range owners {
-		if o == host || slices.Contains(domains, o) {
+		if o == host {
 			continue
 		}
-		if _, err := m.keep(ctx, o, nil); err != nil && !errors.Is(err, ErrNoDNS) {
+		if err := m.withdrawIfRemoved(ctx, o); err != nil && !errors.Is(err, ErrNoDNS) {
 			fail(o+" DNS, after its removal", err)
 		}
 	}
+}
+
+// withdrawIfRemoved withdraws owner's records unless owner is one of mail's
+// domains now. Which domains are mail's is read here, under the lock a domain
+// is added under: the pass's own list is as old as the pass, and a domain
+// added again since is mail's, its records live. A read that fails withdraws
+// nothing.
+func (m *Module) withdrawIfRemoved(ctx context.Context, owner string) error {
+	m.ownersMu.Lock()
+	defer m.ownersMu.Unlock()
+	domains, err := m.store.Domains(ctx)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(domains, owner) {
+		return nil
+	}
+	_, err = m.keep(ctx, owner, nil)
+	return err
 }
 
 // config is mail's sealed settings.
