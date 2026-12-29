@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"os"
 	"strconv"
 	"testing"
 	"time"
@@ -77,8 +78,8 @@ func TestRemovingAUserRemovesEverySecretOfTheirs(t *testing.T) {
 	}
 }
 
-// A user's secret is written only while the user exists, whichever of the
-// write and the removal comes first, and when they meet.
+// A user's secret is written only while the user exists: not after the
+// removal, not under a name that is not theirs.
 func TestAUsersSecretIsWrittenOnlyWhileTheUserExists(t *testing.T) {
 	for engine, s := range engines(t) {
 		t.Run(engine, func(t *testing.T) {
@@ -107,48 +108,126 @@ func TestAUsersSecretIsWrittenOnlyWhileTheUserExists(t *testing.T) {
 				}
 			}
 
-			// The two at once. The write holds the user's row from its check to its
-			// commit, so the removal cannot finish in between: it waits, and then
-			// removes what was written. This is PutUserSecret taken apart, with the
-			// removal started inside it.
-			name := theirs(bob.ID)[1]
-			sealed, err := v.Seal(secretAAD(name), []byte("a seed"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			removed := make(chan error, 1)
-			if err := s.tx(ctx, func(tx dao.TxConn) error {
-				if err := s.holdUser(ctx, tx, bob.ID); err != nil {
-					return err
-				}
-				go func() { removed <- s.Users().RemoveUser(ctx, bob.ID) }()
-				select {
-				case err := <-removed:
-					t.Errorf("the removal finished while a write held the user's row: %v", err)
-				case <-time.After(300 * time.Millisecond):
-				}
-				return s.putSecret(ctx, tx, name, sealed)
-			}); err != nil {
-				t.Fatal(err)
-			}
-			select {
-			case err := <-removed:
-				if err != nil {
-					t.Fatalf("the removal, once the write had committed: %v", err)
-				}
-			case <-time.After(10 * time.Second):
-				t.Fatal("the removal never finished")
-			}
-			if _, err := s.Secret(ctx, v, name); !errors.Is(err, ErrNoSecret) {
-				t.Errorf("%s outlived a removal that waited for its write: %v", name, err)
-			}
-
 			// And a user who is there is written for.
 			if err := s.PutUserSecret(ctx, v, cyd.ID, theirs(cyd.ID)[0], []byte("a seed")); err != nil {
 				t.Fatal(err)
 			}
 			if got, err := s.Secret(ctx, v, theirs(cyd.ID)[0]); err != nil || string(got) != "a seed" {
 				t.Errorf("a secret of a user who is there: %q, %v", got, err)
+			}
+		})
+	}
+}
+
+// waitsForALock returns once a statement of this database that begins with
+// stmt is waiting for a lock: the moment a test may take its next step.
+func waitsForALock(t *testing.T, s *Store, stmt string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	for ctx.Err() == nil {
+		rows, err := s.conn.QueryContext(ctx, "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1", stmt+"%")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		rows.Next()
+		err = errors.Join(rows.Scan(&n), rows.Close())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("no statement beginning %q came to wait for a lock", stmt)
+}
+
+// A removal that meets a write of one of the user's secrets waits for it, and
+// then removes what it wrote. PostgreSQL only: SQLite's transactions never
+// overlap. The write is PutUserSecret itself and the removal RemoveUser
+// itself; the test holds the write between its check of the user and its
+// commit by holding the secret's own row, and takes each next step when the
+// database says the one before is waiting.
+//
+// It runs twice: on a connection whose transactions read what has committed
+// at each statement, PostgreSQL's default, and on one whose default is a
+// snapshot taken at the transaction's start, where a removal that waited would
+// not see the write unless it asked to.
+func TestARemovalThatMeetsAWriteRemovesWhatItWrote(t *testing.T) {
+	dsn := os.Getenv("AUTOPANEL_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("PostgreSQL only: set AUTOPANEL_TEST_POSTGRES_DSN")
+	}
+	base := engines(t)[dao.DialectPostgres] // opened, emptied now and emptied again at the end
+	snapshot, err := Open(context.Background(), Config{Engine: dao.DialectPostgres, DSN: dsn + "&default_transaction_isolation=repeatable%20read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = snapshot.Close() })
+	people(t, base) // the store's first user, who is root: the cases' users come after
+
+	for name, s := range map[string]*Store{"read committed by default": base, "repeatable read by default": snapshot} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			rows, err := s.conn.QueryContext(ctx, "SHOW default_transaction_isolation")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var level string
+			rows.Next()
+			if err := errors.Join(rows.Scan(&level), rows.Close()); err != nil {
+				t.Fatal(err)
+			}
+			if want := name[:len(name)-len(" by default")]; level != want {
+				t.Fatalf("this connection's default is %q; the case is %q", level, want)
+			}
+
+			v := unlocked(t)
+			who := "bob-" + level[:4]
+			u, err := base.Users().AddUser(ctx, who, auth.RoleViewer, nil, "a verifier", false)
+			if err != nil || u.Root {
+				t.Fatalf("the user for this case: %+v, %v", u, err)
+			}
+			secret := theirs(u.ID)[1]
+
+			// The secret's row is held by a transaction of the test's own, so the
+			// write, having checked the user and taken its row, waits at its insert.
+			held, err := s.conn.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = held.Rollback() }()
+			if _, err := held.ExecContext(ctx, "INSERT INTO secret(name, value, updated_at) VALUES ($1, $2, 0)", secret, []byte("held")); err != nil {
+				t.Fatal(err)
+			}
+			wrote, removed := make(chan error, 1), make(chan error, 1)
+			go func() { wrote <- s.PutUserSecret(ctx, v, u.ID, secret, []byte("a seed")) }()
+			waitsForALock(t, s, "INSERT INTO secret")
+
+			// The removal now meets the write: it waits for the user's row.
+			go func() { removed <- s.Users().RemoveUser(ctx, u.ID) }()
+			waitsForALock(t, s, "DELETE FROM app_user")
+			select {
+			case err := <-removed:
+				t.Fatalf("the removal finished while a write held the user's row: %v", err)
+			default:
+			}
+
+			// The write goes on and commits; the removal goes on after it.
+			if err := held.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-wrote; err != nil {
+				t.Fatalf("the write: %v", err)
+			}
+			if err := <-removed; err != nil {
+				t.Fatalf("the removal, once the write had committed: %v", err)
+			}
+			if _, err := s.Secret(ctx, v, secret); !errors.Is(err, ErrNoSecret) {
+				t.Errorf("%s outlived a removal that waited for its write: %v", secret, err)
 			}
 		})
 	}
