@@ -259,23 +259,21 @@ func (ts *tunnels) connect(w http.ResponseWriter, r *http.Request, key string) {
 	ts.log.Info("gate: a tunnel ended", "agent", name)
 }
 
-// letFinish holds the tunnel of a gate that is stopping until its streams in
-// flight have ended, for tunnel.Drain at most. The gate's servers give the
-// requests they are serving that long, and a request through a tunnel is over
-// when its stream is cut. A tunnel with no stream ends at once, as it did.
+// letFinish holds the tunnel of a gate that is stopping while the gate's
+// servers finish the requests they were serving: until the gate closes its
+// tunnels, which it does once those servers are done (stopAll), or for
+// tunnel.Drain at most. A request through a tunnel is over when its stream is
+// cut.
+//
+// It does not go by a count of the streams open now. A request whose stream
+// is still being opened, the agent dialling its target, is in flight too, and
+// no count taken here would show it without a race against the next one.
 func (ts *tunnels) letFinish(l *liveLink) {
 	over := time.NewTimer(tunnel.Drain)
 	defer over.Stop()
-	look := time.NewTicker(20 * time.Millisecond)
-	defer look.Stop()
-	for l.open.Load() > 0 {
-		select {
-		case <-l.client.Done():
-			return
-		case <-over.C:
-			return
-		case <-look.C:
-		}
+	select {
+	case <-l.client.Done():
+	case <-over.C:
 	}
 }
 
