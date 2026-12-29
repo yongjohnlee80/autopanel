@@ -107,6 +107,10 @@ type Store interface {
 // table): a user's TOTP seed.
 type Secrets interface {
 	PutSecret(ctx context.Context, v *keyslot.Vault, name string, value []byte) error
+	// PutUserSecret keeps one of UserSecrets(userID), and only while that
+	// user exists: ErrNoUser otherwise, and nothing written. The check and
+	// the write are one at the store, so a user's removal leaves none behind.
+	PutUserSecret(ctx context.Context, v *keyslot.Vault, userID int64, name string, value []byte) error
 	Secret(ctx context.Context, v *keyslot.Vault, name string) ([]byte, error)
 	DeleteSecret(ctx context.Context, name string) error
 }

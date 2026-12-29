@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/yongjohnlee80/golib/dao"
 
 	"github.com/yongjohnlee80/autopanel/core/audit"
+	"github.com/yongjohnlee80/autopanel/internal/auth"
 	"github.com/yongjohnlee80/autopanel/internal/keyslot"
 )
 
@@ -130,15 +132,68 @@ func (s *Store) PutSecret(ctx context.Context, v *keyslot.Vault, name string, va
 	if err != nil {
 		return err
 	}
+	return s.tx(ctx, func(tx dao.TxConn) error { return s.putSecret(ctx, tx, name, sealed) })
+}
+
+// putSecret keeps one sealed secret as name, with its audit entry, in tx.
+func (s *Store) putSecret(ctx context.Context, tx dao.TxConn, name string, sealed []byte) error {
 	now := s.now().Unix()
-	return s.tx(ctx, func(tx dao.TxConn) error {
-		if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO secret(name, value, updated_at) VALUES (?, ?, ?)
+	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO secret(name, value, updated_at) VALUES (?, ?, ?)
 ON CONFLICT (name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`), name, sealed, now); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, s.q("INSERT INTO audit(at, actor, action, subject, detail) VALUES (?, ?, 'secret.set', ?, '')"), now, audit.Actor(ctx), "secret "+name)
+	return err
+}
+
+// errNotTheirs is a name PutUserSecret was given that is not one of the
+// user's: a caller's mistake, never something a person sees.
+var errNotTheirs = errors.New("store: that is not a secret of that user")
+
+// PutUserSecret is PutSecret for an entry that is one user's: one of
+// auth.UserSecrets(userID), and nothing else, so what a user's removal
+// deletes and what this may write are one list. It writes only while the
+// user exists, and the check is in the transaction that writes: the user's
+// row is held until the write commits (holdUser). A removal therefore either
+// came first, and this answers auth.ErrNoUser and writes nothing, or it
+// waits, and then removes what was written.
+func (s *Store) PutUserSecret(ctx context.Context, v *keyslot.Vault, userID int64, name string, value []byte) error {
+	if !slices.Contains(auth.UserSecrets(userID), name) {
+		return errNotTheirs
+	}
+	sealed, err := v.Seal(secretAAD(name), value)
+	if err != nil {
+		return err
+	}
+	return s.tx(ctx, func(tx dao.TxConn) error {
+		if err := s.holdUser(ctx, tx, userID); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, s.q("INSERT INTO audit(at, actor, action, subject, detail) VALUES (?, ?, 'secret.set', ?, '')"), now, audit.Actor(ctx), "secret "+name)
-		return err
+		return s.putSecret(ctx, tx, name, sealed)
 	})
+}
+
+// holdUser answers auth.ErrNoUser when the user is gone, and otherwise keeps
+// the user's row from being removed until tx ends. PostgreSQL holds the row
+// (FOR SHARE: a removal's DELETE waits for it). SQLite needs no more than the
+// read: each of its transactions is the only writer from its begin.
+func (s *Store) holdUser(ctx context.Context, tx dao.TxConn, userID int64) error {
+	q := "SELECT 1 FROM app_user WHERE id = ?"
+	if s.Engine() == dao.DialectPostgres {
+		q += " FOR SHARE"
+	}
+	rows, err := tx.QueryContext(ctx, s.q(q), userID)
+	if err != nil {
+		return err
+	}
+	found := rows.Next()
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	if !found {
+		return auth.ErrNoUser
+	}
+	return nil
 }
 
 // Secret opens the secret name, or ErrNoSecret.
