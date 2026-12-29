@@ -427,6 +427,9 @@ func TestADeadConnectionIsNoticed(t *testing.T) {
 }
 
 func TestTheAgentEndsWithItsContextAndTheClientLearnsOfIt(t *testing.T) {
+	old := Drain
+	Drain = 300 * time.Millisecond // a stream is held open below: the agent ends once its drain is over
+	t.Cleanup(func() { Drain = old })
 	agent, gate := pair(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
@@ -729,4 +732,91 @@ func TestStreamsOpenedWhileAPingIsOutAreNeverRefused(t *testing.T) {
 	if _, err := c.Ping(ctx); !errors.Is(err, ErrClosed) {
 		t.Fatalf("a ping on a tunnel that has ended: %v, want ErrClosed", err)
 	}
+}
+
+// TestStreamsInFlightFinishWhenTheAgentStops: an agent told to stop takes no
+// new stream and lets the ones in flight finish, for Drain at most. A stream
+// that ends in that time ends whole; Serve returns once none is left, well
+// before Drain; and a stream that never ends is cut when Drain is over.
+func TestStreamsInFlightFinishWhenTheAgentStops(t *testing.T) {
+	old := Drain
+	Drain = 2 * time.Second
+	t.Cleanup(func() { Drain = old })
+
+	agent, gate := pair(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- Serve(ctx, agent, targets{"echo": echo}.dial(t), 4) }()
+	c, err := NewClient(context.Background(), gate, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	s := open(t, c, "echo")
+	echoes(t, s, "before the agent is told to stop")
+
+	cancel()
+	time.Sleep(100 * time.Millisecond) // the agent has heard
+	echoes(t, s, "a stream in flight still carries bytes")
+	if n, err := c.Open(context.Background(), "echo"); err == nil {
+		_ = n.Close()
+		t.Error("an agent that is stopping took a new stream")
+	}
+	select {
+	case <-served:
+		t.Fatal("Serve returned with a stream in flight, before Drain was over")
+	case <-time.After(200 * time.Millisecond):
+	}
+	_ = s.Close()
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatalf("Serve: %v", err)
+		}
+	case <-time.After(Drain / 2):
+		t.Fatal("Serve waited on though its last stream had ended")
+	}
+	select {
+	case <-c.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the client never learnt the agent had gone")
+	}
+}
+
+// TestAStreamThatNeverEndsIsCutWhenTheDrainIsOver: the wait is bounded.
+func TestAStreamThatNeverEndsIsCutWhenTheDrainIsOver(t *testing.T) {
+	old := Drain
+	Drain = 500 * time.Millisecond
+	t.Cleanup(func() { Drain = old })
+
+	agent, gate := pair(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- Serve(ctx, agent, targets{"echo": echo}.dial(t), 4) }()
+	c, err := NewClient(context.Background(), gate, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	s := open(t, c, "echo")
+	echoes(t, s, "up")
+	start := time.Now()
+	cancel()
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatalf("Serve: %v", err)
+		}
+		if took := time.Since(start); took < Drain/2 || took > Drain+3*time.Second {
+			t.Fatalf("Serve ended %v after it was told to, with a stream held open; Drain is %v", took, Drain)
+		}
+	case <-time.After(Drain + 5*time.Second):
+		t.Fatal("Serve outlived its drain")
+	}
+	within(t, 5*time.Second, "the stream that was cut", func() {
+		_, err := s.Read(make([]byte, 1))
+		if err == nil {
+			t.Error("a stream cut at the end of the drain still reads")
+		}
+	})
 }

@@ -250,12 +250,33 @@ func (ts *tunnels) connect(w http.ResponseWriter, r *http.Request, key string) {
 		case <-c.Done():
 			up = false
 		case <-ts.ctx.Done():
+			ts.letFinish(l)
 			up = false
 		case <-ping.C:
 		}
 	}
 	ts.drop(l)
 	ts.log.Info("gate: a tunnel ended", "agent", name)
+}
+
+// letFinish holds the tunnel of a gate that is stopping until its streams in
+// flight have ended, for tunnel.Drain at most. The gate's servers give the
+// requests they are serving that long, and a request through a tunnel is over
+// when its stream is cut. A tunnel with no stream ends at once, as it did.
+func (ts *tunnels) letFinish(l *liveLink) {
+	over := time.NewTimer(tunnel.Drain)
+	defer over.Stop()
+	look := time.NewTicker(20 * time.Millisecond)
+	defer look.Stop()
+	for l.open.Load() > 0 {
+		select {
+		case <-l.client.Done():
+			return
+		case <-over.C:
+			return
+		case <-look.C:
+		}
+	}
 }
 
 // measure times one round trip to the agent, for the panel. A ping that fails

@@ -458,6 +458,8 @@ line `nas-ssh 2222 tunnel://nas/nas-ssh` to reach that machine's SSH on your ser
 
 - A forward through a tunnel is one TCP port, and the service does not learn the client's address.
 - While the agent is away, a site through it answers `502` and a forward closes the connection.
+- A restart does not cut a request short: the agent, and the gate, each let what is in flight
+  finish for five seconds before they close the tunnel.
   **System → Checks** says which tunnel is down and what depends on it.
 - **Remove** in the panel closes the tunnel at once and forgets the agent's key.
 - The panel shows each connected agent's **round trip**: how long the last ping to the agent and
