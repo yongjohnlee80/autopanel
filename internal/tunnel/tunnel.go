@@ -39,6 +39,11 @@ const (
 	PingWait  = 15 * time.Second
 )
 
+// Drain is how long an end that is stopping lets its streams in flight
+// finish: the few seconds the gate gives its own requests. A variable so a
+// test need not wait.
+var Drain = 5 * time.Second
+
 // ErrRefused is the agent refusing a target: it has none of that name.
 var ErrRefused = errors.New("tunnel: the agent refused the target")
 
@@ -70,6 +75,10 @@ type Dialer func(ctx context.Context, target string) (net.Conn, error)
 // Serve is the agent's side: it serves streams on conn until the connection
 // ends or ctx does, opening each one's target with dial. maxStreams bounds the
 // streams at once, whatever the other end asks.
+//
+// When ctx ends, the agent is stopping: it takes no new stream, and lets the
+// ones in flight finish for Drain. Serve returns when the last has ended, or
+// when Drain is over and what is left has been closed.
 func Serve(ctx context.Context, conn net.Conn, dial Dialer, maxStreams int) error {
 	srv := &http.Server{
 		Handler:   http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveStream(w, r, dial) }),
@@ -77,9 +86,15 @@ func Serve(ctx context.Context, conn net.Conn, dial Dialer, maxStreams int) erro
 		Protocols: new(http.Protocols),
 	}
 	srv.Protocols.SetUnencryptedHTTP2(true) // the bytes are HTTP/2 from the first one: conn is already the secured channel
-	l := &oneConn{done: make(chan struct{})}
+	l := &oneConn{done: make(chan struct{}), stopped: make(chan struct{})}
 	l.conn = &closeNotify{Conn: conn, closed: l.done}
-	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
+	stop := context.AfterFunc(ctx, func() {
+		dctx, cancel := context.WithTimeout(context.Background(), Drain)
+		defer cancel()
+		_ = srv.Shutdown(dctx) // no new stream; it answers when none is left, or when Drain is over
+		_ = srv.Close()
+		_ = l.conn.Close()
+	})
 	defer stop()
 	err := srv.Serve(l)
 	<-l.done // Serve returns when the listener has nothing more; the connection may live on
@@ -153,9 +168,11 @@ var errOneConn = errors.New("tunnel: the one connection is taken")
 
 // oneConn is a listener of the single connection it was given.
 type oneConn struct {
-	conn net.Conn
-	once sync.Once
-	done chan struct{} // closed when the connection is
+	conn    net.Conn
+	once    sync.Once
+	done    chan struct{} // closed when the connection is
+	stop    sync.Once
+	stopped chan struct{} // closed when the listener is
 }
 
 func (l *oneConn) Accept() (net.Conn, error) {
@@ -164,13 +181,20 @@ func (l *oneConn) Accept() (net.Conn, error) {
 	if c != nil {
 		return c, nil
 	}
-	<-l.done
+	select {
+	case <-l.done:
+	case <-l.stopped:
+	}
 	return nil, errOneConn
 }
 
-// Close ends the connection: it is all this listener has, and the server
-// closing its listener is the server being told to stop.
-func (l *oneConn) Close() error   { return l.conn.Close() }
+// Close ends the listener and leaves the connection it handed over. A server
+// that is shutting down closes its listener first, and the streams it then
+// lets finish are on that connection: whoever stops the server closes it.
+func (l *oneConn) Close() error {
+	l.stop.Do(func() { close(l.stopped) })
+	return nil
+}
 func (l *oneConn) Addr() net.Addr { return l.conn.LocalAddr() }
 
 type closeNotify struct {

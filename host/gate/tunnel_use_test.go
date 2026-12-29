@@ -14,6 +14,7 @@ import (
 
 	core "github.com/yongjohnlee80/autopanel/core/gate"
 	"github.com/yongjohnlee80/autopanel/internal/agent"
+	"github.com/yongjohnlee80/autopanel/internal/tunnel"
 )
 
 // behindAnAgent is a gate's tunnels with one agent, nas, connected, serving
@@ -266,12 +267,85 @@ func TestAForwardThroughATunnelCarriesTCP(t *testing.T) {
 	if _, err := io.ReadFull(c, greeting); err != nil {
 		t.Fatal(err)
 	}
+	// An agent that is told to stop lets a stream in flight finish for
+	// tunnel.Drain, then cuts it: the connection is over by then, not held.
+	oldDrain := tunnel.Drain
+	tunnel.Drain = 500 * time.Millisecond
+	t.Cleanup(func() { tunnel.Drain = oldDrain })
 	stopAgent()
 	began = time.Now()
 	_, _ = io.ReadAll(c)
-	if d := time.Since(began); d > 5*time.Second {
-		t.Fatalf("a connection through a tunnel that went away hung for %v", d)
+	if d := time.Since(began); d > tunnel.Drain+3*time.Second {
+		t.Fatalf("a connection through a tunnel that went away hung for %v, past the agent's drain of %v", d, tunnel.Drain)
 	}
 	_ = c.Close()
 	until(t, "a stream of a tunnel that is gone is still counted", func() bool { return ts.open.Load() == 0 && f.openNow() == 0 })
+}
+
+// TestARequestThroughATunnelFinishesWhenTheGateStops is the whole gate: a
+// request a site behind an agent is still answering when the gate is told to
+// stop arrives whole. The gate's server gives a request in flight a few
+// seconds, and the tunnel its stream is on is held for as long.
+func TestARequestThroughATunnelFinishesWhenTheGateStops(t *testing.T) {
+	started, finish := make(chan struct{}), make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "the first half, ")
+		w.(http.Flusher).Flush()
+		close(started)
+		<-finish
+		_, _ = io.WriteString(w, "and the second")
+	}))
+	t.Cleanup(slow.Close)
+	f := newFakeCore(t, freeAddr(t), freeAddr(t))
+	f.hold("app.example.com")
+	f.setRoutes(core.RouteView{ID: 1, Host: "app.example.com", PathPrefix: "/", Upstream: "tunnel://nas/slow"})
+	key := newKey(t)
+	f.setAgents(AgentKey{Name: "nas", Key: digestOf(t, key)})
+	stopped, stopGate := startGate(t, f)
+
+	o := agent.Options{Server: "app.example.com", Key: key, Targets: map[string]agent.Target{"slow": {To: strings.TrimPrefix(slow.URL, "http://")}}, DialAddr: f.hello.HTTPS, Roots: f.pool}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = agent.Run(ctx, o) }()
+
+	type answer struct {
+		code int
+		body string
+		err  error
+	}
+	got := make(chan answer, 1)
+	ask := func() {
+		code, body, err := get(f, "app.example.com", "/")
+		got <- answer{code, body, err}
+	}
+	// The tunnel is up when a request through it is answered at all.
+	until(t, "no request reached the site through the tunnel", func() bool {
+		go ask()
+		select {
+		case <-started:
+			return true
+		case a := <-got:
+			if a.code == http.StatusOK {
+				t.Fatalf("a request was answered before the site let it: %+v", a)
+			}
+			return false
+		}
+	})
+
+	stopGate()
+	time.Sleep(300 * time.Millisecond) // the gate has heard, and is draining
+	close(finish)
+	select {
+	case a := <-got:
+		if a.err != nil || a.code != http.StatusOK || a.body != "the first half, and the second" {
+			t.Fatalf("the request in flight when the gate stopped = %d %q, %v; want it whole", a.code, a.body, a.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the request in flight when the gate stopped was never answered")
+	}
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the gate did not stop once its request had finished")
+	}
 }
