@@ -210,12 +210,18 @@ the agent refuses at once. An agent of any version answers it, since refusing a 
 have is what it does. `gate.tunnel.agent.list` answers the last one as `rtt_us`, in
 microseconds, and the panel shows it beside the tunnel.
 
-- The request takes none of the 64 places a stream takes, so it never makes a stream wait
-  its turn or be refused as full. It asks the connection for a place without waiting, and is
-  skipped when there is none: a ping that waited its turn would time the wait. While one is
-  out, a stream that needs the connection's last place waits for it, one round trip at most.
-- A ping that fails changes nothing. The last time measured stands, and giving a dead
-  connection up stays the keep-alive's to do.
+- **What is timed** is from the request's last byte leaving to the answer's first byte arriving,
+  as the standard library reports the two. Time the request waited before it was sent is not in
+  the figure.
+- **A ping holds one of the 64 places while it is out,** so the tunnel never carries one
+  request more than it has places, and a ping waits for none. With no place free, or another
+  ping out, it is skipped.
+- **It never costs a stream its place.** A stream that finds a ping in the last place takes the
+  place, and the ping is given up with nothing measured. A ping is a measurement, and a stream
+  is what the tunnel is for.
+- A ping that fails or is given up changes nothing. The last time measured stands, so the
+  figure is the last round trip that was timed, not a sign that the tunnel is well now. Giving a
+  dead connection up stays the keep-alive's to do.
 - The core keeps the gate's figure only when a ping could have measured it: more than zero, and
   no longer than the 15 seconds a ping is given.
 - It is the time to the agent and back, through the tunnel. It says nothing of the target
