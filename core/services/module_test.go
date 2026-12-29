@@ -484,6 +484,11 @@ func (h *machine) Settle(_ context.Context, name string) error {
 	if err := h.failing("Settle"); err != nil {
 		return err
 	}
+	// As the host: going forward never leaves a stack that had a definition
+	// without one.
+	if _, in := h.defs[name]; !in && h.aside[name] != nil {
+		h.defs[name] = h.aside[name]
+	}
 	delete(h.aside, name)
 	delete(h.begun, name)
 	h.said("settle %s", name)

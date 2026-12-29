@@ -3,8 +3,10 @@ package services
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 const shopFolder = "/home/admin/services/shop"
@@ -443,5 +445,67 @@ func TestAFolderIsTakenOnlyForANameThatIsFree(t *testing.T) {
 	}
 	if _, err := f.m.importVerb(ctx, Import{From: shopFolder, Name: "site"}); !errors.Is(err, ErrReserved) {
 		t.Errorf("an import under a name that is AutoPanel's own = %v; want ErrReserved", err)
+	}
+}
+
+// TestAnImportOfTheSameFilesInTheSameSecondIsNotTakenForTheOneBefore: a
+// stack's source is recorded with the manifest and a time, and an adoption is
+// told by the same two. An import of the same files in the second its
+// source was recorded in would be told by the same two as the import before
+// it, and a stop in it taken for an adoption whose plan was written: what it
+// had moved aside would be forgotten, and the stack left with no definition.
+// So an attempt's time is never the recorded one: it goes back, as any
+// adoption that wrote no plan, and one that does write its plan is recorded a
+// second later.
+func TestAnImportOfTheSameFilesInTheSameSecondIsNotTakenForTheOneBefore(t *testing.T) {
+	f := imported(t)
+	ctx := context.Background()
+	second := time.Unix(1_800_000_000, 0)
+	f.m.now = func() time.Time { return second } // the clock stands still
+	first, err := f.m.check(ctx, CheckAsk{Name: "shop", Origin: Origin{From: shopFolder}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.add(ctx, Accept{Name: "shop", Accept: first.SHA256, Origin: Origin{From: shopFolder}}); err != nil {
+		t.Fatal(err)
+	}
+	recorded, _, _ := f.s.Source(ctx, "shop")
+	planned, _ := f.s.Get(ctx, "shop")
+	again, err := f.m.check(ctx, CheckAsk{Name: "shop", Origin: Origin{Source: true}})
+	if err != nil || again.SHA256 != recorded.SHA256 || recorded.ImportedAt != second {
+		t.Fatalf("the fixture is wrong: the source reviews as %s (%v), recorded as %s at %v", again.SHA256, err, recorded.SHA256, recorded.ImportedAt)
+	}
+	ask := Accept{Name: "shop", Accept: again.SHA256, Origin: Origin{Source: true}}
+
+	f.h.die = "Adopt:aside"
+	if got := stopped(func() { _, _ = f.m.applyVerb(ctx, ask) }); got != "Adopt:aside" {
+		t.Fatalf("the apply stopped at %q", got)
+	}
+	if a, _, _ := f.h.Adopting(ctx, "shop"); a.SHA256 != recorded.SHA256 || a.At == recorded.ImportedAt.Unix() {
+		t.Fatalf("the adoption is written down as %+v: the time the store records for the import before it, %d", a, recorded.ImportedAt.Unix())
+	}
+	f.h.calls("")
+	f = f.restarted()
+	if got := f.h.calls(""); len(got) != 1 || got[0] != "restore shop" {
+		t.Fatalf("at the start the adoption was ended by %v; want it put back, for its plan was never written", got)
+	}
+	if len(f.h.defs["shop"]) != 3 {
+		t.Fatalf("the definition after the start: %v; want the one that ran, whole", f.h.defs["shop"])
+	}
+	after, _, _ := f.s.Source(ctx, "shop")
+	now, _ := f.s.Get(ctx, "shop")
+	if after != recorded || !reflect.DeepEqual(now, planned) {
+		t.Fatalf("the store after the start: source %+v, was %+v; the stack's row changed: %v", after, recorded, !reflect.DeepEqual(now, planned))
+	}
+
+	f.m.now = func() time.Time { return second } // and still it stands
+	if _, err := f.m.applyVerb(ctx, ask); err != nil {
+		t.Fatalf("the same apply after the start: %v", err)
+	}
+	if got, _, _ := f.s.Source(ctx, "shop"); got.ImportedAt.Unix() != second.Unix()+1 {
+		t.Fatalf("a second import in the same second is recorded at %d; want %d, a second after the first", got.ImportedAt.Unix(), second.Unix()+1)
+	}
+	if left, _ := f.h.Unsettled(ctx); len(left) != 0 {
+		t.Errorf("an adoption is left begun: %v", left)
 	}
 }

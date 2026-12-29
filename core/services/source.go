@@ -63,16 +63,37 @@ type Source struct {
 // the plan the definition was accepted with is written. The two are written
 // in one transaction, so that record tells an adoption whose plan was written
 // from one the core stopped in before.
+//
+// At names the attempt, and no other: it is never the time the store records
+// for the stack when the adoption begins (attempt). So a record that says
+// what an adoption says was written by that adoption's plan, and not by an
+// import before it of the same files.
 type Adoption struct {
 	SHA256 string `json:"sha256"` // the manifest that was accepted
-	At     int64  `json:"at"`     // the import's time, Unix seconds
+	At     int64  `json:"at"`     // this attempt's time, Unix seconds
 }
 
 // of reports whether src is the record this adoption's plan was written with.
-// Another import of the same manifest in the same second answers true as
-// well: it wrote the same files, so the definition is right either way.
 func (a Adoption) of(src Source) bool {
 	return a.SHA256 != "" && a.SHA256 == src.SHA256 && a.At == src.ImportedAt.Unix()
+}
+
+// attempt is the time an adoption of name is written down with, and its
+// plan's source recorded with: now, or one second after the time the store
+// records for the stack's source, whichever is later. A stack's recorded time
+// so only goes up, by one attempt's plan at a time, whatever the clock does
+// and however fast one import follows another. The caller holds name's lock,
+// under which alone that record is written.
+func (m *Module) attempt(ctx context.Context, name string) (int64, error) {
+	at := m.now().Unix()
+	last, has, err := m.store.Source(ctx, name)
+	if err != nil {
+		return 0, err
+	}
+	if has && last.ImportedAt.Unix() >= at {
+		at = last.ImportedAt.Unix() + 1
+	}
+	return at, nil
 }
 
 // settle ends the adoption of name that is begun, if there is one: forward

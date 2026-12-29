@@ -328,3 +328,80 @@ func TestAnAdoptionThatFinishedGoesForwardOrBack(t *testing.T) {
 		t.Fatalf("going back from a record alone changed the definition: %v", got)
 	}
 }
+
+// TestGoingForwardNeverLeavesAStackWithoutItsDefinition: forward is asked
+// only of an adoption whose plan was written, and that one's definition is in
+// place. Asked of one that stopped with the old definition aside and the new
+// one not in, it puts the old one back rather than forget both.
+func TestGoingForwardNeverLeavesAStackWithoutItsDefinition(t *testing.T) {
+	ctx := context.Background()
+	root, defs, src := filepath.Join(t.TempDir(), "services"), filepath.Join(t.TempDir(), "stacks"), filepath.Join(t.TempDir(), "blog")
+	h := New(root, defs)
+	old := map[string]string{"compose.yaml": "services: {old: {}}\n", "extra.conf": "the old one's\n"}
+	tree(t, filepath.Join(defs, "blog"), old)
+	tree(t, src, map[string]string{"compose.yaml": "services: {new: {}}\n"})
+	if _, _, err := h.StageSource(ctx, "blog", src); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := h.StageSourcePaths(ctx, "blog", src, nil); err != nil {
+		t.Fatal(err)
+	}
+	h.stopAt = "aside"
+	if err := h.Adopt(ctx, "blog", true, services.Adoption{SHA256: "aa", At: 1}); !errors.Is(err, errStopped) {
+		t.Fatal(err)
+	}
+	if got := texts(t, filepath.Join(defs, "blog")); len(got) != 0 {
+		t.Fatalf("the fixture is wrong: the definition is in place: %v", got)
+	}
+	if err := h.Settle(ctx, "blog"); err != nil {
+		t.Fatal(err)
+	}
+	if got := texts(t, filepath.Join(defs, "blog")); !reflect.DeepEqual(got, old) {
+		t.Fatalf("the definition after going forward from an adoption that never put its own in: %v; want the old one whole", got)
+	}
+	if left, _ := os.ReadDir(filepath.Join(defs, importDir)); len(left) != 0 {
+		t.Fatalf("left beside the definitions: %v", left)
+	}
+}
+
+// TestGoingBackTakesNothingItCannotSeeForAbsent: going back looks for what
+// the adoption kept aside before it removes anything. A look that fails is
+// not "nothing was kept": nothing is removed, and the adoption stays begun.
+func TestGoingBackTakesNothingItCannotSeeForAbsent(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads a folder whatever its mode")
+	}
+	ctx := context.Background()
+	root, defs, src := filepath.Join(t.TempDir(), "services"), filepath.Join(t.TempDir(), "stacks"), filepath.Join(t.TempDir(), "blog")
+	h := New(root, defs)
+	tree(t, src, map[string]string{"compose.yaml": "services: {new: {}}\n"})
+	if _, _, err := h.StageSource(ctx, "blog", src); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := h.StageSourcePaths(ctx, "blog", src, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Adopt(ctx, "blog", false, services.Adoption{SHA256: "aa", At: 1}); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(defs, importDir)
+	if err := os.Chmod(work, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(work, 0o700) })
+	if err := h.Restore(ctx, "blog"); err == nil {
+		t.Fatal("going back with the import folder unreadable answered no error")
+	}
+	if got := texts(t, filepath.Join(defs, "blog")); len(got) != 1 {
+		t.Fatalf("going back removed the definition without having seen what was kept: %v", got)
+	}
+	if err := os.Chmod(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Restore(ctx, "blog"); err != nil {
+		t.Fatal(err)
+	}
+	if got := texts(t, filepath.Join(defs, "blog")); len(got) != 0 {
+		t.Fatalf("after going back, the import folder readable again: %v; want the new definition gone", got)
+	}
+}

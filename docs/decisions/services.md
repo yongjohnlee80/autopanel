@@ -143,8 +143,12 @@ steps: the new one is built beside the stacks, the one it replaces is moved asid
 moved in, then the plan is written. So that a stop after any of them can be told from the others:
 
 - **The copy is written down before anything is changed:** a record beside the definitions
-  (`.import/<name>.adopt`) of the hash that was accepted and the time, which is what the source's
+  (`.import/<name>.adopt`) of the hash that was accepted and a time, which is what the source's
   record will say once the plan is written. The record is removed last.
+- **The time is that attempt's alone.** It is now, or one second after the time the store records
+  for the stack's source, whichever is later: never the recorded one. So a source's record that
+  says what a copy's record says was written by that copy's plan, and by no import before it of
+  the same files, however fast one follows another and whatever the clock does.
 - **Which way a copy goes is read from the store.** The source's record says what the record
   beside the definitions says: the plan was written, so what was moved aside is forgotten and the
   new definition stays. It does not: the definition is put back as it was. The answer of the write
@@ -155,6 +159,10 @@ moved in, then the plan is written. So that a stop after any of them can be told
   later one's sake.
 - **A definition that cannot be put back is said,** with the reason the plan was not written, and
   is put back by the next of those.
+- **Going forward never leaves a stack without a definition.** Forward is asked only of a copy
+  whose plan was written, and that one's definition is in place. Were it not, the definition
+  moved aside goes back in place of being forgotten. Going back removes nothing it could not
+  look at first.
 
 **The source can change:** a stack's view says whether its source is the same as what was imported,
 changed, or missing. `services.reimport` reads the source again and answers what it holds now,
@@ -174,8 +182,6 @@ refuses a source that is, or holds, a link out of it.
 
 - A stack's source record is not removed when the stack is. It is read only for a registered stack
   of that name.
-- Two imports of the same files in the same second have the same record. A stop in the second is
-  then settled as written, which leaves the same files in place.
 - A definition someone writes into the stacks' directory by hand under a name whose first import
   stopped is removed when that import is put back.
 - This is for a core that stops, not for a host that loses power: the files and the moves are not
@@ -184,7 +190,7 @@ refuses a source that is, or holds, a link out of it.
   is refused at the next apply.
 
 **In the code:** `core/services/source.go` (`origin`, `manifestOf`, `importVerb`, `reimport`, `Mask`,
-`sourceView`, `Adoption`, `settle`, `Settle`), `core/services/apply.go` (`review`, `run`),
+`sourceView`, `Adoption`, `attempt`, `settle`, `Settle`), `core/services/apply.go` (`review`, `run`),
 `store/services.go` (`Accept`), `host/services/stage.go` (`StageSource`, `StageSourcePaths`),
 `host/services/source.go` (`Browse`, `Preview`, `Adopt`, `Adopting`, `Unsettled`, `Settle`,
 `Restore`), `app/core.go` (the settle at the start);
@@ -194,10 +200,12 @@ refuses a source that is, or holds, a link out of it.
 `TestAnImportTheCoreStoppedInIsEndedAtItsNextStart`,
 `TestAnApplyEndsTheAdoptionBeforeItBeforeItBeginsAnother`,
 `TestAPlanWrittenIsNotUndoneBecauseItsAnswerWasLost`,
+`TestAnImportOfTheSameFilesInTheSameSecondIsNotTakenForTheOneBefore`,
 `TestADefinitionThatCannotBePutBackIsSaidAndPutBackLater`, `TestAnAcceptedPlanIsWrittenWholeOrNotAtAll`,
 `TestAFolderIsTakenOnlyForANameThatIsFree`, `TestAFolderIsStagedWhereItIsAndWrittenOnlyWhenAdopted`,
 `TestAnAdoptionKeepsWhatItReplacesUntilSettled`, `TestAnAdoptionStoppedAnywhereIsFoundAndGoesBackWhole`,
-`TestAnAdoptionThatFinishedGoesForwardOrBack`, `TestAPreviewMasksSecrets`.
+`TestAnAdoptionThatFinishedGoesForwardOrBack`, `TestGoingForwardNeverLeavesAStackWithoutItsDefinition`,
+`TestGoingBackTakesNothingItCannotSeeForAbsent`, `TestAPreviewMasksSecrets`.
 
 ## A review comes first, and an apply names it
 
