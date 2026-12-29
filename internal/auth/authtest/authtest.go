@@ -6,6 +6,8 @@ package authtest
 import (
 	"bytes"
 	"context"
+	"errors"
+	"slices"
 	"sort"
 	"sync"
 
@@ -293,6 +295,9 @@ func (s *Store) TouchToken(_ context.Context, id, at int64) error {
 type Secrets struct {
 	mu sync.Mutex
 	m  map[string][]byte
+	// Users reports whether a user still exists, for PutUserSecret; nil:
+	// every user does.
+	Users func(id int64) bool
 }
 
 func NewSecrets() *Secrets { return &Secrets{m: map[string][]byte{}} }
@@ -308,6 +313,17 @@ func (s *Secrets) PutSecret(_ context.Context, v *keyslot.Vault, name string, va
 	defer s.mu.Unlock()
 	s.m[name] = sealed
 	return nil
+}
+
+// PutUserSecret keeps one of a user's own entries, while the user exists.
+func (s *Secrets) PutUserSecret(ctx context.Context, v *keyslot.Vault, userID int64, name string, value []byte) error {
+	if !slices.Contains(auth.UserSecrets(userID), name) {
+		return errors.New("authtest: that is not a secret of that user")
+	}
+	if s.Users != nil && !s.Users(userID) {
+		return auth.ErrNoUser
+	}
+	return s.PutSecret(ctx, v, name, value)
 }
 
 func (s *Secrets) Secret(_ context.Context, v *keyslot.Vault, name string) ([]byte, error) {

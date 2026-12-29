@@ -571,9 +571,10 @@ func totpSecret(id int64) string        { return "auth/totp/" + strconv.FormatIn
 func totpPendingSecret(id int64) string { return "auth/totp-pending/" + strconv.FormatInt(id, 10) } // until a code confirms it
 
 // UserSecrets names the vault's entries that are one user's: the second
-// factor's seed, and the seed of an enrolment begun and not confirmed. A
-// store that removes the user removes them all, in the same transaction: a
-// seed left behind would wait for whoever is next given that id.
+// factor's seed, and the seed of an enrolment begun and not confirmed. They
+// are written only through Secrets.PutUserSecret, and a store that removes
+// the user removes them all in the same transaction: nothing of a user who
+// is gone stays in the vault.
 func UserSecrets(id int64) []string { return []string{totpSecret(id), totpPendingSecret(id)} }
 
 // Enrol is auth.totp.begin's answer: the seed, shown once.
@@ -601,7 +602,7 @@ func (m *Module) totpBegin(ctx context.Context, p PassAsk) (Enrol, error) {
 		return Enrol{}, err
 	}
 	defer clear(seed)
-	if err := m.secrets.PutSecret(ctx, m.vault, totpPendingSecret(u.ID), seed); err != nil {
+	if err := m.secrets.PutUserSecret(ctx, m.vault, u.ID, totpPendingSecret(u.ID), seed); err != nil {
 		if errors.Is(err, keyslot.ErrLocked) {
 			return Enrol{}, ErrVaultLocked
 		}
@@ -661,7 +662,7 @@ func (m *Module) totpConfirm(ctx context.Context, p CodeAsk) (Recovery, error) {
 	for i, c := range codes {
 		hashes[i] = hashCode(totpNormRecovery(c))
 	}
-	if err := m.secrets.PutSecret(ctx, m.vault, totpSecret(u.ID), seed); err != nil {
+	if err := m.secrets.PutUserSecret(ctx, m.vault, u.ID, totpSecret(u.ID), seed); err != nil {
 		return Recovery{}, err
 	}
 	_ = m.secrets.DeleteSecret(ctx, totpPendingSecret(u.ID))
