@@ -1439,6 +1439,10 @@
         <source>Key</source>
         <translation>Clave</translation>
     </message>
+    <message id="autopanel.label.tunnels.ping">
+        <source>Round trip</source>
+        <translation>Ida y vuelta</translation>
+    </message>
     <message id="autopanel.label.tunnels.targets">
         <source>Targets</source>
         <translation>Destinos</translation>

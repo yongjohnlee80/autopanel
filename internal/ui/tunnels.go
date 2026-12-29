@@ -106,13 +106,33 @@ func (h *host) tunnelDetailAt(row int) string {
 	if len(v.Targets) > 0 {
 		targets = strings.Join(v.Targets, ", ")
 	}
-	return v.Name + "\n\n" + facts(h,
-		[2]string{"autopanel.label.tunnels.tunnel", line},
+	pairs := [][2]string{{"autopanel.label.tunnels.tunnel", line}}
+	if took := roundTrip(v); took != "" {
+		pairs = append(pairs, [2]string{"autopanel.label.tunnels.ping", took})
+	}
+	pairs = append(pairs,
 		[2]string{"autopanel.label.tunnels.targets", targets},
 		[2]string{"autopanel.label.tunnels.address", "tunnel://" + v.Name + "/<target>"},
 		[2]string{"autopanel.label.tunnels.fingerprint", v.Fingerprint},
-		[2]string{"autopanel.label.tunnels.enrolled", h.trf("autopanel.value.tunnels.enrolledFrom", minute(v.EnrolledAt), v.EnrolledFrom)}) +
+		[2]string{"autopanel.label.tunnels.enrolled", h.trf("autopanel.value.tunnels.enrolledFrom", minute(v.EnrolledAt), v.EnrolledFrom)})
+	return v.Name + "\n\n" + facts(h, pairs...) +
 		"\n\n" + h.tr("autopanel.label.tunnels.compare")
+}
+
+// roundTrip is the round trip of an agent's last ping as the panel shows it:
+// "0.4 ms", "12 ms", "1.2 s". It is "" for an agent with no tunnel, and before
+// a tunnel's first ping.
+func roundTrip(v tunnel.View) string {
+	us := v.RTT
+	switch {
+	case !v.Connected || us <= 0:
+		return ""
+	case us < 10_000:
+		return strconv.FormatFloat(float64(us)/1000, 'f', 1, 64) + " ms"
+	case us < 1_000_000:
+		return strconv.FormatInt((us+500)/1000, 10) + " ms"
+	}
+	return strconv.FormatFloat(float64(us)/1_000_000, 'f', 1, 64) + " s"
 }
 
 // tunnelMoved is the agents list's cursor moved.

@@ -131,6 +131,12 @@ func TestAnEnrolledAgentsTunnelCarriesStreams(t *testing.T) {
 	if !reflect.DeepEqual(st.Targets, []string{"dead", "echo"}) || st.From != "127.0.0.1" || st.Since == 0 {
 		t.Fatalf("the tunnel's state = %+v", st)
 	}
+	// Its first ping is timed as the tunnel comes up, and took none of the
+	// streams' places.
+	until(t, "the tunnel's round trip was never measured", func() bool { return ts.states()[0].RTT > 0 })
+	if rtt := ts.states()[0].RTT; rtt > (5 * time.Second).Microseconds() {
+		t.Fatalf("a round trip on this machine: %d microseconds", rtt)
+	}
 	ctx := context.Background()
 	c, err := ts.dial(ctx, "nas", "echo")
 	if err != nil {

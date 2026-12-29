@@ -264,7 +264,7 @@ func TestTheTunnelsPanel(t *testing.T) {
 	f.agents = []tunnel.View{
 		{ID: 1, Name: "attic", State: "enrolled", Fingerprint: "SHA256:atticatticattic", EnrolledFrom: "203.0.113.9", EnrolledAt: 1_800_000_000},
 		{ID: 2, Name: "nas", State: "enrolled", Fingerprint: "SHA256:nasnasnasnas", EnrolledFrom: "198.51.100.7", EnrolledAt: 1_800_000_000,
-			Status: tunnel.Status{Connected: true, Since: 1_800_000_100, From: "198.51.100.7", Streams: 3, Targets: []string{"photos", "ssh"}}},
+			Status: tunnel.Status{Connected: true, Since: 1_800_000_100, From: "198.51.100.7", Streams: 3, RTT: 23_400, Targets: []string{"photos", "ssh"}}},
 		{ID: 3, Name: "old", State: "expired"},
 	}
 	h, s := startHost(t, f)
@@ -273,8 +273,11 @@ func TestTheTunnelsPanel(t *testing.T) {
 	for _, part := range []string{"Tunnel agents · 3 · read at", "attic", "nas", "old", "expired", "SHA256:atticatticattic", "none listed", "tunnel://attic/<target>"} {
 		s.WaitForText(t, part)
 	}
+	if strings.Contains(h.tunnelDetailAt(0), "Round trip") {
+		t.Fatalf("an agent with no tunnel shows a round trip:\n%s", h.tunnelDetailAt(0))
+	}
 	run(t, h, func() error { return h.tunnelMoved(1) })
-	for _, part := range []string{"198.51.100.7, 3 streams now", "photos, ssh", "tunnel://nas/<target>", "SHA256:nasnasnasnas", "must match"} {
+	for _, part := range []string{"198.51.100.7, 3 streams now", "Round trip", "23 ms", "photos, ssh", "tunnel://nas/<target>", "SHA256:nasnasnasnas", "must match"} {
 		s.WaitForText(t, part)
 	}
 	run(t, h, func() error { return h.tunnelMoved(2) })
@@ -303,4 +306,18 @@ func TestTheTunnelsPanel(t *testing.T) {
 	s.Keys(t, decltest.Type("y")...)
 	s.WaitForText(t, "attic is removed")
 	s.WaitForText(t, "Tunnel agents · 3 · read at")
+}
+
+// TestARoundTripIsShownInItsOwnUnit: under ten milliseconds with a decimal,
+// then whole milliseconds, then seconds; nothing for an agent with no tunnel
+// or one whose first ping is not back.
+func TestARoundTripIsShownInItsOwnUnit(t *testing.T) {
+	for us, want := range map[int64]string{0: "", 1: "0.0 ms", 420: "0.4 ms", 9_949: "9.9 ms", 10_000: "10 ms", 23_400: "23 ms", 23_500: "24 ms", 999_499: "999 ms", 1_000_000: "1.0 s", 14_900_000: "14.9 s"} {
+		if got := roundTrip(tunnel.View{Status: tunnel.Status{Connected: true, RTT: us}}); got != want {
+			t.Errorf("%d microseconds: %q, want %q", us, got, want)
+		}
+	}
+	if got := roundTrip(tunnel.View{Status: tunnel.Status{RTT: 420}}); got != "" {
+		t.Errorf("an agent with no tunnel: %q", got)
+	}
 }

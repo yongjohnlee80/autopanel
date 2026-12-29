@@ -77,6 +77,7 @@ type Status struct {
 	Since     int64    `json:"since,omitempty"`   // Unix seconds
 	From      string   `json:"from,omitempty"`    // the address it dialled from
 	Streams   int      `json:"streams"`           // open now
+	RTT       int64    `json:"rtt_us,omitempty"`  // its last ping's round trip, in microseconds; absent before the first
 	Targets   []string `json:"targets,omitempty"` // the names its file lists; never their addresses
 }
 
@@ -169,8 +170,8 @@ type Ref struct {
 func (m *Module) Verbs() []module.Verb {
 	return []module.Verb{
 		module.Handle(module.Contract{Verb: "gate.tunnel.agent.list", Area: "gate", Discloses: module.Plain, Since: 10,
-			Result: "[{id, name, state, fingerprint?, enrolled_from?, enrolled_at?, token_expires?, connected, since?, from?, streams, targets?}]",
-			Doc:    "Every tunnel agent, by name: whether it has enrolled, its key's fingerprint and the address it enrolled from, and its tunnel as the gate last reported it."}, m.list),
+			Result: "[{id, name, state, fingerprint?, enrolled_from?, enrolled_at?, token_expires?, connected, since?, from?, streams, rtt_us?, targets?}]",
+			Doc:    "Every tunnel agent, by name: whether it has enrolled, its key's fingerprint and the address it enrolled from, and its tunnel as the gate last reported it, with the round trip of its last ping in microseconds."}, m.list),
 		module.Handle(module.Contract{Verb: "gate.tunnel.agent.add", Area: "gate", Mutates: true, Privileged: true, Since: 10,
 			Param: "{name}", Result: "{agent, token, expires}",
 			Doc: "Adds an agent and answers its enrolment token, once: good for ten minutes and for one use. Whoever uses it first becomes the agent, so compare the fingerprint the agent prints with the one listed before routing anything to it."}, m.add),

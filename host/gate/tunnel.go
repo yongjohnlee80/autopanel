@@ -79,6 +79,7 @@ type liveLink struct {
 	from    string
 	targets []string
 	open    atomic.Int64
+	rtt     atomic.Int64 // its last ping's round trip, in microseconds; 0 before the first
 }
 
 func newTunnels(l *link, log *slog.Logger) *tunnels {
@@ -241,12 +242,31 @@ func (ts *tunnels) connect(w http.ResponseWriter, r *http.Request, key string) {
 		return // its key was removed while it connected
 	}
 	ts.log.Info("gate: a tunnel is up", "agent", name, "from", from, "targets", len(l.targets))
-	select {
-	case <-c.Done():
-	case <-ts.ctx.Done():
+	ping := time.NewTicker(tunnel.PingEvery)
+	defer ping.Stop()
+	for up := true; up; {
+		ts.measure(l)
+		select {
+		case <-c.Done():
+			up = false
+		case <-ts.ctx.Done():
+			up = false
+		case <-ping.C:
+		}
 	}
 	ts.drop(l)
 	ts.log.Info("gate: a tunnel ended", "agent", name)
+}
+
+// measure times one round trip to the agent, for the panel. A ping that fails
+// changes nothing, and the last one's time stands: giving a dead connection up
+// is its own keep-alive's to do. It answers at once when the tunnel has ended.
+func (ts *tunnels) measure(l *liveLink) {
+	ctx, cancel := context.WithTimeout(ts.ctx, tunnel.PingWait)
+	defer cancel()
+	if d, err := l.client.Ping(ctx); err == nil {
+		l.rtt.Store(max(1, d.Microseconds()))
+	}
 }
 
 // askTargets reads the agent's target names: for the panel to offer, and
@@ -423,7 +443,7 @@ func (ts *tunnels) states() []TunnelState {
 	defer ts.mu.Unlock()
 	out := make([]TunnelState, 0, len(ts.live))
 	for _, l := range ts.live {
-		out = append(out, TunnelState{Name: l.name, Since: l.since.Unix(), From: l.from, Streams: int(l.open.Load()), Targets: l.targets})
+		out = append(out, TunnelState{Name: l.name, Since: l.since.Unix(), From: l.from, Streams: int(l.open.Load()), Targets: l.targets, RTT: l.rtt.Load()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

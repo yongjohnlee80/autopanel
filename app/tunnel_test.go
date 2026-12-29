@@ -175,11 +175,25 @@ func TestTheGatesWordAboutTunnelsIsKeptShort(t *testing.T) {
 		if !s.Connected || s.Streams != 2 || len(s.From) > 64 || len(s.Targets) > maxTunnelTargets {
 			t.Fatalf("%s = %+v", name, s)
 		}
+		if s.RTT != 0 {
+			t.Fatalf("%s: a round trip nobody reported: %d", name, s.RTT)
+		}
 		for _, tg := range s.Targets {
 			if strings.ContainsAny(tg, ".: ") || tg == "" {
 				t.Fatalf("a target that is no name was kept: %q", tg)
 			}
 		}
+	}
+	// A round trip is kept only when a ping could have measured it.
+	rtts := hostgate.Report{}
+	for name, rtt := range map[string]int64{"fine": 420, "slowest": maxTunnelRTT, "negative": -5, "longer": maxTunnelRTT + 1} {
+		rtts.Tunnels = append(rtts.Tunnels, hostgate.TunnelState{Name: name, Since: 5, RTT: rtt})
+	}
+	c.probe.Store(&rtts)
+	st = c.tunnelStatus()
+	if st["fine"].RTT != 420 || st["slowest"].RTT != maxTunnelRTT || st["negative"].RTT != 0 || st["longer"].RTT != 0 {
+		t.Fatalf("the round trips kept: fine %d, slowest %d, negative %d, longer %d",
+			st["fine"].RTT, st["slowest"].RTT, st["negative"].RTT, st["longer"].RTT)
 	}
 	c.seen.Store(time.Now().Add(-10 * time.Minute).UnixNano())
 	if c.tunnelStatus() != nil {

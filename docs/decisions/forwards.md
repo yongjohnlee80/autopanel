@@ -203,6 +203,24 @@ own, and both ends are the standard library's.
 - A target that closes its sending side ends the stream. A protocol in which the target
   half-closes and then expects more is not carried.
 
+**The round trip the panel shows is the gate's own measurement.** HTTP/2's keep-alive pings
+are the standard library's, which does not say how long one took. So the gate times a request
+of its own as the tunnel comes up and every 15 seconds after: one that names no target, which
+the agent refuses at once. An agent of any version answers it, since refusing a name it does not
+have is what it does. `gate.tunnel.agent.list` answers the last one as `rtt_us`, in
+microseconds, and the panel shows it beside the tunnel.
+
+- The request takes none of the 64 places a stream takes, so it never makes a stream wait
+  its turn or be refused as full. It asks the connection for a place without waiting, and is
+  skipped when there is none: a ping that waited its turn would time the wait. While one is
+  out, a stream that needs the connection's last place waits for it, one round trip at most.
+- A ping that fails changes nothing. The last time measured stands, and giving a dead
+  connection up stays the keep-alive's to do.
+- The core keeps the gate's figure only when a ping could have measured it: more than zero, and
+  no longer than the 15 seconds a ping is given.
+- It is the time to the agent and back, through the tunnel. It says nothing of the target
+  behind the agent.
+
 **A route through a tunnel** sends each request as a stream, and the target sees an ordinary HTTP
 request with the forwarded headers the gate sets. No connection is kept idle on one of the
 agent's streams. With the agent away the answer is `502`, on a page that names neither the agent

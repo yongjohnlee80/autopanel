@@ -27,6 +27,9 @@ import (
 const (
 	maxTunnelStates  = coretunnel.MaxAgents
 	maxTunnelTargets = 64
+	// maxTunnelRTT is the longest round trip believed, in microseconds: a
+	// ping is given up after tunnel.PingWait, so a longer one was not measured.
+	maxTunnelRTT = int64(tunnel.PingWait / time.Microsecond)
 )
 
 // tunnelLink is the link's verbs for tunnels. Like the link's others they are
@@ -91,6 +94,9 @@ func (c *counters) tunnelStatus() map[string]coretunnel.Status {
 	out := make(map[string]coretunnel.Status, len(states))
 	for _, s := range states {
 		st := coretunnel.Status{Connected: true, Since: s.Since, From: s.From, Streams: s.Streams}
+		if s.RTT > 0 && s.RTT <= maxTunnelRTT {
+			st.RTT = s.RTT
+		}
 		if len(st.From) > 64 {
 			st.From = st.From[:64]
 		}
