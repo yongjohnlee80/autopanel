@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -100,7 +101,12 @@ func stoppableTunnelServer(t *testing.T, f *fakeCore) (*tunnels, *httptest.Serve
 // runAgent runs an agent against srv until the test ends.
 func runAgent(t *testing.T, srv *httptest.Server, pool *x509.CertPool, key ed25519.PrivateKey, targets map[string]agent.Target) (agent.Options, context.CancelFunc) {
 	t.Helper()
-	o := agent.Options{Server: "example.com", Key: key, Targets: targets, DialAddr: srv.Listener.Addr().String(), Roots: pool}
+	return runAgentWith(t, agent.Options{Server: "example.com", Key: key, Targets: targets, DialAddr: srv.Listener.Addr().String(), Roots: pool})
+}
+
+// runAgentWith runs an agent of those options until the test ends.
+func runAgentWith(t *testing.T, o agent.Options) (agent.Options, context.CancelFunc) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); _ = agent.Run(ctx, o) }()
@@ -500,14 +506,14 @@ func TestAnAgentsNewKeyEndsTheOldKeysTunnel(t *testing.T) {
 }
 
 // TestStreamsInFlightFinishWhenTheGateStops: a gate that is told to stop
-// keeps a tunnel while a stream is in flight on it, for tunnel.Drain at most:
-// its servers give the requests they are serving that long, and a request
-// through a tunnel is over when its stream is cut. The tunnel ends when its
-// last stream has, well before the drain is over; one with a stream that
-// never ends is closed when the drain is.
+// keeps its tunnels while its servers finish the requests they were serving,
+// and a request through a tunnel is over when its stream is cut. So a stream
+// in flight still carries bytes; the tunnel is held after that stream ends,
+// for the gate may have another request on its way; and it is closed when the
+// gate says its servers are done (stopAll).
 func TestStreamsInFlightFinishWhenTheGateStops(t *testing.T) {
 	old := tunnel.Drain
-	tunnel.Drain = 2 * time.Second
+	tunnel.Drain = 5 * time.Second
 	t.Cleanup(func() { tunnel.Drain = old })
 	f := newFakeCore(t, "", "")
 	ts, srv, pool, stopGate := stoppableTunnelServer(t, f)
@@ -517,23 +523,12 @@ func TestStreamsInFlightFinishWhenTheGateStops(t *testing.T) {
 	runAgent(t, srv, pool, key, map[string]agent.Target{"echo": {To: echoTarget(t)}})
 	until(t, "the tunnel never came up", up(ts, "nas"))
 
-	echoes := func(c net.Conn, text string) {
-		t.Helper()
-		_ = c.SetDeadline(time.Now().Add(5 * time.Second))
-		if _, err := c.Write([]byte(text)); err != nil {
-			t.Fatalf("%s: write: %v", text, err)
-		}
-		got := make([]byte, len(text))
-		if _, err := io.ReadFull(c, got); err != nil || string(got) != text {
-			t.Fatalf("%s: read %q, %v", text, got, err)
-		}
-	}
 	held, err := ts.dial(context.Background(), "nas", "echo")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer held.Close()
-	echoes(held, "before the gate is told to stop")
+	echoesOn(t, held, "before the gate is told to stop")
 
 	began := time.Now()
 	stopGate()
@@ -541,11 +536,99 @@ func TestStreamsInFlightFinishWhenTheGateStops(t *testing.T) {
 	if !up(ts, "nas")() {
 		t.Fatal("a gate told to stop dropped a tunnel with a stream in flight")
 	}
-	echoes(held, "a stream in flight still carries bytes")
+	echoesOn(t, held, "a stream in flight still carries bytes")
 	_ = held.Close()
-	until(t, "the tunnel of a gate that stopped outlived its last stream", func() bool { return !up(ts, "nas")() })
-	if d := time.Since(began); d > tunnel.Drain-500*time.Millisecond {
-		t.Fatalf("the tunnel ended %v after the gate was told to stop: its last stream had ended, and the drain is %v", d, tunnel.Drain)
+	time.Sleep(200 * time.Millisecond)
+	if !up(ts, "nas")() {
+		t.Fatal("the tunnel was closed when its stream ended, the gate's servers not yet done")
+	}
+	// A request the gate had taken and not yet sent on still finds the tunnel.
+	late, err := ts.dial(context.Background(), "nas", "echo")
+	if err != nil {
+		t.Fatalf("a stream opened while the gate's servers finish: %v", err)
+	}
+	echoesOn(t, late, "a stream opened while the gate's servers finish")
+	_ = late.Close()
+
+	ts.stopAll() // the gate's servers are done
+	until(t, "the tunnel outlived the gate's servers", func() bool { return !up(ts, "nas")() })
+	if d := time.Since(began); d > tunnel.Drain-time.Second {
+		t.Fatalf("the tunnel ended %v after the gate was told to stop, though its servers were done long before the drain of %v", d, tunnel.Drain)
+	}
+}
+
+// echoesOn sends text down a stream to an echo and reads it back.
+func echoesOn(t *testing.T, c net.Conn, text string) {
+	t.Helper()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := c.Write([]byte(text)); err != nil {
+		t.Fatalf("%s: write: %v", text, err)
+	}
+	got := make([]byte, len(text))
+	if _, err := io.ReadFull(c, got); err != nil || string(got) != text {
+		t.Fatalf("%s: read %q, %v", text, got, err)
+	}
+}
+
+// TestAStreamStillOpeningWhenTheGateStopsIsCarried: a request is in flight
+// before its stream is open. The agent is still dialling the target, held
+// here on a barrier, when the gate is told to stop: the tunnel must not be
+// closed for having no stream open, or the request is answered 502 where one
+// to a local upstream is given its time.
+func TestAStreamStillOpeningWhenTheGateStopsIsCarried(t *testing.T) {
+	old := tunnel.Drain
+	tunnel.Drain = 5 * time.Second
+	t.Cleanup(func() { tunnel.Drain = old })
+	f := newFakeCore(t, "", "")
+	ts, srv, pool, stopGate := stoppableTunnelServer(t, f)
+	key := newKey(t)
+	f.setAgents(AgentKey{Name: "nas", Key: digestOf(t, key)})
+	until(t, "the gate never heard of the agent's key", func() bool { _, ok := ts.nameOf(digestOf(t, key)); return ok })
+	dialling, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	runAgentWith(t, agent.Options{Server: "example.com", Key: key, Targets: map[string]agent.Target{"echo": {To: echoTarget(t)}},
+		DialAddr: srv.Listener.Addr().String(), Roots: pool,
+		DialTarget: func(ctx context.Context, addr string) (net.Conn, error) {
+			once.Do(func() { close(dialling) })
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", addr)
+		}})
+	until(t, "the tunnel never came up", up(ts, "nas"))
+
+	type opened struct {
+		c   net.Conn
+		err error
+	}
+	got := make(chan opened, 1)
+	go func() {
+		c, err := ts.dial(context.Background(), "nas", "echo")
+		got <- opened{c, err}
+	}()
+	select {
+	case <-dialling:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the agent was never asked for the target")
+	}
+	stopGate()
+	time.Sleep(300 * time.Millisecond) // the tunnel has heard, with no stream open yet
+	if !up(ts, "nas")() {
+		t.Fatal("a gate told to stop dropped a tunnel whose only stream was still being opened")
+	}
+	close(release)
+	select {
+	case o := <-got:
+		if o.err != nil {
+			t.Fatalf("the stream that was being opened when the gate was told to stop: %v", o.err)
+		}
+		defer o.c.Close()
+		echoesOn(t, o.c, "the stream that was being opened when the gate was told to stop")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stream that was being opened never opened")
 	}
 }
 

@@ -349,3 +349,85 @@ func TestARequestThroughATunnelFinishesWhenTheGateStops(t *testing.T) {
 		t.Fatal("the gate did not stop once its request had finished")
 	}
 }
+
+// TestARequestStillReachingItsSiteWhenTheGateStopsIsAnswered is the whole
+// gate again, a moment earlier: the request is in the gate and its stream is
+// not open yet, the agent still dialling the site, when the gate is told to
+// stop. It is answered whole. A tunnel closed for having no stream open would
+// have answered it 502.
+func TestARequestStillReachingItsSiteWhenTheGateStopsIsAnswered(t *testing.T) {
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "reached after the gate was told to stop")
+	}))
+	t.Cleanup(site.Close)
+	f := newFakeCore(t, freeAddr(t), freeAddr(t))
+	f.hold("app.example.com")
+	f.setRoutes(core.RouteView{ID: 1, Host: "app.example.com", PathPrefix: "/", Upstream: "tunnel://nas/site"})
+	key := newKey(t)
+	f.setAgents(AgentKey{Name: "nas", Key: digestOf(t, key)})
+	stopped, stopGate := startGate(t, f)
+
+	// The first dial of the site is held; the ones that find the tunnel up are not.
+	hold := make(chan struct{})
+	dialling, release := make(chan struct{}), make(chan struct{})
+	o := agent.Options{Server: "app.example.com", Key: key, Targets: map[string]agent.Target{"site": {To: strings.TrimPrefix(site.URL, "http://")}},
+		DialAddr: f.hello.HTTPS, Roots: f.pool,
+		DialTarget: func(ctx context.Context, addr string) (net.Conn, error) {
+			select {
+			case <-hold:
+				select {
+				case <-dialling:
+				default:
+					close(dialling)
+				}
+				select {
+				case <-release:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			default:
+			}
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", addr)
+		}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _ = agent.Run(ctx, o) }()
+	until(t, "no request reached the site through the tunnel", func() bool {
+		code, _, err := get(f, "app.example.com", "/")
+		return err == nil && code == http.StatusOK
+	})
+
+	close(hold)
+	type answer struct {
+		code int
+		body string
+		err  error
+	}
+	got := make(chan answer, 1)
+	go func() {
+		code, body, err := get(f, "app.example.com", "/")
+		got <- answer{code, body, err}
+	}()
+	select {
+	case <-dialling:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the agent was never asked for the site")
+	}
+	stopGate()
+	time.Sleep(300 * time.Millisecond) // the gate has heard, and is draining
+	close(release)
+	select {
+	case a := <-got:
+		if a.err != nil || a.code != http.StatusOK || a.body != "reached after the gate was told to stop" {
+			t.Fatalf("the request whose stream was being opened when the gate stopped = %d %q, %v; want it whole", a.code, a.body, a.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the request whose stream was being opened when the gate stopped was never answered")
+	}
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the gate did not stop once its request had finished")
+	}
+}

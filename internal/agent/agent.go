@@ -58,10 +58,12 @@ type Options struct {
 	MaxStreams int // 0: DefaultStreams
 	Log        *slog.Logger
 
-	// For tests: the address to dial in place of Server's, and the roots the
-	// gate's certificate is checked against in place of the system's.
-	DialAddr string
-	Roots    *x509.CertPool
+	// For tests: the address to dial in place of Server's, the roots the
+	// gate's certificate is checked against in place of the system's, and what
+	// dials a target's address in place of the network.
+	DialAddr   string
+	Roots      *x509.CertPool
+	DialTarget func(ctx context.Context, addr string) (net.Conn, error)
 }
 
 // ErrRefused is the gate refusing: an enrolment with a bad token, or a tunnel
@@ -236,8 +238,12 @@ func (o Options) Dialer() tunnel.Dialer {
 			o.log().Warn("agent: refused a target the file does not list", "target", name)
 			return nil, errors.New("agent: no such target")
 		}
-		d := net.Dialer{Timeout: 10 * time.Second}
-		c, err := d.DialContext(ctx, "tcp", t.To)
+		dial := o.DialTarget
+		if dial == nil {
+			d := net.Dialer{Timeout: 10 * time.Second}
+			dial = func(ctx context.Context, addr string) (net.Conn, error) { return d.DialContext(ctx, "tcp", addr) }
+		}
+		c, err := dial(ctx, t.To)
 		if err != nil {
 			o.log().Warn("agent: a target cannot be reached", "target", name, "err", err)
 			return nil, err
