@@ -139,6 +139,9 @@ jobs:
           tar -xzf "autopanel-agent-$TAG-linux-amd64.tar.gz" -C "$RUNNER_TEMP"
           got=$("$RUNNER_TEMP/autopanel-agent-$TAG-linux-amd64/autopanel-agent" version)
           [ "$got" = "$TAG" ] || { echo "::error::the agent reports '$got', not '$TAG'"; exit 1; }
+          [ -x "$RUNNER_TEMP/autopanel-agent-$TAG-linux-amd64/install-agent.sh" ] \
+            && [ -f "$RUNNER_TEMP/autopanel-agent-$TAG-linux-amd64/autopanel-agent.service" ] \
+            || { echo "::error::the agent's tarball lacks its installer or its unit"; exit 1; }
       - name: publish
         env:
           GH_TOKEN: ${{ github.token }}

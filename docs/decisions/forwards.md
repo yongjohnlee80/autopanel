@@ -170,6 +170,11 @@ services already published through it, and nothing else on that network.
   ten minutes and for one use. Only its hash is stored.
 - On the machine, `autopanel-agent enroll <server>` makes the key and offers the token; the key is
   kept only once the server has taken it.
+- **The agent's tarball has an installer, `install-agent.sh`,** for that machine: the user, the
+  binary, the unit, the folder, then the enrolment as that user. It downloads nothing and holds no
+  token: the agent reads it from the terminal. It never changes a key or a file that is there,
+  and it leaves an agent that is not enrolled off, since a service with no key would only fail
+  and be started again. Run with no name on a machine that has the agent, it is the upgrade.
 - Whoever uses a token first becomes that agent. So the agent prints its key's fingerprint, the
   panel lists the fingerprint and the address the agent enrolled from, and the administrator
   compares them before routing anything to it.

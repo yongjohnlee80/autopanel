@@ -35,7 +35,7 @@ jobs:
       - name: vet
         run: go vet ./...
       - name: shellcheck
-        run: shellcheck -s sh install.sh uninstall.sh
+        run: shellcheck -s sh install.sh uninstall.sh install-agent.sh
       - name: schema for the PostgreSQL tests
         run: |
           PGPASSWORD=ci-only-not-a-secret psql -h localhost -U postgres -d autopanel_test -c 'CREATE SCHEMA autopanel'

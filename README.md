@@ -415,20 +415,44 @@ machine, such as `nas`. The panel shows an enrolment token once. It works once, 
 sudo autopanel --call gate.tunnel.agent.add '{"name":"nas"}'     # the same, from a shell
 ```
 
-**2. Enrol the machine.** Each release has an `autopanel-agent-<version>-linux-<arch>.tar.gz`
-with the agent and its systemd unit. On the machine, as root:
+**2. Install and enrol the machine.** Each release has an
+`autopanel-agent-<version>-linux-<arch>.tar.gz` with the agent, its systemd unit and an installer.
+On the machine, unpack the one for its architecture, and as root:
+
+```sh
+sudo ./install-agent.sh panel.example.com   # paste the token when it waits
+```
+
+`panel.example.com` is any name your server already has a certificate for. The installer makes
+the user `autopanel-agent`, installs the agent and its unit, makes `/etc/autopanel-agent` (the
+agent's alone), enrols, and starts the agent. It prints the key's fingerprint. **Compare it with
+the one the panel lists for the agent** before you route anything to it: whoever uses a token
+first becomes that agent.
+
+- The token is asked for by the agent itself, on the terminal. It is not an argument, so it stays
+  out of the shell's history.
+- **To upgrade,** unpack a newer release and run `sudo ./install-agent.sh` with no name: it
+  replaces the agent and its unit and restarts it. It never changes the key or the file.
+- A token that is refused leaves the agent installed and not enrolled: add the agent in the panel
+  again for a new token, and run the installer again.
+
+<details>
+<summary>The same by hand</summary>
 
 ```sh
 install -m 0755 autopanel-agent /usr/local/bin/
 install -m 0644 autopanel-agent.service /etc/systemd/system/
 useradd --system --no-create-home --shell /usr/sbin/nologin autopanel-agent
 install -d -m 0700 -o autopanel-agent -g autopanel-agent /etc/autopanel-agent
-sudo -u autopanel-agent autopanel-agent enroll panel.example.com   # paste the token when it waits
+sudo -u autopanel-agent autopanel-agent enroll panel.example.com
+systemctl enable --now autopanel-agent
 ```
 
-`panel.example.com` is any name your server already has a certificate for. The agent prints its
-key's fingerprint. **Compare it with the one the panel lists for the agent** before you route
-anything to it: whoever uses a token first becomes that agent.
+To take it off a machine: `systemctl disable --now autopanel-agent`, remove
+`/usr/local/bin/autopanel-agent`, `/etc/systemd/system/autopanel-agent.service` and
+`/etc/autopanel-agent`, then `userdel autopanel-agent`. **Remove** the agent in the panel too.
+
+</details>
 
 **3. Say what can be reached.** The agent's own file, `/etc/autopanel-agent/agent.yaml`, is the
 only list:
@@ -441,7 +465,7 @@ targets:
 ```
 
 ```sh
-systemctl enable --now autopanel-agent
+systemctl restart autopanel-agent    # after each change of the file
 ```
 
 Nothing your server sends can add a target or change where one leads. If the server is ever
