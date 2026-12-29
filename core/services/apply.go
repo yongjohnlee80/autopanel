@@ -352,6 +352,11 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 		return View{}, err
 	}
 	defer m.lock(p.Name)()
+	// What an adoption left when the core stopped in it, before anything
+	// reads the definition or begins another.
+	if err := m.settle(ctx, p.Name); err != nil {
+		return View{}, err
+	}
 	svc, err := m.store.Get(ctx, p.Name)
 	switch {
 	case errors.Is(err, ErrNotFound) && first:
@@ -402,41 +407,31 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 	pend := Pending{Step: "user"}
 	pend.Applied, pend.Managed = union(before, managedBefore, plan, nil)
 	// A definition read from a folder is written now, and not before: the
-	// review was accepted, and from here on the stack has a row, whose apply
-	// is finished by asking again and stages the definition as written. It is
-	// written from the staged copy, so what was reviewed is what is kept. The
-	// definition it replaces is kept aside until the row holds the new plan,
-	// and put back, with the source's record, if the row cannot be written.
-	adopted, hadSource := false, false
-	var sourceBefore Source
+	// review was accepted. It is written from the staged copy, so what was
+	// reviewed is what is kept, and the definition it replaces is kept aside.
+	//
+	// The plan is where an adoption turns. Its row, its source's record and
+	// the plan are one transaction: written, the stack is the new definition's
+	// and its apply is finished by asking again; not written, the definition
+	// is put back as it was and the store holds nothing of the attempt. Which
+	// of the two it was is read from the store (settle), and never taken from
+	// the answer of the write: the same reading finishes an adoption the core
+	// stopped in.
+	var src *Source
 	if from != "" {
-		if sourceBefore, hadSource, err = m.store.Source(ctx, p.Name); err == nil {
-			err = m.host.Adopt(ctx, p.Name, !isNew)
-			adopted = err == nil
-		}
-		if err == nil {
-			err = m.store.SetSource(ctx, p.Name, Source{Path: from, ImportedAt: time.Now(), SHA256: rev.manifest.SHA256})
-		}
-	}
-	// The row first, then the plan: a crash from here on leaves a row the
-	// panel shows, with everything the apply may have made on record.
-	if err == nil && isNew {
-		err = m.store.Add(ctx, p.Name)
+		at := time.Now().Unix()
+		src = &Source{Path: from, ImportedAt: time.Unix(at, 0), SHA256: rev.manifest.SHA256}
+		err = m.host.Adopt(ctx, p.Name, !isNew, Adoption{SHA256: src.SHA256, At: at})
 	}
 	if err == nil {
-		err = m.store.SetPending(ctx, p.Name, pend)
+		err = m.store.Accept(ctx, p.Name, isNew, src, pend)
 	}
-	if adopted {
-		undo := context.WithoutCancel(ctx)
-		if err == nil {
-			// What it replaced is no longer needed. Left behind, it is cleared
-			// by the next adoption: not a reason to stop an accepted apply.
-			_ = m.host.Settle(undo, p.Name)
-		} else {
-			_ = m.host.Restore(undo, p.Name)
-			if hadSource {
-				_ = m.store.SetSource(undo, p.Name, sourceBefore)
-			}
+	if from != "" {
+		// A settle that fails after the plan was written stops nothing: the
+		// definition is in place, and what the adoption kept aside waits for
+		// the next settle. After a plan that was not written, it is said.
+		if serr := m.settle(context.WithoutCancel(ctx), p.Name); serr != nil && err != nil {
+			err = fmt.Errorf("%w; and the definition is not yet as it was (%v): the next add or apply of the stack, or the core's next start, puts it back", err, serr)
 		}
 	}
 	m.ports.Unlock()

@@ -41,7 +41,10 @@ type Service struct {
 type Store interface {
 	All(ctx context.Context) ([]Service, error)
 	Get(ctx context.Context, name string) (Service, error) // ErrNotFound
-	Add(ctx context.Context, name string) error            // ErrDuplicate
+	// Accept records an accepted plan, all of it or none of it: the stack's
+	// row when it is new (ErrDuplicate when there is one), where its
+	// definition was imported from when src is given, and the plan.
+	Accept(ctx context.Context, name string, isNew bool, src *Source, p Pending) error
 	SetState(ctx context.Context, name string, state State) error
 	SetPending(ctx context.Context, name string, p Pending) error
 	// SetApplied records what an apply left, clears what was pending, and
@@ -51,9 +54,8 @@ type Store interface {
 	Remove(ctx context.Context, name string) error
 	// Source is where a stack's definition was imported from; ok is false for
 	// one written into the stacks' directory by hand. It outlives the stack, as
-	// the definition does.
+	// the definition does. Accept alone writes it.
 	Source(ctx context.Context, name string) (src Source, ok bool, err error)
-	SetSource(ctx context.Context, name string, src Source) error
 }
 
 // Unit is what the host writes into a stack's home: its unit files.
@@ -105,11 +107,18 @@ type Host interface {
 	// Adopt writes name's staged copy into the stacks' directory as its
 	// definition: what a review read is what is written. Without replace, a
 	// definition of that name there is ErrDuplicate; with it, the one it
-	// replaces is kept aside until Settle forgets it or Restore puts it back.
-	// Restore after an Adopt that replaced nothing removes what was written.
-	Adopt(ctx context.Context, name string, replace bool) error
+	// replaces is kept aside. It writes a down before it changes anything, and
+	// the adoption stays begun, wherever it stopped or failed, until Settle
+	// goes forward from it (the new definition stays) or Restore goes back
+	// (the definition is as it was). Both are safe to run again, and do
+	// nothing with no adoption begun.
+	Adopt(ctx context.Context, name string, replace bool, a Adoption) error
 	Settle(ctx context.Context, name string) error
 	Restore(ctx context.Context, name string) error
+	// Adopting is the adoption of name begun and not ended; Unsettled are the
+	// names that have one.
+	Adopting(ctx context.Context, name string) (a Adoption, ok bool, err error)
+	Unsettled(ctx context.Context) ([]string, error)
 	// Look says which of paths are in the stack's own folder already, and
 	// which of those are, or pass through, a symbolic link.
 	Look(ctx context.Context, name string, paths []string) (present map[string]bool, links []string, err error)

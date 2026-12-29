@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -109,10 +110,12 @@ func TestWhatIsWrittenIsWhatWasReviewed(t *testing.T) {
 	}
 }
 
-// TestAnImportIsUndoneWhenItsRowCannotBeWritten: the definition is written
-// when its review is accepted, just before the stack's row. If the row cannot
-// be written, the definition is taken out again and the name is free.
-func TestAnImportIsUndoneWhenItsRowCannotBeWritten(t *testing.T) {
+// TestAnImportIsUndoneWhenItsPlanCannotBeWritten: the definition is written
+// when its review is accepted, just before the stack's row, its source's
+// record and its plan, which are written together. If they cannot be, the
+// definition is taken out again, the store holds nothing of the attempt, and
+// the name is free.
+func TestAnImportIsUndoneWhenItsPlanCannotBeWritten(t *testing.T) {
 	f := imported(t)
 	ctx := context.Background()
 	r, err := f.m.check(ctx, CheckAsk{Name: "shop", Origin: Origin{From: shopFolder}})
@@ -120,15 +123,24 @@ func TestAnImportIsUndoneWhenItsRowCannotBeWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	down := errors.New("the store is down")
-	f.s.fail = map[string]error{"Add": down}
+	f.s.fail = map[string]error{"Accept": down}
 	if _, err := f.m.add(ctx, Accept{Name: "shop", Accept: r.SHA256, Origin: Origin{From: shopFolder}}); !errors.Is(err, down) {
-		t.Fatalf("an add whose row cannot be written = %v", err)
+		t.Fatalf("an add whose plan cannot be written = %v", err)
 	}
 	if def, has := f.h.defs["shop"]; has {
 		t.Fatalf("the definition of a stack that has no row was left: %v", def)
 	}
+	if _, has, _ := f.s.Source(ctx, "shop"); has {
+		t.Error("a source is recorded for a stack that was not added")
+	}
+	if _, err := f.s.Get(ctx, "shop"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the stack's row after an add that failed: %v; want none", err)
+	}
 	if len(f.h.users) != 0 {
 		t.Error("a user was made for a stack that has no row")
+	}
+	if left, _ := f.h.Unsettled(ctx); len(left) != 0 {
+		t.Errorf("an adoption is left begun: %v", left)
 	}
 	if _, err := f.m.add(ctx, Accept{Name: "shop", Accept: r.SHA256, Origin: Origin{From: shopFolder}}); err != nil {
 		t.Fatalf("the same add, the store back: %v", err)
@@ -138,12 +150,40 @@ func TestAnImportIsUndoneWhenItsRowCannotBeWritten(t *testing.T) {
 	}
 }
 
-// TestASourceIsPutBackWhenItsPlanCannotBeWritten: a source written over a
-// stack's definition is kept beside the one it replaced until the stack's row
-// holds the new plan. If that cannot be written, the old definition is back,
-// and so is the source's record.
-func TestASourceIsPutBackWhenItsPlanCannotBeWritten(t *testing.T) {
+// TestAnImportWhoseDefinitionCannotBeWrittenLeavesNothing: the write of the
+// definition itself can fail, after the adoption was written down. Nothing of
+// it is left then either: no definition, no adoption begun, nothing in the
+// store.
+func TestAnImportWhoseDefinitionCannotBeWrittenLeavesNothing(t *testing.T) {
 	f := imported(t)
+	ctx := context.Background()
+	r, err := f.m.check(ctx, CheckAsk{Name: "shop", Origin: Origin{From: shopFolder}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := errors.New("the disk is full")
+	f.h.fail["Adopt"] = full
+	ask := Accept{Name: "shop", Accept: r.SHA256, Origin: Origin{From: shopFolder}}
+	if _, err := f.m.add(ctx, ask); !errors.Is(err, full) {
+		t.Fatalf("an add whose definition cannot be written = %v", err)
+	}
+	_, has := f.h.defs["shop"]
+	_, sourced, _ := f.s.Source(ctx, "shop")
+	left, _ := f.h.Unsettled(ctx)
+	if _, err := f.s.Get(ctx, "shop"); has || sourced || len(left) != 0 || !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after it: definition %v, source %v, adoptions begun %v, row %v; want none of them", has, sourced, left, err)
+	}
+	if _, err := f.m.add(ctx, ask); err != nil {
+		t.Fatalf("the same add, the disk no longer full: %v", err)
+	}
+}
+
+// reimporting is a fixture whose stack shop was imported and added, and whose
+// source has changed since: first is the review it runs by, and next the
+// review of its source as it is now.
+func reimporting(t *testing.T) (f fixture, first, next Review) {
+	t.Helper()
+	f = imported(t)
 	ctx := context.Background()
 	first, err := f.m.check(ctx, CheckAsk{Name: "shop", Origin: Origin{From: shopFolder}})
 	if err != nil {
@@ -152,15 +192,24 @@ func TestASourceIsPutBackWhenItsPlanCannotBeWritten(t *testing.T) {
 	if _, err := f.m.add(ctx, Accept{Name: "shop", Accept: first.SHA256, Origin: Origin{From: shopFolder}}); err != nil {
 		t.Fatal(err)
 	}
-	before, _, _ := f.s.Source(ctx, "shop")
 	f.h.src[shopFolder]["web.conf"] = "listen 9090\n"
-	r, err := f.m.check(ctx, CheckAsk{Name: "shop", Origin: Origin{Source: true}})
-	if err != nil {
+	if next, err = f.m.check(ctx, CheckAsk{Name: "shop", Origin: Origin{Source: true}}); err != nil {
 		t.Fatal(err)
 	}
+	return f, first, next
+}
+
+// TestASourceIsPutBackWhenItsPlanCannotBeWritten: a source written over a
+// stack's definition is kept beside the one it replaced until the stack's row
+// holds the new plan. If that cannot be written, the old definition is back,
+// and the source's record was never changed.
+func TestASourceIsPutBackWhenItsPlanCannotBeWritten(t *testing.T) {
+	f, first, next := reimporting(t)
+	ctx := context.Background()
+	before, _, _ := f.s.Source(ctx, "shop")
 	down := errors.New("the store is down")
-	f.s.fail = map[string]error{"SetPending": down}
-	if _, err := f.m.applyVerb(ctx, Accept{Name: "shop", Accept: r.SHA256, Origin: Origin{Source: true}}); !errors.Is(err, down) {
+	f.s.fail = map[string]error{"Accept": down}
+	if _, err := f.m.applyVerb(ctx, Accept{Name: "shop", Accept: next.SHA256, Origin: Origin{Source: true}}); !errors.Is(err, down) {
 		t.Fatalf("an apply whose plan cannot be written = %v", err)
 	}
 	if got := f.h.defs["shop"]["web.conf"]; got != "listen 8080\n" {
@@ -171,6 +220,185 @@ func TestASourceIsPutBackWhenItsPlanCannotBeWritten(t *testing.T) {
 	}
 	if got := f.accept("shop"); got != first.SHA256 {
 		t.Fatalf("the stack's review after it is %s, not its definition's %s", got, first.SHA256)
+	}
+}
+
+// restarted is the core started again over the same host and store: a new
+// module, which settles what the one before left as the core does at its
+// start.
+func (f fixture) restarted() fixture {
+	f.t.Helper()
+	f.m = NewModule(f.s, f.h)
+	if err := f.m.Settle(context.Background()); err != nil {
+		f.t.Fatalf("settling at the start: %v", err)
+	}
+	return f
+}
+
+// TestAnImportTheCoreStoppedInIsEndedAtItsNextStart: an adoption is several
+// steps, and the core can stop after any. The plan is where it turns: stopped
+// before the plan is written, the definition is as it was, the store holds
+// nothing of the attempt, and the import can be asked again; stopped after,
+// the definition is the new one and asking again finishes its apply. Neither
+// leaves a definition missing or one the stack's row does not go with.
+func TestAnImportTheCoreStoppedInIsEndedAtItsNextStart(t *testing.T) {
+	ctx := context.Background()
+	for _, at := range []string{"Adopt:recorded", "Adopt:aside", "Accept:before", "Accept:after"} {
+		t.Run("a first import, stopped at "+at, func(t *testing.T) {
+			f := imported(t)
+			r, err := f.m.check(ctx, CheckAsk{Name: "shop", Origin: Origin{From: shopFolder}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ask := Accept{Name: "shop", Accept: r.SHA256, Origin: Origin{From: shopFolder}}
+			f.h.die, f.s.die = at, at
+			if got := stopped(func() { _, _ = f.m.add(ctx, ask) }); got != at {
+				t.Fatalf("the add stopped at %q; want %q", got, at)
+			}
+			f = f.restarted()
+			if left, _ := f.h.Unsettled(ctx); len(left) != 0 || len(f.h.aside) != 0 {
+				t.Fatalf("after the start: adoptions begun %v, kept aside %v", left, f.h.aside)
+			}
+			_, has := f.h.defs["shop"]
+			_, sourced, _ := f.s.Source(ctx, "shop")
+			svc, err := f.s.Get(ctx, "shop")
+			if at == "Accept:after" {
+				if !has || !sourced || err != nil || svc.Pending == nil {
+					t.Fatalf("stopped after the plan was written: definition %v, source %v, row %v with plan %v", has, sourced, err, svc.Pending != nil)
+				}
+				if _, err := f.m.applyVerb(ctx, Accept{Name: "shop", Accept: r.SHA256}); err != nil {
+					t.Fatalf("asking again: %v", err)
+				}
+				return
+			}
+			if has || sourced || !errors.Is(err, ErrNotFound) {
+				t.Fatalf("stopped before the plan was written: definition %v, source %v, row %v; want none of them", has, sourced, err)
+			}
+			if _, err := f.m.add(ctx, ask); err != nil {
+				t.Fatalf("the same add after the start: %v", err)
+			}
+		})
+		t.Run("a source applied over its definition, stopped at "+at, func(t *testing.T) {
+			f, first, next := reimporting(t)
+			before, _, _ := f.s.Source(ctx, "shop")
+			ask := Accept{Name: "shop", Accept: next.SHA256, Origin: Origin{Source: true}}
+			f.h.die, f.s.die = at, at
+			if got := stopped(func() { _, _ = f.m.applyVerb(ctx, ask) }); got != at {
+				t.Fatalf("the apply stopped at %q; want %q", got, at)
+			}
+			f = f.restarted()
+			if left, _ := f.h.Unsettled(ctx); len(left) != 0 || len(f.h.aside) != 0 {
+				t.Fatalf("after the start: adoptions begun %v, kept aside %v", left, f.h.aside)
+			}
+			conf := f.h.defs["shop"]["web.conf"]
+			after, _, _ := f.s.Source(ctx, "shop")
+			if at == "Accept:after" {
+				if conf != "listen 9090\n" || after.SHA256 != next.SHA256 {
+					t.Fatalf("stopped after the plan was written: web.conf %q, source %s; want the new definition and its record", conf, after.SHA256)
+				}
+				if _, err := f.m.applyVerb(ctx, Accept{Name: "shop", Accept: next.SHA256}); err != nil {
+					t.Fatalf("asking again: %v", err)
+				}
+				return
+			}
+			if conf != "listen 8080\n" || after != before {
+				t.Fatalf("stopped before the plan was written: web.conf %q, source %+v; want the definition that runs and %+v", conf, after, before)
+			}
+			if got := f.accept("shop"); got != first.SHA256 {
+				t.Fatalf("the stack's review after the start is %s, not its definition's %s", got, first.SHA256)
+			}
+			if _, err := f.m.applyVerb(ctx, ask); err != nil {
+				t.Fatalf("the same apply after the start: %v", err)
+			}
+			if got := f.h.defs["shop"]["web.conf"]; got != "listen 9090\n" {
+				t.Fatalf("after it web.conf is %q", got)
+			}
+		})
+	}
+}
+
+// TestAnApplyEndsTheAdoptionBeforeItBeforeItBeginsAnother: a stack's add or
+// apply settles what an adoption of it left before it reads the definition,
+// so one asked again does not depend on a start having come between. The
+// definition the stopped one moved aside is the one put back when the second
+// writes no plan either: it is not forgotten for the second's sake.
+func TestAnApplyEndsTheAdoptionBeforeItBeforeItBeginsAnother(t *testing.T) {
+	f, _, next := reimporting(t)
+	ctx := context.Background()
+	ask := Accept{Name: "shop", Accept: next.SHA256, Origin: Origin{Source: true}}
+	f.h.die = "Adopt:aside"
+	if got := stopped(func() { _, _ = f.m.applyVerb(ctx, ask) }); got != "Adopt:aside" {
+		t.Fatalf("the apply stopped at %q", got)
+	}
+	if _, has := f.h.defs["shop"]; has {
+		t.Fatal("the fixture is wrong: the definition is in place though the adoption stopped with it aside")
+	}
+	f.m = NewModule(f.s, f.h) // the core again, and nothing settled at its start
+
+	down := errors.New("the store is down")
+	f.s.fail = map[string]error{"Accept": down}
+	if _, err := f.m.applyVerb(ctx, ask); !errors.Is(err, down) {
+		t.Fatalf("the apply asked again, its plan not written: %v", err)
+	}
+	if got := f.h.defs["shop"]["web.conf"]; got != "listen 8080\n" {
+		t.Fatalf("after two adoptions that wrote no plan web.conf is %q; want the definition that runs", got)
+	}
+	if _, err := f.m.applyVerb(ctx, ask); err != nil {
+		t.Fatalf("the apply, the store back: %v", err)
+	}
+	if got := f.h.defs["shop"]["web.conf"]; got != "listen 9090\n" {
+		t.Fatalf("after it web.conf is %q", got)
+	}
+}
+
+// TestAPlanWrittenIsNotUndoneBecauseItsAnswerWasLost: which way an adoption
+// goes is read from the store, not taken from the answer of the write. A plan
+// that was written though the write answered an error is the stack's: the new
+// definition stays, and asking again finishes the apply.
+func TestAPlanWrittenIsNotUndoneBecauseItsAnswerWasLost(t *testing.T) {
+	f, _, next := reimporting(t)
+	ctx := context.Background()
+	lost := errors.New("the connection to the store was lost")
+	f.s.fail = map[string]error{"Accept:lost": lost}
+	if _, err := f.m.applyVerb(ctx, Accept{Name: "shop", Accept: next.SHA256, Origin: Origin{Source: true}}); !errors.Is(err, lost) {
+		t.Fatalf("an apply whose plan's answer was lost = %v", err)
+	}
+	if got := f.h.defs["shop"]["web.conf"]; got != "listen 9090\n" {
+		t.Fatalf("web.conf is %q: the definition was put back under a plan that was written", got)
+	}
+	if left, _ := f.h.Unsettled(ctx); len(left) != 0 {
+		t.Errorf("an adoption is left begun: %v", left)
+	}
+	if _, err := f.m.applyVerb(ctx, Accept{Name: "shop", Accept: next.SHA256}); err != nil {
+		t.Fatalf("asking again: %v", err)
+	}
+}
+
+// TestADefinitionThatCannotBePutBackIsSaidAndPutBackLater: when the plan is
+// not written and the definition cannot be put back either, the answer says
+// both, the adoption stays begun, and the next add or apply of the stack puts
+// the definition back before it does anything else.
+func TestADefinitionThatCannotBePutBackIsSaidAndPutBackLater(t *testing.T) {
+	f, first, next := reimporting(t)
+	ctx := context.Background()
+	down, full := errors.New("the store is down"), errors.New("the disk is full")
+	f.s.fail = map[string]error{"Accept": down}
+	f.h.fail["Restore"] = full
+	_, err := f.m.applyVerb(ctx, Accept{Name: "shop", Accept: next.SHA256, Origin: Origin{Source: true}})
+	if !errors.Is(err, down) || !strings.Contains(err.Error(), full.Error()) {
+		t.Fatalf("an apply that wrote no plan and could not put the definition back = %v; want both said", err)
+	}
+	if left, _ := f.h.Unsettled(ctx); len(left) != 1 {
+		t.Fatalf("adoptions begun after it: %v; want the stack's, for a later settle", left)
+	}
+	if _, err := f.m.applyVerb(ctx, Accept{Name: "shop", Accept: first.SHA256}); err != nil {
+		t.Fatalf("an apply of the stack as it runs, after it: %v", err)
+	}
+	if got := f.h.defs["shop"]["web.conf"]; got != "listen 8080\n" {
+		t.Fatalf("web.conf is %q; want the definition that runs, put back", got)
+	}
+	if left, _ := f.h.Unsettled(ctx); len(left) != 0 {
+		t.Errorf("an adoption is left begun: %v", left)
 	}
 }
 

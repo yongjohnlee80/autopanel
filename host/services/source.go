@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -293,9 +295,19 @@ func sourceRoot(from string) (*os.Root, error) {
 	return root, nil
 }
 
-// kept and unkept are where Adopt leaves what it replaced, beside the
-// definitions: the old definition, or a mark that there was none. One of the
-// two is there from an Adopt until its Settle or Restore.
+// AN ADOPTION. A definition read from a folder is written into the stacks'
+// directory in steps the core can stop in, so each leaves on disk what tells
+// the next start how far it came:
+//
+//	<name>.adopt   the adoption's record, written before anything else and
+//	               removed last
+//	<name>.<time>  the new definition being built
+//	<name>.old     the definition it replaces, moved aside; or
+//	<name>.none    a mark that there was none
+//
+// all in importDir, beside the definitions. Settle goes forward from any of
+// these states and Restore goes back, and either is safe to run again.
+func (h *Host) begun(name string) string  { return filepath.Join(h.defs, importDir, name+".adopt") }
 func (h *Host) kept(name string) string   { return filepath.Join(h.defs, importDir, name+".old") }
 func (h *Host) unkept(name string) string { return filepath.Join(h.defs, importDir, name+".none") }
 
@@ -304,7 +316,12 @@ func (h *Host) unkept(name string) string { return filepath.Join(h.defs, importD
 // seen half-written, and what a review read is what is written. Without
 // replace, a definition of that name is refused. With it, the one it replaces
 // is kept aside, for Settle to forget or Restore to put back.
-func (h *Host) Adopt(_ context.Context, name string, replace bool) error {
+//
+// a is written down first, and stays until Settle or Restore: an adoption that
+// stopped anywhere after is found by it. One that fails is left as it stopped,
+// for Restore. While name has an adoption neither settled nor restored,
+// another is refused: the core settles a stack's before it begins one.
+func (h *Host) Adopt(_ context.Context, name string, replace bool, a services.Adoption) error {
 	if !services.ValidName(name) {
 		return services.ErrBadName
 	}
@@ -313,6 +330,11 @@ func (h *Host) Adopt(_ context.Context, name string, replace bool) error {
 		return err
 	}
 	defer stage.Close()
+	if open, err := h.unsettled(name); err != nil {
+		return err
+	} else if open {
+		return fmt.Errorf("services: an import of %s is not settled yet", name)
+	}
 	final := filepath.Join(h.defs, name)
 	_, missing := os.Lstat(final)
 	if missing == nil && !replace {
@@ -322,17 +344,69 @@ func (h *Host) Adopt(_ context.Context, name string, replace bool) error {
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		return err
 	}
+	if err := h.record(name, a); err != nil {
+		return err
+	}
+	if h.stopAt == "recorded" {
+		return errStopped
+	}
 	build := filepath.Join(work, name+"."+strconv.FormatInt(time.Now().UnixNano(), 36))
+	if err := h.build(stage, build); err != nil {
+		return err
+	}
+	if h.stopAt == "built" {
+		return errStopped
+	}
+	// Into place: the old definition aside, or the mark that there was none;
+	// then the new one in.
+	if err := h.aside(name, missing == nil); err != nil {
+		return err
+	}
+	if h.stopAt == "aside" {
+		return errStopped
+	}
+	return os.Rename(build, final)
+}
+
+// errStopped is Adopt's answer when a test stopped it (Host.stopAt).
+var errStopped = errors.New("services: the adoption was stopped")
+
+// record writes an adoption's record: whole, or not at all.
+func (h *Host) record(name string, a services.Adoption) error {
+	b, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	tmp := h.begun(name) + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, h.begun(name))
+}
+
+// build copies a staged definition into a new folder, build.
+func (h *Host) build(stage *os.Root, build string) error {
 	if err := os.Mkdir(build, 0o700); err != nil {
 		return err
 	}
-	defer os.RemoveAll(build)
 	dst, err := os.OpenRoot(build)
 	if err != nil {
 		return err
 	}
 	defer dst.Close()
-	err = fs.WalkDir(stage.FS(), ".", func(file string, d fs.DirEntry, err error) error {
+	return fs.WalkDir(stage.FS(), ".", func(file string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
@@ -350,45 +424,116 @@ func (h *Host) Adopt(_ context.Context, name string, replace bool) error {
 		}
 		return copyFile(stage, dst, file, file, st.Mode().Perm())
 	})
-	if err != nil {
-		return err
-	}
-	// What an Adopt nobody settled left is not this one's to put back.
-	if err := errors.Join(os.RemoveAll(h.kept(name)), os.RemoveAll(h.unkept(name))); err != nil {
-		return err
-	}
-	// Into place: the old definition aside, or the mark that there was none;
-	// then the new one in.
-	if missing == nil {
-		if err := os.Rename(final, h.kept(name)); err != nil {
-			return err
-		}
-	} else if err := os.Mkdir(h.unkept(name), 0o700); err != nil {
-		return err
-	}
-	if err := os.Rename(build, final); err != nil {
-		if missing == nil {
-			_ = os.Rename(h.kept(name), final)
-		} else {
-			_ = os.Remove(h.unkept(name))
-		}
-		return err
-	}
-	return nil
 }
 
-// Settle forgets what the last Adopt of name replaced. It is safe to run
-// again, and with no Adopt before it.
+// aside moves name's definition out of the way of a new one, or marks that it
+// had none.
+func (h *Host) aside(name string, has bool) error {
+	if has {
+		return os.Rename(filepath.Join(h.defs, name), h.kept(name))
+	}
+	return os.Mkdir(h.unkept(name), 0o700)
+}
+
+// unsettled reports whether an adoption of name left anything in importDir:
+// its record, what it kept aside, or what it was building.
+func (h *Host) unsettled(name string) (bool, error) {
+	entries, err := os.ReadDir(filepath.Join(h.defs, importDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	for _, e := range entries {
+		// A stack's name has no dot, so what is before the first is the name.
+		if owner, _, ok := strings.Cut(e.Name(), "."); ok && owner == name {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Adopting is the adoption of name that was begun and is neither settled nor
+// restored. One whose record cannot be read is answered with an empty record:
+// it is still an adoption to settle.
+func (h *Host) Adopting(_ context.Context, name string) (services.Adoption, bool, error) {
+	if !services.ValidName(name) {
+		return services.Adoption{}, false, services.ErrBadName
+	}
+	open, err := h.unsettled(name)
+	if err != nil || !open {
+		return services.Adoption{}, false, err
+	}
+	var a services.Adoption
+	if b, err := os.ReadFile(h.begun(name)); err == nil {
+		if json.Unmarshal(b, &a) != nil {
+			a = services.Adoption{}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return services.Adoption{}, false, err
+	}
+	return a, true, nil
+}
+
+// Unsettled are the names that have such an adoption.
+func (h *Host) Unsettled(context.Context) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(h.defs, importDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		name, _, ok := strings.Cut(e.Name(), ".")
+		if ok && services.ValidName(name) && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// leftovers removes what an adoption of name was building, and the record
+// half-written: every entry of importDir that is name's and not one of others.
+func (h *Host) leftovers(name string, others ...string) error {
+	work := filepath.Join(h.defs, importDir)
+	entries, err := os.ReadDir(work)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range entries {
+		p := filepath.Join(work, e.Name())
+		if owner, _, ok := strings.Cut(e.Name(), "."); !ok || owner != name || slices.Contains(others, p) {
+			continue
+		}
+		errs = append(errs, os.RemoveAll(p))
+	}
+	return errors.Join(errs...)
+}
+
+// Settle goes forward from an adoption of name: what it replaced is
+// forgotten, and the definition it wrote stays. The record goes last, so a
+// Settle that stopped is finished by another. With no adoption it does
+// nothing.
 func (h *Host) Settle(_ context.Context, name string) error {
 	if !services.ValidName(name) {
 		return services.ErrBadName
 	}
-	return errors.Join(os.RemoveAll(h.kept(name)), os.RemoveAll(h.unkept(name)))
+	if err := h.leftovers(name, h.begun(name)); err != nil {
+		return err
+	}
+	return removeIfThere(h.begun(name))
 }
 
-// Restore undoes the last Adopt of name: the definition it replaced is put
-// back, or the one it wrote is removed when it replaced none. With no Adopt
-// to undo it does nothing: a definition is never removed on its word alone.
+// Restore goes back from an adoption of name, wherever it stopped: the
+// definition it replaced is put back, or the one it wrote is removed when it
+// replaced none. The record goes last, so a Restore that stopped is finished
+// by another. With no adoption it does nothing: a definition is never removed
+// on its word alone.
 func (h *Host) Restore(_ context.Context, name string) error {
 	if !services.ValidName(name) {
 		return services.ErrBadName
@@ -398,13 +543,23 @@ func (h *Host) Restore(_ context.Context, name string) error {
 		if err := os.RemoveAll(final); err != nil {
 			return err
 		}
-		return os.Rename(h.kept(name), final)
-	}
-	if _, err := os.Lstat(h.unkept(name)); err == nil {
+		if err := os.Rename(h.kept(name), final); err != nil {
+			return err
+		}
+	} else if _, err := os.Lstat(h.unkept(name)); err == nil {
 		if err := os.RemoveAll(final); err != nil {
 			return err
 		}
-		return os.Remove(h.unkept(name))
+	}
+	if err := h.leftovers(name, h.begun(name)); err != nil {
+		return err
+	}
+	return removeIfThere(h.begun(name))
+}
+
+func removeIfThere(p string) error {
+	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	return nil
 }

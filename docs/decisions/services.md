@@ -120,7 +120,8 @@ the last writes:
 3. `services.add` (or `services.prepare`) with `from` and the review's hash stages the folder again,
    is refused if it is not what was reviewed, and only then writes the definition into the stacks'
    directory, **from the staged copy**: what was reviewed is what is written, whatever the folder
-   holds a moment later. The source is recorded, and the stack's row is written last.
+   holds a moment later. The stack's row, its source's record and its plan are written last, in
+   one transaction.
 
 So a review that is closed leaves nothing: no folder, no record, no name taken. Before this, the
 copy and the record were made at step 1, and an import left at its review blocked its own name.
@@ -128,13 +129,32 @@ copy and the record were made at step 1, and an import left at its review blocke
 - **No step remembers the one before.** The call that reviews and the call that accepts each name
   the folder. A note kept in the core between them would have had to be expired, and a stale one
   would have made a later review of the stack read its source in place of its definition.
-- **If the row cannot be written, the copy is undone:** the definition is taken out again, or the
-  one it replaced is put back, with the source's record. Once the row is written the stack is a
-  stack like any other: an apply that fails is finished by asking again, and stages the
-  definition as written.
+- **The plan is where a copy turns.** The stack's row, where its definition came from and the
+  accepted plan are written together or not at all. Written, the stack is the new definition's and
+  a stack like any other: an apply that fails is finished by asking again, and stages the
+  definition as written. Not written, the definition is taken out again, or the one it replaced
+  is put back, and the store holds nothing of the attempt.
 - **Importing never writes over a definition,** under a registered stack's name or one that is
   AutoPanel's own. A folder put in the stacks' directory by hand is still offered under Add…; a
   folder that was only reviewed is not, since nothing of it is there.
+
+**A copy the core stopped in is ended at its next start.** Writing a definition takes several
+steps: the new one is built beside the stacks, the one it replaces is moved aside, the new one is
+moved in, then the plan is written. So that a stop after any of them can be told from the others:
+
+- **The copy is written down before anything is changed:** a record beside the definitions
+  (`.import/<name>.adopt`) of the hash that was accepted and the time, which is what the source's
+  record will say once the plan is written. The record is removed last.
+- **Which way a copy goes is read from the store.** The source's record says what the record
+  beside the definitions says: the plan was written, so what was moved aside is forgotten and the
+  new definition stays. It does not: the definition is put back as it was. The answer of the write
+  is never taken for it, since a write whose answer was lost may have been made.
+- **It is settled at the core's start, and at the beginning of each add, prepare and apply of that
+  stack,** under the stack's lock, and never on a read. A copy is refused while an earlier one of
+  the same stack is not settled, so what the earlier one moved aside is never dropped for the
+  later one's sake.
+- **A definition that cannot be put back is said,** with the reason the plan was not written, and
+  is put back by the next of those.
 
 **The source can change:** a stack's view says whether its source is the same as what was imported,
 changed, or missing. `services.reimport` reads the source again and answers what it holds now,
@@ -150,18 +170,34 @@ A preview hides every value of a `.env` file and the value of each line whose ke
 a folder reads its files into root's staging folder, as a review of any definition does, and
 refuses a source that is, or holds, a link out of it.
 
-**Known and left:** a stack's source record is not removed when the stack is, and an add that
-failed between that record and its row leaves one too. It is read only for a registered stack of
-that name.
+**Known and left:**
+
+- A stack's source record is not removed when the stack is. It is read only for a registered stack
+  of that name.
+- Two imports of the same files in the same second have the same record. A stop in the second is
+  then settled as written, which leaves the same files in place.
+- A definition someone writes into the stacks' directory by hand under a name whose first import
+  stopped is removed when that import is put back.
+- This is for a core that stops, not for a host that loses power: the files and the moves are not
+  forced to disk before the plan is written, here or where an apply writes a stack's folder. After
+  a power cut the file system decides what is left, and a definition that is not the one reviewed
+  is refused at the next apply.
 
 **In the code:** `core/services/source.go` (`origin`, `manifestOf`, `importVerb`, `reimport`, `Mask`,
-`sourceView`), `core/services/apply.go` (`review`, `run`), `host/services/stage.go` (`StageSource`,
-`StageSourcePaths`), `host/services/source.go` (`Browse`, `Preview`, `Adopt`, `Settle`, `Restore`);
+`sourceView`, `Adoption`, `settle`, `Settle`), `core/services/apply.go` (`review`, `run`),
+`store/services.go` (`Accept`), `host/services/stage.go` (`StageSource`, `StageSourcePaths`),
+`host/services/source.go` (`Browse`, `Preview`, `Adopt`, `Adopting`, `Unsettled`, `Settle`,
+`Restore`), `app/core.go` (the settle at the start);
 `TestAStackIsImportedFromAnywhere`, `TestAnImportThatIsQuitLeavesNothing`,
 `TestAReimportKeepsTheDefinitionUntilItsReviewIsAccepted`, `TestWhatIsWrittenIsWhatWasReviewed`,
-`TestAnImportIsUndoneWhenItsRowCannotBeWritten`, `TestASourceIsPutBackWhenItsPlanCannotBeWritten`,
+`TestAnImportIsUndoneWhenItsPlanCannotBeWritten`, `TestASourceIsPutBackWhenItsPlanCannotBeWritten`,
+`TestAnImportTheCoreStoppedInIsEndedAtItsNextStart`,
+`TestAnApplyEndsTheAdoptionBeforeItBeforeItBeginsAnother`,
+`TestAPlanWrittenIsNotUndoneBecauseItsAnswerWasLost`,
+`TestADefinitionThatCannotBePutBackIsSaidAndPutBackLater`, `TestAnAcceptedPlanIsWrittenWholeOrNotAtAll`,
 `TestAFolderIsTakenOnlyForANameThatIsFree`, `TestAFolderIsStagedWhereItIsAndWrittenOnlyWhenAdopted`,
-`TestAnAdoptionKeepsWhatItReplacesUntilSettled`, `TestAPreviewMasksSecrets`.
+`TestAnAdoptionKeepsWhatItReplacesUntilSettled`, `TestAnAdoptionStoppedAnywhereIsFoundAndGoesBackWhole`,
+`TestAnAdoptionThatFinishedGoesForwardOrBack`, `TestAPreviewMasksSecrets`.
 
 ## A review comes first, and an apply names it
 
