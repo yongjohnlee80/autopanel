@@ -127,7 +127,8 @@ and the answer was cut off where it was: the client was sent an answer that ends
   ([above](#a-request-that-stops-moving-is-ended)).
 
 **In the code:** `host/gate/bounds.go` (`proxied`);
-`TestAnAnswerBegunBeforeItsRequestWasReadToItsEndArrivesWhole`.
+`TestAnAnswerBegunBeforeItsRequestWasReadToItsEndArrivesWhole`,
+`TestAClientAndAnUpstreamThatWaitForEachOtherAreEnded`.
 
 ## Not decided here
 
