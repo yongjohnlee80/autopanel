@@ -617,6 +617,11 @@ the builder's container, from an image pinned by digest (`site/Containerfile`).
   - Its bases are pinned by digest and taken only once they're a week old.
   - Astro is pinned to an exact version.
   - `npm ci` runs with install scripts off.
+  - Three packages beneath svgo are overridden in `site/package.json` to the versions that fix
+    their advisories: css-select 7.0.0, css-what 8.1.0 and domutils 4.1.2. svgo 4.1.0, the newest,
+    asks for css-select 6, whose domutils has no fixed release. Only svgo reaches them, and Astro
+    loads svgo only for a feature the kit does not turn on; svgo gives the same output with them.
+    The override goes when svgo asks for the fixed versions itself.
   - The final stage has no npm, npx, corepack, yarn, curl or git.
 - **Astro's compiler runs as WebAssembly.** Its native build needs AVX2: on a server without it (an
   Ivy Bridge Xeon, an `x86-64-v2` VM) it dies with an illegal instruction as it loads. So the
