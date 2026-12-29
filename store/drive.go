@@ -101,7 +101,8 @@ RETURNING owner_id, allowed, used, reserved, nodes`, []any{owner, allowed}, func
 
 // View runs fn over one moment of the store. On PostgreSQL the transaction
 // is repeatable read, so every statement of it sees the same moment; on
-// SQLite a transaction always does.
+// SQLite a transaction always does. It is the one transaction that asks for
+// another level than the store's own (Store.tx), as its first statement.
 func (d drives) View(ctx context.Context, fn func(r drive.Reads) error) error {
 	return d.s.tx(ctx, func(tx dao.TxConn) error {
 		t := &driveTx{ctx: ctx, s: d.s, tx: tx}

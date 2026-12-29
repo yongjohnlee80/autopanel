@@ -283,11 +283,8 @@ func (us userStore) SetDisabled(ctx context.Context, id int64, disabled bool) er
 func (us userStore) RemoveUser(ctx context.Context, id int64) error {
 	return us.s.tx(ctx, func(tx dao.TxConn) error {
 		// A write of one of the user's secrets holds the user's row; the
-		// DELETE below waits for it, and the secrets' deletes after it must
-		// see what that write committed (PutUserSecret).
-		if err := us.s.readCommitted(ctx, tx); err != nil {
-			return err
-		}
+		// DELETE below waits for it, and the secrets' deletes after it see
+		// what that write committed (PutUserSecret, Store.tx).
 		if err := us.lockAdmins(ctx, tx); err != nil {
 			return err
 		}

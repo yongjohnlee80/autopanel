@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"strconv"
 	"testing"
@@ -119,6 +120,26 @@ func TestAUsersSecretIsWrittenOnlyWhileTheUserExists(t *testing.T) {
 	}
 }
 
+// snapshotStore opens the PostgreSQL store again on connections whose
+// transactions take one snapshot at their start unless they ask otherwise:
+// what a role or a database set to Repeatable Read gives every connection.
+func snapshotStore(t *testing.T, dsn string) *Store {
+	t.Helper()
+	u, err := url.Parse(dsn)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		t.Skip("this case adds a setting to the DSN, and needs it in its URL form")
+	}
+	q := u.Query()
+	q.Set("default_transaction_isolation", "repeatable read")
+	u.RawQuery = q.Encode()
+	s, err := Open(context.Background(), Config{Engine: dao.DialectPostgres, DSN: u.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
 // waitsForALock returns once a statement of this database that begins with
 // stmt is waiting for a lock: the moment a test may take its next step.
 func waitsForALock(t *testing.T, s *Store, stmt string) {
@@ -161,11 +182,7 @@ func TestARemovalThatMeetsAWriteRemovesWhatItWrote(t *testing.T) {
 		t.Skip("PostgreSQL only: set AUTOPANEL_TEST_POSTGRES_DSN")
 	}
 	base := engines(t)[dao.DialectPostgres] // opened, emptied now and emptied again at the end
-	snapshot, err := Open(context.Background(), Config{Engine: dao.DialectPostgres, DSN: dsn + "&default_transaction_isolation=repeatable%20read"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = snapshot.Close() })
+	snapshot := snapshotStore(t, dsn)
 	people(t, base) // the store's first user, who is root: the cases' users come after
 
 	for name, s := range map[string]*Store{"read committed by default": base, "repeatable read by default": snapshot} {
@@ -228,6 +245,68 @@ func TestARemovalThatMeetsAWriteRemovesWhatItWrote(t *testing.T) {
 			}
 			if _, err := s.Secret(ctx, v, secret); !errors.Is(err, ErrNoSecret) {
 				t.Errorf("%s outlived a removal that waited for its write: %v", secret, err)
+			}
+		})
+	}
+}
+
+// Every transaction of the store reads what has committed at each of its
+// statements, whatever the connection's default: code throughout it waits for
+// a row or a lock and then acts on what the holder wrote. And a transaction
+// that needs one moment for all its reads may still ask for that, as its own
+// first statement. PostgreSQL only: SQLite has one writer at a time.
+func TestATransactionReadsWhatHasCommittedUnlessItAsksForOneMoment(t *testing.T) {
+	dsn := os.Getenv("AUTOPANEL_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("PostgreSQL only: set AUTOPANEL_TEST_POSTGRES_DSN")
+	}
+	base := engines(t)[dao.DialectPostgres]
+	snapshot := snapshotStore(t, dsn)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	v := unlocked(t)
+
+	// seen counts the secret from inside tx; between its two reads another
+	// connection commits it.
+	seen := func(t *testing.T, s *Store, name, first string) (before, after int) {
+		t.Helper()
+		count := func(tx dao.TxConn) (n int) {
+			rows, err := tx.QueryContext(ctx, "SELECT count(*) FROM secret WHERE name = $1", name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows.Next()
+			if err := errors.Join(rows.Scan(&n), rows.Close()); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		if err := s.tx(ctx, func(tx dao.TxConn) error {
+			if first != "" {
+				if _, err := tx.ExecContext(ctx, first); err != nil {
+					return err
+				}
+			}
+			before = count(tx)
+			if err := base.PutSecret(ctx, v, name, []byte("committed meanwhile")); err != nil {
+				return err
+			}
+			after = count(tx)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return before, after
+	}
+
+	for name, s := range map[string]*Store{"read committed by default": base, "repeatable read by default": snapshot} {
+		t.Run(name, func(t *testing.T) {
+			if before, after := seen(t, s, "seen/"+name, ""); before != 0 || after != 1 {
+				t.Errorf("a transaction saw %d, then %d after another committed; want 0, then 1", before, after)
+			}
+			// What drives.View does: one moment, asked for first.
+			if before, after := seen(t, s, "one-moment/"+name, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"); before != 0 || after != 0 {
+				t.Errorf("a transaction that asked for one moment saw %d, then %d; want 0 both times", before, after)
 			}
 		})
 	}

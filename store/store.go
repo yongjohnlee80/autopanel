@@ -85,7 +85,12 @@ func (s *Store) q(stmt string) string {
 
 func (s *Store) translate(err error) error { return s.conn.Dialect().TranslateError(err) }
 
-// tx runs fn in one transaction, committed when fn returns nil.
+// tx runs fn in one transaction, committed when fn returns nil. Every
+// transaction of the store begins here, and begins by reading what has
+// committed at each of its statements (readCommitted): code here takes a row
+// or a lock, waits for whoever holds it, and then acts on what that one
+// wrote. fn may still ask for another level as its own first statement, as a
+// view over one moment does.
 func (s *Store) tx(ctx context.Context, fn func(tx dao.TxConn) error) (err error) {
 	tx, err := s.conn.Begin(ctx)
 	if err != nil {
@@ -96,10 +101,28 @@ func (s *Store) tx(ctx context.Context, fn func(tx dao.TxConn) error) (err error
 			_ = tx.Rollback()
 		}
 	}()
+	if err = s.readCommitted(ctx, tx); err != nil {
+		return err
+	}
 	if err = fn(tx); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// readCommitted has tx see, at each of its statements, what had committed
+// before that statement: PostgreSQL's Read Committed, set as the transaction's
+// first statement so that a connection, a role or a database with another
+// default cannot change it. A transaction that waits for another's row and
+// must then act on what that one wrote needs it: under a snapshot taken at
+// its start it would wait, and then not see. SQLite has one writer at a time
+// and nothing to set.
+func (s *Store) readCommitted(ctx context.Context, tx dao.TxConn) error {
+	if s.Engine() != dao.DialectPostgres {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+	return err
 }
 
 // ErrLeased is a store another AutoPanel holds.

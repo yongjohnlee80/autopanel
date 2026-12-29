@@ -156,9 +156,9 @@ var errNotTheirs = errors.New("store: that is not a secret of that user")
 // user exists, and the check is in the transaction that writes: the user's
 // row is held until the write commits (holdUser). A removal therefore either
 // came first, and this answers auth.ErrNoUser and writes nothing, or it
-// waits, and then removes what was written. Both transactions read what has
-// committed at each statement (readCommitted), whatever the connection's
-// default: waiting is not enough if the one that waited cannot see why.
+// waits, and then removes what was written. Waiting is not enough if the
+// one that waited cannot see why: every transaction of the store reads what
+// has committed at each statement (Store.tx).
 func (s *Store) PutUserSecret(ctx context.Context, v *keyslot.Vault, userID int64, name string, value []byte) error {
 	if !slices.Contains(auth.UserSecrets(userID), name) {
 		return errNotTheirs
@@ -168,29 +168,11 @@ func (s *Store) PutUserSecret(ctx context.Context, v *keyslot.Vault, userID int6
 		return err
 	}
 	return s.tx(ctx, func(tx dao.TxConn) error {
-		if err := s.readCommitted(ctx, tx); err != nil {
-			return err
-		}
 		if err := s.holdUser(ctx, tx, userID); err != nil {
 			return err
 		}
 		return s.putSecret(ctx, tx, name, sealed)
 	})
-}
-
-// readCommitted has tx see, at each of its statements, what had committed
-// before that statement: PostgreSQL's Read Committed, set as the transaction's
-// first statement so that a connection, a role or a database with another
-// default cannot change it. A transaction that waits for another's row and
-// must then act on what that one wrote needs it: under a snapshot taken at
-// its start it would wait, and then not see. SQLite has one writer at a time
-// and nothing to set.
-func (s *Store) readCommitted(ctx context.Context, tx dao.TxConn) error {
-	if s.Engine() != dao.DialectPostgres {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-	return err
 }
 
 // holdUser answers auth.ErrNoUser when the user is gone, and otherwise keeps
