@@ -2092,8 +2092,8 @@
         <translation>%1 はスタック名として使えません。小文字の英字で始め、英字、数字、ハイフンのみで 29 文字以内にしてください。</translation>
     </message>
     <message id="autopanel.notice.import.done">
-        <source>%1 is imported: %2 files. Review it to add it.</source>
-        <translation>%1 をインポートしました: %2 ファイル。レビューして追加してください。</translation>
+        <source>%1 is read: %2 files. Nothing is copied yet. Review it to add it.</source>
+        <translation>%1 を読み込みました: %2 ファイル。まだ何もコピーしていません。レビューして追加してください。</translation>
     </message>
     <message id="autopanel.notice.import.exists">
         <source>A stack named %1 exists. Choose another name.</source>
@@ -2328,8 +2328,8 @@
         <translation>%1 をディレクトリごと削除しました</translation>
     </message>
     <message id="autopanel.notice.stacks.reimported">
-        <source>%1: its definition is copied again from its source. Review it to apply it.</source>
-        <translation>%1: 定義をソースから再度コピーしました。レビューして適用してください。</translation>
+        <source>%1: its source is read again. Nothing is copied yet. Review it to apply it.</source>
+        <translation>%1: ソースを再度読み込みました。まだ何もコピーしていません。レビューして適用してください。</translation>
     </message>
     <message id="autopanel.notice.stacks.removeDone">
         <source>%1 removed; its directory is kept</source>

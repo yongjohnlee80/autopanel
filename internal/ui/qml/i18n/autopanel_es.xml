@@ -2092,8 +2092,8 @@
         <translation>%1 no es un nombre de stack: una letra minúscula, luego letras, dígitos y guiones, 29 caracteres como máximo.</translation>
     </message>
     <message id="autopanel.notice.import.done">
-        <source>%1 is imported: %2 files. Review it to add it.</source>
-        <translation>%1 se importó: %2 archivos. Revíselo para añadirlo.</translation>
+        <source>%1 is read: %2 files. Nothing is copied yet. Review it to add it.</source>
+        <translation>%1 se leyó: %2 archivos. Aún no se ha copiado nada. Revíselo para añadirlo.</translation>
     </message>
     <message id="autopanel.notice.import.exists">
         <source>A stack named %1 exists. Choose another name.</source>
@@ -2328,8 +2328,8 @@
         <translation>%1 quitado, con su directorio</translation>
     </message>
     <message id="autopanel.notice.stacks.reimported">
-        <source>%1: its definition is copied again from its source. Review it to apply it.</source>
-        <translation>%1: su definición se copió de nuevo desde su origen. Revísela para aplicarla.</translation>
+        <source>%1: its source is read again. Nothing is copied yet. Review it to apply it.</source>
+        <translation>%1: su origen se leyó de nuevo. Aún no se ha copiado nada. Revísela para aplicarla.</translation>
     </message>
     <message id="autopanel.notice.stacks.removeDone">
         <source>%1 removed; its directory is kept</source>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"reflect"
 	"sort"
@@ -32,6 +33,7 @@ type machine struct {
 	listen   []PortUse
 	changed  bool
 	src      map[string]map[string]string // the host's folders, for the browser and the import
+	aside    map[string]map[string]string // stack → the definition an Adopt replaced, until Settle or Restore; nil for none
 	fail     map[string]error             // a method's name → the error its next call answers
 	log      []string
 }
@@ -361,19 +363,86 @@ func (h *machine) SourceManifest(_ context.Context, from string, paths []string)
 	return in, missing, nil, nil
 }
 
-func (h *machine) Import(_ context.Context, from, name string, paths []string, replace bool) ([]Input, []string, []string, error) {
+func (h *machine) StageSource(_ context.Context, name, from string) ([]byte, []byte, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, has := h.defs[name]; has && !replace {
-		return nil, nil, nil, ErrDuplicate
+	files, ok := h.src[from]
+	if !ok || files["compose.yaml"] == "" {
+		return nil, nil, ErrNoDefinition
 	}
-	in, missing, picked := h.sourceFiles(from, paths)
-	if len(missing) > 0 {
-		return in, missing, nil, nil
+	h.staged[name] = map[string]string{"compose.yaml": files["compose.yaml"]}
+	if env, ok := files[".env"]; ok {
+		h.staged[name][".env"] = env
 	}
-	h.defs[name] = picked
-	h.said("import %s %s", from, name)
-	return in, nil, nil, nil
+	return []byte(files["compose.yaml"]), []byte(files[".env"]), nil
+}
+
+func (h *machine) StageSourcePaths(_ context.Context, name, from string, paths []string) ([]Input, []string, []string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var missing []string
+	for _, p := range paths {
+		found := false
+		for file, text := range h.src[from] {
+			if within(file, p) {
+				h.staged[name][file], found = text, true
+			}
+		}
+		if !found {
+			missing = append(missing, p)
+		}
+	}
+	var files []Input
+	for file, text := range h.staged[name] {
+		files = append(files, Input{Path: file, Mode: 0o400, Size: int64(len(text)), SHA256: hash([]byte(text))})
+	}
+	return files, missing, nil, nil
+}
+
+// Adopt writes the staged copy as the definition, the one it replaces kept
+// aside: h.aside holds it, and an empty map for a name that had none.
+func (h *machine) Adopt(_ context.Context, name string, replace bool) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err := h.failing("Adopt"); err != nil {
+		return err
+	}
+	old, has := h.defs[name]
+	if has && !replace {
+		return ErrDuplicate
+	}
+	if h.aside == nil {
+		h.aside = map[string]map[string]string{}
+	}
+	h.aside[name] = old // nil when there was none
+	h.defs[name] = maps.Clone(h.staged[name])
+	h.said("adopt %s", name)
+	return nil
+}
+
+func (h *machine) Settle(_ context.Context, name string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.aside, name)
+	h.said("settle %s", name)
+	return nil
+}
+
+func (h *machine) Restore(_ context.Context, name string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	old, kept := h.aside[name]
+	if !kept {
+		return nil
+	}
+	if old == nil {
+		delete(h.defs, name)
+	} else {
+		h.defs[name] = old
+	}
+	delete(h.aside, name)
+	h.said("restore %s", name)
+	return nil
 }
 
 // rows is a Store in memory.
@@ -381,6 +450,14 @@ type rows struct {
 	mu      sync.Mutex
 	all     map[string]Service
 	sources map[string]Source
+	fail    map[string]error // a method's name → the error its next call answers
+}
+
+// failing answers the error set for method, once. The caller holds mu.
+func (r *rows) failing(method string) error {
+	err := r.fail[method]
+	delete(r.fail, method)
+	return err
 }
 
 func (r *rows) All(context.Context) ([]Service, error) {
@@ -407,6 +484,9 @@ func (r *rows) Get(_ context.Context, name string) (Service, error) {
 func (r *rows) Add(_ context.Context, name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.failing("Add"); err != nil {
+		return err
+	}
 	if _, ok := r.all[name]; ok {
 		return ErrDuplicate
 	}
@@ -431,6 +511,12 @@ func (r *rows) SetState(_ context.Context, name string, st State) error {
 }
 
 func (r *rows) SetPending(_ context.Context, name string, p Pending) error {
+	r.mu.Lock()
+	err := r.failing("SetPending")
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	return r.set(name, func(s *Service) { s.Pending = &p })
 }
 
@@ -506,7 +592,7 @@ func setup(t *testing.T) fixture {
 // accept is the hash a review of name answers now.
 func (f fixture) accept(name string) string {
 	f.t.Helper()
-	r, err := f.m.check(context.Background(), Ref{Name: name})
+	r, err := f.m.check(context.Background(), CheckAsk{Name: name})
 	if err != nil {
 		f.t.Fatalf("check %s: %v", name, err)
 	}
@@ -545,7 +631,7 @@ func TestAStackIsReviewedThenAdded(t *testing.T) {
 	if err != nil || len(av) != 1 || av[0].Name != "shop" {
 		t.Fatalf("available = %+v, %v", av, err)
 	}
-	r, err := f.m.check(ctx, Ref{Name: "shop"})
+	r, err := f.m.check(ctx, CheckAsk{Name: "shop"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -604,7 +690,7 @@ func TestAStackThatIsRefusedChangesNothing(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
 	f.h.defs["shop"]["compose.yaml"] = "services:\n  web: {image: example.com/web:1, privileged: true}\n"
-	r, err := f.m.check(ctx, Ref{Name: "shop"})
+	r, err := f.m.check(ctx, CheckAsk{Name: "shop"})
 	if err != nil || !refused(r.Findings) {
 		t.Fatalf("the review = %+v, %v; want a refusal", r, err)
 	}
@@ -621,7 +707,7 @@ func TestAStackThatIsRefusedChangesNothing(t *testing.T) {
 		name string
 		want error
 	}{"a bad name": {"../shop", ErrBadName}, "no folder": {"nothing", ErrNoDefinition}} {
-		if _, err := f.m.check(ctx, Ref{Name: c.name}); !errors.Is(err, c.want) {
+		if _, err := f.m.check(ctx, CheckAsk{Name: c.name}); !errors.Is(err, c.want) {
 			t.Errorf("check of %s = %v; want %v", what, err, c.want)
 		}
 	}
@@ -753,7 +839,7 @@ func TestAnApplyNeverWritesData(t *testing.T) {
 		f.h.defs["shop"]["compose.yaml"] = compose
 		f.h.defs["shop"]["data/db.sqlite"] = "a seed"
 		f.h.defs["shop"]["data/conf/x"] = "x"
-		r, err := f.m.check(context.Background(), Ref{Name: "shop"})
+		r, err := f.m.check(context.Background(), CheckAsk{Name: "shop"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -833,7 +919,7 @@ func TestAnApplyRemovesWhatTheFileNoLongerHas(t *testing.T) {
 
 	// A service the file drops: stopped, and its unit deleted.
 	f.h.defs["shop"]["compose.yaml"] = strings.Split(site, "  web:")[0]
-	r, _ := f.m.check(context.Background(), Ref{Name: "shop"})
+	r, _ := f.m.check(context.Background(), CheckAsk{Name: "shop"})
 	if !reflect.DeepEqual(r.Removes, []string{"web"}) {
 		t.Errorf("the review's removes = %v; want web", r.Removes)
 	}
@@ -994,7 +1080,7 @@ func TestStacksDoNotShareAPort(t *testing.T) {
 	ctx := context.Background()
 	f.add("shop")
 	f.h.defs["blog"] = map[string]string{"compose.yaml": "services:\n  web: {image: example.com/web:1, ports: [\"127.0.0.1:8080:80\"]}\n"}
-	r, err := f.m.check(ctx, Ref{Name: "blog"})
+	r, err := f.m.check(ctx, CheckAsk{Name: "blog"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1003,7 +1089,7 @@ func TestStacksDoNotShareAPort(t *testing.T) {
 	}
 	f.h.listen = []PortUse{{Proto: "tcp", From: 9000, To: 9000}}
 	f.h.defs["blog"]["compose.yaml"] = "services:\n  web: {image: example.com/web:1, ports: [\"9000:80\"]}\n"
-	r, _ = f.m.check(ctx, Ref{Name: "blog"})
+	r, _ = f.m.check(ctx, CheckAsk{Name: "blog"})
 	if got := refusals(r.Findings); len(got) != 1 || !strings.HasPrefix(got[0], "port-in-use web 9000/tcp") {
 		t.Errorf("a port another program listens on: %q", got)
 	}
@@ -1068,63 +1154,89 @@ func TestEveryDeclaredErrorHasItsOwnCode(t *testing.T) {
 	}
 }
 
-// TestAStackIsImportedFromAnywhere: its definition is copied into the stacks'
-// directory with its source recorded; the source changing is seen, and a
-// reimport copies it again without changing what runs.
+// TestAStackIsImportedFromAnywhere: a folder of the host is reviewed where it
+// is, and copied into the stacks' directory with its source recorded when the
+// review is accepted; the source changing is seen, and it is reviewed again
+// from where it is and written over the definition only when that review is
+// accepted, without changing what runs before then.
 func TestAStackIsImportedFromAnywhere(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
 	delete(f.h.defs, "shop")
-	f.h.src["/home/admin/services/shop"] = map[string]string{"compose.yaml": site, ".env": "TOKEN=t0ken\n", "web.conf": "listen 8080\n", "notes.txt": "not part of it"}
+	const folder = "/home/admin/services/shop"
+	f.h.src[folder] = map[string]string{"compose.yaml": site, ".env": "TOKEN=t0ken\n", "web.conf": "listen 8080\n", "notes.txt": "not part of it"}
 
-	l, err := f.m.browse(ctx, Browse{Path: "/home/admin/services/shop"})
+	l, err := f.m.browse(ctx, Browse{Path: folder})
 	if err != nil || !l.Stack {
 		t.Fatalf("browse = %+v, %v; want a stack's folder", l, err)
 	}
-	p, err := f.m.preview(ctx, Browse{Path: "/home/admin/services/shop/.env"})
+	p, err := f.m.preview(ctx, Browse{Path: folder + "/.env"})
 	if err != nil || strings.Contains(p.Text, "t0ken") || p.Masked != 1 {
 		t.Fatalf("the preview of .env = %+v, %v; want its value masked", p, err)
 	}
 
-	imp, err := f.m.importVerb(ctx, Import{From: "/home/admin/services/shop"})
+	imp, err := f.m.importVerb(ctx, Import{From: folder})
 	if err != nil || imp.Name != "shop" || len(imp.Files) != 3 {
 		t.Fatalf("import = %+v, %v; want compose.yaml, .env and web.conf, named for the folder", imp, err)
 	}
-	if _, has := f.h.defs["shop"]["notes.txt"]; has {
-		t.Error("a file the compose file does not name was copied")
-	}
-	if got := f.accept("shop"); got != imp.SHA256 {
-		t.Errorf("the review's hash %s is not the import's %s: an unchanged import must review the same", got, imp.SHA256)
-	}
-	if _, err := f.m.importVerb(ctx, Import{From: "/home/admin/services/shop"}); !errors.Is(err, ErrDuplicate) {
-		t.Errorf("a second import of the name = %v; want ErrDuplicate", err)
-	}
-	if _, err := f.m.importVerb(ctx, Import{From: "/home/admin/services/shop", Name: "Bad Name"}); !errors.Is(err, ErrBadName) {
+	if _, err := f.m.importVerb(ctx, Import{From: folder, Name: "Bad Name"}); !errors.Is(err, ErrBadName) {
 		t.Errorf("an import under a bad name = %v", err)
 	}
-
-	v := f.add("shop")
-	if v.Source == nil || v.Source.Path != "/home/admin/services/shop" || v.Source.State != "same" {
+	r, err := f.m.check(ctx, CheckAsk{Name: "shop", Origin: Origin{From: folder}})
+	if err != nil || r.SHA256 != imp.SHA256 || len(r.Containers) != 2 {
+		t.Fatalf("the review of the folder = %+v, %v; want the import's hash %s", r, err, imp.SHA256)
+	}
+	v, err := f.m.add(ctx, Accept{Name: "shop", Accept: r.SHA256, Origin: Origin{From: folder}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.calls("")
+	if def := f.h.defs["shop"]; len(def) != 3 || def["web.conf"] != "listen 8080\n" {
+		t.Fatalf("the definition written = %v; want compose.yaml, .env and web.conf, and no file the compose file does not name", def)
+	}
+	if got := f.accept("shop"); got != imp.SHA256 {
+		t.Errorf("the review of the definition as written is %s, not the import's %s", got, imp.SHA256)
+	}
+	if v.Source == nil || v.Source.Path != folder || v.Source.State != "same" {
 		t.Fatalf("the stack's source = %+v; want its folder, the same as imported", v.Source)
 	}
-	f.h.src["/home/admin/services/shop"]["web.conf"] = "listen 9090\n"
+	if _, err := f.m.importVerb(ctx, Import{From: folder}); !errors.Is(err, ErrDuplicate) {
+		t.Errorf("an import under a registered stack's name = %v; want ErrDuplicate", err)
+	}
+
+	f.h.src[folder]["web.conf"] = "listen 9090\n"
 	list, _ := f.m.list(ctx, struct{}{})
 	if list[0].Source.State != "changed" {
 		t.Fatalf("after the source changed, its state = %q", list[0].Source.State)
 	}
-	if _, err := f.m.reimport(ctx, Ref{Name: "shop"}); err != nil {
+	again, err := f.m.reimport(ctx, Ref{Name: "shop"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if f.h.defs["shop"]["web.conf"] != "listen 9090\n" || len(f.h.calls("restart")) != 0 {
-		t.Fatal("a reimport did not copy the change, or it changed what runs")
+	if f.h.defs["shop"]["web.conf"] != "listen 8080\n" || len(f.h.calls("restart")) != 0 {
+		t.Fatal("asking for the source again wrote the definition, or changed what runs")
 	}
-	if _, err := f.apply("shop"); err != nil {
+	r, err = f.m.check(ctx, CheckAsk{Name: "shop", Origin: Origin{Source: true}})
+	if err != nil || r.SHA256 != again.SHA256 || r.SHA256 == imp.SHA256 {
+		t.Fatalf("the review of the source = %s, %v; want the hash asking again answered, %s", r.SHA256, err, again.SHA256)
+	}
+	if f.h.defs["shop"]["web.conf"] != "listen 8080\n" {
+		t.Fatal("a review of the source wrote the definition")
+	}
+	if _, err := f.m.applyVerb(ctx, Accept{Name: "shop", Accept: r.SHA256, Origin: Origin{Source: true}}); err != nil {
 		t.Fatal(err)
+	}
+	if f.h.defs["shop"]["web.conf"] != "listen 9090\n" {
+		t.Fatal("the accepted review of the source did not write the definition")
 	}
 	if got := f.h.calls("restart"); !reflect.DeepEqual(got, []string{"restart shop shop-web.service"}) {
-		t.Errorf("the apply after the reimport restarted %v", got)
+		t.Errorf("the apply of the source restarted %v", got)
 	}
-	delete(f.h.src, "/home/admin/services/shop")
+	list, _ = f.m.list(ctx, struct{}{})
+	if list[0].Source.State != "same" {
+		t.Errorf("after its source was applied, the source's state = %q", list[0].Source.State)
+	}
+	delete(f.h.src, folder)
 	list, _ = f.m.list(ctx, struct{}{})
 	if list[0].Source.State != "missing" || list[0].Containers[0].Active != "active" {
 		t.Errorf("with its source gone, the stack = %+v; want it running, the source missing", list[0])

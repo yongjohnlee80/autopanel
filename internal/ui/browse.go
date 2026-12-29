@@ -373,8 +373,7 @@ func (h *host) browseImport() error {
 			h.promptDone()
 			_ = h.p.Call("browseDialog", "close")
 			h.say(h.trf("autopanel.notice.import.done", got.Name, len(got.Files)))
-			h.checkStack(got.Name, reviewAdd, false)
-			h.loadStacks()
+			h.checkStackFrom(got.Name, reviewAdd, services.Origin{From: from}, false)
 		})
 		return nil
 	})

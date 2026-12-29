@@ -310,19 +310,19 @@ func (u uiClient) ReimportStack(ctx context.Context, name string) (services.Impo
 	return got, u.call(ctx, "services.reimport", services.Ref{Name: name}, &got)
 }
 
-func (u uiClient) CheckStack(ctx context.Context, name string) (services.Review, error) {
+func (u uiClient) CheckStack(ctx context.Context, name string, o services.Origin) (services.Review, error) {
 	var r services.Review
-	return r, u.call(ctx, "services.check", services.Ref{Name: name}, &r)
+	return r, u.call(ctx, "services.check", services.CheckAsk{Name: name, Origin: o}, &r)
 }
 
-func (u uiClient) ApplyStack(ctx context.Context, verb, name, accept string, open []corefw.Want) error {
+func (u uiClient) ApplyStack(ctx context.Context, verb, name, accept string, open []corefw.Want, o services.Origin) error {
 	switch verb {
 	case "prepare", "add", "apply":
 	default:
 		return fmt.Errorf("no apply verb %q", verb)
 	}
 	// services.changed is told apart: the panel reviews the definition again.
-	return u.call(ctx, "services."+verb, services.Accept{Name: name, Accept: accept, Open: open}, nil)
+	return u.call(ctx, "services."+verb, services.Accept{Name: name, Accept: accept, Open: open, Origin: o}, nil)
 }
 
 func (u uiClient) PullStack(ctx context.Context, name, service string) error {

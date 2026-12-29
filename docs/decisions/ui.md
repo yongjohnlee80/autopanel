@@ -132,8 +132,8 @@ folders and documents, a folder at a time, with each one's level and owner.
 **Decided:** Services › Add a stack opens a file browser in the pickers' layout: a path field over
 the folder's entries on the left, folders first and a folder that holds a `compose.yaml` marked;
 the entry under the cursor on the right. Enter goes into a folder, Backspace goes up. Import takes
-a folder that holds a `compose.yaml`, asks the stack's name (the folder's own first), copies the
-definition in and opens its review. It starts in the home of the user who ran `sudo`.
+a folder that holds a `compose.yaml`, asks the stack's name (the folder's own first), and opens its
+review. Nothing is copied until the review is confirmed; closed, it leaves nothing. It starts in the home of the user who ran `sudo`.
 
 **Why:** a stack can be imported from any folder (see
 [services](services.md#a-stack-is-imported-from-anywhere)), so the screen has to let the user find
@@ -144,7 +144,7 @@ each secret's value masked; the daemon decides both. For any other file a one-li
 nothing is shown. A note never stands in for an error: a folder that cannot be read is said as one.
 
 **In the code:** `internal/ui/browse.go`, `internal/ui/qml/dialogs/BrowseDialog.qml`;
-`TestTheFileBrowser`, `TestImportFromTheBrowser`.
+`TestTheFileBrowser`, `TestImportFromTheBrowser`, `TestAnImportLeftAtItsReviewAsksNothingMore`.
 
 ## A route's host is a subdomain and a domain
 

@@ -78,6 +78,12 @@ type stacks struct {
 	findingTexts []string        // the review's findings, whole, in the list's order
 	findingLevel []string        // and each one's level
 	reviewAt     int
+
+	// origin is where the review on screen read the definition from, when
+	// that is not the stacks' directory; the apply names it again. nextOrigin
+	// is the one the review about to open takes.
+	origin, nextOrigin services.Origin
+
 	// draft: the review is of the mail setup, held by the daemon until Add
 	// and start applies it (mail.setup.apply), not of a stack on disk.
 	// nextDraft marks the next showReview so.
@@ -465,9 +471,9 @@ func (h *host) applyStack(row int) error {
 	return nil
 }
 
-// updateFromSource copies the definition of the stack at row from its source
-// again, then opens its review: what runs changes only once that is
-// confirmed.
+// updateFromSource reads the source of the stack at row again, then opens the
+// review of it. Nothing is copied until that review is confirmed: the stack's
+// definition, and what runs, stay as they are if the review is closed.
 func (h *host) updateFromSource(row int) error {
 	v, _, ok := h.stackAt(row)
 	if !ok {
@@ -491,8 +497,7 @@ func (h *host) updateFromSource(row int) error {
 		return err
 	}, func() {
 		h.say(h.trf("autopanel.notice.stacks.reimported", name))
-		h.loadStacks()
-		h.checkStack(name, reviewApply, false)
+		h.checkStackFrom(name, reviewApply, services.Origin{Source: true}, false)
 	})
 	return nil
 }
@@ -501,15 +506,23 @@ func (h *host) updateFromSource(row int) error {
 // nothing, and opens the review. again says that this review follows one whose
 // definition changed before it was confirmed.
 func (h *host) checkStack(name, mode string, again bool) {
+	h.checkStackFrom(name, mode, services.Origin{}, again)
+}
+
+// checkStackFrom is checkStack for a definition read from o: a folder being
+// imported, or a stack's source asked for again. Nothing of it is written
+// until the review is confirmed, so closing the review leaves nothing.
+func (h *host) checkStackFrom(name, mode string, o services.Origin, again bool) {
 	var r services.Review
 	h.background(func(ctx context.Context) (err error) {
-		r, err = h.client.CheckStack(ctx, name)
+		r, err = h.client.CheckStack(ctx, name, o)
 		return err
 	}, func(err error) {
 		if err != nil {
 			h.failed(err)
 			return
 		}
+		h.stk.nextOrigin = o
 		if err := h.showReview(name, mode, r, again); err != nil {
 			h.failed(err)
 		}
@@ -753,6 +766,7 @@ func (h *host) showReview(name, mode string, r services.Review, again bool) erro
 	d := &h.stk
 	d.reviewName, d.reviewMode, d.reviewed, d.again, d.reviewAt = name, mode, r, again, 0
 	d.draft, d.nextDraft = d.nextDraft, false
+	d.origin, d.nextOrigin = d.nextOrigin, services.Origin{}
 	d.opens = map[string]bool{}
 	for _, p := range r.Firewall {
 		d.opens[p.Key] = p.Managed && p.Needs
@@ -865,7 +879,7 @@ func (h *host) reviewPrepare() error {
 // and the new review says so. Any other end is said on the status bar, and
 // the stacks are read again: an apply that failed half-way left a row.
 func (h *host) runReviewed(verb, done string) {
-	name, mode, r, open := h.stk.reviewName, h.stk.reviewMode, h.stk.reviewed, h.reviewOpens()
+	name, mode, r, open, o := h.stk.reviewName, h.stk.reviewMode, h.stk.reviewed, h.reviewOpens(), h.stk.origin
 	if name == "" || refused(r) {
 		return
 	}
@@ -875,12 +889,12 @@ func (h *host) runReviewed(verb, done string) {
 	}
 	h.busy = true
 	h.say(h.trf("autopanel.notice.stacks.working", name))
-	h.background(func(ctx context.Context) error { return h.client.ApplyStack(ctx, verb, name, r.SHA256, open) }, func(err error) {
+	h.background(func(ctx context.Context) error { return h.client.ApplyStack(ctx, verb, name, r.SHA256, open, o) }, func(err error) {
 		h.busy = false
 		switch {
 		case errors.Is(err, services.ErrChanged):
 			h.say(h.tr("autopanel.notice.review.changed"))
-			h.checkStack(name, mode, true)
+			h.checkStackFrom(name, mode, o, true)
 			return
 		case err != nil:
 			h.failed(err)

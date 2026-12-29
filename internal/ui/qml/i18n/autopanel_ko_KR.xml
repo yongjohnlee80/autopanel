@@ -2092,8 +2092,8 @@
         <translation>%1은(는) 스택 이름으로 쓸 수 없습니다. 소문자로 시작하고 문자·숫자·하이픈으로 최대 29자입니다.</translation>
     </message>
     <message id="autopanel.notice.import.done">
-        <source>%1 is imported: %2 files. Review it to add it.</source>
-        <translation>%1을(를) 가져왔습니다: 파일 %2개. 검토하여 추가하세요.</translation>
+        <source>%1 is read: %2 files. Nothing is copied yet. Review it to add it.</source>
+        <translation>%1을(를) 읽었습니다: 파일 %2개. 아직 아무것도 복사하지 않았습니다. 검토하여 추가하세요.</translation>
     </message>
     <message id="autopanel.notice.import.exists">
         <source>A stack named %1 exists. Choose another name.</source>
@@ -2328,8 +2328,8 @@
         <translation>%1을(를) 디렉터리까지 제거했습니다</translation>
     </message>
     <message id="autopanel.notice.stacks.reimported">
-        <source>%1: its definition is copied again from its source. Review it to apply it.</source>
-        <translation>%1: 소스에서 정의를 다시 복사했습니다. 검토하여 적용하세요.</translation>
+        <source>%1: its source is read again. Nothing is copied yet. Review it to apply it.</source>
+        <translation>%1: 소스를 다시 읽었습니다. 아직 아무것도 복사하지 않았습니다. 검토하여 적용하세요.</translation>
     </message>
     <message id="autopanel.notice.stacks.removeDone">
         <source>%1 removed; its directory is kept</source>

@@ -82,7 +82,7 @@ func TestTheApplyReadsTheValueIntoTheGeneratedFile(t *testing.T) {
 		}
 		return []byte(v), nil
 	})
-	r, err := f.m.check(context.Background(), Ref{Name: "vaulted"})
+	r, err := f.m.check(context.Background(), CheckAsk{Name: "vaulted"})
 	if err != nil || refused(r.Findings) {
 		t.Fatalf("the review: %+v, %v", r.Findings, err)
 	}

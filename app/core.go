@@ -138,9 +138,15 @@ func (notRoot) ReadSource(context.Context, string) ([]byte, []byte, error) {
 func (notRoot) SourceManifest(context.Context, string, []string) ([]services.Input, []string, []string, error) {
 	return nil, nil, nil, errNotRoot
 }
-func (notRoot) Import(context.Context, string, string, []string, bool) ([]services.Input, []string, []string, error) {
+func (notRoot) StageSource(context.Context, string, string) ([]byte, []byte, error) {
+	return nil, nil, errNotRoot
+}
+func (notRoot) StageSourcePaths(context.Context, string, string, []string) ([]services.Input, []string, []string, error) {
 	return nil, nil, nil, errNotRoot
 }
+func (notRoot) Adopt(context.Context, string, bool) error { return errNotRoot }
+func (notRoot) Settle(context.Context, string) error      { return errNotRoot }
+func (notRoot) Restore(context.Context, string) error     { return errNotRoot }
 func (notRoot) Running(_ context.Context, _ string, units []string) (map[string]services.Running, error) {
 	out := map[string]services.Running{}
 	for _, u := range units {

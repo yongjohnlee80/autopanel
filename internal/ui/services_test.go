@@ -135,17 +135,28 @@ func (f *fakeClient) ReimportStack(_ context.Context, name string) (services.Imp
 	f.reimports = append(f.reimports, name)
 	for i := range f.stacks {
 		if f.stacks[i].Name == name && f.stacks[i].Source != nil {
-			f.stacks[i].Source.State = "same"
-			return services.Imported{Name: name, From: f.stacks[i].Source.Path, SHA256: webSHA}, nil
+			return services.Imported{Name: name, From: f.stacks[i].Source.Path, SHA256: webSHA}, nil // nothing is copied by it
 		}
 	}
 	return services.Imported{}, services.ErrNoSource
 }
 
-func (f *fakeClient) CheckStack(_ context.Context, name string) (services.Review, error) {
+// origin is where a review or an apply said the definition is read from, as
+// the asks record it: " from <folder>", " source", or nothing.
+func origin(o services.Origin) string {
+	switch {
+	case o.From != "":
+		return " from " + o.From
+	case o.Source:
+		return " source"
+	}
+	return ""
+}
+
+func (f *fakeClient) CheckStack(_ context.Context, name string, o services.Origin) (services.Review, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.checks = append(f.checks, name)
+	f.checks = append(f.checks, name+origin(o))
 	r, ok := f.reviews[name]
 	if !ok {
 		return services.Review{}, services.ErrNoDefinition
@@ -155,10 +166,10 @@ func (f *fakeClient) CheckStack(_ context.Context, name string) (services.Review
 
 // ApplyStack records the ask. A new stack it adds or prepares is then in the
 // list, and a prepared one it adds is deployed.
-func (f *fakeClient) ApplyStack(_ context.Context, verb, name, accept string, open []corefw.Want) error {
+func (f *fakeClient) ApplyStack(_ context.Context, verb, name, accept string, open []corefw.Want, o services.Origin) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	ask := verb + " " + name + " " + accept
+	ask := verb + " " + name + " " + accept + origin(o)
 	for _, w := range open {
 		ask += " open " + w.Key()
 	}
@@ -172,6 +183,9 @@ func (f *fakeClient) ApplyStack(_ context.Context, verb, name, accept string, op
 	for i := range f.stacks {
 		if f.stacks[i].Name == name {
 			f.stacks[i].State = state
+			if o.Source && f.stacks[i].Source != nil {
+				f.stacks[i].Source.State = "same" // its source was written over its definition, and applied
+			}
 			return nil
 		}
 	}
@@ -526,8 +540,10 @@ func TestTheStacksPanel(t *testing.T) {
 }
 
 // TestUpdateFromSource: a stack whose source changed is marked, and Update
-// from source copies its definition again, then opens its review, which
-// applies it; a stack whose source is missing says so and asks nothing.
+// from source opens a review of the source where it is, which copies nothing;
+// closed, the stack is as it was and still marked. Confirmed, the source is
+// written and applied. A stack whose source is missing says so and asks
+// nothing.
 func TestUpdateFromSource(t *testing.T) {
 	f := withStacks()
 	s := start(t, f)
@@ -544,9 +560,19 @@ func TestUpdateFromSource(t *testing.T) {
 	s.WaitForText(t, "Apply stack web: review")
 	s.WaitForText(t, "Applying stops and removes: worker")
 	same(t, "reimports", f.asked().reimports, []string{"web"})
+	same(t, "checks", f.asked().checks, []string{"web source"})
+
+	// The review is closed: nothing was asked to be written, and the stack is still marked.
+	s.Keys(t, escape)
+	gone(t, s, "Apply stack web: review")
+	same(t, "applies after the review was closed", f.asked().applies, nil)
+	s.WaitForText(t, "deployed · source")
+
+	s.Keys(t, decltest.Rune('s'))
+	s.WaitForText(t, "Apply stack web: review")
 	s.Keys(t, decltest.Rune('a'))
 	s.WaitForText(t, "web is applied")
-	same(t, "applies", f.asked().applies, []string{"apply web " + webSHA})
+	same(t, "applies", f.asked().applies, []string{"apply web " + webSHA + " source"})
 	gone(t, s, "deployed · source") // read again: the source is as imported now
 }
 

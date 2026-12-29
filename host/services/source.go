@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -281,69 +280,131 @@ func walkDefinition(root *os.Root, paths []string, visit func(file string, mode 
 	return files, missing, links, nil
 }
 
-// Import copies a source folder's definition into the stacks' directory as
-// name: built beside it, then moved into place, so a definition is never seen
-// half-copied. With replace, it takes the place of the definition there; without,
-// a definition of that name is refused. Nothing is copied when a path is
-// missing, or is or holds a link.
-func (h *Host) Import(_ context.Context, from, name string, paths []string, replace bool) ([]services.Input, []string, []string, error) {
+// sourceRoot opens a folder of the host as a root no path can leave.
+func sourceRoot(from string) (*os.Root, error) {
 	from, err := cleanAbs(from)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, err
 	}
-	if !services.ValidName(name) {
-		return nil, nil, nil, services.ErrBadName
-	}
-	src, err := os.OpenRoot(from)
+	root, err := os.OpenRoot(from)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("%w: %s", services.ErrBadPath, short(err.Error()))
+		return nil, fmt.Errorf("%w: %s", services.ErrBadPath, short(err.Error()))
 	}
-	defer src.Close()
-	if err := os.MkdirAll(h.defs, 0o700); err != nil {
-		return nil, nil, nil, err
+	return root, nil
+}
+
+// kept and unkept are where Adopt leaves what it replaced, beside the
+// definitions: the old definition, or a mark that there was none. One of the
+// two is there from an Adopt until its Settle or Restore.
+func (h *Host) kept(name string) string   { return filepath.Join(h.defs, importDir, name+".old") }
+func (h *Host) unkept(name string) string { return filepath.Join(h.defs, importDir, name+".none") }
+
+// Adopt writes name's staged copy into the stacks' directory as its
+// definition: built beside it, then moved into place, so a definition is never
+// seen half-written, and what a review read is what is written. Without
+// replace, a definition of that name is refused. With it, the one it replaces
+// is kept aside, for Settle to forget or Restore to put back.
+func (h *Host) Adopt(_ context.Context, name string, replace bool) error {
+	if !services.ValidName(name) {
+		return services.ErrBadName
 	}
+	stage, err := os.OpenRoot(h.staging(name))
+	if err != nil {
+		return err
+	}
+	defer stage.Close()
 	final := filepath.Join(h.defs, name)
-	if _, err := os.Lstat(final); err == nil && !replace {
-		return nil, nil, nil, services.ErrDuplicate
+	_, missing := os.Lstat(final)
+	if missing == nil && !replace {
+		return services.ErrDuplicate
 	}
 	work := filepath.Join(h.defs, importDir)
 	if err := os.MkdirAll(work, 0o700); err != nil {
-		return nil, nil, nil, err
+		return err
 	}
 	build := filepath.Join(work, name+"."+strconv.FormatInt(time.Now().UnixNano(), 36))
 	if err := os.Mkdir(build, 0o700); err != nil {
-		return nil, nil, nil, err
+		return err
 	}
 	defer os.RemoveAll(build)
 	dst, err := os.OpenRoot(build)
 	if err != nil {
-		return nil, nil, nil, err
+		return err
 	}
 	defer dst.Close()
-	files, missing, links, err := walkDefinition(src, paths, func(file string, mode fs.FileMode) error {
-		if dir := path.Dir(file); dir != "." {
-			if err := dst.MkdirAll(dir, 0o755); err != nil {
-				return err
+	err = fs.WalkDir(stage.FS(), ".", func(file string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir():
+			if file == "." {
+				return nil
 			}
+			return dst.MkdirAll(file, 0o755)
+		case !d.Type().IsRegular():
+			return fmt.Errorf("services: the staged copy holds %s, which is no file", file)
 		}
-		return copyFile(src, dst, file, file, mode)
+		st, err := d.Info()
+		if err != nil {
+			return err
+		}
+		return copyFile(stage, dst, file, file, st.Mode().Perm())
 	})
-	if err != nil || len(missing) > 0 || len(links) > 0 {
-		return files, missing, links, err
+	if err != nil {
+		return err
 	}
-	if err := os.Chmod(build, 0o700); err != nil {
-		return nil, nil, nil, err
+	// What an Adopt nobody settled left is not this one's to put back.
+	if err := errors.Join(os.RemoveAll(h.kept(name)), os.RemoveAll(h.unkept(name))); err != nil {
+		return err
 	}
-	// Into place: the old definition aside, the new one in, the old one gone.
-	old := build + ".old"
-	if _, err := os.Lstat(final); err == nil {
-		if err := os.Rename(final, old); err != nil {
-			return nil, nil, nil, err
+	// Into place: the old definition aside, or the mark that there was none;
+	// then the new one in.
+	if missing == nil {
+		if err := os.Rename(final, h.kept(name)); err != nil {
+			return err
 		}
+	} else if err := os.Mkdir(h.unkept(name), 0o700); err != nil {
+		return err
 	}
 	if err := os.Rename(build, final); err != nil {
-		_ = os.Rename(old, final)
-		return nil, nil, nil, err
+		if missing == nil {
+			_ = os.Rename(h.kept(name), final)
+		} else {
+			_ = os.Remove(h.unkept(name))
+		}
+		return err
 	}
-	return files, nil, nil, os.RemoveAll(old)
+	return nil
+}
+
+// Settle forgets what the last Adopt of name replaced. It is safe to run
+// again, and with no Adopt before it.
+func (h *Host) Settle(_ context.Context, name string) error {
+	if !services.ValidName(name) {
+		return services.ErrBadName
+	}
+	return errors.Join(os.RemoveAll(h.kept(name)), os.RemoveAll(h.unkept(name)))
+}
+
+// Restore undoes the last Adopt of name: the definition it replaced is put
+// back, or the one it wrote is removed when it replaced none. With no Adopt
+// to undo it does nothing: a definition is never removed on its word alone.
+func (h *Host) Restore(_ context.Context, name string) error {
+	if !services.ValidName(name) {
+		return services.ErrBadName
+	}
+	final := filepath.Join(h.defs, name)
+	if _, err := os.Lstat(h.kept(name)); err == nil {
+		if err := os.RemoveAll(final); err != nil {
+			return err
+		}
+		return os.Rename(h.kept(name), final)
+	}
+	if _, err := os.Lstat(h.unkept(name)); err == nil {
+		if err := os.RemoveAll(final); err != nil {
+			return err
+		}
+		return os.Remove(h.unkept(name))
+	}
+	return nil
 }
