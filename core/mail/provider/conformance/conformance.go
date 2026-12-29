@@ -33,7 +33,7 @@ import (
 type Target struct {
 	Server provider.Server
 	// Domain is a domain name the suite may make and remove: one the server
-	// holds nothing of.
+	// holds nothing of, as it holds nothing of gone.<Domain>.
 	Domain string
 	// SignIn answers whether a mail app's sign-in with user and secret
 	// succeeds (IMAP, say). It is required: what an app password is for is
@@ -348,10 +348,7 @@ func Run(t *testing.T, tg Target) {
 	})
 
 	t.Run("DKIM", func(t *testing.T) {
-		_, key, _ := ed25519.GenerateKey(rand.Reader)
-		der, _ := x509.MarshalPKCS8PrivateKey(key)
-		pemKey := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
-		kid, err := s.AddDKIMKey(ctx, d.ID, "conf1e", provider.Ed25519, pemKey)
+		kid, err := s.AddDKIMKey(ctx, d.ID, "conf1e", provider.Ed25519, dkimPEM())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -437,6 +434,103 @@ func Run(t *testing.T, tg Target) {
 			t.Fatal("a removed account is listed")
 		}
 	})
+
+	t.Run("RemovingADomainTakesItsDKIMKeys", func(t *testing.T) {
+		gone, err := s.AddDomain(ctx, "gone."+tg.Domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held := func() []provider.DKIMKey {
+			ks, err := s.DKIMKeys(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return slices.DeleteFunc(ks, func(k provider.DKIMKey) bool { return k.DomainID != gone.ID })
+		}
+		t.Cleanup(func() { // what a removal that was refused left
+			for _, k := range held() {
+				_ = s.RemoveDKIMKey(context.Background(), k.ID)
+			}
+			_ = s.RemoveDomain(context.Background(), gone.ID)
+		})
+		// One key that waits and one that signs: the two a rotation holds.
+		if _, err := s.AddDKIMKey(ctx, gone.ID, "conf2e", provider.Ed25519, dkimPEM()); err != nil {
+			t.Fatal(err)
+		}
+		signing, err := s.AddDKIMKey(ctx, gone.ID, "conf3e", provider.Ed25519, dkimPEM())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetDKIMStage(ctx, signing, provider.Active); err != nil {
+			t.Fatal(err)
+		}
+		// A key of the domain that stays is not the removal's to take.
+		kept, err := s.AddDKIMKey(ctx, d.ID, "conf4e", provider.Ed25519, dkimPEM())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.RemoveDKIMKey(context.Background(), kept) })
+
+		// While an account or an alias is in it, the domain stays, and with
+		// the keys it signs by.
+		refusedWhole := func(what string) {
+			t.Helper()
+			if err := s.RemoveDomain(ctx, gone.ID); err == nil {
+				t.Fatalf("a domain %s was removed", what)
+			}
+			if ks := held(); len(ks) != 2 {
+				t.Fatalf("a domain %s was refused its removal and lost keys: %+v", what, ks)
+			}
+		}
+		in, err := s.AddAccount(ctx, provider.NewAccount{Local: "conformance4", DomainID: gone.ID, Quota: 1 << 20, AppPasswords: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.RemoveAccount(context.Background(), in) })
+		refusedWhole("an account is in")
+		if err := s.RemoveAccount(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+		beside, err := s.AddAccount(ctx, provider.NewAccount{Local: "conformance5", DomainID: d.ID, Quota: 1 << 20, AppPasswords: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.RemoveAccount(context.Background(), beside) })
+		if err := s.SetAliases(ctx, beside, []provider.Alias{{Local: "conformance5", DomainID: gone.ID}}); err != nil {
+			t.Fatal(err)
+		}
+		refusedWhole("an alias is in")
+		if err := s.RemoveAccount(ctx, beside); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := s.RemoveDomain(ctx, gone.ID); err != nil {
+			t.Fatalf("removing a domain that holds DKIM keys: %v", err)
+		}
+		ds, err := s.Domains(ctx)
+		if err != nil || slices.ContainsFunc(ds, func(x provider.Domain) bool { return x.ID == gone.ID }) {
+			t.Fatalf("a removed domain is listed: %+v, %v", ds, err)
+		}
+		if ks := held(); len(ks) != 0 {
+			t.Fatalf("a removed domain's DKIM keys are held still: %+v", ks)
+		}
+		key1(t, s, kept)
+		// Its name is free again, and a domain with no key goes as before.
+		again, err := s.AddDomain(ctx, "gone."+tg.Domain)
+		if err != nil {
+			t.Fatalf("adding a removed domain again: %v", err)
+		}
+		if err := s.RemoveDomain(ctx, again.ID); err != nil {
+			t.Fatalf("removing a domain that holds no key: %v", err)
+		}
+	})
+}
+
+// dkimPEM is a new Ed25519 private key, PEM (PKCS #8), as AddDKIMKey takes one.
+func dkimPEM() string {
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	der, _ := x509.MarshalPKCS8PrivateKey(key)
+	return string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 }
 
 func add(t *testing.T, s provider.Server, account, device string, expires time.Time) (provider.AppPassword, string) {

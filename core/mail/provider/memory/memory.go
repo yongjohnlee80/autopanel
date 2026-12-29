@@ -145,6 +145,16 @@ func (s *Server) RemoveDomain(_ context.Context, id string) error {
 	if err := s.enter("RemoveDomain"); err != nil {
 		return err
 	}
+	for _, a := range s.accounts {
+		if a.DomainID == id || slices.ContainsFunc(a.Aliases, func(al provider.Alias) bool { return al.DomainID == id }) {
+			return refuse("an account or an alias is in the domain")
+		}
+	}
+	for kid, k := range s.keys {
+		if k.DomainID == id {
+			delete(s.keys, kid)
+		}
+	}
 	delete(s.domains, id)
 	return nil
 }
