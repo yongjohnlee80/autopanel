@@ -182,3 +182,20 @@ jobs:
           out=$(docker run --rm --network none autopanel-site-kit:ci 2>&1 || true)
           printf '%s\n' "$out" | head -5
           printf '%s\n' "$out" | grep -q 'site-build' || { echo "the entrypoint did not run"; exit 1; }
+
+  # The drive's format on that architecture: the same bytes, and how fast they
+  # are encrypted there. The figures are in the log; nothing fails on a slow
+  # runner.
+  drive-format-arm64:
+    runs-on: ubuntu-24.04-arm
+    env:
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: the format's tests
+        run: go test -count=1 ./core/drive/format/
+      - name: the format's speed
+        run: go test -run '^$' -bench . -benchtime 2s -cpu 1 ./core/drive/format/
