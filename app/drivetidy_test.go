@@ -33,6 +33,15 @@ func (p *passes) Tidy(ctx context.Context) (coredrive.Tidied, error) {
 // next after one that failed, in nobody's name but the program's; and it ends
 // with the core.
 func TestTheDrivesPassRunsAtOnceAndAgain(t *testing.T) {
+	first := &passes{at: make(chan int, 1)}
+	short, over := context.WithCancel(context.Background())
+	defer over()
+	go func() { _ = tidyDrives(short, first, time.Hour, slog.New(slog.DiscardHandler)) }()
+	select {
+	case <-first.at:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first pass waited for the hour")
+	}
 	p := &passes{at: make(chan int, 64)}
 	var said bytes.Buffer
 	ctx, stop := context.WithCancel(context.Background())
