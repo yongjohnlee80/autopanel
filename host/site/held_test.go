@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	coresite "github.com/yongjohnlee80/autopanel/core/site"
 )
@@ -324,14 +326,51 @@ func TestAMissOnASitesHostAsksOnlyWhileItHasSomethingProtected(t *testing.T) {
 	}
 }
 
+// slowToLetGo is a listener whose connections return from writing an answer a
+// moment after the answer has gone. The asker has its answer, and the place
+// the question took is still held: what a busy machine does to the goroutine
+// that answered.
+type slowToLetGo struct {
+	net.Listener
+	by time.Duration
+}
+
+func (l slowToLetGo) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return answeredThenHeld{c, l.by}, nil
+}
+
+type answeredThenHeld struct {
+	net.Conn
+	by time.Duration
+}
+
+func (c answeredThenHeld) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	time.Sleep(c.by)
+	return n, err
+}
+
 // TestTheAuthSocketAnswersOneBoundedQuestion: a question too long, or none,
 // gets no answer; more than the limit at once are told the core is busy.
+//
+// A question's place is given back a moment after its answer has gone, so an
+// asker that comes at once may still be told the core is busy. The test
+// therefore fills the limit with askers that ask again when told so, and its
+// listener holds each place for a while after the answer, so that the moment
+// is there on every run. Before, it took every asker to have got in at the
+// first try, and waited for ever for one that had been turned away: ten
+// minutes, in a run under coverage.
 func TestTheAuthSocketAnswersOneBoundedQuestion(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "auth.sock")
-	l, err := net.Listen("unix", sock)
+	plain, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
+	l := slowToLetGo{plain, 100 * time.Millisecond}
 	release := make(chan struct{})
 	entered := make(chan struct{}, AuthInFlight+1)
 	waiter := &fakeCore{answer: func(a coresite.ReadAsk) coresite.ReadAnswer {
@@ -343,7 +382,12 @@ func TestTheAuthSocketAnswersOneBoundedQuestion(t *testing.T) {
 	}}
 	go func() { _ = ServeAuth(l, waiter) }()
 	t.Cleanup(func() { _ = l.Close() })
-	ctx := context.Background()
+	// However the test ends, the questions the core holds are let go, and
+	// the askers below stop asking: nothing here waits without a limit.
+	letGo := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo)
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
 	if ans, err := askCore(ctx, sock, coresite.ReadAsk{Path: "/x"}); err != nil || ans.Status != coresite.ReadMissing {
 		t.Fatalf("a question: %+v, %v", ans, err)
 	}
@@ -361,18 +405,54 @@ func TestTheAuthSocketAnswersOneBoundedQuestion(t *testing.T) {
 	}
 	c.Close()
 	var wg sync.WaitGroup
+	var answered atomic.Int32 // the askers that had the core's answer to their question
 	for i := 0; i < AuthInFlight; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); _, _ = askCore(ctx, sock, coresite.ReadAsk{Path: "/wait"}) }()
+		go func() {
+			defer wg.Done()
+			// Told the core is busy, it asks again: a place taken by a question
+			// already answered is free in a moment. It asks for two seconds
+			// at most, and not once the test is over: a socket that is gone,
+			// or a core that answers nobody, says "down" for ever.
+			for tries := 0; tries < 400 && ctx.Err() == nil; tries++ {
+				ans, err := askCore(ctx, sock, coresite.ReadAsk{Path: "/wait"})
+				if err == nil && ans.Status == coresite.ReadMissing {
+					answered.Add(1)
+				}
+				if err != ErrAuthDown {
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}()
 	}
 	for i := 0; i < AuthInFlight; i++ {
-		<-entered
+		select {
+		case <-entered:
+		case <-time.After(20 * time.Second):
+			t.Fatalf("only %d of %d questions reached the core at once", i, AuthInFlight)
+		}
 	}
 	if _, err := askCore(ctx, sock, coresite.ReadAsk{Path: "/x"}); err != ErrAuthDown {
 		t.Fatalf("a question over the in-flight limit: %v", err)
 	}
-	close(release)
-	wg.Wait()
+	letGo()
+	// The askers end once their questions are answered, and the wait for
+	// them has a limit too: this test's own goroutine is the one that would
+	// end them, so it must not be the one left waiting.
+	ended := make(chan struct{})
+	go func() { wg.Wait(); close(ended) }()
+	select {
+	case <-ended:
+	case <-time.After(20 * time.Second):
+		stop()
+		t.Fatal("the askers did not end once their questions were let go")
+	}
+	// Each of them reached the core, so each has the core's answer: an asker
+	// that only ran out of tries has ended too, and is no answer.
+	if got := answered.Load(); got != AuthInFlight {
+		t.Fatalf("%d of %d askers had the core's answer once their questions were let go", got, AuthInFlight)
+	}
 }
 
 func post(s Server, host, target, form string, hdr ...string) *http.Response {

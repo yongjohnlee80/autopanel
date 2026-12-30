@@ -1,6 +1,6 @@
 module github.com/yongjohnlee80/autopanel
 
-go 1.26.11
+go 1.26.12
 
 toolchain go1.27.5
 
