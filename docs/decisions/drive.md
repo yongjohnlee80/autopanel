@@ -52,7 +52,8 @@ worked out from where a node is now, at each call, and is stored nowhere on the 
 - **What a writer adds to a shared folder is the folder owner's,** and counts against the owner's
   quota. The node keeps who added it, so the owner sees it.
 - **A share is with an enabled member.** A disabled member's shares give nothing while the member
-  is disabled. Nothing in the trash is shared.
+  is disabled, and give it again once the member is enabled; its owner can end one meanwhile. Nothing in
+  the trash is shared.
 - **A refusal for what the caller may not know of is "no such file":** the same error for a node
   that is hidden and for one that is not there.
 - **An administrator is a member like any other here.** The role is not in the table, and the
