@@ -299,11 +299,17 @@ func admits(kind string, role auth.Role) bool {
 	return kind != hostgate.HostAdmin || role == auth.RoleAdmin || role == auth.RoleOperator
 }
 
-// SessionUser is a signed-in person, as the applications see them.
+// SessionUser is a signed-in person, as the applications see them. The ID is who
+// they are: a name can be another account's later, an ID never is.
 type SessionUser struct {
+	ID         int64     `json:"id"`
 	Name       string    `json:"name"`
 	Role       auth.Role `json:"role"`
 	MustChange bool      `json:"must_change"`
+}
+
+func sessionUser(u auth.User) SessionUser {
+	return SessionUser{ID: u.ID, Name: u.Name, Role: u.Role, MustChange: u.MustChange}
 }
 
 // SessionOpened is POST /v1/session's answer; SessionState is GET's.
@@ -413,14 +419,14 @@ func (m *apiModule) session(ctx context.Context, ask hostgate.SessionAsk) (ans h
 			return sessionGone, nil
 		}
 		m.note(ctx, u.Name+" (browser "+client+")", "auth.session.open", ask.Host, "session "+o.ShortID)
-		b, _ := json.Marshal(SessionOpened{CSRF: o.CSRF, User: SessionUser{Name: u.Name, Role: u.Role, MustChange: u.MustChange}, Apps: m.appsOf(ctx, ask.Host, u), ExpiresAt: o.ExpiresAt})
+		b, _ := json.Marshal(SessionOpened{CSRF: o.CSRF, User: sessionUser(u), Apps: m.appsOf(ctx, ask.Host, u), ExpiresAt: o.ExpiresAt})
 		return hostgate.SessionAnswer{Result: b, Cookie: o.Cookie}, nil
 	case hostgate.SessionGet:
 		s, u, err := m.resolve(ctx, ask.Session, ask.Host)
 		if err != nil {
 			return m.lost(err), nil
 		}
-		b, _ := json.Marshal(SessionState{User: SessionUser{Name: u.Name, Role: u.Role, MustChange: u.MustChange}, Apps: m.appsOf(ctx, ask.Host, u), ExpiresAt: m.sessions.ExpiresAt(s)})
+		b, _ := json.Marshal(SessionState{User: sessionUser(u), Apps: m.appsOf(ctx, ask.Host, u), ExpiresAt: m.sessions.ExpiresAt(s)})
 		return hostgate.SessionAnswer{Result: b}, nil
 	case hostgate.SessionCSRF:
 		s, _, err := m.resolve(ctx, ask.Session, ask.Host)
