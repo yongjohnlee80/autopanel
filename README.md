@@ -438,7 +438,15 @@ first becomes that agent.
 - The token is asked for by the agent itself, on the terminal. It is not an argument, so it stays
   out of the shell's history.
 - **To upgrade,** unpack a newer release and run `sudo ./install-agent.sh` with no name: it
-  replaces the agent and its unit and restarts it. It never changes the key or the file.
+  replaces the agent and its unit. It never changes the key or the file.
+  - **The agent is left as you had it.** One that ran is restarted on the new version. One you
+    had stopped stays stopped, and one you had disabled stays disabled. A masked unit is not
+    touched at all.
+  - **An upgrade that fails leaves what was there.** The agent and the unit before are kept
+    until the new agent is seen running. If it does not start, they are put back and the agent
+    that ran is started again: the agent is often the one way in to its machine.
+  - A unit you changed to read another file, or to run as another user, is not upgraded by the
+    script: it says so, puts back what was there, and you install the new agent by hand.
 - Before it starts or restarts the agent, the installer asks the agent whether it could run
   (`autopanel-agent check`). If the file or the key cannot be used, it stops and says why, and
   an agent that was running is left as it was.

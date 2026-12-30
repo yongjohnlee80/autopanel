@@ -8,7 +8,8 @@
 #                                               # panel.example.com:8443 where the server's HTTPS
 #                                               # port is not 443
 #   sudo ./install-agent.sh                     # upgrade: replaces the binary and the unit, and
-#                                               # restarts the agent if it runs. Keeps everything else
+#                                               # restarts the agent if it runs. An agent that was
+#                                               # stopped or disabled is left so. Keeps everything else
 #
 # It is run from an unpacked release (autopanel-agent-<version>-linux-<arch>.tar.gz):
 # the agent and its unit are beside this script. It downloads nothing.
@@ -28,11 +29,19 @@
 #   6. with a server's name, on a machine that is not enrolled yet: enrols, as
 #      that user. The agent asks for the token on the terminal, makes its key
 #      here, and prints the key's fingerprint;
-#   7. once it is enrolled: enables the agent and starts it, or restarts one
-#      that ran. A machine that is not enrolled is left with the agent
-#      installed and off, since a service with no key would only fail and be
-#      started again, for ever. For the same reason an agent that does not
-#      start is stopped again.
+#   7. on a first install, once it is enrolled: enables the agent and starts
+#      it. A machine that is not enrolled is left with the agent installed and
+#      off, since a service with no key would only fail and be started again,
+#      for ever. For the same reason an agent that does not start is stopped
+#      again;
+#   8. on an upgrade: the agent is left as it was. One that ran is restarted
+#      on the new binary; one that was stopped stays stopped, and one that was
+#      disabled stays disabled. A masked unit is not touched at all.
+#
+# An upgrade that does not end well leaves what was there. The binary and the
+# unit before are kept until the new agent is seen running, and are put back,
+# and an agent that ran is started on them again, when anything fails: the
+# agent is often the one way in to its machine.
 #
 # It never changes a key or a file that is there. The agent's file,
 # /etc/autopanel-agent/agent.yaml, is the only list of what can be reached
@@ -75,8 +84,10 @@ USAGE:
               Without it, or on a machine already enrolled, nothing is enrolled.
 
 OPTIONS:
-  --no-start  Install (and enrol), but don't start the agent now. Once enrolled it
-              is still enabled, so it starts at the next boot
+  --no-start  Don't start or restart the agent now. On a first install it is
+              still enabled once enrolled, so it starts at the next boot; on an
+              upgrade an agent that runs goes on with the version before until
+              it is restarted
   -h, --help  This text
 USAGE
 }
@@ -94,6 +105,7 @@ done
 
 [ "$(id -u)" -eq 0 ] || die "run as root (sudo ./install-agent.sh)"
 need systemctl "(the agent runs as a systemd service)"
+[ -d /run/systemd/system ] || die "systemd is not running this machine (a container, or another init): the agent is installed as a systemd service. Nothing was changed"
 need useradd "(to make the agent's user)"
 need install ""
 command -v runuser >/dev/null 2>&1 || command -v sudo >/dev/null 2>&1 || die "runuser or sudo is required (the agent's key is made and read as its own user)"
@@ -146,52 +158,130 @@ agent_check() {
   SAID=$(as_agent "$PREFIX_BIN/autopanel-agent" check 2>&1) || CHECKED=$?
 }
 
+BIN=$PREFIX_BIN/autopanel-agent
+
+# What is here before anything is changed.
+#   HAD_UNIT   the agent's unit is known to systemd: this run is an upgrade
+#   WAS_ACTIVE it runs; WAS_ENABLED it starts at boot
+HAD_UNIT=0
+systemctl cat "$SVC" >/dev/null 2>&1 && HAD_UNIT=1
+ENABLEMENT=$(systemctl is-enabled "$SVC" 2>/dev/null || true)
+case "$ENABLEMENT" in
+  masked|masked-runtime)
+    die "the agent's unit is masked, which only an administrator does: it is not touched. Nothing was changed. To upgrade: systemctl unmask $SVC, then run this again" ;;
+esac
+WAS_ENABLED=0
+case "$ENABLEMENT" in enabled|enabled-runtime) WAS_ENABLED=1 ;; esac
 WAS_ACTIVE=0
 systemctl is-active --quiet "$SVC" 2>/dev/null && WAS_ACTIVE=1
-WAS_ENABLED=0
-systemctl is-enabled --quiet "$SVC" 2>/dev/null && WAS_ENABLED=1
+DROPINS=$(systemctl show -P DropInPaths "$SVC" 2>/dev/null || true)
 ENROLLED_NOW=0
 
-# An agent that does not start is not left to be started again and again: it
-# is stopped, and enabled only if it was before this run.
+# What was installed before is kept until this run has ended well, and put
+# back when it has not: the binary, the unit, and an agent that ran, running.
+KEPT_BIN=""
+KEPT_UNIT=""
+MADE_UNIT=0
+DONE=0
+PUT_BACK=""
+put_back() {
+  [ -n "$KEPT_BIN" ] || [ -n "$KEPT_UNIT" ] || [ "$MADE_UNIT" -eq 1 ] || return 0
+  if [ -n "$KEPT_BIN" ]; then mv -f "$KEPT_BIN" "$BIN"; KEPT_BIN=""; fi
+  if [ -n "$KEPT_UNIT" ]; then
+    mv -f "$KEPT_UNIT" "$UNIT"; KEPT_UNIT=""
+  elif [ "$MADE_UNIT" -eq 1 ]; then
+    rm -f "$UNIT" # the unit that was there is another file, and is the one again
+  fi
+  MADE_UNIT=0
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  PUT_BACK="The agent and the unit that were here before this run were put back."
+  if [ "$WAS_ACTIVE" -eq 1 ] && ! systemctl is-active --quiet "$SVC" 2>/dev/null; then
+    if systemctl start "$SVC" >/dev/null 2>&1; then
+      PUT_BACK="$PUT_BACK The agent that ran is running again."
+    else
+      PUT_BACK="$PUT_BACK THE AGENT THAT RAN DID NOT START AGAIN: journalctl -u $SVC"
+    fi
+  fi
+}
+# Whatever ends this run early, a failed command of its own too, ends here.
+on_exit() {
+  status=$?
+  if [ "$DONE" -eq 1 ]; then
+    rm -f "$KEPT_BIN" "$KEPT_UNIT" 2>/dev/null || true
+    return 0
+  fi
+  if [ "$HAD_UNIT" -eq 1 ]; then
+    put_back
+    [ -z "$PUT_BACK" ] || printf '%s\n' "$PUT_BACK" >&2
+  fi
+  exit "$status"
+}
+trap on_exit EXIT
+
+# running reports whether the agent is still up a moment after it was started:
+# one that starts and ends at once is not a start.
+running() {
+  sleep 2
+  systemctl is-active --quiet "$SVC" 2>/dev/null
+}
+
+# On a first install, an agent that does not start is not left to be started
+# again and again: it is stopped, and enabled only if it was before this run.
 not_started() {
   systemctl stop "$SVC" >/dev/null 2>&1 || true
   [ "$WAS_ENABLED" -eq 1 ] || systemctl disable "$SVC" >/dev/null 2>&1 || true
-  die "the agent did not $1, and is left stopped: journalctl -u $SVC"
+  die "the agent did not start, and is left stopped: journalctl -u $SVC"
 }
 
 say "AutoPanel tunnel agent $VERSION"
 
-# 2. The user.
+# 2. The user, with a group of its name.
 if id "$SVC_USER" >/dev/null 2>&1; then
   info "user $SVC_USER: there already"
 else
-  useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin "$SVC_USER"
+  useradd --system --user-group --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin "$SVC_USER"
   info "user $SVC_USER: made"
 fi
 
-# 3. The binary and the unit. The binary is put beside the old one and moved
-# over it, so an agent that runs keeps the file it started from until it is
-# restarted.
-install -m 0755 "$BINARY" "$PREFIX_BIN/autopanel-agent.new"
-mv -f "$PREFIX_BIN/autopanel-agent.new" "$PREFIX_BIN/autopanel-agent"
-install -m 0644 "$UNIT_SRC" "$UNIT"
+# 3. The binary and the unit. Each is put beside the old one and moved over
+# it, so an agent that runs keeps the file it started from until it is
+# restarted, and nothing reads half a file. What was there is kept first.
+if [ "$HAD_UNIT" -eq 1 ]; then
+  if [ -f "$BIN" ]; then cp -p "$BIN" "$BIN.before"; KEPT_BIN=$BIN.before; fi
+  if [ -e "$UNIT" ] || [ -L "$UNIT" ]; then
+    cp -pP "$UNIT" "$UNIT.before"; KEPT_UNIT=$UNIT.before # a link is kept as the link it is
+  else
+    MADE_UNIT=1 # the unit that is known is another file: this one is taken away again
+  fi
+fi
+install -m 0755 "$BINARY" "$BIN.new"
+mv -f "$BIN.new" "$BIN"
+install -m 0644 "$UNIT_SRC" "$UNIT.new"
+mv -f "$UNIT.new" "$UNIT"
 systemctl daemon-reload
-info "installed $PREFIX_BIN/autopanel-agent and $UNIT"
+info "installed $BIN and $UNIT"
 
-# 4. The folder. One that is there keeps what it holds; its owner and mode are
-# set again, since the agent refuses a key that others can read.
-install -d -m 0700 -o "$SVC_USER" -g "$SVC_USER" "$CONF_DIR"
+# 4. The folder. On a first install it is made the agent's alone. On an
+# upgrade it is left as it is, its owner and its mode too: they are what the
+# agent that runs was set up with.
+if [ "$HAD_UNIT" -eq 0 ] || [ ! -d "$CONF_DIR" ]; then
+  install -d -m 0700 -o "$SVC_USER" -g "$SVC_USER" "$CONF_DIR"
+fi
 
 # 5. What this machine holds, as the agent finds it. Something there that
-# cannot be used is not enrolled over, and nothing is started with it: an
-# agent that ran goes on running what it started from.
+# cannot be used is not enrolled over, and nothing is started with it.
 agent_check
 case "$CHECKED" in
   0) ENROLLED=1 ;;
   3) ENROLLED=0 ;;
-  *) die "the agent is installed, and cannot run with what is in $CONF_DIR. Nothing was started or restarted. It says: $SAID" ;;
+  *) die "the agent cannot run with what is in $CONF_DIR. Nothing was started or restarted. It says: $SAID" ;;
 esac
+# An agent that runs has a key. One that runs while the agent, asked as the
+# unit beside this script would ask it, finds none, was set up to read another
+# file or to run as another user: this script would leave it unable to start.
+if [ "$WAS_ACTIVE" -eq 1 ] && [ "$ENROLLED" -eq 0 ]; then
+  die "the agent runs here, and asked as the new unit would ask it, it finds no key in $CONF_DIR: its unit was changed to use another file or another user (${DROPINS:-no drop-in is listed; the unit itself was edited}). This script cannot upgrade it. Install $BINARY and compare the unit by hand"
+fi
 
 # 6. The enrolment.
 if [ "$ENROLLED" -eq 1 ]; then
@@ -202,9 +292,9 @@ if [ "$ENROLLED" -eq 1 ]; then
 elif [ -n "$SERVER" ]; then
   say ""
   say "Enrolling with $SERVER. Paste the token the panel showed (Routes > Tunnels, Add):"
-  if ! as_agent "$PREFIX_BIN/autopanel-agent" enroll "$SERVER"; then
+  if ! as_agent "$BIN" enroll "$SERVER"; then
     say ""
-    die "the enrolment did not finish. The agent is installed and not enrolled. A token works once: if it was refused, add the agent in the panel again for a new one. Then run this again"
+    die "the enrolment did not finish, and this machine is not enrolled. A token works once: if it was refused, add the agent in the panel again for a new one. Then run this again"
   fi
   ENROLLED_NOW=1
   agent_check
@@ -215,25 +305,42 @@ else
   info "  sudo -u $SVC_USER autopanel-agent enroll panel.example.com"
 fi
 
-# 7. Enabled and started, once it is enrolled. The unit asks the same check
-# before each start, where its own limits hold (a key under /home is out of
-# the service's reach, and only the unit finds that): a start that cannot
-# work is refused here, and not found in the journal afterwards.
+# 7 and 8. The unit asks the same check before each start, where its own
+# limits hold (a key under /home is out of the service's reach, and only the
+# unit finds that): a start that cannot work is refused here, and not found in
+# the journal afterwards.
 if [ "$ENROLLED" -eq 0 ]; then
   info "left off: it has no key until it is enrolled. Once it is: systemctl enable --now $SVC"
 else
-  FINGERPRINT=$(as_agent "$PREFIX_BIN/autopanel-agent" fingerprint) || die "the key's fingerprint could not be read. Nothing was started or restarted"
-  systemctl enable "$SVC" >/dev/null 2>&1 || die "could not enable $SVC"
-  if [ "$START" -eq 0 ]; then
-    info "enabled, and left stopped (--no-start)"
-  elif [ "$WAS_ACTIVE" -eq 1 ]; then
-    systemctl restart "$SVC" || not_started restart
-    info "restarted"
+  FINGERPRINT=$(as_agent "$BIN" fingerprint) || die "the key's fingerprint could not be read. Nothing was started or restarted"
+  if [ "$HAD_UNIT" -eq 1 ] && [ "$ENROLLED_NOW" -eq 0 ]; then
+    # An upgrade: the agent is left as the administrator had it.
+    if [ "$WAS_ACTIVE" -eq 1 ] && [ "$START" -eq 1 ]; then
+      if ! { systemctl restart "$SVC" && running; }; then
+        die "the new agent did not start"
+      fi
+      info "restarted"
+    elif [ "$WAS_ACTIVE" -eq 1 ]; then
+      info "not restarted (--no-start): it runs the version before until it is restarted"
+    elif [ "$WAS_ENABLED" -eq 1 ]; then
+      info "left stopped, as it was. It is enabled, and starts at the next boot. Now: systemctl start $SVC"
+    else
+      info "left stopped and disabled, as it was. To run it: systemctl enable --now $SVC"
+    fi
   else
-    systemctl start "$SVC" || not_started start
-    info "started"
+    # A first install, or a machine enrolled just now.
+    ENABLED=$(systemctl enable "$SVC" 2>&1) || die "could not enable $SVC: $ENABLED"
+    if [ "$START" -eq 0 ]; then
+      info "enabled, and not started (--no-start)"
+    else
+      if ! { systemctl restart "$SVC" && running; }; then
+        not_started
+      fi
+      info "started"
+    fi
   fi
 fi
+DONE=1
 
 say ""
 if [ "$ENROLLED" -eq 1 ]; then

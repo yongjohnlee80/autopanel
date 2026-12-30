@@ -184,6 +184,28 @@ services already published through it, and nothing else on that network.
   (`ExecStartPre`), so a start that cannot work fails where it was asked for; and it asks under
   the unit's own limits, which the installer's question is not under (a key under `/home` is out
   of the service's reach).
+  - **The file is judged before the key is looked for.** A file that cannot be used is said to
+    be so on a machine with no key too. Before, it read as "not enrolled", and the installer
+    enrolled over it and only then stopped. Found in a second review.
+- **An upgrade leaves the agent as its administrator had it, or leaves what was there.** Found
+  in a second review: the installer enabled and started every enrolled agent, so an upgrade
+  opened again a tunnel its administrator had closed. And a new agent that did not start left
+  the machine with no agent, on what is often the one way in to it.
+  - **The state is the administrator's.** An agent that ran is restarted. One that was stopped
+    stays stopped; one that was disabled stays disabled. A masked unit stops the script before
+    anything is changed. Only a first install, or a machine enrolled in that run, is enabled and
+    started.
+  - **What was there is kept until the new agent runs:** the binary and the unit, a linked unit
+    as the link it is. Anything that ends the run early, a failed command of the script's own
+    too, puts them back and starts again the agent that ran. "Runs" is still running two seconds
+    after the start: one that starts and ends at once is not a start.
+  - **A unit changed to read another file or to run as another user is not upgraded.** The
+    script asks the agent as the unit beside it would. An agent that runs while that question
+    finds no key was set up otherwise: the script says so, names the unit's drop-ins, and puts
+    back what was there. The folder's owner and mode are left alone on an upgrade for the same
+    reason.
+  - **Known and left:** a unit that is enabled on a machine with no key is started again every
+    five seconds, as before this script. The script never leaves one so; a set-up by hand can.
 - Whoever uses a token first becomes that agent. So the agent prints its key's fingerprint, the
   panel lists the fingerprint and the address the agent enrolled from, and the administrator
   compares them before routing anything to it.

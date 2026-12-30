@@ -504,6 +504,14 @@ func TestCheckSaysWhetherTheAgentCouldRun(t *testing.T) {
 	if code, _, errs := check(); code != 3 || !strings.Contains(errs, "not enrolled") {
 		t.Fatalf("a file and no key: %d %q; want 3, not enrolled", code, errs)
 	}
+	// A file that cannot be used is said to be so before any key is looked
+	// for: with no key it is 1 too, never 3, which an installer would take for
+	// a machine to enrol.
+	write("server: example.com\ntargets:\n  a: {to: \"nowhere\"}\n")
+	if code, _, errs := check(); code != 1 || !strings.Contains(errs, "not host:port") {
+		t.Fatalf("a file that cannot be used, and no key: %d %q; want 1, and why", code, errs)
+	}
+	write("server: example.com\ntargets: {}\n")
 	// The key is where the file says, which need not be beside the file.
 	key, err := NewKey()
 	if err != nil {
