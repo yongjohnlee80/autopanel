@@ -133,7 +133,7 @@ func TestASitesConnectionIsBoundedAsAnUpstreams(t *testing.T) {
 	}()
 	SetSiteSocket(sock)
 	t.Cleanup(func() { SetSiteSocket("") })
-	c, err := siteTransport.DialContext(context.Background(), "tcp", "site.local:80")
+	c, err := siteTransport.DialContext(context.Background(), "tcp", socketHost(sock)+":80")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,15 +174,8 @@ func TestTheAppHostsDocumentsGoToTheServingProcess(t *testing.T) {
 	})}
 	go func() { _ = srv.Serve(l) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	old := siteSocket.Load()
 	SetSiteSocket(sock)
-	t.Cleanup(func() {
-		if old != nil {
-			SetSiteSocket(*old)
-		} else {
-			SetSiteSocket("")
-		}
-	})
+	t.Cleanup(func() { SetSiteSocket("") })
 	h := siteDocs(func() Trusted { return Trusted{} })
 	req := httptest.NewRequest("GET", "https://app.example.com/s/blog.example.com/plans/", nil)
 	req.RemoteAddr = "203.0.113.7:4000"
@@ -194,7 +187,6 @@ func TestTheAppHostsDocumentsGoToTheServingProcess(t *testing.T) {
 		t.Fatalf("through the serving process: %d %q", rec.Code, rec.Body.String())
 	}
 	SetSiteSocket("")
-	siteTransport.CloseIdleConnections() // the connection kept from the request before
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "https://app.example.com/s/blog.example.com/plans/", nil))
 	if rec.Code != http.StatusServiceUnavailable {

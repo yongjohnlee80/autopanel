@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/hex"
 	"io"
 	"net"
 	"net/http"
@@ -660,7 +661,7 @@ func newUpstreamTransport() *http.Transport {
 // buffers, the same small bufio buffers, a dial timeout, and an idle pool of
 // its own that the ledger counts. A site's request is a proxied request, so
 // the in-flight cap holds it too.
-var siteTransport = newSocketTransport(&siteSocket, errNoSite, siteIdleConns, 90*time.Second, 30*time.Second)
+var siteTransport = newSocketTransport(errNoSite, siteIdleConns, 90*time.Second, 30*time.Second)
 
 // driveTransport dials the drive's process in the same way. Its answer has no
 // time of its own: an upload is answered once the bucket has made the file,
@@ -668,20 +669,61 @@ var siteTransport = newSocketTransport(&siteSocket, errNoSite, siteIdleConns, 90
 // that waits too long. An idle connection is given up well before the process
 // would close it (a minute): an upload sent on a connection that is just
 // being closed can't be sent again, for its body is gone.
-var driveTransport = newSocketTransport(&driveSocket, errNoDrive, driveIdleConns, 30*time.Second, 0)
+var driveTransport = newSocketTransport(errNoDrive, driveIdleConns, 30*time.Second, 0)
 
-// newSocketTransport dials the socket whose path at holds, and fails with
-// none while it holds no path.
-func newSocketTransport(at *atomic.Pointer[string], none error, idle int, idleFor, answer time.Duration) *http.Transport {
+// socketTransport carries requests to the socket the core has named last. A
+// connection is kept under the path it was dialled at, so one to a socket the
+// core has since replaced, or taken away, is never used for a new request,
+// even one that was in use when the core's word came.
+type socketTransport struct {
+	*http.Transport
+	at   atomic.Pointer[string] // the path; nil or "" while there is none
+	none error                  // what a request gets then
+}
+
+// set takes the path the core names, and lets go of the idle connections to
+// another. A request under way goes on where it began.
+func (t *socketTransport) set(path string) {
+	if old := t.at.Swap(&path); old != nil && *old != path {
+		t.CloseIdleConnections()
+	}
+}
+
+func (t *socketTransport) RoundTrip(q *http.Request) (*http.Response, error) {
+	p := t.at.Load()
+	if p == nil || *p == "" {
+		if q.Body != nil {
+			_ = q.Body.Close()
+		}
+		return nil, t.none
+	}
+	to := *q
+	u := *q.URL
+	u.Host = socketHost(*p)
+	to.URL = &u
+	return t.Transport.RoundTrip(&to)
+}
+
+// socketHost is a socket's path as a URL's host, which is what the transport
+// keeps its connections by. It is never resolved.
+func socketHost(path string) string { return hex.EncodeToString([]byte(path)) }
+
+// newSocketTransport keeps at most idle connections in all, for idleFor, and
+// waits as long as answer for an answer's headers, or without a limit at 0.
+func newSocketTransport(none error, idle int, idleFor, answer time.Duration) *socketTransport {
 	d := &net.Dialer{Timeout: 5 * time.Second, Control: socketBuffers(upstreamRecvBuffer, upstreamSendBuffer)}
-	return &http.Transport{
+	return &socketTransport{none: none, Transport: &http.Transport{
 		Proxy: nil,
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			p := at.Load()
-			if p == nil || *p == "" {
-				return nil, none
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			host, _, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, err
 			}
-			return d.DialContext(ctx, "unix", *p)
+			path, err := hex.DecodeString(host)
+			if err != nil {
+				return nil, err
+			}
+			return d.DialContext(ctx, "unix", string(path))
 		},
 		ExpectContinueTimeout:  time.Second,
 		ResponseHeaderTimeout:  answer,
@@ -693,7 +735,7 @@ func newSocketTransport(at *atomic.Pointer[string], none error, idle int, idleFo
 		ReadBufferSize:         4 << 10,
 		ForceAttemptHTTP2:      false,
 		TLSNextProto:           map[string]func(string, *tls.Conn) http.RoundTripper{},
-	}
+	}}
 }
 
 // copyBuffers is the buffer an answer is copied through.
