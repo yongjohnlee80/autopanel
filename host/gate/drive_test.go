@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -136,8 +137,8 @@ func TestADriveThatIsNotThere(t *testing.T) {
 // ledger counts, given up before the process gives them up; and no time on
 // the answer but the request's own clock.
 func TestTheDrivesConnectionsAreBounded(t *testing.T) {
-	sock := driveAt(t, func(http.ResponseWriter, *http.Request) {})
-	c, err := driveTransport.DialContext(context.Background(), "tcp", socketHost(sock)+":80")
+	driveAt(t, func(http.ResponseWriter, *http.Request) {})
+	c, err := driveTransport.DialContext(context.Background(), "tcp", driveTransport.host+":80")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,6 +409,83 @@ func TestASocketThatWasReplacedIsNotUsed(t *testing.T) {
 			}
 			for range 5 { // its connection is idle now, and the first's
 				is("after the first was let go", "second")
+			}
+		})
+	}
+}
+
+// TestAPathNamedAgainIsAnotherSocket: the core takes a socket away while a
+// request is under way there, and names the same path again when another
+// process listens at it. The old request ends where it began, and its
+// connection, idle after the new one's, serves nothing.
+func TestAPathNamedAgainIsAnotherSocket(t *testing.T) {
+	for name, tr := range map[string]*socketTransport{"the drive's": driveTransport, "the sites'": siteTransport} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(func() { tr.set("") })
+			sock := filepath.Join(t.TempDir(), "a.sock")
+			hold, held := make(chan struct{}), make(chan struct{}, 1)
+			serve := func(says string) {
+				l, err := net.Listen("unix", sock)
+				if err != nil {
+					t.Fatal(err)
+				}
+				l.(*net.UnixListener).SetUnlinkOnClose(false)
+				srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/slow" {
+						held <- struct{}{}
+						<-hold
+					}
+					_, _ = io.WriteString(w, says)
+				})}
+				go func() { _ = srv.Serve(l) }()
+				t.Cleanup(func() { _ = srv.Close() })
+			}
+			ask := func(path string) string {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				r, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://any.local"+path, nil)
+				if err != nil {
+					return err.Error()
+				}
+				res, err := tr.RoundTrip(r)
+				if err != nil {
+					return err.Error()
+				}
+				defer res.Body.Close()
+				b, _ := io.ReadAll(res.Body)
+				return string(b)
+			}
+			serve("old")
+			tr.set(sock)
+			slow := make(chan string, 1)
+			go func() { slow <- ask("/slow") }()
+			select {
+			case <-held:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the slow request never came")
+			}
+			tr.set("")
+			if err := os.Remove(sock); err != nil {
+				t.Fatal(err)
+			}
+			serve("new")
+			tr.set(sock)
+			if got := ask("/"); got != "new" {
+				t.Fatalf("the path named again: %q", got)
+			}
+			close(hold)
+			if got := <-slow; got != "old" {
+				t.Errorf("the request under way: %q", got)
+			}
+			for range 10 { // the old connection was the last to become idle
+				if got := ask("/"); got != "new" {
+					t.Fatalf("a new request after it: %q", got)
+				}
+			}
+			before := tr.host
+			tr.set(sock)
+			if tr.host != before {
+				t.Error("the same path said again let its connections go")
 			}
 		})
 	}
