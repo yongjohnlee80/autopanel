@@ -177,6 +177,10 @@ and "has accounts" means mailboxes.
 - **Not shown on a live host:** the two refusals were seen in tests with the administrator
   placed as a bootstrap leaves it, and the server's listing was read from a real one. Mail was
   not removed on a host to see it.
+- **The tests' stand-in server has an administrator now,** made with its first domain as a real
+  one's is. It had none unless a test added it, so every test of a removal ran on a server no
+  host has, and the fault above passed them all. With it, five tests of removing mail that were
+  already there fail on the code before ("mail still has accounts").
 
 **In the code:** `core/mail/module.go` (`Run`, `bootstrap`), `core/mail/bootenv.go`,
 `sdk/stalwart/product.go` (`Bootstrap`), `sdk/stalwart/jmap.go`,

@@ -304,9 +304,15 @@ func TestTheHourlyPassDestroysExpiredAppPasswords(t *testing.T) {
 		t.Fatal(err)
 	}
 	accounts, _ := srv.Accounts(ctx)
-	held, _ := srv.AppPasswords(ctx, accounts[0].ID)
-	if len(held) != 1 || held[0].ID != kept.ID {
-		t.Fatalf("after the pass the server holds %d", len(held))
+	held, onlyTheKept := -1, false
+	for _, a := range accounts {
+		if a.Address == "ana@example.net" { // the server lists its administrator too
+			ps, _ := srv.AppPasswords(ctx, a.ID)
+			held, onlyTheKept = len(ps), len(ps) == 1 && ps[0].ID == kept.ID
+		}
+	}
+	if !onlyTheKept {
+		t.Fatalf("after the pass the server holds %d", held)
 	}
 }
 
