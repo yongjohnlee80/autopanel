@@ -16,23 +16,43 @@ import (
 func TestABucketIsGivenUpOn(t *testing.T) {
 	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
 		sw, p := &lever{}, &prober{}
-		b := r.buckets(sw, p)
+		looked := func() {}
+		b := r.buckets(watched{sw, func() { looked() }}, p)
 		m := drive.NewModule(r.d, nil, sw)
 		halts, looks := 0, 0
 		var halted error
 		during := func() {}
-		m.SetHalt(func(context.Context) error { halts++; during(); return halted })
-		m.SetTurned(func(context.Context) { looks++ })
+		held := 0
+		m.SetHalt(func(context.Context) (func(), error) {
+			halts++
+			during()
+			if halted != nil {
+				return nil, halted
+			}
+			held++
+			looked = func() {
+				if held != 1 {
+					t.Error("the last look is not made while the process is held")
+				}
+			}
+			return func() { held-- }, nil
+		})
+		m.SetTurned(func(context.Context) {
+			if looks++; held != 0 {
+				t.Error("the process is looked at while it is still held")
+			}
+		})
 		leave := func(ask drive.Leaving) error {
 			_, err := call[any](t, m, "adm", "drive.bucket.leave", ask)
+			looked = func() {}
 			return err
 		}
-		right := drive.Leaving{Endpoint: aBucket().Endpoint, Name: aBucket().Name, Owed: 2}
+		right := drive.Leaving{Endpoint: aBucket().Endpoint, Region: aBucket().Region, Name: aBucket().Name, PathStyle: aBucket().PathStyle, Owed: 2}
 		r.is(leave(right), drive.ErrNoBucket)
 		m.SetBuckets(b)
 		r.is(leave(right), drive.ErrNoBucket)
 		r.must2(b.Set(r.ctx, aBucket(), "s"))
-		r.is(leave(drive.Leaving{Endpoint: right.Endpoint, Name: right.Name}), drive.ErrNotAsKept) // nothing is owed
+		r.is(leave(drive.Leaving{Endpoint: right.Endpoint, Region: right.Region, Name: right.Name, PathStyle: right.PathStyle}), drive.ErrNotAsKept) // nothing is owed
 
 		dead := func(name string) int64 {
 			c := r.sent("ann", drive.Upload{Name: name, Size: 1})
@@ -60,6 +80,8 @@ func TestABucketIsGivenUpOn(t *testing.T) {
 		for name, change := range map[string]func(*drive.Leaving){
 			"another endpoint": func(l *drive.Leaving) { l.Endpoint = "https://s3.example.net" },
 			"another bucket":   func(l *drive.Leaving) { l.Name = "others" },
+			"another region":   func(l *drive.Leaving) { l.Region += "x" },
+			"another way":      func(l *drive.Leaving) { l.PathStyle = !l.PathStyle },
 			"too few":          func(l *drive.Leaving) { l.Owed = 1 },
 			"too many":         func(l *drive.Leaving) { l.Owed = 3 },
 		} {
@@ -72,8 +94,8 @@ func TestABucketIsGivenUpOn(t *testing.T) {
 		sw.on = true
 		r.is(leave(right), drive.ErrBucketOn)
 		sw.on = false
-		if halts != 0 || looks != 5 {
-			t.Errorf("refused at the first look: the process was stopped %d times; %d looks after, want 5", halts, looks)
+		if halts != 0 || looks != 7 {
+			t.Errorf("refused at the first look: the process was stopped %d times; %d looks after, want 7", halts, looks)
 		}
 		stay("refused", 2)
 
@@ -91,8 +113,17 @@ func TestABucketIsGivenUpOn(t *testing.T) {
 		during = func() {}
 		right.Owed = 3
 		stay("one more by then", 3)
-		waits, err := r.begin("ann", drive.Upload{Name: "waits", Size: 1})
+		var waits string
+		var err error
+		during = func() { waits, err = r.begin("ann", drive.Upload{Name: "waits", Size: 1}) }
+		r.is(leave(right), drive.ErrBucketInUse) // begun while the process stopped
 		r.must(err)
+		during = func() {}
+		if _, others, err := r.drives().ForgetDead(r.ctx, 3, "drive.bucket.leave", "bucket files", ""); err != nil || !others {
+			t.Errorf("the rows forgotten beside one that lives: others %v, %v", others, err)
+		}
+		stay("beside one that lives", 3)
+		halts = 0
 		r.is(leave(right), drive.ErrBucketInUse)
 		stay("an upload that waits", 3)
 		c, err := r.d.Claim(r.ctx, waits, r.who("ann"), r.session("ann"))
@@ -101,8 +132,15 @@ func TestABucketIsGivenUpOn(t *testing.T) {
 		r.must(err)
 		r.is(leave(right), drive.ErrBucketInUse)
 		stay("a file that lives", 3)
+		blind := drive.NewBuckets(&box{m: map[string][]byte{}}, unseen{r.drives()}, p, sw)
+		r.must2(blind.Set(r.ctx, aBucket(), "s"))
+		r.is(blind.Leave(r.ctx, right, nil), drive.ErrBucketInUse) // the store's own word, when both looks missed it
+		stay("a file no look saw", 3)
 		if r.state(c.Content) != drive.Whole {
 			t.Errorf("the file's content is %q", r.state(c.Content))
+		}
+		if halts != 0 {
+			t.Errorf("the process was stopped %d times for a bucket that can't be given up on", halts)
 		}
 		r.must(r.d.Trash(r.ctx, r.who("ann"), f.ID))
 		r.must(r.d.Purge(r.ctx, r.who("ann"), f.ID, false))
@@ -117,6 +155,9 @@ func TestABucketIsGivenUpOn(t *testing.T) {
 		if halts != 1 || looks != 1 {
 			t.Errorf("done: %d stops, %d looks", halts, looks)
 		}
+		if held != 0 {
+			t.Error("the process is still held")
+		}
 		stay("given up", 0)
 		for _, id := range ids {
 			r.must(r.d.Gone(r.ctx, id)) // a sweep that is late with its word is answered
@@ -129,7 +170,7 @@ func TestABucketIsGivenUpOn(t *testing.T) {
 		for _, e := range log {
 			if e.Action == "drive.bucket.leave" && e.Subject == "bucket files" {
 				said++
-				if e.Detail != "endpoint https://s3.example.com, 4 deletes given up" {
+				if e.Detail != "endpoint https://s3.example.com, region "+aBucket().Region+", a name under the host, 4 deletes given up" {
 					t.Errorf("the log says %q", e.Detail)
 				}
 			}
@@ -139,6 +180,19 @@ func TestABucketIsGivenUpOn(t *testing.T) {
 		}
 	})
 }
+
+// unseen is a store whose looks see no content that lives.
+type unseen struct{ drive.Store }
+
+func (unseen) Living(context.Context) (bool, error) { return false, nil }
+
+// watched is a switch that says when it is looked at.
+type watched struct {
+	drive.Switch
+	looked func()
+}
+
+func (w watched) On(ctx context.Context) (bool, error) { w.looked(); return w.Switch.On(ctx) }
 
 // TestGivingUpIsNoBrowsersAct: it is typed on the host, as the bucket is.
 func TestGivingUpIsNoBrowsersAct(t *testing.T) {
