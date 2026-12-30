@@ -31,7 +31,7 @@ h1:focus { outline: none; }
 .bad { margin: 0; color: var(--bad); }
 .gone { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 
-/* The drive. A row that is out of view is not laid out (content-visibility), so a folder of thousands stays light. */
+/* The drive. No content-visibility on the rows: with 10,000 of them it made scrolling several times slower, not faster. */
 h2 { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
 a { color: var(--act); }
 .wide { width: min(60rem, 100% - 2rem); margin: 1.5rem auto 4rem; }
@@ -43,7 +43,7 @@ a { color: var(--act); }
 .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
 .top h1 { margin: 0; overflow-wrap: anywhere; }
 .rows { margin: 1rem 0; padding: 0; list-style: none; background: var(--paper); border: 1px solid var(--line); border-radius: .75rem; }
-.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; padding: .6rem 1rem; content-visibility: auto; contain-intrinsic-size: auto 4rem; }
+.rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; padding: .6rem 1rem; }
 .rows > li + li { border-top: 1px solid var(--line); }
 .what { color: var(--soft); }
 .name { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
