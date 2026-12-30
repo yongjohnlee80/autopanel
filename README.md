@@ -826,7 +826,7 @@ removed from the users: `drive.remove '{"name": "ana"}'` removes the drive first
 - **Share** a folder or a file with another member by their login name, to read or to change. What a
   share holds is its owner's: it counts in the owner's drive, and only the owner can remove it.
 - **Undo.** What is removed is in the trash for 30 days. What a replaced file held before can be
-  brought back for 30 days, by its owner. Both count in the drive's size until then; deleting from the
+  brought back by its owner, for up to 30 days: a file keeps its latest hundred. Both count in the drive's size until then; deleting from the
   trash is for good.
 
 **Back up AutoPanel's store, not only the bucket,** and keep the master passphrase or the server's
