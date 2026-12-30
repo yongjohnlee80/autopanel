@@ -329,6 +329,12 @@ func TestABrowserIsNeverAskedForACertificate(t *testing.T) {
 func TestEnrolmentGoesToTheCoreWithTheProvenKey(t *testing.T) {
 	f := newFakeCore(t, "", "")
 	ts, srv, pool := tunnelServer(t, f)
+	// The gate counts enrolments by the minute of its clock, and begins again
+	// when the minute changes. The clock is held still until this test moves
+	// it: on the real one, a minute that ended between the first enrolment
+	// here and the last began the count again, and the limit was never met.
+	at := time.Now()
+	ts.now = func() time.Time { return at }
 	key := newKey(t)
 	o := agent.Options{Server: "example.com", Key: key, DialAddr: srv.Listener.Addr().String(), Roots: pool}
 	ctx := context.Background()
@@ -373,7 +379,7 @@ func TestEnrolmentGoesToTheCoreWithTheProvenKey(t *testing.T) {
 	if len(f.enrols) != asked {
 		t.Fatal("a limited enrolment still reached the core")
 	}
-	ts.now = func() time.Time { return time.Now().Add(time.Minute) }
+	ts.now = func() time.Time { return at.Add(time.Minute) }
 	if _, err := agent.Enrol(ctx, o, "ape_x"); err != nil {
 		t.Fatalf("the next minute: %v", err)
 	}
