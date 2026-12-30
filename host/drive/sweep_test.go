@@ -64,7 +64,7 @@ func (c *sweptCore) Owed(_ context.Context, q OwedAsk) (Owed, Status, error) {
 	c.asked = append(c.asked, q)
 	for _, o := range c.owes {
 		if o.ID > q.After {
-			return Owed{Contents: []Owing{o}, More: true}, OK, nil // pages of one
+			return Owed{Contents: []Owing{o}, More: true, AsOf: 1000 + int64(len(c.asked))}, OK, nil // pages of one
 		}
 	}
 	return Owed{}, OK, nil
@@ -123,8 +123,8 @@ func TestASweepCutShortGoesOn(t *testing.T) {
 			t.Errorf("sweep %d: %v, removed %q, gone %v; want %q", i, err, got, core.gone, want.removed)
 		}
 		for j, q := range core.asked {
-			if q.Begin != (j == 0) || j == 0 && q.After != want.from {
-				t.Errorf("sweep %d, question %d: %+v, want it to begin once, after %d", i, j, q, want.from)
+			if q.Begin != (j == 0) || j == 0 && (q.After != want.from || q.AsOf != 0) || j > 0 && q.AsOf != 1001 {
+				t.Errorf("sweep %d, question %d: %+v, want it to begin once, after %d, and then as of the first answer", i, j, q, want.from)
 			}
 		}
 	}

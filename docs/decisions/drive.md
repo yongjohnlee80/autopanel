@@ -224,7 +224,7 @@ bucket, leaves a thing as it is for the next sweep.
 - **A dead content's object is deleted at every sweep until its row goes,** also when it was deleted
   before: a write the bucket had taken can land after the first delete.
 - **The row goes when three things are so:** its grace is over, the bucket's whole list of unfinished
-  uploads has none of its name, and the bucket itself answers that it has no such object. A sweep that
+  uploads, begun after that, has none of its name, and the bucket itself answers that it has no such object. A sweep that
   aborted an upload of that name leaves the row for the next one.
 - **One that fails holds up no other.** The sweep goes on, says how many failed and the first reason,
   and is tried again after a minute, then two, and so on up to the hour. A sweep takes half an hour at
@@ -232,7 +232,11 @@ bucket, leaves a thing as it is for the next sweep.
 - **What is not the drive's is left alone.** A content's object is 52 random letters and digits, and
   the sweep aborts uploads of that form only. It also aborts one that a try of the bucket left behind,
   once it is an hour old by the bucket's clock; with no time, or one that can't be, it stays and the
-  log says so. Two panels must not share a bucket: neither knows the other's contents.
+  log says so.
+- **One panel, one bucket.** A panel aborts another's uploads as nobody's. The case to watch for is a
+  host moved to a new machine while the old one still runs on a copy of the store: the old one aborts
+  the new one's uploads, and after 30 days empties a trash the new one may have restored from. So
+  turn the old host's drive off, or change the bucket's key, before the new host starts.
 - **Once a day, and at its start, every object is listed.** Objects no content has are counted in the
   log, up to ten of them by name, and never deleted: the row that would say why they are there is what
   is missing.

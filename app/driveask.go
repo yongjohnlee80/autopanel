@@ -222,11 +222,11 @@ func (c driveCore) Owed(ctx context.Context, q hostdrive.OwedAsk) (hostdrive.Owe
 	if st != hostdrive.OK {
 		return hostdrive.Owed{}, st
 	}
-	page, more, err := c.drive.Owed(ctx, q.After)
+	page, more, at, err := c.drive.Owed(ctx, q.After, q.AsOf)
 	if err != nil {
 		return hostdrive.Owed{}, c.status("owed", err)
 	}
-	out := hostdrive.Owed{More: more, Generation: keep.Generation}
+	out := hostdrive.Owed{More: more, Generation: keep.Generation, AsOf: at}
 	for _, d := range page {
 		out.Contents = append(out.Contents, hostdrive.Owing{ID: d.ID, Object: d.Object, Over: d.Over})
 	}

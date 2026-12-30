@@ -95,11 +95,17 @@ func (d *Drive) eachDue(ctx context.Context, list lister,
 }
 
 // Owed are the dead contents whose objects and parts are owed a delete, by ID
-// after the one given: a page of them, and whether there may be more.
-func (d *Drive) Owed(ctx context.Context, after int64) (page []DeadContent, more bool, err error) {
+// after the one given: a page of them, and whether there may be more. Whether
+// a grace is over is told as it was at asOf, which is now for 0 and is
+// answered. A sweep gives the first page's to every later one: what it learned
+// of the bucket since then is from after each grace it is told is over.
+func (d *Drive) Owed(ctx context.Context, after, asOf int64) (page []DeadContent, more bool, at int64, err error) {
 	const most = 100
-	page, err = d.store.Dead(ctx, d.at()-int64(d.limits.Grace.Seconds()), after, most)
-	return page, len(page) == most, err
+	if at = d.at(); asOf > 0 {
+		at = min(at, asOf)
+	}
+	page, err = d.store.Dead(ctx, at-int64(d.limits.Grace.Seconds()), after, most)
+	return page, len(page) == most, at, err
 }
 
 // Owing reports whether any content is dead: whether the bucket is owed a
