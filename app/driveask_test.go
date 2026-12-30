@@ -269,3 +269,36 @@ func TestTheProcessIsGivenTheSettings(t *testing.T) {
 		t.Errorf("the ticket once the vault is open: %q, %v", st, err)
 	}
 }
+
+// TestWhoTheApplicationHostTurnsAway: a member who must change a passphrase
+// first, and an address the host does not admit, move no byte either way.
+func TestWhoTheApplicationHostTurnsAway(t *testing.T) {
+	d, ctx := newDriveAsks(t), context.Background()
+	u, err := d.st.Users().AddUser(ctx, "newt", auth.RoleMember, nil, "v", true)
+	if err != nil || !u.MustChange {
+		t.Fatalf("a member who must change: %+v, %v", u, err)
+	}
+	d.ids["newt"] = u.ID
+	turnedAway := func(who, cookie, csrf string, want hostdrive.Status) {
+		t.Helper()
+		r := d.request(cookie, csrf)
+		if _, st, err := d.ask.Claim(ctx, hostdrive.ClaimAsk{Request: r, Ticket: "none"}); err != nil || st != want {
+			t.Errorf("%s: a claim: %q, %v; want %q", who, st, err, want)
+		}
+		read := hostdrive.NotFound
+		if want == hostdrive.Forbidden {
+			read = want
+		}
+		if _, st, err := d.ask.Read(ctx, hostdrive.ReadAsk{Request: r, File: 1}); err != nil || st != read {
+			t.Errorf("%s: a read: %q, %v; want %q", who, st, err, read)
+		}
+	}
+	newt, ncsrf := d.signIn(t, hostgate.HostApp, "newt")
+	turnedAway("one who must change", newt, ncsrf, hostdrive.Forbidden)
+	vera, vcsrf := d.signIn(t, hostgate.HostApp, "vera")
+	turnedAway("one who need not", vera, vcsrf, hostdrive.NoUpload)
+	d.m.mu.Lock()
+	d.m.app.Allow = []string{"198.51.100.0/24"} // not the requests' address
+	d.m.mu.Unlock()
+	turnedAway("an address not admitted", vera, vcsrf, hostdrive.Forbidden)
+}

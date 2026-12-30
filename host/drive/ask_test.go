@@ -73,6 +73,11 @@ func TestTheCoresSocketAnswersOneBoundedQuestion(t *testing.T) {
 			t.Errorf("%s was answered %q", name, got)
 		}
 	}
+	// A line that never ends is given up at the bound, not at the time.
+	began := time.Now()
+	if got := say(strings.Repeat("A", 2*AskMessage)); got != "" || time.Since(began) > time.Second {
+		t.Errorf("a line with no end was answered %q after %s", got, time.Since(began))
+	}
 	k, answers := NewClient(sock), make(chan error, AskInFlight)
 	for range AskInFlight {
 		go func() {
