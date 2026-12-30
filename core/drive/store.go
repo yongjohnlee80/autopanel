@@ -29,6 +29,11 @@ type Store interface {
 	// begun, and sending ones whose lease ended before lease or that were
 	// begun before oldest. At most limit, the oldest first.
 	Due(ctx context.Context, begun, lease, oldest int64, limit int) ([]int64, error)
+	// Trashed are the nodes put in the trash themselves at or before before,
+	// and Replaced the kept contents replaced at or before it: by ID after
+	// the one given, at most limit.
+	Trashed(ctx context.Context, before, after int64, limit int) ([]int64, error)
+	Replaced(ctx context.Context, before, after int64, limit int) ([]int64, error)
 	// Gone deletes a dead content's row when it died, and its lease ended,
 	// before before. It answers what it found: its state ("" for no row),
 	// and whether the row went.

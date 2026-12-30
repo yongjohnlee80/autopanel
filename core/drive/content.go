@@ -24,7 +24,7 @@ import (
 //	         or to dead when there is no place left to put the file
 //	abort    sending to dead         the drive's process
 //	expire   pending or sending to dead: not claimed in time, the lease run out, or too old
-//	purge    whole or kept to dead   the owner (nodes.go)
+//	purge    whole or kept to dead   the owner (nodes.go), or its days are over (tidy.go)
 //	gone     dead to no row          the drive's process, after the grace
 //
 // A content's bytes are counted by its state and move only when its state

@@ -136,6 +136,7 @@ type Limits struct {
 	Lease         time.Duration // how long a sender is taken to be alive after a renewal
 	Upload        time.Duration // an upload ends after this, whatever moves
 	Grace         time.Duration // how long a dead content's row stays
+	Held          time.Duration // how long the trash, and a replaced file's old content, are kept
 	FolderNodes   int           // folders and files in one folder
 	Depth         int           // folders deep
 	DriveNodes    int64         // folders and files in one drive, the trash included
@@ -155,6 +156,7 @@ func DefaultLimits() Limits {
 		Lease:         2 * time.Minute,
 		Upload:        6 * time.Hour,
 		Grace:         time.Hour,
+		Held:          30 * 24 * time.Hour,
 		FolderNodes:   10000,
 		Depth:         16,
 		DriveNodes:    200000,

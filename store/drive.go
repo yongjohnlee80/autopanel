@@ -141,10 +141,23 @@ func (d drives) TicketOwner(ctx context.Context, ticket []byte) (int64, error) {
 	return d.first(ctx, "SELECT COALESCE(owner_id, 0) FROM drive_content WHERE ticket = ?", ticket)
 }
 
-func (d drives) Due(ctx context.Context, begun, lease, oldest int64, limit int) (ids []int64, err error) {
-	rows, err := d.s.conn.QueryContext(ctx, d.s.q(`SELECT id FROM drive_content
+func (d drives) Due(ctx context.Context, begun, lease, oldest int64, limit int) ([]int64, error) {
+	return d.ids(ctx, `SELECT id FROM drive_content
 WHERE (state = 'pending' AND begun_at < ?) OR (state = 'sending' AND (lease_until < ? OR begun_at < ?))
-ORDER BY id LIMIT ?`), begun, lease, oldest, limit)
+ORDER BY id LIMIT ?`, begun, lease, oldest, limit)
+}
+
+func (d drives) Trashed(ctx context.Context, before, after int64, limit int) ([]int64, error) {
+	return d.ids(ctx, "SELECT id FROM drive_node WHERE trashed_at <> 0 AND trashed_at <= ? AND id > ? ORDER BY id LIMIT ?", before, after, limit)
+}
+
+func (d drives) Replaced(ctx context.Context, before, after int64, limit int) ([]int64, error) {
+	return d.ids(ctx, "SELECT id FROM drive_content WHERE state = 'kept' AND kept_at <= ? AND id > ? ORDER BY id LIMIT ?", before, after, limit)
+}
+
+// ids are the first column of stmt's rows on the connection.
+func (d drives) ids(ctx context.Context, stmt string, args ...any) (ids []int64, err error) {
+	rows, err := d.s.conn.QueryContext(ctx, d.s.q(stmt), args...)
 	if err != nil {
 		return nil, err
 	}

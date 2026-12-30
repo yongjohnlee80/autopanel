@@ -439,7 +439,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var wg sync.WaitGroup
-	errs := make(chan error, 5)
+	errs := make(chan error, 6)
 	run := func(name string, fn func(context.Context) error) {
 		wg.Add(1)
 		go func() {
@@ -456,6 +456,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	if builds != nil {
 		run("site builds", func(ctx context.Context) error { builds.Run(ctx); return nil })
 	}
+	run("drive pass", func(ctx context.Context) error { return tidyDrives(ctx, drives, driveTidyEvery, log) })
 	if os.Getuid() == 0 { // mail runs a stack and loads a kernel rule: root's work
 		run("mail", mailMod.Run)
 	}

@@ -198,11 +198,17 @@ folder it was in, or purged.
   trash, and when the name was taken meanwhile.
 - **Purging makes a content dead, in the transaction that purges:** its key is erased there and
   its bytes are given back there. Its object is removed from the bucket after.
+- **What is put in the trash is purged by itself after 30 days,** and so is the old content of a
+  replaced file, 30 days after it was replaced. The core does it once an hour and at its start,
+  whether the drive is on or off, together with the uploads whose time is over. Each is a transaction
+  of its own that reads again what it ends, so a node restored meanwhile stays. The 30 days are in the
+  code; there is no setting for them yet.
 - **A member can purge the old contents of replaced files** without touching the files: one
   file's, a folder's, or the whole drive's. A full drive says how much the trash and the old
   contents hold.
 
-**In the code:** `core/drive/nodes.go` (`Trash`, `Restore`, `Purge`).
+**In the code:** `core/drive/nodes.go` (`Trash`, `Restore`, `Purge`), `core/drive/tidy.go`,
+`app/drivetidy.go`.
 
 ## How a content is encrypted
 
