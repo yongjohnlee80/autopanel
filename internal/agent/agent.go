@@ -36,6 +36,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yongjohnlee80/autopanel/internal/proxyv2"
 	"github.com/yongjohnlee80/autopanel/internal/tunnel"
 )
 
@@ -45,7 +46,18 @@ const DefaultStreams = 64
 // Target is one service the agent reaches.
 type Target struct {
 	To string `yaml:"to" json:"to"` // host:port, as the agent's machine resolves it
+	// Proxy has each connection to the target begin with a PROXY protocol v2
+	// header naming the client, as the server's gate saw it: for a target that
+	// reads one (a mail server, a proxy), and that then takes the server's
+	// word for who the client is. It is this file's to say, never the
+	// server's. Such a target is reached only for a stream that names a
+	// client: a forward's connection.
+	Proxy bool `yaml:"proxy,omitempty" json:"proxy,omitempty"`
 }
+
+// errNoClient is a target that asks for a PROXY header, asked for by a
+// stream that names no client.
+var errNoClient = errors.New("agent: the target takes a PROXY header and the server named no client")
 
 // Options is an agent, ready to run.
 type Options struct {
@@ -238,6 +250,15 @@ func (o Options) Dialer() tunnel.Dialer {
 			o.log().Warn("agent: refused a target the file does not list", "target", name)
 			return nil, errors.New("agent: no such target")
 		}
+		// A target that reads a PROXY header is given no connection without
+		// one: it would take the stream's first bytes for the header. So it
+		// is not dialled for a stream that names no client (a route's
+		// request, or a server older than this agent).
+		from, named := tunnel.From(ctx)
+		if t.Proxy && !named {
+			o.log().Warn("agent: refused a target that takes a PROXY header: the server named no client", "target", name)
+			return nil, errNoClient
+		}
 		dial := o.DialTarget
 		if dial == nil {
 			d := net.Dialer{Timeout: 10 * time.Second}
@@ -247,6 +268,15 @@ func (o Options) Dialer() tunnel.Dialer {
 		if err != nil {
 			o.log().Warn("agent: a target cannot be reached", "target", name, "err", err)
 			return nil, err
+		}
+		if t.Proxy {
+			_ = c.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if _, err := c.Write(proxyv2.Header(from.Client, from.Server)); err != nil {
+				_ = c.Close()
+				o.log().Warn("agent: a target did not take its PROXY header", "target", name, "err", err)
+				return nil, err
+			}
+			_ = c.SetWriteDeadline(time.Time{}) // the header's deadline only
 		}
 		o.log().Info("agent: stream", "target", name)
 		return c, nil

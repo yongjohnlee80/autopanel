@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yongjohnlee80/autopanel/internal/proxyv2"
 	"github.com/yongjohnlee80/autopanel/internal/tunnel"
 )
 
@@ -197,6 +199,127 @@ func TestTheAgentServesItsFilesTargetsAndNoOther(t *testing.T) {
 	}
 	if _, err := c.Open(ctx, "gone"); !errors.Is(err, tunnel.ErrRefused) {
 		t.Errorf("a target that is not there: %v", err)
+	}
+}
+
+// within runs f and fails the test if it has not returned in d: a read that
+// would wait for ever is a failure, not a test that never ends.
+func within(t *testing.T, d time.Duration, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); f() }()
+	select {
+	case <-done:
+	case <-time.After(d):
+		t.Fatalf("still waiting after %v", d)
+	}
+}
+
+// headerTarget is a service that reads a PROXY protocol v2 header first: it
+// answers each connection's first bytes, as long as a header for an IPv4
+// client, and then echoes.
+func headerTarget(t *testing.T) (addr string, heads <-chan []byte) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	got := make(chan []byte, 8)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				h := make([]byte, 16+12)
+				if _, err := io.ReadFull(c, h); err != nil {
+					got <- nil
+					return
+				}
+				got <- h
+				_, _ = io.Copy(c, c)
+			}()
+		}
+	}()
+	return l.Addr().String(), got
+}
+
+// TestATargetThatTakesAPROXYHeaderIsToldTheClient: a target whose entry says
+// proxy gets a PROXY header first, naming the client the gate named, and then
+// the stream's bytes. It is not reached at all for a stream that names no
+// client: it would take that stream's first bytes for its header. A target
+// whose entry does not say so gets no header, whoever the gate names.
+func TestATargetThatTakesAPROXYHeaderIsToldTheClient(t *testing.T) {
+	g := newFakeGate(t)
+	withHeader, heads := headerTarget(t)
+	o := g.options(t, map[string]Target{"mail": {To: withHeader, Proxy: true}, "echo": {To: echoAddr(t)}})
+	run(t, o)
+	c := g.next(t)
+	ctx := context.Background()
+	from := tunnel.Peer{Client: netip.MustParseAddrPort("203.0.113.9:41000"), Server: netip.MustParseAddrPort("198.51.100.1:25")}
+
+	s, err := c.OpenFor(ctx, "mail", from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case h := <-heads:
+		if !bytes.Equal(h, proxyv2.Header(from.Client, from.Server)) {
+			t.Fatalf("the target's first bytes = %x; want the header naming %v", h, from)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the target was sent no header before the stream's own bytes")
+	}
+	_, _ = s.Write([]byte("EHLO"))
+	got := make([]byte, 4)
+	within(t, 3*time.Second, func() {
+		if _, err := io.ReadFull(s, got); err != nil || string(got) != "EHLO" {
+			t.Errorf("after the header the stream carried %q, %v", got, err)
+		}
+	})
+	_ = s.Close()
+
+	// For nobody: refused, and the target is not dialled.
+	if _, err := c.Open(ctx, "mail"); !errors.Is(err, tunnel.ErrRefused) {
+		t.Fatalf("a stream that names no client, to a target that takes a header: %v; want refused", err)
+	}
+	select {
+	case h := <-heads:
+		t.Fatalf("the target was reached for a stream that named no client (its first bytes: %x)", h)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	// A target that takes none gets none.
+	s, err = c.OpenFor(ctx, "echo", from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = s.Write([]byte("hello"))
+	got = make([]byte, 5)
+	within(t, 3*time.Second, func() {
+		if _, err := io.ReadFull(s, got); err != nil || string(got) != "hello" {
+			t.Errorf("a target with no proxy sent back %q, %v; want the stream's own bytes and nothing before them", got, err)
+		}
+	})
+	_ = s.Close()
+}
+
+// TestTheFileMayAskForAPROXYHeader: proxy is the file's to say, a target at a
+// time, and off unless it does.
+func TestTheFileMayAskForAPROXYHeader(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.yaml")
+	if err := os.WriteFile(path, []byte("server: example.com\ntargets:\n  mail-in: {to: \"127.0.0.1:2525\", proxy: true}\n  photos: {to: \"127.0.0.1:2283\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := readFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.Targets["mail-in"].Proxy || f.Targets["photos"].Proxy {
+		t.Fatalf("the file's targets = %+v; want proxy for mail-in alone", f.Targets)
 	}
 }
 

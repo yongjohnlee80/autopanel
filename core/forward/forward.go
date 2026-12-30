@@ -167,7 +167,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrNotFound, Code: -32250, Name: "gate.forward.not_found", Message: "no such forward"},
 		{Err: ErrDuplicate, Code: -32251, Name: "gate.forward.duplicate", Message: "a forward has that name"},
 		{Err: ErrBadName, Code: -32252, Name: "gate.forward.bad_name", Message: "a name is 1 to 32 lower-case letters, digits and hyphens, starting with a letter"},
-		{Err: ErrBadProto, Code: -32253, Name: "gate.forward.bad_proto", Message: "the protocol is tcp or udp; only a tcp forward carries a PROXY header, and a forward through a tunnel is tcp with none"},
+		{Err: ErrBadProto, Code: -32253, Name: "gate.forward.bad_proto", Message: "the protocol is tcp or udp; only a tcp forward carries a PROXY header, and a forward through a tunnel is tcp, its PROXY header asked for on the agent's machine (proxy: true on the target), not here"},
 		{Err: ErrBadPorts, Code: -32254, Name: "gate.forward.bad_ports", Message: "a public port is 1 to 65535, a range at most 100 ports, and a forward through a tunnel one port"},
 		{Err: ErrBadTarget, Code: -32255, Name: "gate.forward.bad_target", Message: "a target is a literal address and port, such as 127.0.0.1:8080 (not a host name, and not an address no connection can be made to), or tunnel://<agent>/<target>"},
 		{Err: ErrBadAllow, Code: -32256, Name: "gate.forward.bad_allow", Message: "an allowed source must be an address prefix, such as 203.0.113.0/24"},

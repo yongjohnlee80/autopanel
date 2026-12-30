@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/rand"
 	"net"
+	"net/netip"
 	"runtime"
 	"strings"
 	"sync"
@@ -542,6 +543,70 @@ func TestServeReturnsOnlyOnceItsStoppingIsDone(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Serve never returned once its stopping was done")
+	}
+}
+
+// TestAStreamOpenedForAClientNamesItToTheAgent: the gate opens a stream for a
+// client's connection, and the agent's dialer is told whose it is. A stream
+// opened for nobody, or with one end only, names nobody.
+func TestAStreamOpenedForAClientNamesItToTheAgent(t *testing.T) {
+	type told struct {
+		from Peer
+		ok   bool
+	}
+	seen := make(chan told, 8)
+	inner := targets{"echo": echo}.dial(t)
+	c, _ := tunnelOf(t, 4, func(ctx context.Context, name string) (net.Conn, error) {
+		from, ok := From(ctx)
+		seen <- told{from, ok}
+		return inner(ctx, name)
+	})
+	ctx := context.Background()
+	for what, from := range map[string]Peer{
+		"over IPv4": {Client: netip.MustParseAddrPort("203.0.113.9:41000"), Server: netip.MustParseAddrPort("198.51.100.1:2222")},
+		"over IPv6": {Client: netip.MustParseAddrPort("[2001:db8::9]:41000"), Server: netip.MustParseAddrPort("[2001:db8::1]:2222")},
+	} {
+		s, err := c.OpenFor(ctx, "echo", from)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		echoes(t, s, "up")
+		_ = s.Close()
+		if got := <-seen; !got.ok || got.from != from {
+			t.Errorf("%s: the agent was told %+v (%v); want %+v", what, got.from, got.ok, from)
+		}
+	}
+	for what, open := range map[string]func() (net.Conn, error){
+		"for nobody": func() (net.Conn, error) { return c.Open(ctx, "echo") },
+		"with one end only": func() (net.Conn, error) {
+			return c.OpenFor(ctx, "echo", Peer{Client: netip.MustParseAddrPort("203.0.113.9:41000")})
+		},
+	} {
+		s, err := open()
+		if err != nil {
+			t.Fatalf("a stream %s: %v", what, err)
+		}
+		echoes(t, s, "up")
+		_ = s.Close()
+		if got := <-seen; got.ok {
+			t.Errorf("a stream %s named %+v to the agent", what, got.from)
+		}
+	}
+}
+
+// TestAPeerIsTwoAddressesOrNothing: what the agent reads of the gate's word.
+func TestAPeerIsTwoAddressesOrNothing(t *testing.T) {
+	if p, err := parsePeer(""); err != nil || p.Known() {
+		t.Errorf("no header = %+v, %v; want nobody", p, err)
+	}
+	want := Peer{Client: netip.MustParseAddrPort("203.0.113.9:41000"), Server: netip.MustParseAddrPort("[2001:db8::1]:25")}
+	if p, err := parsePeer(want.String()); err != nil || p != want {
+		t.Errorf("%q = %+v, %v", want.String(), p, err)
+	}
+	for _, bad := range []string{"203.0.113.9:41000", "203.0.113.9 198.51.100.1", "203.0.113.9:41000 198.51.100.1:25 more", "client server", " 198.51.100.1:25", "203.0.113.9:41000 "} {
+		if p, err := parsePeer(bad); err == nil {
+			t.Errorf("%q was read as %+v", bad, p)
+		}
 	}
 }
 

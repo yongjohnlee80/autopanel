@@ -26,6 +26,7 @@ import (
 	"github.com/yongjohnlee80/golib/server/rpc"
 
 	core "github.com/yongjohnlee80/autopanel/core/gate"
+	"github.com/yongjohnlee80/autopanel/internal/proxyv2"
 )
 
 // fakeCore answers the link's verbs as the core does, from memory: a table
@@ -526,7 +527,7 @@ func TestTheGateForwardsTheCoresStreams(t *testing.T) {
 		return err == nil
 	})
 	defer c.Close()
-	if h := <-b.headers; !bytes.HasPrefix(h, proxySignature) {
+	if h := <-b.headers; !bytes.HasPrefix(h, proxyv2.Signature) {
 		t.Fatalf("no PROXY header: % x", h)
 	}
 	until(t, "the open stream was never reported", func() bool { return f.lastReport().StreamsOpen == 1 })
