@@ -39,10 +39,10 @@ func TestAJoinIsOneMailboxAUserAndTheJoinsSayWhose(t *testing.T) {
 	m, st := joinable(t)
 	ctx := context.Background()
 	got, err := m.join(ctx, JoinAsk{Address: "Ana@Example.net ", User: " mia"})
-	if err != nil || got != (JoinView{Address: "ana@example.net", User: "mia", State: BoxJoined, Checked: true}) {
+	if err != nil || got.ID == "" || got != (JoinView{ID: got.ID, Address: "ana@example.net", User: "mia", State: BoxJoined, Checked: true}) {
 		t.Fatalf("the join: %+v, %v", got, err)
 	}
-	if len(st.boxes) != 1 || st.boxes[0].UserID != 7 || st.boxes[0].State != BoxJoined || st.boxes[0].Gen != 2 || st.boxes[0].WayID != "" {
+	if len(st.boxes) != 1 || st.boxes[0].ID != got.ID || st.boxes[0].UserID != 7 || st.boxes[0].State != BoxJoined || st.boxes[0].Gen != 2 || st.boxes[0].WayID != "" {
 		t.Fatalf("the row: %+v; want mia's, joined, at its second generation, with no app password yet", st.boxes)
 	}
 	list, err := m.accountList(ctx, DomainAsk{})
@@ -50,12 +50,13 @@ func TestAJoinIsOneMailboxAUserAndTheJoinsSayWhose(t *testing.T) {
 		t.Fatalf("the list: %+v, %v", list, err)
 	}
 	for _, a := range list {
-		if want := map[string]string{"ana@example.net": BoxJoined, "ben@example.net": ""}[a.Address]; a.Join != want {
-			t.Errorf("%s is listed with join %q; want %q", a.Address, a.Join, want)
+		want := map[string][2]string{"ana@example.net": {BoxJoined, got.ID}, "ben@example.net": {}}[a.Address]
+		if a.Join != want[0] || a.JoinID != want[1] {
+			t.Errorf("%s is listed with join %q, id %q; want %q, %q", a.Address, a.Join, a.JoinID, want[0], want[1])
 		}
 	}
-	if js, err := m.joins(ctx, struct{}{}); err != nil || len(js) != 1 || js[0] != (JoinView{Address: "ana@example.net", User: "mia", State: BoxJoined, Checked: true}) {
-		t.Fatalf("the joins: %+v, %v; want mia's of ana's mailbox, seen at the mail server", js, err)
+	if js, err := m.joins(ctx, struct{}{}); err != nil || len(js) != 1 || js[0] != (JoinView{ID: got.ID, Address: "ana@example.net", User: "mia", State: BoxJoined, Checked: true}) {
+		t.Fatalf("the joins: %+v, %v; want mia's of ana's mailbox, by the id the list gave, seen at the mail server", js, err)
 	}
 	mem(m).AddAdmin("admin", domainIDOf(t, m, "example.net"))
 	for what, c := range map[string]struct {
@@ -148,15 +149,15 @@ func TestTheJoinsAreListedWhateverTheMailServerDoes(t *testing.T) {
 	if err != nil || len(js) != 2 {
 		t.Fatalf("the joins: %+v, %v", js, err)
 	}
-	if js[0] != (JoinView{Address: "ana@example.net", User: "mia", State: BoxJoined, Gone: true, Checked: true}) {
+	if js[0] != (JoinView{ID: st.boxes[0].ID, Address: "ana@example.net", User: "mia", State: BoxJoined, Gone: true, Checked: true}) {
 		t.Errorf("the join of an account that is gone: %+v; want it marked gone", js[0])
 	}
-	if js[1] != (JoinView{Address: "was-ben@example.net", User: "noa", State: BoxBroken, Now: "ben@example.net", Checked: true}) {
+	if js[1] != (JoinView{ID: st.boxes[1].ID, Address: "was-ben@example.net", User: "noa", State: BoxBroken, Now: "ben@example.net", Checked: true}) {
 		t.Errorf("the join of an account at another address now: %+v; want that address, and broken", js[1])
 	}
 	list, err := m.accountList(ctx, DomainAsk{})
-	if err != nil || len(list) != 1 || list[0].Address != "ben@example.net" || list[0].Join != BoxBroken {
-		t.Errorf("the accounts: %+v, %v; want ben's alone, its join said broken", list, err)
+	if err != nil || len(list) != 1 || list[0].Address != "ben@example.net" || list[0].Join != BoxBroken || list[0].JoinID != st.boxes[1].ID {
+		t.Errorf("the accounts: %+v, %v; want ben's alone, its join said broken, by its id", list, err)
 	}
 	if _, err := m.remove(ctx, RemoveAsk{}); !errors.Is(err, ErrHasJoins) {
 		t.Fatalf("removing mail while a join of an account that is gone is left: %v; want ErrHasJoins", err)
@@ -213,14 +214,19 @@ func TestAJoinIsEndedWhateverBecameOfItsAccount(t *testing.T) {
 	if _, err := m.unjoin(ctx, UnjoinAsk{Address: "ben@example.net"}); err != nil || len(st.boxes) != 0 {
 		t.Fatalf("ending a join left half ended: %v, %+v", err, st.boxes)
 	}
-	// By its address, with the mail server not answering: the one join made
-	// at that address is the one meant.
-	if _, err := m.join(ctx, JoinAsk{Address: "ben@example.net", User: "noa"}); err != nil {
+	// With the mail server not answering, a join is ended by its id or by its
+	// user. By its address alone it is not: which account is there now cannot
+	// be asked, and is not guessed.
+	j, err := m.join(ctx, JoinAsk{Address: "ben@example.net", User: "noa"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	down(m)
-	if _, err := m.unjoin(ctx, UnjoinAsk{Address: "ben@example.net"}); err != nil || len(st.boxes) != 0 {
-		t.Fatalf("ending a join by its address with the mail server down: %v, %+v", err, st.boxes)
+	if _, err := m.unjoin(ctx, UnjoinAsk{Address: "ben@example.net"}); !errors.Is(err, ErrBoxWhich) || len(st.boxes) != 1 {
+		t.Fatalf("ending a join by its address alone with the mail server down: %v, %+v; want it refused, the user asked for", err, st.boxes)
+	}
+	if _, err := m.unjoin(ctx, UnjoinAsk{ID: j.ID}); err != nil || len(st.boxes) != 0 {
+		t.Fatalf("ending a join by its id with the mail server down: %v, %+v", err, st.boxes)
 	}
 }
 
@@ -313,8 +319,8 @@ func TestAnEndNamesItsJoinExactly(t *testing.T) {
 	// address alone is not chosen between them.
 	st.mu.Lock()
 	st.boxes = []Box{
-		{UserID: 7, UserName: "mia", Account: "gone-1", Address: "cyd@example.net", State: BoxJoined, Gen: 2},
-		{UserID: 8, UserName: "noa", Account: "gone-2", Address: "cyd@example.net", State: BoxBroken, Gen: 3},
+		{ID: "stale-1", UserID: 7, UserName: "mia", Account: "gone-1", Address: "cyd@example.net", State: BoxJoined, Gen: 2},
+		{ID: "stale-2", UserID: 8, UserName: "noa", Account: "gone-2", Address: "cyd@example.net", State: BoxBroken, Gen: 3},
 	}
 	st.mu.Unlock()
 	if _, err := m.unjoin(ctx, UnjoinAsk{Address: "cyd@example.net"}); !errors.Is(err, ErrBoxWhich) {
@@ -374,5 +380,76 @@ func TestAJoinAndARemovalAreOneAtATime(t *testing.T) {
 	}
 	if len(st.boxes) != 1 {
 		t.Fatalf("the joins: %+v", st.boxes)
+	}
+}
+
+// TestAnEndByAddressDoesNotGuessWhatTheMailServerWouldSay: one address, two
+// joins. Mia's was made at it, of an account that is gone. Noa's is of the
+// account that has the address now, which it did not have when it was joined.
+// With the mail server answering, an end by that address ends Noa's. With it
+// not answering, the same request must not end Mia's instead: it is refused,
+// and the user asked for.
+func TestAnEndByAddressDoesNotGuessWhatTheMailServerWouldSay(t *testing.T) {
+	for _, answers := range []bool{false, true} {
+		m, st := joinable(t)
+		ctx := context.Background()
+		if _, err := m.join(ctx, JoinAsk{Address: "ana@example.net", User: "mia"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := mem(m).RemoveAccount(ctx, st.boxes[0].Account); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.accountAdd(ctx, AccountAsk{Address: "ana@example.net"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.join(ctx, JoinAsk{Address: "ana@example.net", User: "noa"}); err != nil {
+			t.Fatal(err)
+		}
+		st.mu.Lock()
+		st.boxes[1].Address = "was@example.net" // joined when its account had another address
+		st.mu.Unlock()
+		if !answers {
+			down(m)
+		}
+		_, err := m.unjoin(ctx, UnjoinAsk{Address: "ana@example.net"})
+		left := map[string]bool{}
+		for _, b := range st.boxes {
+			left[b.UserName] = true
+		}
+		switch {
+		case answers && (err != nil || !left["mia"] || left["noa"]):
+			t.Errorf("with the mail server answering: %v, left %v; want noa's ended, the join of the account there now", err, left)
+		case !answers && (!errors.Is(err, ErrBoxWhich) || !left["mia"] || !left["noa"]):
+			t.Errorf("with the mail server not answering: %v, left %v; want it refused and both joins left", err, left)
+		}
+	}
+}
+
+// TestAnEndByItsIdEndsThatJoinOrNothing: the id names one join for good. A
+// join ended and made again, for the same user and the same account, has
+// another id: an end that names the first, read a moment before, ends
+// nothing. And an id is one user's: with another's name it ends nothing.
+func TestAnEndByItsIdEndsThatJoinOrNothing(t *testing.T) {
+	m, st := joinable(t)
+	ctx := context.Background()
+	first, err := m.join(ctx, JoinAsk{Address: "ana@example.net", User: "mia"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.unjoin(ctx, UnjoinAsk{ID: first.ID, User: "noa"}); !errors.Is(err, ErrNoBox) || len(st.boxes) != 1 {
+		t.Fatalf("an end that names a join and another user: %v, %+v; want ErrNoBox", err, st.boxes)
+	}
+	if _, err := m.unjoin(ctx, UnjoinAsk{ID: first.ID, User: "mia"}); err != nil || len(st.boxes) != 0 {
+		t.Fatalf("an end by its id and its user: %v, %+v", err, st.boxes)
+	}
+	again, err := m.join(ctx, JoinAsk{Address: "ana@example.net", User: "mia"})
+	if err != nil || again.ID == first.ID {
+		t.Fatalf("the same user joined to the same account again: %+v, %v; want another id than %q", again, err, first.ID)
+	}
+	if _, err := m.unjoin(ctx, UnjoinAsk{ID: first.ID, User: "mia"}); !errors.Is(err, ErrNoBox) || len(st.boxes) != 1 {
+		t.Fatalf("an end that names the join before: %v, %+v; want ErrNoBox, and the join made again left", err, st.boxes)
+	}
+	if _, err := m.unjoin(ctx, UnjoinAsk{ID: again.ID}); err != nil || len(st.boxes) != 0 {
+		t.Fatalf("an end by the id alone: %v, %+v", err, st.boxes)
 	}
 }

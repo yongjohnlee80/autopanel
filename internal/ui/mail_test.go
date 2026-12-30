@@ -36,6 +36,7 @@ type fakeMail struct {
 	queueDenied bool
 
 	joins    []mail.JoinView // what mail.account.joins answers
+	joinSeq  int             // the next join's id
 	joinsErr error           // or its refusal: a role that may not read users' names
 	accErr   error           // what mail.account.list fails with: the mail server down
 }
@@ -655,26 +656,27 @@ func (f *fakeClient) MailJoin(_ context.Context, address, user string) (mail.Joi
 	}
 	for i := range f.mail.accounts {
 		if a := &f.mail.accounts[i]; a.Address == address {
-			j := mail.JoinView{Address: address, User: user, State: mail.BoxJoined, Checked: true}
-			a.Join, f.mail.joins = mail.BoxJoined, append(f.mail.joins, j)
+			f.mail.joinSeq++
+			j := mail.JoinView{ID: "j" + strconv.Itoa(f.mail.joinSeq), Address: address, User: user, State: mail.BoxJoined, Checked: true}
+			a.Join, a.JoinID, f.mail.joins = mail.BoxJoined, j.ID, append(f.mail.joins, j)
 			return j, nil
 		}
 	}
 	return mail.JoinView{}, errors.New("no such account")
 }
 
-func (f *fakeClient) MailUnjoin(_ context.Context, address, user string) error {
+func (f *fakeClient) MailUnjoin(_ context.Context, id, user string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.mail.asks = append(f.mail.asks, "unjoin "+address+" "+user)
+	f.mail.asks = append(f.mail.asks, "unjoin "+id+" "+user)
 	for i, j := range f.mail.joins {
-		if j.User != user {
+		if j.ID != id || j.User != user {
 			continue
 		}
 		f.mail.joins = append(f.mail.joins[:i], f.mail.joins[i+1:]...)
 		for k := range f.mail.accounts {
-			if a := &f.mail.accounts[k]; a.Address == address && !j.Gone {
-				a.Join = ""
+			if a := &f.mail.accounts[k]; a.JoinID == id {
+				a.Join, a.JoinID = "", ""
 			}
 		}
 		return nil
@@ -720,9 +722,9 @@ func TestAMailboxIsJoinedToAUser(t *testing.T) {
 	s.Keys(t, enter)
 	s.WaitForText(t, "This mailbox is joined to mia")
 	clear("noa")
-	// An empty line ends the join, which is named by its user as well.
+	// An empty line ends the join, which is named by the id it was shown with.
 	s.Keys(t, enter)
-	waitMailAsked(t, s, f, "unjoin ana@example.com mia")
+	waitMailAsked(t, s, f, "unjoin j1 mia")
 	s.WaitForText(t, "ana@example.com is no longer joined to a user")
 	for _, ask := range f.mailAsked() {
 		if strings.HasPrefix(ask, "join ana@example.com noa") {
@@ -733,8 +735,8 @@ func TestAMailboxIsJoinedToAUser(t *testing.T) {
 	// A join that is not whole: said beside the name, and the same name again
 	// does not make it whole.
 	f.mu.Lock()
-	f.mail.accounts[0].Join = mail.BoxBroken
-	f.mail.joins = []mail.JoinView{{Address: "was-ana@example.com", User: "mia", State: mail.BoxBroken, Now: "ana@example.com", Checked: true}}
+	f.mail.accounts[0].Join, f.mail.accounts[0].JoinID = mail.BoxBroken, "j9"
+	f.mail.joins = []mail.JoinView{{ID: "j9", Address: "was-ana@example.com", User: "mia", State: mail.BoxBroken, Now: "ana@example.com", Checked: true}}
 	n := len(f.mail.asks)
 	f.mu.Unlock()
 	run(t, h, h.openMailAccounts)
@@ -760,7 +762,7 @@ func TestAMailboxIsJoinedToAUser(t *testing.T) {
 // mailbox beside it is not touched.
 func TestAJoinWithNoMailboxIsARowOfItsOwn(t *testing.T) {
 	f := withMail() // ana@example.com, made again at the address of a mailbox that is gone
-	f.mail.joins = []mail.JoinView{{Address: "ana@example.com", User: "mia", State: mail.BoxJoined, Gone: true, Checked: true}}
+	f.mail.joins = []mail.JoinView{{ID: "gone-1", Address: "ana@example.com", User: "mia", State: mail.BoxJoined, Gone: true, Checked: true}}
 	h, s := startHost(t, f)
 	s.WaitForText(t, "CA LE staging")
 	run(t, h, h.openMailAccounts)
@@ -793,7 +795,7 @@ func TestAJoinWithNoMailboxIsARowOfItsOwn(t *testing.T) {
 		s.Keys(t, backspace)
 	}
 	s.Keys(t, enter)
-	waitMailAsked(t, s, f, "unjoin ana@example.com mia")
+	waitMailAsked(t, s, f, "unjoin gone-1 mia")
 	s.WaitForText(t, "ana@example.com is no longer joined to a user")
 	for _, ask := range f.mailAsked() {
 		if strings.HasPrefix(ask, "remove-account") {
@@ -808,8 +810,8 @@ func TestAJoinWithNoMailboxIsARowOfItsOwn(t *testing.T) {
 // may not read users' names is told that a mailbox is joined, and not whose.
 func TestTheJoinsAreShownWhenTheMailServerDoesNotAnswer(t *testing.T) {
 	f := withMail()
-	f.mail.accounts[0].Join = mail.BoxJoined
-	f.mail.joins = []mail.JoinView{{Address: "ana@example.com", User: "mia", State: mail.BoxJoined, Checked: true}}
+	f.mail.accounts[0].Join, f.mail.accounts[0].JoinID = mail.BoxJoined, "j5"
+	f.mail.joins = []mail.JoinView{{ID: "j5", Address: "ana@example.com", User: "mia", State: mail.BoxJoined, Checked: true}}
 	f.mail.joinsErr = errors.New("not allowed for this role")
 	h, s := startHost(t, f)
 	s.WaitForText(t, "CA LE staging")
@@ -837,7 +839,34 @@ func TestTheJoinsAreShownWhenTheMailServerDoesNotAnswer(t *testing.T) {
 		s.Keys(t, backspace)
 	}
 	s.Keys(t, enter)
-	waitMailAsked(t, s, f, "unjoin ana@example.com mia")
+	waitMailAsked(t, s, f, "unjoin j5 mia")
+}
+
+// TestAJoinIsItsAccountsOnlyByItsId: the accounts and the joins are two reads,
+// and between them a mailbox may be removed at the mail server and another
+// made at its address, and that one joined. The panel then holds an account
+// row read before (joined to nobody) and a join read after, at the same
+// address. They are not put together by the address: the row shows nobody,
+// User… on it ends nothing, and the join stands in a row of its own.
+func TestAJoinIsItsAccountsOnlyByItsId(t *testing.T) {
+	f := withMail() // ana@example.com, as it was read: joined to nobody
+	f.mail.joins = []mail.JoinView{{ID: "later", Address: "ana@example.com", User: "noa", State: mail.BoxJoined, Checked: true}}
+	h, s := startHost(t, f)
+	s.WaitForText(t, "CA LE staging")
+	run(t, h, h.openMailAccounts)
+	s.WaitForText(t, "join only") // the join no listed account names
+	run(t, h, func() error { return h.mailAccountMoved(0) })
+	if strings.Contains(h.mailAccountDetail(), "noa") {
+		t.Fatalf("the account's facts name the user of a join its row does not name:\n%s", h.mailAccountDetail())
+	}
+	run(t, h, func() error { return h.mailAccountUser(0) })
+	s.WaitForText(t, "The user of AutoPanel this mailbox belongs to")
+	s.Keys(t, enter) // an empty line, on a row that names no join
+	for _, ask := range f.mailAsked() {
+		if strings.HasPrefix(ask, "unjoin") {
+			t.Errorf("a join was ended from a row that does not name it: %s", ask)
+		}
+	}
 }
 
 func (f *fakeClient) MailRepairCheck(context.Context) (mail.Diagnosis, error) {

@@ -477,8 +477,8 @@ func (u uiClient) MailJoins(ctx context.Context) ([]mail.JoinView, error) {
 	return js, u.call(ctx, "mail.account.joins", nil, &js)
 }
 
-func (u uiClient) MailUnjoin(ctx context.Context, address, user string) error {
-	return u.call(ctx, "mail.account.unjoin", mail.UnjoinAsk{Address: address, User: user}, nil)
+func (u uiClient) MailUnjoin(ctx context.Context, id, user string) error {
+	return u.call(ctx, "mail.account.unjoin", mail.UnjoinAsk{ID: id, User: user}, nil)
 }
 
 func (u uiClient) MailSetForward(ctx context.Context, address string, to []string, keep bool) (mail.AccountView, error) {
