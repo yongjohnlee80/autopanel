@@ -843,6 +843,7 @@ type broken struct {
 	mu   sync.Mutex
 	at   int64 // the byte of the object that is changed; -1: none
 	hang bool  // a read gives its first bytes and stops
+	mute bool  // a read gives nothing
 }
 
 type changed struct {
@@ -862,9 +863,9 @@ func (b *broken) Read(ctx context.Context, object string, from, to int64) (io.Re
 
 func (c *changed) Read(p []byte) (int, error) {
 	c.b.mu.Lock()
-	hang, at := c.b.hang, c.b.at
+	hang, mute, at := c.b.hang, c.b.mute, c.b.at
 	c.b.mu.Unlock()
-	if hang && c.at > chunk {
+	if mute || hang && c.at > chunk {
 		<-c.c.Done()
 		return 0, c.c.Err()
 	}
@@ -1148,4 +1149,32 @@ func TestAnObjectIsRemovedOnlyOnTheCoresWord(t *testing.T) {
 		close(slow.more)
 		p.until("no parts", func() bool { u, _, _ := p.bucket.Unfinished(context.Background(), ""); return len(u) == 0 }, func() string { return "parts are left" })
 	})
+}
+
+// TestADownloadThatNeverBeganIsAnswered: a bucket that says nothing, and a
+// core that takes its word back before a byte was sent, end the download, and
+// the browser is told so. A connection that only closes would tell it
+// nothing, and it may ask again by itself.
+func TestADownloadThatNeverBeganIsAnswered(t *testing.T) {
+	b := &broken{at: -1}
+	times := quick()
+	times.Stall = 100 * time.Millisecond
+	p := newProcess(t, times, func(s storage.Store) storage.Store { b.Store = s; return b })
+	vera := p.member("vera")
+	id := p.kept(vera, "f", noise(3*chunk))
+	b.mu.Lock()
+	b.mute = true
+	b.mu.Unlock()
+	for range 10 {
+		if a := p.do(p.get(vera, id)); a.status != http.StatusServiceUnavailable || a.name() != "drive.unavailable" || a.err != nil {
+			t.Fatalf("a bucket that says nothing: %d %s %v", a.status, a.body, a.err)
+		}
+	}
+	got := make(chan answered, 1)
+	go func() { got <- p.do(p.get(vera, id)) }()
+	time.Sleep(20 * time.Millisecond)
+	p.line.cut(true)
+	if a := <-got; a.status != http.StatusServiceUnavailable || a.err != nil {
+		t.Errorf("a core that went: %d %s %v", a.status, a.body, a.err)
+	}
 }

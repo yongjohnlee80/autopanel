@@ -102,7 +102,11 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request, file int64) {
 	}()
 	// A write that waits for the browser ends with the download too.
 	out := &sending{w: w, rc: http.NewResponseController(w), status: status, stall: s.times.Stall, ctx: ctx}
-	defer context.AfterFunc(ctx, func() { _ = out.rc.SetWriteDeadline(time.Now()) })()
+	cut := make(chan struct{})
+	uncut := context.AfterFunc(ctx, func() {
+		defer close(cut)
+		_ = out.rc.SetWriteDeadline(time.Now())
+	})
 	_, err = open.Copy(out, func(at, to int64) (io.ReadCloser, int64, error) {
 		// The bucket has the stall's time to answer, and to give each byte.
 		slow := time.AfterFunc(s.times.Stall, end)
@@ -113,6 +117,12 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request, file int64) {
 		}
 		return &watched{ReadCloser: body, slow: slow, stall: s.times.Stall}, length, nil
 	}, from, to)
+	// That deadline was the file's, and its word is over: what is said from
+	// here, a refusal or the last of what passed, has a time of its own.
+	if !uncut() {
+		<-cut
+	}
+	_ = out.rc.SetWriteDeadline(time.Now().Add(s.times.Stall))
 	switch {
 	case err == nil:
 		out.begin() // a file of no bytes, checked like any other
@@ -134,7 +144,6 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request, file int64) {
 	// transfer that broke, never a file that ends early and looks whole.
 	// What was written is sent first: with no byte of an answer a browser may
 	// ask again by itself.
-	_ = out.rc.SetWriteDeadline(time.Now().Add(time.Second))
 	_ = out.rc.Flush()
 	panic(http.ErrAbortHandler)
 }
