@@ -235,7 +235,10 @@ left, it would be a stranger's later, when the name is someone else's.
   holds a lock from its reading of what is published to its drop, and a pass publishes an
   owner's records under that lock's read side, after looking that mail is still set up. A pass
   that is publishing is waited for, and what it published is withdrawn; one that comes after
-  finds mail gone. The lock is its own: adding a domain never waits for a pass. The removal of
+  finds mail gone. The lock is its own: adding a domain never waits for a pass. A takeover
+  (`mail.records.takeover`) is the other writer of records, and takes the same side of the lock:
+  it notes in the store that it added AutoPanel to an SPF record, and beside a removal that note
+  was written after the drop, for mail that is not set up. The removal of
   one domain needs no such order: what a pass publishes for a domain removed meanwhile is named
   in the store all the same, and a pass withdraws it, the same one when it comes to that step
   after, or the next.
@@ -268,6 +271,11 @@ or off.
   zone above it, is taken for withdrawn. The zone is looked up by name each time, and the nearest
   one the token reaches is asked: it answers that it has no such record, which is also what a
   record already gone answers. It takes one zone nested in another in the same account.
+- A pass that is running while mail is removed is kept from writing DNS records, and from nothing
+  else. What it saw is kept as the last pass's, though the removal cleared that, until a pass of
+  a later setup replaces it; and a DKIM row it writes for a key the mail server took a moment
+  before, and after mail's rows were dropped, stays in the store. Neither leaves a record
+  published.
 - The SDK looks for accounts, groups and aliases. Were a domain held at the mail server by
   something else, its keys would be removed and the domain then refused, with the server's words:
   it would stay, and sign nothing until the next pass gives it a pair afresh (below). No such

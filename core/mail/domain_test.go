@@ -388,6 +388,71 @@ func TestAPassThatPublishesForADomainRemovedMeanwhileIsUndone(t *testing.T) {
 	}
 }
 
+// TestATakeoverWritesNothingForMailThatIsRemoved: a takeover is the other
+// writer of records besides a pass. It adds AutoPanel to an SPF record that
+// was there, and notes that it did. A removal of mail that ran beside it
+// dropped mail's rows first, and the note was written after: a row for mail
+// that is not set up. The merged record itself is left either way, as a
+// removal leaves every record AutoPanel only added to.
+//
+// The takeover is held as it changes the record. A removal asked then waits
+// for it, and forgets its note with the rest; a takeover after it is refused.
+func TestATakeoverWritesNothingForMailThatIsRemoved(t *testing.T) {
+	m, st, _, state, _, _ := twoDomainsUp(t)
+	ctx := context.Background()
+	zone := newFakeDNS(Record{Name: "example.org", Type: "TXT", Value: "v=spf1 include:_spf.other.example ~all"})
+	m.SetDNS(zone)
+	m.syncAll(ctx, state) // which finds the owner's SPF record in the place of AutoPanel's
+	ask := TakeoverAsk{Domain: "example.org", Name: "example.org", Type: "TXT"}
+
+	changing, release := zone.holdsUpdate()
+	taken := make(chan error, 1)
+	go func() {
+		_, err := m.recordsTakeover(ctx, ask)
+		taken <- err
+	}()
+	select {
+	case <-changing:
+	case err := <-taken:
+		t.Fatalf("the takeover ended before it changed a record (%v)", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the takeover never came to change the record")
+	}
+	removed := make(chan error, 1)
+	go func() {
+		_, err := m.remove(ctx, RemoveAsk{})
+		removed <- err
+	}()
+	select {
+	case err := <-removed:
+		t.Fatalf("mail was removed while a takeover was writing (%v): its note would be written for mail that is gone", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	release()
+	for what, ended := range map[string]chan error{"the takeover": taken, "the removal": removed} {
+		select {
+		case err := <-ended:
+			if err != nil {
+				t.Fatalf("%s, once it could go on: %v", what, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s never ended", what)
+		}
+	}
+	if _, ok, _ := st.State(ctx); ok {
+		t.Fatal("mail's record is left")
+	}
+	if owners, _ := st.Owners(ctx); len(owners) != 0 {
+		t.Fatalf("the store names records of %v after mail was removed", owners)
+	}
+	if got := zone.has("TXT", "example.org"); len(got) != 1 || !strings.Contains(got[0], "include:_spf.other.example") {
+		t.Fatalf("the owner's SPF record: %v; want it there, with what the owner wrote", got)
+	}
+	if _, err := m.recordsTakeover(ctx, ask); !errors.Is(err, ErrNotSetUp) {
+		t.Fatalf("a takeover after mail was removed: %v, want %v", err, ErrNotSetUp)
+	}
+}
+
 // TestALockedVaultIsNotSaidToBeNoToken: with the vault locked the DNS client
 // cannot read its token, and answers as it does with none. Removing mail then
 // says that the vault is locked, not that there is no token and that the

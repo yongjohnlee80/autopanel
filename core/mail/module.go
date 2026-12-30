@@ -281,11 +281,12 @@ type Module struct {
 	// domain is not mail's, read under this lock, and a domain is not made
 	// mail's again while a pass is withdrawing its records.
 	ownersMu sync.Mutex
-	// dropMu keeps a pass from publishing while mail is being forgotten. A
-	// removal of mail holds it from its reading of what is published to its
-	// drop; a pass publishes an owner's records under its read side, after
-	// looking that mail is still set up. It is a lock of its own, and not
-	// ownersMu, so that adding a domain never waits for a pass.
+	// dropMu keeps a pass and a takeover from writing records while mail is
+	// being forgotten. A removal of mail holds it from its reading of what is
+	// published to its drop; a pass publishes an owner's records, and a
+	// takeover changes one, under its read side, after looking that mail is
+	// still set up. It is a lock of its own, and not ownersMu, so that adding
+	// a domain never waits for a pass.
 	dropMu sync.RWMutex
 
 	// pending is a setup answered and reviewed but not applied: held here
@@ -1746,6 +1747,12 @@ type TakeoverAsk struct {
 }
 
 func (m *Module) recordsTakeover(ctx context.Context, p TakeoverAsk) (struct{}, error) {
+	// Not beside a removal of mail, as a pass's publishing is not
+	// (keepIfOurs): a takeover changes a record and notes that it did, and a
+	// removal forgets every note. Its note would be written after, for mail
+	// that is not set up.
+	m.dropMu.RLock()
+	defer m.dropMu.RUnlock()
 	st, ok, err := m.store.State(ctx)
 	if err != nil {
 		return struct{}{}, err

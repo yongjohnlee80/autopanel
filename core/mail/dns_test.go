@@ -115,6 +115,9 @@ type fakeDNS struct {
 	// making. A test stops a pass there, with a record it is about to publish.
 	making  chan struct{}
 	letMake chan struct{}
+	// A third, the same for the next Update: a test stops a takeover there.
+	changing  chan struct{}
+	letChange chan struct{}
 
 	// No token: Zone answers ErrNoDNS, as the provider's client does with none
 	// sealed. tokenFor, when above 0, is how many Zones are answered first.
@@ -195,6 +198,14 @@ func (d *fakeDNS) Create(_ context.Context, _ string, r Record) (string, error) 
 }
 func (d *fakeDNS) Update(_ context.Context, _ string, id string, r Record) error {
 	d.mu.Lock()
+	changing, let := d.changing, d.letChange
+	d.changing, d.letChange = nil, nil
+	d.mu.Unlock()
+	if changing != nil { // the barrier of holdsUpdate: this one change waits, not yet made
+		close(changing)
+		<-let
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.records[id] = Remote{ID: id, Record: r}
 	return nil
@@ -224,6 +235,15 @@ func (d *fakeDNS) holdsCreate() (making <-chan struct{}, release func()) {
 	d.making, d.letMake = make(chan struct{}), make(chan struct{})
 	let := d.letMake
 	return d.making, func() { close(let) }
+}
+
+// holdsUpdate arms the third barrier: the next record to be changed waits.
+func (d *fakeDNS) holdsUpdate() (changing <-chan struct{}, release func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.changing, d.letChange = make(chan struct{}), make(chan struct{})
+	let := d.letChange
+	return d.changing, func() { close(let) }
 }
 
 // made is how many records were made in the zone so far.
