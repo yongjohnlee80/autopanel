@@ -13,10 +13,11 @@
   let busy = $state(false);
   let failed = $state('');
 
-  const open = (node) => {
+  // Once: what the first list changes must not open it again.
+  const open = (node) => untrack(() => {
     folder.open({ of: '', folder: start });
     node.showModal();
-  };
+  });
 
   async function here() {
     if (busy) return;
