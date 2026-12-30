@@ -197,13 +197,22 @@ services already published through it, and nothing else on that network.
     started.
   - **What was there is kept until the new agent runs:** the binary and the unit, a linked unit
     as the link it is. Anything that ends the run early, a failed command of the script's own
-    too, puts them back and starts again the agent that ran. "Runs" is still running two seconds
-    after the start: one that starts and ends at once is not a start.
-  - **A unit changed to read another file or to run as another user is not upgraded.** The
-    script asks the agent as the unit beside it would. An agent that runs while that question
-    finds no key was set up otherwise: the script says so, names the unit's drop-ins, and puts
-    back what was there. The folder's owner and mode are left alone on an upgrade for the same
-    reason.
+    too, puts them back and starts again the agent that ran. "Runs" is the same process still
+    running two seconds after the start: one that ends and is started again by systemd reads
+    "active" too, and is not a start.
+  - **The way back ends what the upgrade started, first.** Once the script has asked systemd to
+    restart the agent, what runs is the new agent or systemd's next try of it. Both are stopped
+    before the files are put back, and the agent that ran is then started and seen to stay up.
+    Found in review: the way back started the old agent only when the unit was not active, so a
+    try of the new agent that came up in between was taken for the old one, and ran on with the
+    old files beside it. An agent the script never restarted is left running as it is.
+  - **A unit set up to read another file or to run as another user is refused before anything
+    is changed, whether it runs or not.** The script asks systemd for the unit's user and
+    command as they are in effect, drop-ins and all, and stops when either is not the stock one,
+    naming both and the drop-ins. Found in review: the check was made only for an agent that
+    ran, so a stopped one was reported upgraded, its own unit gone, and could not start at the
+    next boot. A drop-in that changes neither (a memory limit) is left alone, and the agent is
+    upgraded. The folder's owner and mode are left alone on an upgrade for the same reason.
   - **Known and left:** a unit that is enabled on a machine with no key is started again every
     five seconds, as before this script. The script never leaves one so; a set-up by hand can.
 - Whoever uses a token first becomes that agent. So the agent prints its key's fingerprint, the

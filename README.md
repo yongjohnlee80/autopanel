@@ -441,7 +441,9 @@ first becomes that agent.
     until the new agent is seen running. If it does not start, they are put back and the agent
     that ran is started again: the agent is often the one way in to its machine.
   - A unit you changed to read another file, or to run as another user, is not upgraded by the
-    script: it says so, puts back what was there, and you install the new agent by hand.
+    script, whether the agent runs or not: it says so before it changes anything, and you
+    install the new agent by hand. A drop-in that changes neither is kept, and the agent is
+    upgraded.
 - Before it starts or restarts the agent, the installer asks the agent whether it could run
   (`autopanel-agent check`). If the file or the key cannot be used, it stops and says why, and
   an agent that was running is left as it was.
