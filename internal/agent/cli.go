@@ -180,6 +180,13 @@ func options(config string) (Options, error) {
 	if f.Server == "" {
 		return Options{}, fmt.Errorf("agent: %s names no server", config)
 	}
+	// The file before the key: a file that cannot be used is said to be so on
+	// a machine with no key too, and is never taken for one not enrolled yet,
+	// which an installer would then enrol over.
+	o := Options{Server: f.Server, Targets: f.Targets, MaxStreams: f.MaxStreams}
+	if err := o.Check(); err != nil {
+		return Options{}, err
+	}
 	key, err := readKey(keyPath(config, f))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -187,8 +194,8 @@ func options(config string) (Options, error) {
 		}
 		return Options{}, err
 	}
-	o := reached(Options{Server: f.Server, Key: key, Targets: f.Targets, MaxStreams: f.MaxStreams})
-	return o, o.Check()
+	o.Key = key
+	return reached(o), nil
 }
 
 func runCmd(config string, stderr io.Writer) error {
