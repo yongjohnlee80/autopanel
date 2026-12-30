@@ -378,6 +378,8 @@ a stop the host did not take is asked for again until it is done, always of the 
   gate, a bucket that cut 12 connections in the middle of a part and held 12 more for 15 seconds, and
   browsers that read slowly, the unit's memory peaked at 158 MiB. The kernel never held it back, and
   every file came out whole. Idle, it uses about 26 MiB.
+- **Encrypting is not the limit on arm64 either:** one core of CI's arm64 runner seals and opens about
+  3.1 GB a second, some 25 times what a line of 1 Gbit/s carries.
 
 **In the code:** `host/drive/ask.go`, `host/drive/server.go`, `host/drive/reach.go`,
 `host/drive/try.go`, `app/driveask.go`, `app/driveunit.go`, `core/drive/read.go`.
