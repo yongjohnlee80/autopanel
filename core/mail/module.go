@@ -295,6 +295,11 @@ type Module struct {
 	// wait for all of it, where it waits only for a pass's withdrawal of what
 	// the same domain's removal left.
 	dropMu sync.RWMutex
+	// forgotten counts the removals of mail in this run of the core, under
+	// dropMu. It is how a pass knows the mail it began for: a time in seconds
+	// and a host's name would be the same for mail removed and set up again
+	// within one second.
+	forgotten uint64
 
 	// pending is a setup answered and reviewed but not applied: held here
 	// alone, so a setup left at its review leaves nothing behind (no row, no
@@ -949,7 +954,7 @@ var loopbackEvery = time.Hour
 // local process, so it is checked before anything else of mail's.
 func (m *Module) Run(ctx context.Context) error {
 	lastLoopback, lastSync, kicked := time.Time{}, time.Time{}, false
-	var passed State // the mail the last pass was for
+	var passedFor uint64 // the count of mail's removals when the last pass began
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	for {
@@ -973,16 +978,17 @@ func (m *Module) Run(ctx context.Context) error {
 			} else {
 				m.note("ready", m.progressError("ready"))
 				m.streams(true)
-				if st.Host != passed.Host || st.CreatedAt != passed.CreatedAt {
-					// The last pass was another mail's: mail removed and set up
-					// again in this run of the core has its first pass at once,
-					// not an hour after that one.
+				now := m.removals()
+				if now != passedFor {
+					// Mail was removed since the last pass began: that pass was
+					// another mail's. Mail set up again in this run of the core
+					// has its first pass at once, not an hour after that one.
 					lastSync = time.Time{}
 				}
 				if (time.Since(lastSync) >= syncEvery || kicked) && !m.repairs.running.Load() {
 					if _, err := m.vault.Get(ctx, sealedKey); err == nil { // the pass needs the vault open
 						m.syncAll(ctx, st)
-						lastSync, passed = time.Now(), st
+						lastSync, passedFor = time.Now(), now
 					}
 				}
 			}
@@ -2029,6 +2035,7 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (Removed, error) {
 	if err := m.store.Drop(ctx); err != nil {
 		return Removed{}, err
 	}
+	m.forgotten++ // under dropMu: a pass that began before this is another mail's from here on
 	m.hostName.Store("")
 	// What the last pass saw was this setup's: a later one starts with nothing.
 	m.setLoopback("")

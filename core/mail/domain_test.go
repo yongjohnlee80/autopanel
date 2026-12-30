@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -269,8 +270,7 @@ func TestRemovingMailAnswersTheRecordsThatWereChangedSince(t *testing.T) {
 // of a domain's, which are two calls in the pass. A removal asked then waits
 // for the pass to be through with that owner, and withdraws what it
 // published. And a pass that begins after the removal, with the state it read
-// before, publishes nothing: with mail gone, and with mail set up again
-// since, which is not the mail it began for.
+// before, publishes nothing: mail is gone.
 func TestAPassDoesNotPublishForMailThatIsRemoved(t *testing.T) {
 	for _, held := range []struct{ what, typ, name string }{
 		{"the mail host's address", "A", "mail.example.net"},
@@ -339,20 +339,70 @@ func TestAPassDoesNotPublishForMailThatIsRemoved(t *testing.T) {
 				t.Fatalf("a pass after the removal published %d records for mail that is gone", n)
 			}
 
-			// And the same once mail is set up again: it is not the mail that pass began for.
-			again := State{Host: state.Host, CreatedAt: state.CreatedAt + 1, Bootstrapped: 1}
-			st.mu.Lock()
-			st.state, st.domains = &again, []string{"example.net", "example.org"}
-			st.mu.Unlock()
-			m.syncAll(ctx, state)
-			if n := all(); n != 0 {
-				t.Fatalf("a pass of the mail before published %d records under the mail set up since", n)
-			}
-			m.syncAll(ctx, again)
-			if all() == 0 {
-				t.Fatal("a pass of the mail set up since published nothing")
-			}
 		})
+	}
+}
+
+// TestAPassIsForTheMailItBeganFor: a pass that is under way while mail is
+// removed and set up again is the old mail's, and publishes nothing under
+// the new one. It is known by a count of mail's removals, not by what the
+// new mail looks like: here the new mail has the same host and was made in
+// the same second, which a time in seconds and a name cannot tell apart.
+//
+// The pass is held between two owners, under no lock, as it asks for the
+// host's address. Mail is removed and set up again meanwhile.
+func TestAPassIsForTheMailItBeganFor(t *testing.T) {
+	m, st, zone, state, h, _ := twoDomainsUp(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	all := func() int { return zone.published("example.net") + zone.published("example.org") }
+	if all() == 0 {
+		t.Fatal("the first pass published nothing")
+	}
+
+	reached, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	h.onIP = func() {
+		once.Do(func() {
+			close(reached)
+			<-release
+		})
+	}
+	let := sync.OnceFunc(func() { close(release) })
+	defer let()
+	passed := make(chan Sync, 1)
+	go func() { passed <- m.syncAll(ctx, state) }()
+	select {
+	case <-reached:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pass never came to the mail host's address")
+	}
+	if _, err := m.remove(ctx, RemoveAsk{}); err != nil {
+		t.Fatalf("removing mail beside a pass that holds no lock: %v", err)
+	}
+	if n := all(); n != 0 {
+		t.Fatalf("%d records are published after mail was removed", n)
+	}
+	// Set up again, as mail.setup and its first sign-in leave it: the same host, the same second.
+	if err := m.vault.Put(ctx, sealedKey, []byte(prod(m).Key)); err != nil {
+		t.Fatal(err)
+	}
+	again := State{Host: state.Host, CreatedAt: state.CreatedAt, Bootstrapped: 1}
+	st.mu.Lock()
+	st.state, st.domains = &again, []string{"example.net", "example.org"}
+	st.mu.Unlock()
+	let()
+	select {
+	case <-passed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pass never ended")
+	}
+	if n := all(); n != 0 {
+		t.Fatalf("a pass of the mail before published %d records under the mail set up since", n)
+	}
+	m.syncAll(ctx, again)
+	if all() == 0 {
+		t.Fatal("a pass of the mail set up since published nothing")
 	}
 }
 
@@ -752,7 +802,7 @@ func TestAPassRunsAtOnceWhenMailIsSetUpAgain(t *testing.T) {
 	if err := m.vault.Put(ctx, sealedKey, []byte(prod(m).Key)); err != nil {
 		t.Fatal(err)
 	}
-	again := State{Host: state.Host, CreatedAt: state.CreatedAt + 1, Bootstrapped: 1}
+	again := State{Host: state.Host, CreatedAt: state.CreatedAt, Bootstrapped: 1} // the same host, the same second
 	st.mu.Lock()
 	st.state, st.domains = &again, []string{"example.net", "example.org"}
 	st.mu.Unlock()

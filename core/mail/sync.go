@@ -79,6 +79,7 @@ func (m *Module) lastSync() Sync {
 func (m *Module) syncAll(ctx context.Context, st State) Sync {
 	out := Sync{At: m.now().Unix(), Records: map[string][]RecordView{}, DKIM: map[string][]DKIMRow{}, Errors: []string{}}
 	fail := func(what string, err error) { out.Errors = append(out.Errors, what+": "+err.Error()) }
+	began := m.removals() // the mail this pass is for: one more removal, and it publishes nothing (keepIfOurs)
 	c := m.client()
 
 	cfg, _ := m.config(ctx)
@@ -119,7 +120,7 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 			}
 		}
 		want := append(served(zone, d, st.Host, cfg.DMARC), dkimFromZone(zone, d, selectors)...)
-		views, err := m.keepIfOurs(ctx, st, d, want)
+		views, err := m.keepIfOurs(ctx, began, d, want)
 		if err != nil && !errors.Is(err, ErrNoDNS) {
 			fail(d+" DNS", err)
 		}
@@ -130,7 +131,7 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 	if err != nil {
 		fail("the mail host's address", err)
 	}
-	views, err := m.keepIfOurs(ctx, st, st.Host, hostRecords(st.Host, ip))
+	views, err := m.keepIfOurs(ctx, began, st.Host, hostRecords(st.Host, ip))
 	if err != nil && !errors.Is(err, ErrNoDNS) {
 		fail(st.Host+" DNS", err)
 	}
@@ -178,18 +179,27 @@ func (m *Module) withdrawRemoved(ctx context.Context, host string, fail func(str
 	}
 }
 
-// keepIfOurs keeps owner's records as a pass does, unless the mail the pass
-// began for has been removed by now. A pass reads mail's state when it begins
-// and may take minutes; a removal of mail withdraws every record and then
-// forgets them all. Without this a pass that reached an owner between the two
+// removals is how many times mail was removed in this run of the core.
+func (m *Module) removals() uint64 {
+	m.dropMu.RLock()
+	defer m.dropMu.RUnlock()
+	return m.forgotten
+}
+
+// keepIfOurs keeps owner's records as a pass does, unless mail has been
+// removed since the pass began. A pass reads mail's state when it begins and
+// may take minutes; a removal of mail withdraws every record and then forgets
+// them all. Without this a pass that reached an owner between the two
 // published its records again, and the removal forgot them: records left
 // published with nothing that names them.
 //
-// Mail's state is read under the read side of the lock a removal holds from
-// before it takes anything down to its drop (remove). So a pass either
-// publishes before the removal begins, and the removal withdraws what it
-// published, or comes after and finds mail gone. Mail set up again since is
-// not the mail st was read of: nothing is published for the one before.
+// began is the count of mail's removals when the pass began. It is read
+// again under the read side of the lock a removal holds from before it takes
+// anything down to its drop (remove). So a pass either publishes before the
+// removal begins, and the removal withdraws what it published, or comes
+// after and finds the count moved. Mail set up again since is not the mail
+// the pass began for either: the count says so whatever its host and the
+// second it was made in.
 //
 // Whether a domain is still mail's is not looked at here, and need not be:
 // what a pass publishes for a domain removed meanwhile is named in the store
@@ -197,12 +207,15 @@ func (m *Module) withdrawRemoved(ctx context.Context, host string, fail func(str
 // removal that is withdrawing beside it forgets only the rows that name what
 // it withdrew (DeleteOwned), so the row of a record published meanwhile
 // stays. Only a removal of mail forgets every name.
-func (m *Module) keepIfOurs(ctx context.Context, st State, owner string, want []Record) ([]RecordView, error) {
+func (m *Module) keepIfOurs(ctx context.Context, began uint64, owner string, want []Record) ([]RecordView, error) {
 	m.dropMu.RLock()
 	defer m.dropMu.RUnlock()
-	if now, ok, err := m.store.State(ctx); err != nil {
+	if m.forgotten != began {
+		return nil, nil
+	}
+	if _, ok, err := m.store.State(ctx); err != nil {
 		return nil, err
-	} else if !ok || now.Host != st.Host || now.CreatedAt != st.CreatedAt {
+	} else if !ok { // a pass handed a state with no mail set up: the loop never does
 		return nil, nil
 	}
 	return m.keep(ctx, owner, want)

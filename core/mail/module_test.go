@@ -389,6 +389,7 @@ func (s *fakeStacks) Restart(context.Context, string) error {
 }
 
 type fakeHost struct {
+	onIP       func()   // when set, called as the host's address is asked for, before it is answered
 	journal    []string // what the stack printed
 	definition []byte
 	loopback   int // InstallLoopback calls
@@ -417,7 +418,12 @@ func (h *fakeHost) Journal(context.Context, time.Time) ([]string, error) {
 func (h *fakeHost) Forwarder(context.Context, string) (string, error) {
 	return "10.89.0.0/24", nil
 }
-func (h *fakeHost) PublicIPv4(context.Context) (string, error) { return "192.0.2.10", nil }
+func (h *fakeHost) PublicIPv4(context.Context) (string, error) {
+	if hold := h.onIP; hold != nil { // a test holds a pass here, between two owners and under no lock
+		hold()
+	}
+	return "192.0.2.10", nil
+}
 
 func (h *fakeHost) ReverseNames(context.Context, string) ([]string, error) {
 	h.mu.Lock()

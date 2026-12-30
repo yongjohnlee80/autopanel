@@ -234,8 +234,10 @@ left, it would be a stranger's later, when the name is someone else's.
   and the drop forgot them: records left published with nothing that names them. So a removal
   holds a lock from before it takes anything down to its drop, and three things take that
   lock's read side and look that mail is still set up before they write:
-  - a pass, to publish an owner's records. It looks for the mail it began for: mail removed and
-    set up again since is another, and nothing is published for the one before;
+  - a pass, to publish an owner's records. It publishes for the mail it began for: mail removed
+    since, set up again or not, is another, and nothing is published for the one before. A
+    pass knows it by a count of mail's removals in this run of the core, not by the new mail's
+    host and the second it was made in, which can be the same;
   - a takeover (`mail.records.takeover`), which adds AutoPanel to an SPF record and notes that
     it did. Beside a removal that note was written after the drop;
   - the adding of a domain, which waits for a pass that is withdrawing what the same domain's
@@ -259,8 +261,8 @@ left, it would be a stranger's later, when the name is someone else's.
   while it still holds the id that was withdrawn (`DeleteOwned`).
 - **Mail set up again has its first pass at once.** The loop kept the time of its last pass
   through a removal of mail, so mail set up again in the same run of the core published nothing
-  for up to an hour. It remembers which mail that pass was for, and another mail's first pass
-  does not wait for it.
+  for up to an hour. It remembers the count of mail's removals at its last pass, and a pass
+  after one more removal does not wait for it.
 - **A record is withdrawn only while it still holds what AutoPanel published.** The withdrawal
   may come long after the removal: with no token it waits, for months if need be, until one is
   set. Meanwhile the domain may have gone to another mail provider by its records being edited
@@ -332,7 +334,7 @@ suite's `RemovingADomainTakesItsDKIMKeys`, `TestARemovedDomainsRecordsAreWithdra
 `TestATakeoverWritesNothingForMailThatIsRemoved`,
 `TestARowIsForgottenOnlyWhileItNamesTheRecordWithdrawn`,
 `TestADomainIsNotAddedToMailThatIsRemoved`, `TestAPassRunsAtOnceWhenMailIsSetUpAgain`,
-`TestARemovalGivenUpWhileItWaitsTakesNothingDown`.
+`TestARemovalGivenUpWhileItWaitsTakesNothingDown`, `TestAPassIsForTheMailItBeganFor`.
 
 ## The mail host's certificate is AutoPanel's
 
