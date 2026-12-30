@@ -44,33 +44,49 @@ type sender struct {
 
 	mu    sync.Mutex
 	until time.Time   // the lease's end, as the sender takes it: it only moves on
+	over  bool        // it came, and nothing brings it back
 	timer *time.Timer // looks at the lease then
 }
 
 func (u *sender) word() AttemptAsk { return AttemptAsk{Content: u.c.Content, Attempt: u.c.Attempt} }
 
-// leased takes a renewal that was sent at a time, and accepted.
-func (u *sender) leased(sent time.Time) {
+// standing reports whether the lease still stands, with mu held. One that is
+// over stays over, whatever comes after: the core may have ended the upload
+// since, and a sender that was late can't know.
+func (u *sender) standing() bool {
+	if !u.over && !u.until.IsZero() && !time.Now().Before(u.until) {
+		u.over = true
+	}
+	return !u.over
+}
+
+// leased takes a renewal that was sent at a time, and accepted. It answers
+// false, and takes nothing, once the lease it would renew is over.
+func (u *sender) leased(sent time.Time) bool {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if !u.standing() {
+		return false
+	}
 	if until := sent.Add(u.s.times.Lease - u.s.times.Margin); until.After(u.until) {
 		u.until = until
 	}
 	if u.timer == nil {
 		u.timer = time.AfterFunc(time.Until(u.until), u.expire)
 	}
+	return true
 }
 
 // expire ends the upload when its lease is over, and otherwise looks again
 // when it will be: the lease may have moved on since the timer was set.
 func (u *sender) expire() {
 	u.mu.Lock()
-	left := time.Until(u.until)
-	if left > 0 {
-		u.timer.Reset(left)
+	stands := u.standing()
+	if stands {
+		u.timer.Reset(time.Until(u.until))
 	}
 	u.mu.Unlock()
-	if left <= 0 {
+	if !stands {
 		u.end(errLease)
 	}
 }
@@ -84,18 +100,22 @@ func (u *sender) alive() error {
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if !time.Now().Before(u.until) {
+	if !u.standing() {
 		return errLease
 	}
 	return nil
 }
 
 // renew says one renewal, and answers whether the core accepted it. An error
-// is why the upload must stop: the core refused it. A core that can't answer
+// is why the upload must stop: the core refused it, or the lease was over
+// before it was asked or before it was answered. A core that can't answer
 // accepts nothing, extends nothing and ends nothing: the lease does.
 func (u *sender) renew() (accepted bool, err error) {
 	u.asking.Lock()
 	defer u.asking.Unlock()
+	if err := u.alive(); err != nil { // the wait for its turn may have been long
+		return false, err
+	}
 	sent := time.Now()
 	_, st, err := u.s.core.Renew(u.ctx, u.word())
 	switch {
@@ -103,8 +123,9 @@ func (u *sender) renew() (accepted bool, err error) {
 		return false, nil
 	case st != OK:
 		return false, errOver
+	case !u.leased(sent):
+		return false, errLease
 	}
-	u.leased(sent)
 	return true, nil
 }
 

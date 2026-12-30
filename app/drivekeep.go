@@ -33,7 +33,10 @@ func (k *keeper) turned(context.Context) {
 // run follows the setting until ctx ends, from the first look on.
 func (k *keeper) run(ctx context.Context) {
 	wait := k.first
+	t := time.NewTimer(0) // one for the keeper's life: it runs as long as the core
+	defer t.Stop()
 	for {
+		t.Stop()
 		on, err := k.want(ctx)
 		if err == nil {
 			err = k.apply(ctx, on)
@@ -41,8 +44,7 @@ func (k *keeper) run(ctx context.Context) {
 		var again <-chan time.Time
 		if err != nil && ctx.Err() == nil {
 			k.log.Warn("drive: its process does not follow the switch yet", "on", on, "again_in", wait, "err", err)
-			t := time.NewTimer(wait)
-			defer t.Stop()
+			t.Reset(wait)
 			again, wait = t.C, min(2*wait, k.most)
 		} else {
 			wait = k.first
