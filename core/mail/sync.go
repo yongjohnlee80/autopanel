@@ -119,7 +119,7 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 			}
 		}
 		want := append(served(zone, d, st.Host, cfg.DMARC), dkimFromZone(zone, d, selectors)...)
-		views, err := m.keep(ctx, d, want)
+		views, err := m.keepIfOurs(ctx, d, want)
 		if err != nil && !errors.Is(err, ErrNoDNS) {
 			fail(d+" DNS", err)
 		}
@@ -130,7 +130,7 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 	if err != nil {
 		fail("the mail host's address", err)
 	}
-	views, err := m.keep(ctx, st.Host, hostRecords(st.Host, ip))
+	views, err := m.keepIfOurs(ctx, st.Host, hostRecords(st.Host, ip))
 	if err != nil && !errors.Is(err, ErrNoDNS) {
 		fail(st.Host+" DNS", err)
 	}
@@ -176,6 +176,28 @@ func (m *Module) withdrawRemoved(ctx context.Context, host string, fail func(str
 			fail(o+" DNS, after its removal", err)
 		}
 	}
+}
+
+// keepIfOurs keeps owner's records as a pass does, unless mail has been
+// removed by now. A pass reads mail's state when it begins and may take
+// minutes; a removal of mail withdraws every record and then forgets them
+// all. Without this a pass that reached an owner between the two published
+// its records again, and the removal forgot them: records left published
+// with nothing that names them.
+//
+// Mail's state is read under the read side of the lock a removal holds from
+// its reading of what is published to its drop (remove). So a pass either
+// publishes before the removal reads, and the removal withdraws what it
+// published, or comes after and finds mail gone.
+func (m *Module) keepIfOurs(ctx context.Context, owner string, want []Record) ([]RecordView, error) {
+	m.dropMu.RLock()
+	defer m.dropMu.RUnlock()
+	if _, ok, err := m.store.State(ctx); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, nil
+	}
+	return m.keep(ctx, owner, want)
 }
 
 // withdrawIfRemoved withdraws owner's records unless owner is one of mail's

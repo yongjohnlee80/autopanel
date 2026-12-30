@@ -111,6 +111,11 @@ type fakeDNS struct {
 	release chan struct{}
 	holdOne sync.Once
 
+	// A second barrier: the next Create waits for letMake, after closing
+	// making. A test stops a pass there, with a record it is about to publish.
+	making  chan struct{}
+	letMake chan struct{}
+
 	// No token: Zone answers ErrNoDNS, as the provider's client does with none
 	// sealed. tokenFor, when above 0, is how many Zones are answered first.
 	tokenless bool
@@ -173,6 +178,14 @@ func (d *fakeDNS) Records(context.Context, string) ([]Remote, error) {
 }
 func (d *fakeDNS) Create(_ context.Context, _ string, r Record) (string, error) {
 	d.mu.Lock()
+	making, let := d.making, d.letMake
+	d.making, d.letMake = nil, nil
+	d.mu.Unlock()
+	if making != nil { // the barrier of holdsCreate: this one record waits, half made
+		close(making)
+		<-let
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.next++
 	d.creates++
@@ -201,6 +214,31 @@ func (d *fakeDNS) Delete(_ context.Context, _ string, id string) error {
 	}
 	delete(d.records, id)
 	return nil
+}
+
+// holdsCreate arms the second barrier: the next record to be made waits. It
+// answers a channel closed once a Create is waiting, and what lets it go on.
+func (d *fakeDNS) holdsCreate() (making <-chan struct{}, release func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.making, d.letMake = make(chan struct{}), make(chan struct{})
+	let := d.letMake
+	return d.making, func() { close(let) }
+}
+
+// forgets takes a record out of the zone, as someone does at the provider:
+// the next pass finds it gone and publishes it again.
+func (d *fakeDNS) forgets(typ, name string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	gone := false
+	for id, r := range d.records {
+		if r.Type == typ && r.Name == name {
+			delete(d.records, id)
+			gone = true
+		}
+	}
+	return gone
 }
 
 // changed edits a record of the zone in place, as someone does at the

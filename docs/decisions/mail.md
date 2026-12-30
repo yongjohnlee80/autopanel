@@ -228,6 +228,14 @@ left, it would be a stranger's later, when the name is someone else's.
 - **One record the provider will not delete does not keep the others published.** Each of a
   removed domain's records is tried, at its removal and at every pass after. The store goes on
   naming the ones that were not deleted, and the pass names them in what it reports.
+- **A pass publishes nothing for mail that is being forgotten.** A pass reads mail's state when it
+  begins and may take minutes; a removal of mail withdraws every record and then drops the rows
+  that name them. A pass that reached an owner's records between the two published them again,
+  and the drop forgot them: records left published with nothing that names them. So a removal
+  holds a lock from its reading of what is published to its drop, and a pass publishes an
+  owner's records under that lock's read side, after looking that mail is still set up. A pass
+  that is publishing is waited for, and what it published is withdrawn; one that comes after
+  finds mail gone. The lock is its own: adding a domain never waits for a pass.
 - **A record is withdrawn only while it still holds what AutoPanel published.** The withdrawal
   may come long after the removal: with no token it waits, for months if need be, until one is
   set. Meanwhile the domain may have gone to another mail provider by its records being edited
@@ -257,10 +265,6 @@ or off.
   zone above it, is taken for withdrawn. The zone is looked up by name each time, and the nearest
   one the token reaches is asked: it answers that it has no such record, which is also what a
   record already gone answers. It takes one zone nested in another in the same account.
-- A pass is not kept out of a removal of mail. One that reaches the mail host's records after the
-  removal withdrew them, and before mail's rows are dropped, publishes them again; the drop then
-  forgets them, and they stay published with nothing that names them. The window is the
-  removal's last steps, and a pass runs once an hour.
 - The SDK looks for accounts, groups and aliases. Were a domain held at the mail server by
   something else, its keys would be removed and the domain then refused, with the server's words:
   it would stay, and sign nothing until the next pass gives it a pair afresh (below). No such

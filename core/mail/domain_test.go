@@ -259,6 +259,76 @@ func TestRemovingMailAnswersTheRecordsThatWereChangedSince(t *testing.T) {
 	}
 }
 
+// TestAPassDoesNotPublishForMailThatIsRemoved: a pass reads what is mail's
+// when it begins, and a removal of mail withdraws every record and then
+// forgets them all. A pass that reached the mail host's records between the
+// two published them again, and the removal forgot them: records left
+// published with nothing that names them.
+//
+// The pass is held as it publishes a record of the mail host's. A removal
+// asked then waits for the pass to be through with that owner, and withdraws
+// what it published. And a pass that begins after the removal, with the state
+// it read before, publishes nothing.
+func TestAPassDoesNotPublishForMailThatIsRemoved(t *testing.T) {
+	m, st, zone, state, _, _ := twoDomainsUp(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	all := func() int {
+		return zone.published("example.net") + zone.published("example.org") // the mail host is under example.net
+	}
+	if all() == 0 {
+		t.Fatal("the first pass published nothing")
+	}
+	if !zone.forgets("A", state.Host) {
+		t.Fatal("the mail host has no address record for a pass to publish again")
+	}
+
+	making, release := zone.holdsCreate()
+	passed := make(chan Sync, 1)
+	go func() { passed <- m.syncAll(ctx, state) }()
+	select {
+	case <-making:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pass never came to publish the mail host's address again")
+	}
+	removed := make(chan error, 1)
+	go func() {
+		_, err := m.remove(ctx, RemoveAsk{})
+		removed <- err
+	}()
+	select {
+	case err := <-removed:
+		t.Fatalf("mail was removed while a pass was publishing for its host (%v): the record it is making would outlive mail", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	release()
+	select {
+	case <-passed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pass never ended")
+	}
+	select {
+	case err := <-removed:
+		if err != nil {
+			t.Fatalf("removing mail, once the pass was through: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the removal never ended")
+	}
+	if _, ok, _ := st.State(ctx); ok {
+		t.Fatal("mail's record is left")
+	}
+	if n := all(); n != 0 {
+		t.Fatalf("%d records are published after mail was removed beside a pass", n)
+	}
+
+	// A pass that read the state before the removal and reaches the records after it.
+	m.syncAll(ctx, state)
+	if n := all(); n != 0 {
+		t.Fatalf("a pass after the removal published %d records for mail that is gone", n)
+	}
+}
+
 // TestALockedVaultIsNotSaidToBeNoToken: with the vault locked the DNS client
 // cannot read its token, and answers as it does with none. Removing mail then
 // says that the vault is locked, not that there is no token and that the

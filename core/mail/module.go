@@ -281,6 +281,12 @@ type Module struct {
 	// domain is not mail's, read under this lock, and a domain is not made
 	// mail's again while a pass is withdrawing its records.
 	ownersMu sync.Mutex
+	// dropMu keeps a pass from publishing while mail is being forgotten. A
+	// removal of mail holds it from its reading of what is published to its
+	// drop; a pass publishes an owner's records under its read side, after
+	// looking that mail is still set up. It is a lock of its own, and not
+	// ownersMu, so that adding a domain never waits for a pass.
+	dropMu sync.RWMutex
 
 	// pending is a setup answered and reviewed but not applied: held here
 	// alone, so a setup left at its review leaves nothing behind (no row, no
@@ -1942,6 +1948,12 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (Removed, error) {
 	// before. Drop forgets them all, so none may be left published: it would
 	// be a stranger's later. A domain whose records were published by hand has
 	// none, and its zone is not asked for.
+	//
+	// No pass publishes between this reading and the drop (keepIfOurs): one
+	// that is publishing for an owner now is waited for, and what it
+	// published is in the reading; one that comes after finds mail gone.
+	m.dropMu.Lock()
+	defer m.dropMu.Unlock()
 	owners, err := m.published(ctx)
 	if err != nil {
 		return Removed{}, err

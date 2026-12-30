@@ -261,7 +261,14 @@ func (v *fakeVault) Get(_ context.Context, n string) ([]byte, error) {
 	}
 	return b, nil
 }
-func (v *fakeVault) Delete(_ context.Context, n string) error { delete(v.m, n); return nil }
+
+// Delete takes the lock as Put and Get do: a removal deletes while a pass reads.
+func (v *fakeVault) Delete(_ context.Context, n string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	delete(v.m, n)
+	return nil
+}
 
 type fakeRegistry []string
 
