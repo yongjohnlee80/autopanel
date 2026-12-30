@@ -247,11 +247,11 @@ func (ms mailStore) UserID(ctx context.Context, name string) (int64, bool, error
 	return id, true, errors.Join(rows.Scan(&id), rows.Err())
 }
 
-const boxColumns = "user_id, account, address, state, gen, way_id, way_made, joined_at, joined_by"
+const boxColumns = "b.user_id, u.name, b.account, b.address, b.state, b.gen, b.way_id, b.way_made, b.joined_at, b.joined_by"
 
 // Boxes are the joins of users to mailboxes, by address.
 func (ms mailStore) Boxes(ctx context.Context) ([]mail.Box, error) {
-	rows, err := ms.s.conn.QueryContext(ctx, ms.s.q("SELECT "+boxColumns+" FROM mail_box ORDER BY address, account"))
+	rows, err := ms.s.conn.QueryContext(ctx, ms.s.q("SELECT "+boxColumns+" FROM mail_box b JOIN app_user u ON u.id = b.user_id ORDER BY b.address, b.account"))
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +259,7 @@ func (ms mailStore) Boxes(ctx context.Context) ([]mail.Box, error) {
 	out := []mail.Box{}
 	for rows.Next() {
 		var b mail.Box
-		if err := rows.Scan(&b.UserID, &b.Account, &b.Address, &b.State, &b.Gen, &b.WayID, &b.WayMade, &b.JoinedAt, &b.JoinedBy); err != nil {
+		if err := rows.Scan(&b.UserID, &b.UserName, &b.Account, &b.Address, &b.State, &b.Gen, &b.WayID, &b.WayMade, &b.JoinedAt, &b.JoinedBy); err != nil {
 			return nil, err
 		}
 		out = append(out, b)

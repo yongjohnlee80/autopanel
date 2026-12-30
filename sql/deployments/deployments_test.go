@@ -802,7 +802,7 @@ func TestTheScriptsApplyOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	clear := func() {
-		for _, table := range []string{"route", "audit", "cert_blob", "store_lease", "secret", "keyslot", "recovery_code", "api_token", "app_user", "service", "domain", "stack_source"} {
+		for _, table := range []string{"route", "audit", "cert_blob", "store_lease", "secret", "keyslot", "recovery_code", "api_token", "mail_box", "app_user", "service", "domain", "stack_source"} {
 			_, _ = db.ExecContext(context.Background(), "DELETE FROM "+table) // before Apply, the tables may not exist yet
 		}
 	}

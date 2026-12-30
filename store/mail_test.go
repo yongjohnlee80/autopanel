@@ -3,7 +3,11 @@ package store
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
+	"time"
+
+	"github.com/yongjohnlee80/golib/dao"
 
 	"github.com/yongjohnlee80/autopanel/core/mail"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
@@ -43,7 +47,7 @@ func TestAJoinIsOneUsersAndOneMailboxs(t *testing.T) {
 				t.Fatal(err)
 			}
 			first := only()
-			if first.UserID != ana.ID || first.Account != "b" || first.Address != "b@example.com" || first.State != mail.BoxJoining ||
+			if first.UserID != ana.ID || first.UserName != "ana" || first.Account != "b" || first.Address != "b@example.com" || first.State != mail.BoxJoining ||
 				first.Gen != 1 || first.WayID != "" || first.WayMade != 0 || first.JoinedAt != 10 || first.JoinedBy != "root" {
 				t.Fatalf("the row as written: %+v", first)
 			}
@@ -101,6 +105,119 @@ func TestAJoinIsOneUsersAndOneMailboxs(t *testing.T) {
 			}
 			if err := s.Users().RemoveUser(ctx, ana.ID); err != nil {
 				t.Fatalf("removing the user once the join is ended: %v", err)
+			}
+		})
+	}
+}
+
+// A join and a removal of its user at the same moment end one of two ways,
+// and each is said in words an administrator can act on: the removal waits
+// for the join and is refused as a joined user's removal is, or the join
+// waits for the removal and finds no user. Neither ends on the table's own
+// refusal. PostgreSQL only: SQLite's transactions never overlap, and
+// TestAJoinIsOneUsersAndOneMailboxs has both orders one after the other.
+//
+// Each side is the store's own call. The test holds the first one between its
+// writes and its commit by a row of its own, and takes each next step when
+// the database says the one before is waiting. It runs on a connection whose
+// transactions read what has committed at each statement, and on one whose
+// default is a snapshot taken at the transaction's start.
+func TestAJoinAndARemovalOfItsUserAtOnce(t *testing.T) {
+	dsn := os.Getenv("AUTOPANEL_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("PostgreSQL only: set AUTOPANEL_TEST_POSTGRES_DSN")
+	}
+	base := engines(t)[dao.DialectPostgres]
+	snapshot := snapshotStore(t, dsn)
+	other := people(t, base, "someone")[0] // whose row the test's own transaction joins, to hold a join at its insert
+
+	for name, s := range map[string]*Store{"read committed by default": base, "repeatable read by default": snapshot} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			member := func(who string) auth.User {
+				t.Helper()
+				u, err := base.Users().AddUser(ctx, who+"-"+name[:6], auth.RoleMember, nil, "a verifier", false)
+				if err != nil || u.Root {
+					t.Fatalf("the user for this case: %+v, %v", u, err)
+				}
+				return u
+			}
+			ms := s.Mail()
+
+			// The join first. Another join to the same account, not committed,
+			// holds it at its insert: it has its user's row by then.
+			u, account := member("ana"), "acct-"+name[:6]
+			held, err := s.conn.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = held.Rollback() }()
+			if _, err := held.ExecContext(ctx, "INSERT INTO mail_box(user_id, account, address, state, joined_at, joined_by) VALUES ($1, $2, 'x@example.com', 'joined', 0, 'the test')", other.ID, account); err != nil {
+				t.Fatal(err)
+			}
+			joined, removed := make(chan error, 1), make(chan error, 1)
+			go func() {
+				joined <- ms.BoxJoin(ctx, mail.Box{UserID: u.ID, Account: account, Address: "ana@example.com", State: mail.BoxJoining, JoinedAt: 1, JoinedBy: "root"})
+			}()
+			waitsForALock(t, s, "INSERT INTO mail_box")
+			go func() { removed <- s.Users().RemoveUser(ctx, u.ID) }()
+			waitsForALock(t, s, "SELECT 1 FROM app_user WHERE id = $1 FOR UPDATE")
+			select {
+			case err := <-removed:
+				t.Fatalf("the removal finished while a join held the user's row: %v", err)
+			default:
+			}
+			if err := held.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-joined; err != nil {
+				t.Fatalf("the join: %v", err)
+			}
+			if err := <-removed; !errors.Is(err, auth.ErrHasMailbox) {
+				t.Fatalf("the removal, once the join had committed: %v; want auth.ErrHasMailbox", err)
+			}
+			if _, found, err := ms.UserID(ctx, u.Name); err != nil || !found {
+				t.Fatalf("the joined user after the refused removal: %v, %v", found, err)
+			}
+
+			// The removal first. A secret of the user's, held by the test, keeps
+			// it at its last delete: the user's row is deleted by then, not committed.
+			u = member("ben")
+			secret := theirs(u.ID)[1]
+			if _, err := base.conn.ExecContext(ctx, "INSERT INTO secret(name, value, updated_at) VALUES ($1, $2, 0)", secret, []byte("a seed")); err != nil {
+				t.Fatal(err)
+			}
+			held2, err := s.conn.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = held2.Rollback() }()
+			if _, err := held2.ExecContext(ctx, "SELECT 1 FROM secret WHERE name = $1 FOR UPDATE", secret); err != nil {
+				t.Fatal(err)
+			}
+			go func() { removed <- s.Users().RemoveUser(ctx, u.ID) }()
+			waitsForALock(t, s, "DELETE FROM secret")
+			go func() {
+				joined <- ms.BoxJoin(ctx, mail.Box{UserID: u.ID, Account: account + "-2", Address: "ben@example.com", State: mail.BoxJoining, JoinedAt: 1, JoinedBy: "root"})
+			}()
+			waitsForALock(t, s, "SELECT 1 FROM app_user WHERE id = $1 FOR SHARE")
+			if err := held2.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-removed; err != nil {
+				t.Fatalf("the removal: %v", err)
+			}
+			if err := <-joined; !errors.Is(err, mail.ErrNoSuchUser) {
+				t.Fatalf("the join, once the removal had committed: %v; want mail.ErrNoSuchUser", err)
+			}
+			if bs, err := ms.Boxes(ctx); err != nil || len(bs) != 1 {
+				t.Fatalf("the joins after both: %+v, %v; want the first case's one", bs, err)
+			}
+			// The first case's join is ended, so the next case starts with none.
+			bs, _ := ms.Boxes(ctx)
+			if ok, err := ms.BoxEnd(ctx, bs[0]); err != nil || !ok {
+				t.Fatalf("ending the first case's join: %v, %v", ok, err)
 			}
 		})
 	}
