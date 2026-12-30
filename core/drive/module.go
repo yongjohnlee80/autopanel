@@ -40,7 +40,12 @@ type Module struct {
 	sw     Switch
 	bucket *Buckets // nil: no bucket can be set, and the drive can't be turned on
 	turned func(ctx context.Context)
+	halt   func(ctx context.Context) (release func(), err error) // see SetHalt; nil: there is no process
 }
+
+// SetHalt gives the module what stops the drive's process, waits until it has
+// stopped, and lets nothing start it before release.
+func (m *Module) SetHalt(halt func(ctx context.Context) (release func(), err error)) { m.halt = halt }
 
 // SetTurned gives the module what to call after the drive was turned on or
 // off: the host starts its process, or stops it.
@@ -87,6 +92,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrBucketInUse, Code: -32425, Name: "drive.bucket_in_use", Message: "the bucket holds members' contents: only its key can change until none is left"},
 		{Err: ErrBucketOn, Code: -32426, Name: "drive.bucket_on", Message: "turn the drive off before another bucket is set"},
 		{Err: ErrProbe, Code: -32427, Name: "drive.bucket_failed", Message: "the bucket could not be written, read and cleared with these settings: nothing was changed"},
+		{Err: ErrNotAsKept, Code: -32428, Name: "drive.not_as_kept", Message: "that is not the bucket that is set, or not how many deletes it is owed: read drive.bucket.get again"},
 	}
 }
 
@@ -131,12 +137,14 @@ func (m *Module) Verbs() []module.Verb {
 			Doc: "Whether the drive is on, on this host."}), m.get),
 		module.Handle(admin(module.Contract{Verb: "drive.set", Mutates: true, Privileged: true, Param: "{on}", Result: "{on}",
 			Doc: "Turns the drive on or off for every member. Off, no member's verb answers; nothing is removed. On needs a bucket."}), m.set),
-		module.Handle(admin(module.Contract{Verb: "drive.bucket.get", Discloses: module.Plain, Result: "{endpoint, region, bucket, path_style, key_id}",
-			Doc: "Where the files' contents are kept. The key's secret is shown by no verb."}), m.bucketGet),
+		module.Handle(admin(module.Contract{Verb: "drive.bucket.get", Discloses: module.Plain, Result: "{endpoint, region, bucket, path_style, key_id, owed}",
+			Doc: "Where the files' contents are kept. owed is how many removed contents the bucket still has to delete. The key's secret is shown by no verb."}), m.bucketGet),
 		// Not a browser session's: the secret is typed on the host.
 		module.Handle(module.Contract{Verb: "drive.bucket.set", Area: "drive.admin", Since: since, Mutates: true, Privileged: true,
 			Param: "{endpoint, region, bucket, path_style?, key_id, secret}", Result: "{endpoint, region, bucket, path_style, key_id}",
 			Doc: "Keeps the files' contents in an S3-compatible bucket, encrypted on this host. The bucket is tried before it is kept, and one that keeps old versions of its objects is refused. While it holds any content only key_id and secret can change; another bucket needs the drive off and no content left. The endpoint is https; http is taken only for a loopback address."}, m.bucketSet),
+		module.Handle(module.Contract{Verb: "drive.bucket.leave", Area: "drive.admin", Since: since, Mutates: true, Privileged: true, Param: "{endpoint, region, bucket, path_style?, owed}",
+			Doc: "Gives up on what the bucket is still owed (drive.bucket.get), so that another can be set. For a bucket that can't be reached any more: try a new key for it first (drive.bucket.set). The objects, old versions of them and unfinished uploads stay there, may be billed, and nothing removes them later. Needs the drive off and no file left in any drive; endpoint, region, bucket, path_style and owed must be what drive.bucket.get answers."}, m.bucketLeave),
 		module.Handle(admin(module.Contract{Verb: "drive.usage", Discloses: module.Plain, Result: "[{member, allowed, used, reserved, trash, kept, nodes}]",
 			Doc: "Each drive's size, in bytes and in folders and files. No name of a file, and no file."}), m.usage),
 		module.Handle(admin(module.Contract{Verb: "drive.quota.set", Mutates: true, Param: "{name, allowed}", Result: "{member, allowed, used, reserved}",
@@ -346,9 +354,28 @@ func (m *Module) settings(ctx context.Context) (Settings, error) {
 	return m.bucket.Settings(ctx)
 }
 
-func (m *Module) bucketGet(ctx context.Context, _ struct{}) (Bucket, error) {
-	s, err := m.settings(ctx)
-	return s.Bucket, err
+// BucketKept is drive.bucket.get's answer.
+type BucketKept struct {
+	Bucket
+	Owed int64 `json:"owed"`
+}
+
+func (m *Module) bucketGet(ctx context.Context, _ struct{}) (BucketKept, error) {
+	if m.bucket == nil {
+		return BucketKept{}, ErrNoBucket
+	}
+	b, owed, err := m.bucket.Kept(ctx)
+	return BucketKept{Bucket: b, Owed: owed}, err
+}
+
+func (m *Module) bucketLeave(ctx context.Context, p Leaving) (struct{}, error) {
+	if m.bucket == nil {
+		return struct{}{}, ErrNoBucket
+	}
+	if m.turned != nil { // refused, the process may be wanted again; done, it is not
+		defer m.turned(ctx)
+	}
+	return struct{}{}, m.bucket.Leave(ctx, p, m.halt)
 }
 
 // BucketAsk is drive.bucket.set's param.

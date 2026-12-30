@@ -24,12 +24,12 @@ function host(...answers) {
 const refused = (name, message = 'refused') => ({ error: { code: 0, name, message } });
 
 test('a page that opens on a live session asks for its token, and sends it with each call', async () => {
-  const h = host([200, { user, expires_at: 1 }], [200, { csrf: 'T' }], [200, { ok: 1 }]);
+  const h = host([200, { csrf: 'T', user, expires_at: 1 }], [200, { ok: 1 }]);
   const s = new Session(h.fetch);
   assert.deepEqual(await s.state(), { ...user, apps: [] });
   assert.deepEqual(await s.call('drive.list', { folder: 0 }), { ok: 1 });
   assert.deepEqual(h.asked.map((a) => [a.method, a.path, a.csrf]), [
-    ['GET', '/v1/session', undefined], ['POST', '/v1/session/csrf', undefined], ['POST', '/v1/call/drive.list', 'T']]);
+    ['POST', '/v1/session/csrf', undefined], ['POST', '/v1/call/drive.list', 'T']]);
   for (const a of h.asked) assert.equal(a.o.credentials, 'same-origin');
 });
 
@@ -171,6 +171,15 @@ test('a late refusal of the session before does not end the one there is', async
 });
 
 test('the session says which applications there are', async () => {
-  const s = new Session(host([200, { user, apps: ['drive'], expires_at: 1 }], [200, { csrf: 'T' }]).fetch);
+  const s = new Session(host([200, { csrf: 'T', user, apps: ['drive'], expires_at: 1 }]).fetch);
   assert.deepEqual((await s.state()).apps, ['drive']);
+});
+
+test('a token that another tab\'s sign-in has made useless brings the sign-in', async () => {
+  const { s } = await sending([403, refused('app.cross_origin')], [200, { csrf: 'B', user, expires_at: 1 }]);
+  let lost = 0;
+  s.onLost(() => lost++);
+  await assert.rejects(s.call('a.b'), { status: 403 });
+  assert.equal(lost, 1);
+  await s.signIn('ana', 'p', '');
 });

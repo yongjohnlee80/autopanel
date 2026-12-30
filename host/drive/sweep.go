@@ -135,11 +135,12 @@ func (s *Server) Sweep(ctx context.Context) error {
 				failed.add("the sweep's time", ctx.Err())
 				return failed.err()
 			}
-			failed.add("a dead content", err)
 			if errors.Is(err, storage.ErrKeepsOld) {
-				// So it would be with each, and every delete leaves a marker.
-				return failed.err()
+				// So it would be with each, and every delete leaves a marker. This
+				// is what is said, whatever failed before it.
+				return fmt.Errorf("the sweep stopped, after %d that failed: %w", failed.n, err)
 			}
+			failed.add("a dead content", err)
 			if err == nil {
 				removed++
 			}
