@@ -40,6 +40,12 @@
     over = true;
   });
 
+  // The page behind may have a question of its own open (a modal dialog), and a
+  // browser lets nothing outside the topmost one be used. So the sign-in over a
+  // page is a modal dialog too, opened last, and Escape does not put it away: a browser may close one at the
+  // second Escape whatever oncancel says, so the key is stopped too.
+  const onTop = (dialog) => dialog.showModal();
+
   async function start() {
     view = 'starting';
     try {
@@ -88,8 +94,13 @@
     <button onclick={start}>{t('again')}</button>
   </main>
 {:else}
-  {#if view === 'signin' || over}
+  {#if view === 'signin'}
     <SignIn {session} {speech} {notice} done={signedIn} />
+  {:else if over}
+    <dialog class="over" aria-label={t('sign_in')} {@attach onTop} oncancel={(e) => e.preventDefault()}
+      onkeydown={(e) => e.key === 'Escape' && e.preventDefault()} onclose={(e) => over && e.currentTarget.showModal()}>
+      <SignIn {session} {speech} {notice} done={signedIn} />
+    </dialog>
   {/if}
   {#if user}
     {#key user.name}

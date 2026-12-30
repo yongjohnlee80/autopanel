@@ -339,7 +339,9 @@ application host: `app` and `admin`. Nothing is built on the host.
     goes with both and is never handed to a page.
   - **A session that ends does not lose the page.** The sign-in is shown in its place, and the page
     is kept, hidden. The same person signing in again gets it back as it was, and work that stopped
-    is told to go on. Another person never sees it: their page is made anew.
+    is told to go on. Another person never sees it: their page is made anew. The sign-in is a modal
+    dialog there, opened last: with a question of the page's own open, a browser would let nobody
+    type into it otherwise.
   - **Addresses** (`router.js`): a page goes from one to the next without a reload, and never to an
     address that is not its own. After a change the heading has the focus.
   - **Six languages** (`speech.js`, `words/`), the panel's, chosen by the browser's setting. The

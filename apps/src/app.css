@@ -25,6 +25,7 @@ button { min-height: 2.75rem; padding: .5rem 1rem; font: inherit; font-weight: 6
 button:disabled { opacity: .6; cursor: progress; }
 .quiet { color: var(--act); background: none; border-color: var(--line); }
 [hidden] { display: none; }
+.over { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; color: inherit; background: var(--ground); }
 h1:focus { outline: none; }
 :is(input, button, a):focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
 .bad { margin: 0; color: var(--bad); }
