@@ -521,20 +521,12 @@ func TestABrowserThatGoes(t *testing.T) {
 				ended <- err
 			}()
 			<-arrived
-			if size <= 2*chunk { // a put whole: the body is read, and the browser still waits on it
-				release()
-				if err := <-ended; err != nil {
-					t.Fatal(err)
-				}
-				gone()
-			} else {
-				gone()
-				if err := <-ended; err == nil {
-					t.Fatal("the browser was not gone")
-				}
-				time.Sleep(50 * time.Millisecond) // the process has heard of it by now
-				release()
+			gone()
+			if err := <-ended; err == nil {
+				t.Fatal("the browser was not gone")
 			}
+			time.Sleep(50 * time.Millisecond) // the process has heard of it by now
+			release()
 			p.holds("vera", 1, 0, int64(size), 0)
 		})
 	}
@@ -1017,6 +1009,11 @@ func TestAProcessThatStops(t *testing.T) {
 	if took := time.Since(began); took > 4*time.Second {
 		t.Errorf("it took %s to stop", took)
 	}
+	// At once, with no wait: what it owed was done before it ended.
+	uploads, _, _ := p.bucket.Unfinished(context.Background(), "")
+	if q, _, err := p.drive.Figures(context.Background(), p.ids["vera"]); err != nil || q.Reserved != 0 || len(uploads) != 0 {
+		t.Errorf("as it ended: %+v, %d unfinished, %v", q, len(uploads), err)
+	}
 	p.holds("vera", 0, 0, 0, 0)
 }
 
@@ -1037,4 +1034,46 @@ func TestANewKeyOfTheBuckets(t *testing.T) {
 	if a := p.do(p.get(vera, id)); a.status != 200 || string(a.body) != "x" || opened != 2 {
 		t.Errorf("after a new key: %d %q, opened %d times", a.status, a.body, opened)
 	}
+}
+
+// TestUploadsAtOnceInTheProcess: with a core that lets more begin, the
+// process still holds two a member and four in all. One too many is told so,
+// its content is given up, and a place is free again only once an upload is
+// wholly over.
+func TestUploadsAtOnceInTheProcess(t *testing.T) {
+	limits := coredrive.DefaultLimits()
+	limits.Chunk, limits.UploadsMember, limits.UploadsAll = chunk, 20, 20
+	p := newProcessWith(t, limits, quick(), nil)
+	vera, neo, ada := p.member("vera"), p.member("neo"), p.member("ada")
+	var bodies []*slowBody
+	hold := func(m member) {
+		slow := &slowBody{first: noise(10), sent: make(chan struct{}), more: make(chan struct{})}
+		r := p.put(context.Background(), m, p.ticket(m, coredrive.Upload{Name: fmt.Sprint("f", len(bodies)), Size: 5 * chunk}), slow, 5*chunk)
+		go func() {
+			if res, err := p.client.Do(r); err == nil {
+				_ = res.Body.Close()
+			}
+		}()
+		<-slow.sent
+		bodies = append(bodies, slow)
+	}
+	one := func(m member) answered { return p.send(m, coredrive.Upload{Name: "one"}, []byte("x")) }
+	hold(vera)
+	hold(vera)
+	time.Sleep(20 * time.Millisecond)
+	if a := one(vera); a.status != 503 || a.name() != "drive.busy" {
+		t.Errorf("a member's third: %d %s", a.status, a.body)
+	}
+	p.holdsReserved("vera", 10*chunk) // the third gave back what it had reserved
+	hold(neo)
+	hold(neo)
+	time.Sleep(20 * time.Millisecond)
+	if a := one(ada); a.status != 503 {
+		t.Errorf("the fifth in all: %d %s", a.status, a.body)
+	}
+	for _, b := range bodies {
+		close(b.more)
+	}
+	p.holds("vera", 0, 0, 0, 0)
+	p.until("a place", func() bool { return one(ada).status == 200 }, func() string { return "still busy" })
 }

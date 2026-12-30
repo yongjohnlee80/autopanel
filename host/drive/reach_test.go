@@ -70,7 +70,7 @@ func TestTheProcessDialsTheBucketAlone(t *testing.T) {
 		"no TLS":                     {reach("https://s3.example.com", "files", true, "203.0.113.5"), "http://s3.example.com:443/", ""},
 		"a name of this host's":      {reach("https://s3.example.com", "files", true, "127.0.0.1", "::1", "::ffff:127.0.0.1"), "https://s3.example.com/", ""},
 		"a metadata service":         {reach("https://s3.example.com", "files", true, "169.254.169.254", "fe80::1", "fd00:ec2::254", "::ffff:169.254.169.254"), "https://s3.example.com/", ""},
-		"no address at all":          {reach("https://s3.example.com", "files", true, "0.0.0.0", "::", "0.1.2.3", "255.255.255.255", "224.0.0.1", "ff02::1"), "https://s3.example.com/", ""},
+		"no address at all":          {reach("https://s3.example.com", "files", true, "0.0.0.0", "::", "0.1.2.3", "::ffff:0.1.2.3", "255.255.255.255", "224.0.0.1", "ff02::1"), "https://s3.example.com/", ""},
 		"a bad one before a good":    {reach("https://s3.example.com", "files", true, "127.0.0.1", "203.0.113.5"), "https://s3.example.com/", "203.0.113.5:443"},
 	} {
 		got, err := try(c.r, c.url)
