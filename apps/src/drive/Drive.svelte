@@ -24,7 +24,6 @@
 
   let moved = $state(0); // the same for the queue
   let shown = 0; // how many files of the queue the list has been read for
-  const listed = new WeakSet(); // and which: one is put into a long list once
   const queue = new Queue(call, (...a) => session.put(...a), () => {
     moved++;
     arrived();
@@ -70,19 +69,13 @@
   // Reads the list again for what has arrived: once the queue rests, or after ten
   // files, since each reading is a request that the queue could use.
   function arrived() {
-    const kept = queue.files.filter((f) => f.state === State.done);
-    const done = kept.length;
+    const done = queue.files.filter((f) => f.state === State.done).length;
     if (done < shown) shown = done; // the list of them was cleared
     if (done === shown || (done - shown < 10 && queue.files.some((f) => f.state === State.sending || f.state === State.waiting))) return;
     shown = done;
-    const fresh = kept.filter((f) => !listed.has(f));
-    fresh.forEach((f) => listed.add(f));
-    if (at) folder.again({ put: at.of === '' ? fresh.filter((f) => f.folder === at.folder && f.outcome.now === 'file').map(asRow) : [] });
+    if (at) folder.again(); // a long list is left as it is: a file that was sent may have been moved by now
     figures();
   }
-
-  // A file that was sent, as the list would tell of it. It is whose the folder is.
-  const asRow = (f) => ({ ...folder.nodes[0], added_by: undefined, id: f.outcome.id, kind: 'file', name: f.outcome.name, size: f.size, changed: Math.floor(Date.now() / 1000), write: true });
 
   function send(chosen) {
     failed = '';
