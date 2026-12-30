@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -404,6 +405,7 @@ func TestTheAuthSocketAnswersOneBoundedQuestion(t *testing.T) {
 	}
 	c.Close()
 	var wg sync.WaitGroup
+	var answered atomic.Int32 // the askers that had the core's answer to their question
 	for i := 0; i < AuthInFlight; i++ {
 		wg.Add(1)
 		go func() {
@@ -413,7 +415,11 @@ func TestTheAuthSocketAnswersOneBoundedQuestion(t *testing.T) {
 			// at most, and not once the test is over: a socket that is gone,
 			// or a core that answers nobody, says "down" for ever.
 			for tries := 0; tries < 400 && ctx.Err() == nil; tries++ {
-				if _, err := askCore(ctx, sock, coresite.ReadAsk{Path: "/wait"}); err != ErrAuthDown {
+				ans, err := askCore(ctx, sock, coresite.ReadAsk{Path: "/wait"})
+				if err == nil && ans.Status == coresite.ReadMissing {
+					answered.Add(1)
+				}
+				if err != ErrAuthDown {
 					return
 				}
 				time.Sleep(5 * time.Millisecond)
@@ -441,6 +447,11 @@ func TestTheAuthSocketAnswersOneBoundedQuestion(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		stop()
 		t.Fatal("the askers did not end once their questions were let go")
+	}
+	// Each of them reached the core, so each has the core's answer: an asker
+	// that only ran out of tries has ended too, and is no answer.
+	if got := answered.Load(); got != AuthInFlight {
+		t.Fatalf("%d of %d askers had the core's answer once their questions were let go", got, AuthInFlight)
 	}
 }
 
