@@ -224,9 +224,10 @@ func TestARemovalThatMeetsAWriteRemovesWhatItWrote(t *testing.T) {
 			go func() { wrote <- s.PutUserSecret(ctx, v, u.ID, secret, []byte("a seed")) }()
 			waitsForALock(t, s, "INSERT INTO secret")
 
-			// The removal now meets the write: it waits for the user's row.
+			// The removal now meets the write: it waits for the user's row,
+			// which it takes before it reads anything of the user's.
 			go func() { removed <- s.Users().RemoveUser(ctx, u.ID) }()
-			waitsForALock(t, s, "DELETE FROM app_user")
+			waitsForALock(t, s, "SELECT 1 FROM app_user WHERE id = $1 FOR UPDATE")
 			select {
 			case err := <-removed:
 				t.Fatalf("the removal finished while a write held the user's row: %v", err)

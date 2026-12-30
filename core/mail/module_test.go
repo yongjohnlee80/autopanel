@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,75 @@ type fakeStore struct {
 	domains []string
 	owned   map[string]map[string]Owned
 	dkim    map[string]map[string]DKIMRow
+	users   map[string]int64 // the users a join may name, by name
+	boxes   []Box
+	boxSeq  int // the next join's id: never given twice, as the store's are not
+	// onUserID, when set, is called as UserID is asked, before it answers: a
+	// test holds a join there, between its look at the account and its row.
+	onUserID func()
+}
+
+func (f *fakeStore) UserID(_ context.Context, name string) (int64, bool, error) {
+	if hold := f.onUserID; hold != nil {
+		hold()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id, ok := f.users[name]
+	return id, ok, nil
+}
+
+func (f *fakeStore) Boxes(context.Context) ([]Box, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]Box{}, f.boxes...), nil
+}
+
+func (f *fakeStore) BoxJoin(_ context.Context, b Box) (Box, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	known := false
+	for name, id := range f.users {
+		if id == b.UserID {
+			known, b.UserName = true, name
+		}
+	}
+	if !known {
+		return Box{}, ErrNoSuchUser
+	}
+	for _, have := range f.boxes {
+		if have.UserID == b.UserID || have.Account == b.Account {
+			return Box{}, ErrBoxTaken
+		}
+	}
+	f.boxSeq++
+	b.ID, b.Gen, b.WayID, b.WayMade = "box-"+strconv.Itoa(f.boxSeq), 1, "", 0
+	f.boxes = append(f.boxes, b)
+	return b, nil
+}
+
+func (f *fakeStore) BoxStep(_ context.Context, was Box, state, wayID string, wayMade int64) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, have := range f.boxes {
+		if have.ID == was.ID && have.UserID == was.UserID && have.Account == was.Account && have.Gen == was.Gen {
+			f.boxes[i].State, f.boxes[i].WayID, f.boxes[i].WayMade, f.boxes[i].Gen = state, wayID, wayMade, have.Gen+1
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (f *fakeStore) BoxEnd(_ context.Context, was Box) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, have := range f.boxes {
+		if have.ID == was.ID && have.UserID == was.UserID && have.Account == was.Account && have.Gen == was.Gen {
+			f.boxes = append(f.boxes[:i], f.boxes[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (f *fakeStore) State(context.Context) (State, bool, error) {
