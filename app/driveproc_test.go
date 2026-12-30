@@ -1,0 +1,1035 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
+	"github.com/yongjohnlee80/autopanel/core/drive/format"
+	"github.com/yongjohnlee80/autopanel/core/drive/storage"
+	"github.com/yongjohnlee80/autopanel/core/drive/storage/memory"
+	hostdrive "github.com/yongjohnlee80/autopanel/host/drive"
+	hostgate "github.com/yongjohnlee80/autopanel/host/gate"
+	"github.com/yongjohnlee80/autopanel/internal/auth"
+)
+
+// chunk is the tests' chunk: a part is two of them.
+const chunk = 1 << 10
+
+// wire is the core as the process reaches it, with the line between them the
+// test's to cut.
+type wire struct {
+	hostdrive.Client
+	mu      sync.Mutex
+	down    bool   // no question is answered
+	lost    int    // the commits still to be made whose answer is lost
+	commits int    // how many were asked
+	before  func() // runs before the next commit is asked
+}
+
+func (l *wire) cut(down bool) { l.mu.Lock(); l.down = down; l.mu.Unlock() }
+func (l *wire) isDown() bool  { l.mu.Lock(); defer l.mu.Unlock(); return l.down }
+
+func (l *wire) Settings(ctx context.Context) (hostdrive.Settings, hostdrive.Status, error) {
+	if l.isDown() {
+		return hostdrive.Settings{}, "", hostdrive.ErrCoreDown
+	}
+	return l.Client.Settings(ctx)
+}
+
+func (l *wire) Claim(ctx context.Context, q hostdrive.ClaimAsk) (hostdrive.Claimed, hostdrive.Status, error) {
+	if l.isDown() {
+		return hostdrive.Claimed{}, "", hostdrive.ErrCoreDown
+	}
+	return l.Client.Claim(ctx, q)
+}
+
+func (l *wire) Renew(ctx context.Context, q hostdrive.AttemptAsk) (int64, hostdrive.Status, error) {
+	if l.isDown() {
+		return 0, "", hostdrive.ErrCoreDown
+	}
+	return l.Client.Renew(ctx, q)
+}
+
+func (l *wire) Commit(ctx context.Context, q hostdrive.CommitAsk) (hostdrive.File, hostdrive.Status, error) {
+	l.mu.Lock()
+	l.commits++
+	before, lost := l.before, l.lost > 0
+	l.before = nil
+	if lost {
+		l.lost--
+	}
+	l.mu.Unlock()
+	if before != nil {
+		before()
+	}
+	if l.isDown() {
+		return hostdrive.File{}, "", hostdrive.ErrCoreDown
+	}
+	f, st, err := l.Client.Commit(ctx, q)
+	if lost {
+		return hostdrive.File{}, "", hostdrive.ErrCoreDown
+	}
+	return f, st, err
+}
+
+func (l *wire) Read(ctx context.Context, q hostdrive.ReadAsk) (hostdrive.Source, hostdrive.Status, error) {
+	if l.isDown() {
+		return hostdrive.Source{}, "", hostdrive.ErrCoreDown
+	}
+	return l.Client.Read(ctx, q)
+}
+
+// process is the drive's process over the real core and a bucket in memory.
+type process struct {
+	*driveAsks
+	t      *testing.T
+	line   *wire
+	bucket *memory.Store
+	client *http.Client
+	logs   *lockedBuffer
+	stop   func()
+}
+
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+func (l *lockedBuffer) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
+// quick are times a test can wait for.
+func quick() hostdrive.Times {
+	return hostdrive.Times{Renew: 60 * time.Millisecond, Lease: 700 * time.Millisecond, Margin: 100 * time.Millisecond, Upload: 20 * time.Second,
+		Part: 5 * time.Second, Finish: 5 * time.Second, Check: 2 * time.Second, Again: 50 * time.Millisecond, Stall: 2 * time.Second}
+}
+
+func newProcess(t *testing.T, times hostdrive.Times, open func(storage.Store) storage.Store) *process {
+	t.Helper()
+	limits := coredrive.DefaultLimits()
+	limits.Chunk = chunk
+	p := &process{driveAsks: newDriveAsksWith(t, limits), t: t, bucket: memory.New(), logs: &lockedBuffer{}}
+	p.line = &wire{Client: p.ask}
+	srv := hostdrive.NewServer(p.line, func(s hostdrive.Settings) (storage.Store, error) {
+		if s.Bucket != "files" || s.Secret != "S3cr3t-value" || len(s.Key) != format.KeySize {
+			return nil, errors.New("not the settings that were kept")
+		}
+		if open != nil {
+			return open(p.bucket), nil
+		}
+		return p.bucket, nil
+	}, times, hostdrive.DefaultCounts(), slog.New(slog.NewTextHandler(p.logs, nil)))
+	sock := filepath.Join(t.TempDir(), "drive.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Serve(ctx, l) }()
+	p.stop = sync.OnceFunc(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("the process ended with %v", err)
+		}
+	})
+	t.Cleanup(p.stop)
+	p.client = &http.Client{Transport: &http.Transport{DisableCompression: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+		}}}
+	t.Cleanup(p.client.CloseIdleConnections)
+	return p
+}
+
+// member is someone signed in on the application host.
+type member struct{ name, cookie, csrf string }
+
+func (p *process) member(name string) member {
+	p.t.Helper()
+	c, x := p.signIn(p.t, hostgate.HostApp, name)
+	return member{name, c, x}
+}
+
+func (p *process) ticket(m member, ask coredrive.Upload) string {
+	p.t.Helper()
+	h := auth.SessionHash(m.cookie)
+	ticket, err := p.drive.Begin(context.Background(), p.ids[m.name], h[:], ask)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return ticket
+}
+
+// put is an upload's request, as the page sends it and the gate passes it.
+func (p *process) put(ctx context.Context, m member, ticket string, body io.Reader, length int64) *http.Request {
+	r, err := http.NewRequestWithContext(ctx, http.MethodPut, "http://"+webHost+hostdrive.UploadPath+ticket, body)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	r.ContentLength = length
+	r.Header.Set("Cookie", hostgate.SessionCookie+"="+m.cookie)
+	r.Header.Set("X-AP-CSRF", m.csrf)
+	r.Header.Set("Origin", webOrigin)
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	r.Header.Set("X-Forwarded-For", "203.0.113.9")
+	return r
+}
+
+type answered struct {
+	status int
+	body   []byte
+	header http.Header
+	err    error // the body's
+}
+
+func (a answered) name() string {
+	var e struct {
+		Error struct{ Name string }
+	}
+	_ = json.Unmarshal(a.body, &e)
+	return e.Error.Name
+}
+
+func (p *process) do(r *http.Request) answered {
+	p.t.Helper()
+	res, err := p.client.Do(r)
+	if err != nil {
+		p.t.Fatalf("%s %s: %v", r.Method, r.URL.Path, err)
+	}
+	defer res.Body.Close()
+	b, err := io.ReadAll(res.Body)
+	return answered{res.StatusCode, b, res.Header, err}
+}
+
+func (p *process) send(m member, ask coredrive.Upload, body []byte) answered {
+	p.t.Helper()
+	ask.Size = int64(len(body))
+	return p.do(p.put(context.Background(), m, p.ticket(m, ask), bytes.NewReader(body), ask.Size))
+}
+
+// kept uploads a file and answers its number.
+func (p *process) kept(m member, name string, body []byte) int64 {
+	p.t.Helper()
+	a := p.send(m, coredrive.Upload{Name: name}, body)
+	var f hostdrive.File
+	if a.status != http.StatusOK || json.Unmarshal(a.body, &f) != nil || f.ID == 0 || f.Name != name || f.Size != int64(len(body)) {
+		p.t.Fatalf("the upload of %q: %d %s\n%s", name, a.status, a.body, p.logs)
+	}
+	return f.ID
+}
+
+func (p *process) get(m member, id int64, header ...string) *http.Request {
+	r, err := http.NewRequest(http.MethodGet, "http://"+webHost+hostdrive.DownloadPath+strconv.FormatInt(id, 10), nil)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	r.Header.Set("Cookie", hostgate.SessionCookie+"="+m.cookie)
+	r.Header.Set("X-Forwarded-For", "203.0.113.9")
+	for i := 0; i < len(header); i += 2 {
+		r.Header.Set(header[i], header[i+1])
+	}
+	return r
+}
+
+// holds checks what is left of everything: how many objects and unfinished
+// uploads the bucket has, and a member's figures.
+func (p *process) holds(name string, objects, unfinished int, used, reserved int64) {
+	p.t.Helper()
+	ctx := context.Background()
+	var o []string
+	var u []storage.Unfinished
+	var q, sums coredrive.Quota
+	p.until("what is left of it", func() bool {
+		o, _, _ = p.bucket.Objects(ctx, "")
+		u, _, _ = p.bucket.Unfinished(ctx, "")
+		q, sums, _ = p.drive.Figures(ctx, p.ids[name])
+		return len(o) == objects && len(u) == unfinished && q.Used == used && q.Reserved == reserved && sums.Used == used && sums.Reserved == reserved
+	}, func() string {
+		return fmt.Sprintf("%d objects, %d unfinished, %+v, counted %+v; want %d, %d, used %d, reserved %d\n%s", len(o), len(u), q, sums, objects, unfinished, used, reserved, p.logs)
+	})
+}
+
+func (p *process) until(what string, is func() bool, say func() string) {
+	p.t.Helper()
+	for end := time.Now().Add(10 * time.Second); !is(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			p.t.Fatalf("%s never came: %s", what, say())
+		}
+	}
+}
+
+func (p *process) share(owner member, node int64, with, access string) {
+	p.t.Helper()
+	if err := p.drive.SetShare(context.Background(), p.ids[owner.name], node, with, access); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func noise(n int) []byte {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return b
+}
+
+// TestFilesGoUpAndComeDown: every size about a chunk's and a part's edge,
+// whole and by ranges, with the headers of a file that is saved and never
+// shown; and the bucket holds none of the plaintext.
+func TestFilesGoUpAndComeDown(t *testing.T) {
+	p := newProcess(t, quick(), nil)
+	vera, used := p.member("vera"), int64(0)
+	for i, size := range []int{0, 1, chunk - 1, chunk, chunk + 1, 2 * chunk, 2*chunk + 1, 4 * chunk, 5*chunk + 7} {
+		body := noise(size)
+		id := p.kept(vera, fmt.Sprintf("f%d", i), body)
+		used += int64(size)
+		p.holds("vera", i+1, 0, used, 0)
+		a := p.do(p.get(vera, id))
+		if a.status != http.StatusOK || a.err != nil || !bytes.Equal(a.body, body) || a.header.Get("Content-Length") != strconv.Itoa(size) {
+			t.Fatalf("%d bytes came down as %d of %d, %v", size, a.status, len(a.body), a.err)
+		}
+		for k, want := range map[string]string{"Content-Type": "application/octet-stream", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+			"Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; sandbox", "Cross-Origin-Resource-Policy": "same-origin", "Referrer-Policy": "no-referrer",
+			"Content-Disposition": fmt.Sprintf(`attachment; filename="f%d"; filename*=UTF-8''f%d`, i, i), "Accept-Ranges": "bytes"} {
+			if got := a.header.Get(k); got != want {
+				t.Errorf("%s: %q, want %q", k, got, want)
+			}
+		}
+		for _, span := range [][2]int{{0, 1}, {size - 1, size}, {chunk - 1, chunk + 1}, {chunk, size}, {1, size - 1}} {
+			from, to := span[0], min(span[1], size)
+			if from < 0 || from >= to {
+				continue
+			}
+			a := p.do(p.get(vera, id, "Range", fmt.Sprintf("bytes=%d-%d", from, to-1)))
+			if a.status != http.StatusPartialContent || !bytes.Equal(a.body, body[from:to]) || a.header.Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", from, to-1, size) ||
+				a.header.Get("Content-Security-Policy") == "" || !strings.HasPrefix(a.header.Get("Content-Disposition"), "attachment;") {
+				t.Errorf("%d bytes, from %d to %d: %d, %d bytes, %q", size, from, to, a.status, len(a.body), a.header.Get("Content-Range"))
+			}
+		}
+		head := p.get(vera, id)
+		head.Method = http.MethodHead
+		if a := p.do(head); a.status != http.StatusOK || a.header.Get("Content-Length") != strconv.Itoa(size) || len(a.body) != 0 {
+			t.Errorf("HEAD of %d bytes: %d, %v", size, a.status, a.header)
+		}
+	}
+	secret := bytes.Repeat([]byte("the plaintext of a member "), 100)
+	p.kept(vera, "secret", secret)
+	names, _, _ := p.bucket.Objects(context.Background(), "")
+	for _, n := range names {
+		length, _ := p.bucket.Length(context.Background(), n)
+		body, _, err := p.bucket.Read(context.Background(), n, 0, length)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := io.ReadAll(body); bytes.Contains(b, []byte("plaintext")) || strings.Contains(n, "secret") {
+			t.Fatal("the bucket holds a file's bytes or its name in the clear")
+		}
+	}
+}
+
+// TestARangeOfAFile: what is one range, what is none, and what is past the
+// end; and a browser that goes on with a content that was replaced gets the
+// new file whole, never one file's end on another's beginning.
+func TestARangeOfAFile(t *testing.T) {
+	p := newProcess(t, quick(), nil)
+	vera, body := p.member("vera"), noise(3000)
+	id := p.kept(vera, "f", body)
+	whole := func(h string) (string, int, []byte) { return h, http.StatusOK, body }
+	for _, c := range []func() (string, int, []byte){
+		func() (string, int, []byte) { return "bytes=2990-", 206, body[2990:] },
+		func() (string, int, []byte) { return "bytes=-10", 206, body[2990:] },
+		func() (string, int, []byte) { return "bytes=-9999", 206, body },
+		func() (string, int, []byte) { return "bytes=10-99999999999999999999999", 206, body[10:] },
+		func() (string, int, []byte) { return "bytes=3000-", 416, nil },
+		func() (string, int, []byte) { return "bytes=99999999999999999999999-", 416, nil },
+		func() (string, int, []byte) { return "bytes=-0", 416, nil },
+		func() (string, int, []byte) { return whole("bytes=0-1,5-6") },
+		func() (string, int, []byte) { return whole("bytes=9-3") },
+		func() (string, int, []byte) { return whole("bytes=a-b") },
+		func() (string, int, []byte) { return whole("lines=1-2") },
+		func() (string, int, []byte) { return whole("bytes=-") },
+		func() (string, int, []byte) { return whole("bytes=+1-2") },
+	} {
+		h, status, want := c()
+		a := p.do(p.get(vera, id, "Range", h))
+		if a.status != status || status != 416 && !bytes.Equal(a.body, want) {
+			t.Errorf("%q: %d and %d bytes, want %d and %d", h, a.status, len(a.body), status, len(want))
+		}
+		if status == 416 && (a.header.Get("Content-Range") != "bytes */3000" || a.name() != "drive.no_range" || a.header.Get("Content-Disposition") != "" || a.header.Get("X-Content-Type-Options") != "nosniff") {
+			t.Errorf("%q: %v, %s", h, a.header, a.body)
+		}
+	}
+	mark := p.do(p.get(vera, id)).header.Get("ETag")
+	if a := p.do(p.get(vera, id, "Range", "bytes=5-9", "If-Range", mark)); a.status != 206 || !bytes.Equal(a.body, body[5:10]) {
+		t.Errorf("going on with the same content: %d", a.status)
+	}
+	next := noise(3000)
+	if a := p.send(vera, coredrive.Upload{File: id}, next); a.status != 200 {
+		t.Fatalf("the replacement: %d %s", a.status, a.body)
+	}
+	if a := p.do(p.get(vera, id, "Range", "bytes=5-9", "If-Range", mark)); a.status != 200 || !bytes.Equal(a.body, next) {
+		t.Errorf("going on with a content that was replaced: %d, %d bytes", a.status, len(a.body))
+	}
+}
+
+// TestANameNeverEndsTheHeader: each kind of name, and that no header but the
+// expected ones appears.
+func TestANameNeverEndsTheHeader(t *testing.T) {
+	p := newProcess(t, quick(), nil)
+	vera := p.member("vera")
+	for name, want := range map[string]string{
+		`a"b.txt`:              `attachment; filename="a_b.txt"; filename*=UTF-8''a%22b.txt`,
+		`c:\x;y`:               `attachment; filename="c__x_y"; filename*=UTF-8''c%3A%5Cx%3By`,
+		"보고서.pdf":              `attachment; filename="_________.pdf"; filename*=UTF-8''%EB%B3%B4%EA%B3%A0%EC%84%9C.pdf`,
+		"100% (it's).html":     `attachment; filename="100_ (it's).html"; filename*=UTF-8''100%25%20%28it%27s%29.html`,
+		`x"; filename="y.html`: `attachment; filename="x__ filename=_y.html"; filename*=UTF-8''x%22%3B%20filename%3D%22y.html`,
+	} {
+		a := p.do(p.get(vera, p.kept(vera, name, []byte("x"))))
+		if got := a.header.Values("Content-Disposition"); len(got) != 1 || got[0] != want {
+			t.Errorf("%q is sent as %q, want %q", name, got, want)
+		}
+	}
+}
+
+// TestABodyIsTheSizeThatWasAskedFor: one that is shorter or longer, with its
+// length said or not, makes no file and leaves nothing.
+func TestABodyIsTheSizeThatWasAskedFor(t *testing.T) {
+	p := newProcess(t, quick(), nil)
+	vera := p.member("vera")
+	for _, size := range []int64{0, 10, 2 * chunk, 5 * chunk} {
+		for _, got := range []int64{size - 1, size + 1, size + 3*chunk} {
+			for _, said := range []bool{true, false} {
+				if got < 0 {
+					continue
+				}
+				length := int64(-1)
+				if said {
+					length = got
+				}
+				a := p.do(p.put(context.Background(), vera, p.ticket(vera, coredrive.Upload{Name: "f", Size: size}), io.LimitReader(rand.Reader, got), length))
+				if a.status != http.StatusBadRequest || a.name() != "drive.bad_size" {
+					t.Errorf("%d bytes for %d (said: %v): %d %s", got, size, said, a.status, a.body)
+				}
+				p.holds("vera", 0, 0, 0, 0)
+			}
+		}
+	}
+}
+
+// TestATicketGoesUpOnce: of two uploads with one ticket at once, one makes
+// the file.
+func TestATicketGoesUpOnce(t *testing.T) {
+	p := newProcess(t, quick(), nil)
+	vera, body := p.member("vera"), noise(5*chunk)
+	ticket := p.ticket(vera, coredrive.Upload{Name: "f", Size: int64(len(body))})
+	got := make(chan answered, 2)
+	for range 2 {
+		r := p.put(context.Background(), vera, ticket, bytes.NewReader(body), int64(len(body)))
+		go func() {
+			res, err := p.client.Do(r)
+			if err != nil { // refused while its body was still being sent
+				got <- answered{err: err}
+				return
+			}
+			defer res.Body.Close()
+			b, _ := io.ReadAll(res.Body)
+			got <- answered{status: res.StatusCode, body: b}
+		}()
+	}
+	made := 0
+	for range 2 {
+		if a := <-got; a.status == http.StatusOK {
+			made++
+		} else if a.err == nil && a.name() != "drive.no_upload" {
+			t.Errorf("the other: %d %s", a.status, a.body)
+		}
+	}
+	if made != 1 {
+		t.Fatalf("%d uploads of one ticket were kept", made)
+	}
+	p.holds("vera", 1, 0, int64(len(body)), 0)
+}
+
+// slowBody gives its first bytes, says so, and waits.
+type slowBody struct {
+	first []byte
+	sent  chan struct{}
+	more  chan struct{}
+	once  sync.Once
+}
+
+func (b *slowBody) Read(p []byte) (int, error) {
+	if len(b.first) > 0 {
+		n := copy(p, b.first)
+		b.first = b.first[n:]
+		return n, nil
+	}
+	b.once.Do(func() { close(b.sent) })
+	<-b.more
+	return 0, io.ErrUnexpectedEOF
+}
+
+// TestABrowserThatGoes: before the last byte, the upload is given up; once
+// the whole body is there, while the bucket finishes, the file is kept.
+func TestABrowserThatGoes(t *testing.T) {
+	for name, size := range map[string]int{"a small file": 100, "a file in parts": 5 * chunk} {
+		t.Run(name, func(t *testing.T) {
+			p := newProcess(t, quick(), nil)
+			vera, body := p.member("vera"), noise(size)
+			ticket := p.ticket(vera, coredrive.Upload{Name: "f", Size: int64(size)})
+			ctx, gone := context.WithCancel(context.Background())
+			slow := &slowBody{first: bytes.Clone(body[:size-1]), sent: make(chan struct{}), more: make(chan struct{})}
+			ended := make(chan error, 1)
+			go func() { _, err := p.client.Do(p.put(ctx, vera, ticket, slow, int64(size))); ended <- err }()
+			<-slow.sent
+			p.holdsReserved("vera", int64(size)) // the control: it was there
+			gone()
+			close(slow.more) // Go's client waits for a read of the body it has begun
+			if err := <-ended; err == nil {
+				t.Fatal("the browser was not gone")
+			}
+			p.holds("vera", 0, 0, 0, 0)
+
+			arrived, release := p.bucket.Hold()
+			ctx, gone = context.WithCancel(context.Background())
+			ticket = p.ticket(vera, coredrive.Upload{Name: "f", Size: int64(size)})
+			go func() {
+				_, err := p.client.Do(p.put(ctx, vera, ticket, bytes.NewReader(body), int64(size)))
+				ended <- err
+			}()
+			<-arrived
+			if size <= 2*chunk { // a put whole: the body is read, and the browser still waits on it
+				release()
+				if err := <-ended; err != nil {
+					t.Fatal(err)
+				}
+				gone()
+			} else {
+				gone()
+				if err := <-ended; err == nil {
+					t.Fatal("the browser was not gone")
+				}
+				time.Sleep(50 * time.Millisecond) // the process has heard of it by now
+				release()
+			}
+			p.holds("vera", 1, 0, int64(size), 0)
+		})
+	}
+}
+
+func (p *process) holdsReserved(name string, want int64) {
+	p.t.Helper()
+	q, _, err := p.drive.Figures(context.Background(), p.ids[name])
+	if err != nil || q.Reserved != want {
+		p.t.Fatalf("reserved: %+v, %v; want %d", q, err, want)
+	}
+}
+
+// TestABucketThatFails: a part cut off is sent again; a finish whose answer
+// was lost is settled by the object; one that was refused, and a bucket out
+// of reach, make no file and leave nothing the bucket can still be asked to
+// remove.
+func TestABucketThatFails(t *testing.T) {
+	body := noise(5 * chunk)
+	size := int64(len(body))
+	for name, c := range map[string]struct {
+		arm  func(*memory.Store)
+		kept bool
+	}{
+		"a part cut off":          {(*memory.Store).PartCut, true},
+		"a finish answered never": {(*memory.Store).FinishLost, true},
+		"a finish refused":        {(*memory.Store).FinishRefused, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProcess(t, quick(), nil)
+			vera := p.member("vera")
+			c.arm(p.bucket)
+			a := p.send(vera, coredrive.Upload{Name: "f"}, body)
+			if c.kept {
+				if a.status != 200 {
+					t.Fatalf("%d %s\n%s", a.status, a.body, p.logs)
+				}
+				p.holds("vera", 1, 0, size, 0)
+				return
+			}
+			if a.status != 503 || a.name() != "drive.failed" {
+				t.Fatalf("%d %s", a.status, a.body)
+			}
+			p.holds("vera", 0, 0, 0, 0)
+			p.kept(vera, "f", body) // and the next upload is made
+		})
+	}
+	t.Run("out of reach", func(t *testing.T) {
+		p := newProcess(t, quick(), nil)
+		vera := p.member("vera")
+		id := p.kept(vera, "there", body)
+		p.bucket.Down(errors.New("no route"))
+		for _, b := range [][]byte{body, body[:10]} {
+			if a := p.send(vera, coredrive.Upload{Name: "f"}, b); a.status != 503 {
+				t.Errorf("an upload: %d %s", a.status, a.body)
+			}
+		}
+		if a := p.do(p.get(vera, id)); a.status != 503 || a.name() != "drive.unavailable" || a.header.Get("Content-Disposition") != "" {
+			t.Errorf("a download: %d %s", a.status, a.body)
+		}
+		p.bucket.Down(nil)
+		p.holds("vera", 1, 0, size, 0)
+	})
+}
+
+// TestACommitWithNoAnswer: said again with the same attempt, it is one file,
+// counted once. When no answer ever comes, nothing is removed on a guess.
+func TestACommitWithNoAnswer(t *testing.T) {
+	p := newProcess(t, quick(), nil)
+	vera, body := p.member("vera"), noise(5*chunk)
+	p.line.lost = 2
+	id := p.kept(vera, "f", body)
+	if p.line.commits != 3 {
+		t.Errorf("%d commits were asked, want 3", p.line.commits)
+	}
+	p.holds("vera", 1, 0, int64(len(body)), 0)
+	if a := p.do(p.get(vera, id)); !bytes.Equal(a.body, body) {
+		t.Error("the file is not what was sent")
+	}
+	p.line.mu.Lock()
+	p.line.before = func() { p.line.cut(true) }
+	p.line.mu.Unlock()
+	a := p.send(vera, coredrive.Upload{Name: "g"}, body)
+	if a.status != 503 || a.name() != "drive.unsure" {
+		t.Fatalf("a commit never answered: %d %s", a.status, a.body)
+	}
+	p.line.cut(false)
+	p.holds("vera", 2, 0, int64(len(body)), int64(len(body))) // the object stays, for the core to settle
+}
+
+// TestARightThatEndsBeforeTheCommit: the object is made, the commit refused,
+// and the object removed again.
+func TestARightThatEndsBeforeTheCommit(t *testing.T) {
+	for name, size := range map[string]int{"whole": 10, "in parts": 5 * chunk} {
+		t.Run(name, func(t *testing.T) {
+			p := newProcess(t, quick(), nil)
+			vera, neo := p.member("vera"), p.member("neo")
+			dir, err := p.drive.AddFolder(context.Background(), p.ids["vera"], 0, "ours")
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.share(vera, dir.ID, "neo", "write")
+			p.line.before = func() {
+				if o, _, _ := p.bucket.Objects(context.Background(), ""); len(o) != 1 { // the control
+					t.Errorf("%d objects before the commit", len(o))
+				}
+				p.share(vera, dir.ID, "neo", "none")
+			}
+			a := p.send(neo, coredrive.Upload{Folder: dir.ID, Name: "f"}, noise(size))
+			if a.status != http.StatusConflict || a.name() != "drive.stopped" {
+				t.Fatalf("%d %s", a.status, a.body)
+			}
+			p.holds("vera", 0, 0, 0, 0)
+		})
+	}
+}
+
+// TestALeaseIsKeptWhileSomethingMoves: a finish held past the lease is
+// renewed and commits; a body that stops is not, and ends with it; a core
+// that is gone extends nothing; and one the core has ended stops at its next
+// word.
+func TestALeaseIsKeptWhileSomethingMoves(t *testing.T) {
+	size := int64(5 * chunk)
+	begin := func(p *process, m member, body io.Reader) chan answered {
+		got, r := make(chan answered, 1), p.put(context.Background(), m, p.ticket(m, coredrive.Upload{Name: "f", Size: size}), body, size)
+		go func() {
+			res, err := p.client.Do(r)
+			if err != nil {
+				got <- answered{err: err}
+				return
+			}
+			defer res.Body.Close()
+			b, err := io.ReadAll(res.Body)
+			got <- answered{status: res.StatusCode, body: b, err: err}
+		}()
+		return got
+	}
+	t.Run("a long finish", func(t *testing.T) {
+		p := newProcess(t, quick(), nil)
+		vera := p.member("vera")
+		arrived, release := p.bucket.Hold()
+		got := begin(p, vera, bytes.NewReader(noise(int(size))))
+		<-arrived
+		time.Sleep(quick().Lease * 2)
+		release()
+		if a := <-got; a.status != 200 {
+			t.Fatalf("%d %s %v\n%s", a.status, a.body, a.err, p.logs)
+		}
+		p.holds("vera", 1, 0, size, 0)
+	})
+	t.Run("a finish past its own time", func(t *testing.T) {
+		times := quick()
+		times.Finish = 100 * time.Millisecond
+		p := newProcess(t, times, nil)
+		vera := p.member("vera")
+		arrived, release := p.bucket.Hold()
+		got := begin(p, vera, bytes.NewReader(noise(int(size))))
+		<-arrived
+		if a := <-got; a.status != 503 || a.name() != "drive.failed" {
+			t.Fatalf("%d %s %v", a.status, a.body, a.err)
+		}
+		release()
+		p.holds("vera", 0, 0, 0, 0)
+	})
+	stalled := func(t *testing.T, during func(p *process), want string) {
+		p := newProcess(t, quick(), nil)
+		vera := p.member("vera")
+		slow := &slowBody{first: noise(3 * chunk), sent: make(chan struct{}), more: make(chan struct{})}
+		defer close(slow.more)
+		began := time.Now()
+		got := begin(p, vera, slow)
+		<-slow.sent
+		during(p)
+		a := <-got
+		if a.err == nil && a.name() != want { // an answer may meet a body still being sent
+			t.Errorf("%d %s", a.status, a.body)
+		}
+		if took := time.Since(began); took > 5*time.Second {
+			t.Errorf("it ended after %s", took)
+		}
+		p.line.cut(false)
+		if want == "drive.stalled" {
+			p.holds("vera", 0, 0, 0, 0)
+		}
+	}
+	t.Run("a body that stops", func(t *testing.T) { stalled(t, func(*process) {}, "drive.stalled") })
+	t.Run("ended by the core", func(t *testing.T) {
+		p := newProcess(t, quick(), nil)
+		vera := p.member("vera")
+		arrived, release := p.bucket.Hold()
+		got := begin(p, vera, bytes.NewReader(noise(int(size))))
+		<-arrived
+		if err := p.drive.RemoveDrive(context.Background(), p.ids["ada"], "vera"); err != nil {
+			t.Fatal(err)
+		}
+		if a := <-got; a.status != 409 || a.name() != "drive.stopped" {
+			t.Errorf("%d %s %v", a.status, a.body, a.err)
+		}
+		release()
+		p.holds("vera", 0, 0, 0, 0)
+	})
+	t.Run("a core that is gone", func(t *testing.T) {
+		p := newProcess(t, quick(), nil)
+		vera := p.member("vera")
+		arrived, release := p.bucket.Hold()
+		defer release()
+		got := begin(p, vera, bytes.NewReader(noise(int(size))))
+		<-arrived
+		began := time.Now()
+		p.line.cut(true)
+		if a := <-got; a.status != http.StatusRequestTimeout {
+			t.Errorf("%d %s %v", a.status, a.body, a.err)
+		}
+		if took := time.Since(began); took > quick().Lease+time.Second {
+			t.Errorf("it went on for %s after the core was gone", took)
+		}
+	})
+}
+
+// slowly gives a browser's answer a little at a time.
+func (p *process) slowly(r *http.Request, during func(read int)) (got []byte, err error) {
+	p.t.Helper()
+	res, err := p.client.Do(r)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b := make([]byte, 16<<10)
+	for {
+		n, err := res.Body.Read(b)
+		got = append(got, b[:n]...)
+		during(len(got))
+		if err != nil {
+			if err == io.EOF {
+				err = nil
+			}
+			return got, err
+		}
+	}
+}
+
+// TestADownloadEndsWhenItMust: the right gone, the content replaced, the
+// core gone, the bucket still: each ends a download that runs, short, so that
+// the browser sees a transfer that broke. The control runs to its end under
+// the same slow reading.
+func TestADownloadEndsWhenItMust(t *testing.T) {
+	body := noise(6 << 20) // more than the sockets hold
+	for name, c := range map[string]struct {
+		during func(p *process, vera member, id int64)
+		whole  bool
+	}{
+		"nothing changes":      {func(*process, member, int64) {}, true},
+		"the share ends":       {func(p *process, vera member, id int64) { p.share(vera, id, "neo", "none") }, false},
+		"the content replaced": {func(p *process, vera member, id int64) { p.send(vera, coredrive.Upload{File: id}, []byte("new")) }, false},
+		"the core is gone":     {func(p *process, _ member, _ int64) { p.line.cut(true) }, false},
+		"the drive turned off": {func(p *process, _ member, _ int64) { _ = p.sw.Set(context.Background(), false) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProcess(t, quick(), nil)
+			vera, neo := p.member("vera"), p.member("neo")
+			id := p.kept(vera, "f", body)
+			p.share(vera, id, "neo", "read")
+			var once sync.Once
+			got, err := p.slowly(p.get(neo, id), func(read int) {
+				once.Do(func() { c.during(p, vera, id); time.Sleep(6 * quick().Again) })
+			})
+			if whole := err == nil && bytes.Equal(got, body); whole != c.whole {
+				t.Errorf("%d of %d bytes, %v", len(got), len(body), err)
+			}
+			if !c.whole && (len(got) >= len(body) || !bytes.HasPrefix(body, got)) {
+				t.Errorf("cut short it gave %d bytes, or not the file's", len(got))
+			}
+		})
+	}
+}
+
+// broken is a bucket that hands back something else, or nothing.
+type broken struct {
+	storage.Store
+	mu   sync.Mutex
+	at   int64 // the byte of the object that is changed; -1: none
+	hang bool  // a read gives its first bytes and stops
+}
+
+type changed struct {
+	io.ReadCloser
+	b  *broken
+	at int64
+	c  context.Context
+}
+
+func (b *broken) Read(ctx context.Context, object string, from, to int64) (io.ReadCloser, int64, error) {
+	body, n, err := b.Store.Read(ctx, object, from, to)
+	if err != nil {
+		return nil, 0, err
+	}
+	return &changed{body, b, from, ctx}, n, nil
+}
+
+func (c *changed) Read(p []byte) (int, error) {
+	c.b.mu.Lock()
+	hang, at := c.b.hang, c.b.at
+	c.b.mu.Unlock()
+	if hang && c.at > chunk {
+		<-c.c.Done()
+		return 0, c.c.Err()
+	}
+	n, err := c.ReadCloser.Read(p)
+	if at >= c.at && at < c.at+int64(n) {
+		p[at-c.at] ^= 1
+	}
+	c.at += int64(n)
+	return n, err
+}
+
+// TestAFileThatIsDamaged: a chunk that fails before any byte was sent is a
+// status; one after is a response cut short with every byte before it right;
+// both are recorded, by the content's number and never the file's name. A
+// bucket that stops giving is ended by the stall's time.
+func TestAFileThatIsDamaged(t *testing.T) {
+	b := &broken{at: -1}
+	times := quick()
+	times.Stall = 300 * time.Millisecond
+	p := newProcess(t, times, func(s storage.Store) storage.Store { b.Store = s; return b })
+	vera, body := p.member("vera"), noise(3*chunk)
+	id := p.kept(vera, "my-diary", body)
+	set := func(at int64, hang bool) { b.mu.Lock(); b.at, b.hang = at, hang; b.mu.Unlock() }
+	fetch := func(header ...string) (int, []byte, string, error) {
+		res, err := p.client.Do(p.get(vera, id, header...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		got, err := io.ReadAll(res.Body)
+		return res.StatusCode, got, answered{body: got}.name(), err
+	}
+	set(5, false)
+	if status, _, name, err := fetch(); status != http.StatusBadGateway || name != "drive.damaged" || err != nil {
+		t.Errorf("the first chunk damaged: %d %q %v", status, name, err)
+	}
+	set(2*(chunk+format.Tag)+5, false)
+	if status, got, _, err := fetch(); status != 200 || err == nil || !bytes.Equal(got, body[:2*chunk]) {
+		t.Errorf("the third chunk damaged: %d, %d bytes, %v", status, len(got), err)
+	}
+	if status, got, _, err := fetch("Range", "bytes=0-99"); status != 206 || err != nil || !bytes.Equal(got, body[:100]) {
+		t.Errorf("a range that does not touch it: %d, %d bytes, %v", status, len(got), err)
+	}
+	if n := strings.Count(p.logs.String(), "damaged or gone"); n != 2 || strings.Contains(p.logs.String(), "diary") {
+		t.Errorf("recorded %d times:\n%s", n, p.logs)
+	}
+	set(-1, true)
+	began := time.Now()
+	if _, _, _, err := fetch(); err == nil || time.Since(began) > 3*time.Second {
+		t.Errorf("a bucket that stopped: %v after %s", err, time.Since(began))
+	}
+	set(-1, false)
+	names, _, _ := p.bucket.Objects(context.Background(), "")
+	if err := p.bucket.Remove(context.Background(), names[0]); err != nil {
+		t.Fatal(err)
+	}
+	if status, _, name, _ := fetch(); status != http.StatusBadGateway || name != "drive.damaged" {
+		t.Errorf("the object gone: %d %q", status, name)
+	}
+}
+
+// TestWhatTheProcessRefuses: before anything is asked of the bucket. A file
+// that is hidden and one that is not there are the same bytes and headers.
+func TestWhatTheProcessRefuses(t *testing.T) {
+	p := newProcess(t, quick(), nil)
+	vera, neo, ada := p.member("vera"), p.member("neo"), p.member("ada")
+	id := p.kept(vera, "f", []byte("hidden"))
+	for _, m := range []member{neo, ada} { // an administrator too
+		hidden, none := p.do(p.get(m, id)), p.do(p.get(m, 1<<40))
+		hidden.header.Del("Date")
+		none.header.Del("Date")
+		if hidden.status != 404 || none.status != 404 || !bytes.Equal(hidden.body, none.body) || fmt.Sprint(hidden.header) != fmt.Sprint(none.header) {
+			t.Errorf("%s: hidden %d %s %v; none %d %s %v", m.name, hidden.status, hidden.body, hidden.header, none.status, none.body, none.header)
+		}
+	}
+	if a := p.do(p.get(member{}, id)); a.status != 401 {
+		t.Errorf("nobody: %d %s", a.status, a.body)
+	}
+	bare := p.put(context.Background(), vera, p.ticket(vera, coredrive.Upload{Name: "g", Size: 1}), strings.NewReader("x"), 1)
+	bare.Header.Del("X-AP-CSRF")
+	if a := p.do(bare); a.status != 403 {
+		t.Errorf("an upload with no second token: %d %s", a.status, a.body)
+	}
+	for path, want := range map[string]int{"/v1/drive/": 404, "/v1/drive/file/": 404, "/v1/drive/file/x": 404, "/v1/drive/file/-1": 404, "/v1/drive/file/0": 404,
+		"/v1/drive/file/01": 404, "/v1/drive/file/1/2": 404, "/v1/drive/upload/": 404, "/v1/drive/upload/a/b": 404, "/v1/drive/upload/abc": 405, "/": 404} {
+		r := p.get(vera, 1)
+		r.URL.Path = path
+		if a := p.do(r); a.status != want || a.header.Get("X-Content-Type-Options") != "nosniff" || strings.Contains(string(a.body), "abc") {
+			t.Errorf("GET %s: %d %s, want %d", path, a.status, a.body, want)
+		}
+	}
+	del := p.get(vera, id)
+	del.Method = http.MethodDelete
+	if a := p.do(del); a.status != 405 || a.header.Get("Allow") != "GET, HEAD" {
+		t.Errorf("DELETE: %d", a.status)
+	}
+	if err := p.drive.Trash(context.Background(), p.ids["vera"], id); err != nil {
+		t.Fatal(err)
+	}
+	if a := p.do(p.get(vera, id)); a.status != 409 || a.name() != "drive.trashed" {
+		t.Errorf("one's own file in the trash: %d %s", a.status, a.body)
+	}
+	p.line.cut(true)
+	for _, r := range []*http.Request{p.get(vera, id), p.put(context.Background(), vera, "t", strings.NewReader("x"), 1)} {
+		if a := p.do(r); a.status != 503 || a.header.Get("Retry-After") == "" {
+			t.Errorf("%s with no core: %d %s", r.Method, a.status, a.body)
+		}
+	}
+}
+
+// TestTransfersAtOnce: four downloads a member and eight in all; the next is
+// told to come back, and one that ends makes room.
+func TestTransfersAtOnce(t *testing.T) {
+	times := quick()
+	times.Stall = 10 * time.Second
+	p := newProcess(t, times, nil)
+	vera, neo, ada := p.member("vera"), p.member("neo"), p.member("ada")
+	id := p.kept(vera, "f", noise(6<<20))
+	p.share(vera, id, "neo", "read")
+	p.share(vera, id, "ada", "read")
+	var open []*http.Response
+	start := func(m member) int {
+		res, err := p.client.Do(p.get(m, id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode != 200 {
+			_ = res.Body.Close()
+			return res.StatusCode
+		}
+		open = append(open, res) // its body is not read: it stays
+		return 200
+	}
+	defer func() {
+		for _, r := range open {
+			_ = r.Body.Close()
+		}
+	}()
+	for _, m := range []member{vera, neo} {
+		for i := range 4 {
+			if got := start(m); got != 200 {
+				t.Fatalf("%s's download %d: %d", m.name, i+1, got)
+			}
+		}
+		if m.name == "vera" {
+			if got := start(vera); got != 503 {
+				t.Errorf("a member's fifth: %d", got)
+			}
+		}
+	}
+	if got := start(ada); got != 503 {
+		t.Errorf("the ninth in all: %d", got)
+	}
+	_ = open[0].Body.Close()
+	open = open[1:]
+	p.until("a place", func() bool { return start(ada) == 200 }, func() string { return "still busy" })
+}
+
+// TestAProcessThatStops: an upload under way is given up, and what it owes
+// is done before the process ends.
+func TestAProcessThatStops(t *testing.T) {
+	p := newProcess(t, quick(), nil)
+	vera := p.member("vera")
+	slow := &slowBody{first: noise(3 * chunk), sent: make(chan struct{}), more: make(chan struct{})}
+	defer close(slow.more)
+	r := p.put(context.Background(), vera, p.ticket(vera, coredrive.Upload{Name: "f", Size: 5 * chunk}), slow, 5*chunk)
+	go func() {
+		if res, err := p.client.Do(r); err == nil {
+			_ = res.Body.Close()
+		}
+	}()
+	<-slow.sent
+	p.until("its first part", func() bool { u, _, _ := p.bucket.Unfinished(context.Background(), ""); return len(u) == 1 }, func() string { return "no upload" })
+	began := time.Now()
+	p.stop()
+	if took := time.Since(began); took > 4*time.Second {
+		t.Errorf("it took %s to stop", took)
+	}
+	p.holds("vera", 0, 0, 0, 0)
+}
+
+// TestANewKeyOfTheBuckets: the process asks for the settings again when the
+// core names a newer generation, and not at every request.
+func TestANewKeyOfTheBuckets(t *testing.T) {
+	opened := 0
+	p := newProcess(t, quick(), func(s storage.Store) storage.Store { opened++; return s })
+	vera := p.member("vera")
+	id := p.kept(vera, "f", []byte("x"))
+	p.kept(vera, "g", []byte("y"))
+	if opened != 1 {
+		t.Fatalf("the bucket was opened %d times", opened)
+	}
+	if _, err := p.keep.Set(context.Background(), coredrive.Bucket{Endpoint: "https://s3.example.com", Region: "auto", Name: "files", KeyID: "id2"}, "S3cr3t-value"); err != nil {
+		t.Fatal(err)
+	}
+	if a := p.do(p.get(vera, id)); a.status != 200 || string(a.body) != "x" || opened != 2 {
+		t.Errorf("after a new key: %d %q, opened %d times", a.status, a.body, opened)
+	}
+}
