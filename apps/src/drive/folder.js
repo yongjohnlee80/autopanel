@@ -20,7 +20,7 @@ export function may(entry, at) {
   // One that is shared by itself is its owner's to name; one in a shared folder
   // is named and moved by whoever may change that folder.
   const change = entry.mine || (at.of === '' && at.folder !== 0 && entry.write);
-  return { rename: change, move: change, trash: entry.mine, versions: entry.mine && entry.kind === 'file' };
+  return { rename: change, move: change, trash: entry.mine, share: entry.mine, versions: entry.mine && entry.kind === 'file' };
 }
 
 /** The file of a folder that has a name, or null: none, or a folder has it. The

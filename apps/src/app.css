@@ -58,3 +58,7 @@ dialog:not(.over)::backdrop { background: rgb(0 0 0 / .45); }
 .sending { margin: 1rem 0; }
 .sending progress { display: block; width: 100%; height: .5rem; margin-top: .3rem; accent-color: var(--act); }
 .over-it { outline: 3px dashed var(--act); outline-offset: .75rem; border-radius: .25rem; }
+select { min-height: 2.75rem; padding: .4rem .6rem; font: inherit; color: inherit; background: var(--ground); border: 1px solid var(--line); border-radius: .4rem; }
+.rows select { min-height: 2.25rem; padding: .2rem .4rem; }
+select:focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
+dialog form { margin-top: 1rem; }

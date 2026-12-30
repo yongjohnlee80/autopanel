@@ -9,6 +9,7 @@
   import Ask from './Ask.svelte';
   import MoveTo from './MoveTo.svelte';
   import Sending from './Sending.svelte';
+  import Share from './Share.svelte';
   import Versions from './Versions.svelte';
 
   let { session, speech, router, path } = $props();
@@ -247,6 +248,7 @@
               {#if may(entry, at).rename}<button class="quiet" aria-label={t('rename_it', { name: entry.name })} onclick={() => question('rename', entry)}>{t('rename')}</button>{/if}
               {#if may(entry, at).move}<button class="quiet" aria-label={t('move_it', { name: entry.name })} onclick={() => question('move', entry)}>{t('move')}</button>{/if}
               {#if may(entry, at).versions}<button class="quiet" aria-label={t('versions_of', { name: entry.name })} onclick={() => question('versions', entry)}>{t('versions')}</button>{/if}
+              {#if may(entry, at).share}<button class="quiet" aria-label={t('share_it', { name: entry.name })} onclick={() => question('share', entry)}>{t('share')}</button>{/if}
               {#if may(entry, at).trash}<button class="quiet" aria-label={t('remove_it', { name: entry.name })} onclick={() => trash(entry)}>{t('remove')}</button>{/if}
               {#if may(entry, at).restore}<button class="quiet" aria-label={t('restore_it', { name: entry.name })} onclick={() => putBack(entry)}>{t('restore')}</button>{/if}
               {#if may(entry, at).purge}<button class="quiet" aria-label={t('purge_it', { name: entry.name })} onclick={() => question('purge', entry)}>{t('purge')}</button>{/if}
@@ -268,6 +270,8 @@
   {#key ask}
     {#if ask.act === 'move'}
       <MoveTo {session} speech={own} {call} question={ask} from={list.path} />
+    {:else if ask.act === 'share'}
+      <Share {session} speech={own} {call} question={ask} />
     {:else if ask.act === 'versions'}
       <Versions {session} speech={own} {call} question={ask} />
     {:else}
