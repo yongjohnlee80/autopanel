@@ -1,6 +1,7 @@
 package drive_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -17,7 +18,8 @@ import (
 func TestWhatTheSweepsFound(t *testing.T) {
 	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
 		sw := &lever{}
-		b := r.buckets(sw, &prober{})
+		p := &prober{}
+		b := r.buckets(sw, p)
 		m := drive.NewModule(r.d, nil, sw)
 		get := func() (s drive.SweepState) {
 			t.Helper()
@@ -69,10 +71,24 @@ func TestWhatTheSweepsFound(t *testing.T) {
 		}
 		other := aBucket()
 		other.Name = "other"
+		p.err = errors.New("no such bucket")
+		if _, err := b.Set(r.ctx, other, "s"); err == nil {
+			t.Fatal("a bucket that failed its try was set")
+		}
+		p.err = nil
+		if s := get(); s.Unknown != 13 {
+			t.Errorf("another bucket that was not set: %+v, want what was found", s)
+		}
+		of1 := gen()
 		r.must2(b.Set(r.ctx, other, "s"))
 		none("another bucket")
-		r.must(b.Swept(r.ctx, old, drive.Report{Why: drive.WhyKeepsOld, Failed: 1}))
-		none("a word about the bucket before")
+		r.must2(b.Set(r.ctx, key, "s2"))
+		none("the first bucket again, the other never looked at")
+		for _, late := range []int64{old, of1} {
+			r.is(b.Swept(r.ctx, late, drive.Report{Why: drive.WhyKeepsOld, Failed: 1, Strays: &drive.Strays{Unknown: 1}}), drive.ErrOldReport)
+		}
+		none("a word from before that comes late")
+		r.must2(b.Set(r.ctx, other, "s"))
 
 		c := r.sent("ann", drive.Upload{Name: "a", Size: 1})
 		r.must(r.d.Abort(r.ctx, c.Content, c.Attempt))
@@ -83,6 +99,31 @@ func TestWhatTheSweepsFound(t *testing.T) {
 		_, err = call[any](t, m, "adm", "drive.bucket.leave", drive.Leaving{Endpoint: other.Endpoint, Region: other.Region, Name: other.Name, PathStyle: other.PathStyle, Owed: 1})
 		r.must(err)
 		none("given up on")
+	})
+}
+
+// TestTheFiguresThatAreAstrayAreNamedToAnAdministrator, and a list that is
+// empty is no null.
+func TestTheFiguresThatAreAstrayAreNamedToAnAdministrator(t *testing.T) {
+	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+		sw := &lever{}
+		m := drive.NewModule(r.d, nil, sw)
+		b := r.buckets(sw, &prober{})
+		m.SetBuckets(b)
+		r.must2(b.Set(r.ctx, aBucket(), "s"))
+		r.sent("bob", drive.Upload{Name: "g", Size: 5})
+		for _, want := range [][]string{{}, {"bob"}} {
+			s, err := call[drive.SweepState](t, m, "adm", "drive.sweep.get", nil)
+			if r.must(err); s.Astray == nil || !slices.Equal(s.Astray, want) {
+				t.Errorf("astray %#v, want %v", s.Astray, want)
+			}
+			r.must(r.drives().Change(r.ctx, r.who("bob"), 0, func(tx drive.Tx) error {
+				q := tx.Quota()
+				q.Reserved++
+				tx.SetQuota(q)
+				return nil
+			}))
+		}
 	})
 }
 

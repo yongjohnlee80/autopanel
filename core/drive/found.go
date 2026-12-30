@@ -57,23 +57,24 @@ const (
 
 type finds struct {
 	mu sync.Mutex
-	at Bucket // the bucket found is about
 	Found
 }
 
 // Swept keeps what a sweep under the settings of generation says. One that
-// ran with older settings may speak of another bucket, and is dropped.
+// ran with other settings may speak of another bucket: ErrOldReport, and
+// nothing is kept. No bucket is set between the look and the keeping.
 func (b *Buckets) Swept(ctx context.Context, generation int64, r Report) error {
+	b.door.RLock()
+	defer b.door.RUnlock()
 	now, err := b.Settings(ctx)
-	if err != nil || now.Generation != generation {
+	if err != nil {
 		return err
+	}
+	if now.Generation != generation {
+		return ErrOldReport
 	}
 	b.found.mu.Lock()
 	defer b.found.mu.Unlock()
-	if !b.found.at.samePlace(now.Bucket) {
-		b.found.Found = Found{}
-	}
-	b.found.at = now.Bucket
 	f, at := &b.found.Found, time.Now().Unix()
 	f.Tried, f.Failed, f.Why = at, max(r.Failed, 0), ""
 	switch r.Why {
@@ -98,25 +99,24 @@ func (b *Buckets) Swept(ctx context.Context, generation int64, r Report) error {
 
 // Found is what is known of the bucket that is set now.
 func (b *Buckets) Found(ctx context.Context) (Found, error) {
-	now, err := b.Settings(ctx)
-	if err != nil {
+	b.door.RLock()
+	defer b.door.RUnlock()
+	if _, err := b.Settings(ctx); err != nil {
 		return Found{}, err
 	}
 	b.found.mu.Lock()
 	defer b.found.mu.Unlock()
-	if !b.found.at.samePlace(now.Bucket) {
-		return Found{Strays: Strays{Names: []string{}}}, nil
-	}
 	f := b.found.Found
 	f.Names = append([]string{}, f.Names...)
 	return f, nil
 }
 
-// forget drops what was found: the bucket was given up on.
+// forget drops what was found: another bucket was set, or this one was given
+// up on.
 func (b *Buckets) forget() {
 	b.found.mu.Lock()
 	defer b.found.mu.Unlock()
-	b.found.at, b.found.Found = Bucket{}, Found{}
+	b.found.Found = Found{}
 }
 
 // late is how long a dead content may take to go. A sweep is hourly, so many
@@ -133,6 +133,9 @@ func (d *Drive) Late(ctx context.Context) (int64, error) {
 type SweepState struct {
 	Owed int64 `json:"owed"` // dead contents the bucket still has to delete
 	Late int64 `json:"late"` // those that have been so for a day
+	// Astray are the members whose drive's figures are not what its contents
+	// add up to. Host checks, which more may read, only counts them.
+	Astray []string `json:"astray"`
 	Found
 }
 
@@ -146,6 +149,10 @@ func (m *Module) sweepGet(ctx context.Context, _ struct{}) (s SweepState, err er
 	if s.Owed, err = m.drive.store.DeadCount(ctx); err != nil {
 		return SweepState{}, err
 	}
-	s.Late, err = m.drive.Late(ctx)
+	if s.Late, err = m.drive.Late(ctx); err != nil {
+		return SweepState{}, err
+	}
+	names, err := m.drive.Astray(ctx)
+	s.Astray = append([]string{}, names...)
 	return s, err
 }

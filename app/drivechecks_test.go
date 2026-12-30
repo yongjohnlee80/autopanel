@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
@@ -10,6 +11,9 @@ import (
 	"time"
 
 	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
+	hostdrive "github.com/yongjohnlee80/autopanel/host/drive"
+	"github.com/yongjohnlee80/autopanel/internal/keyslot"
+	"github.com/yongjohnlee80/autopanel/internal/sysinfo"
 )
 
 // TestTheDrivesHostChecks: from real sweeps, through the socket: nothing on a
@@ -62,6 +66,75 @@ func TestTheDrivesHostChecks(t *testing.T) {
 	is("removed after all", "drive-unknown/notice/1")
 	if p.owing() {
 		t.Error("the row is still there")
+	}
+}
+
+// TestHostChecksNameNoMember: what a viewer's token reads of a drive whose
+// figures are off, through the verb itself, is how many there are.
+func TestHostChecksNameNoMember(t *testing.T) {
+	p, _ := sweeper(t, 0)
+	vera := p.member("vera")
+	p.kept(vera, "f", noise(10))
+	if err := p.st.Drives().Change(context.Background(), p.ids[vera.name], 0, func(tx coredrive.Tx) error {
+		q := tx.Quota()
+		q.Used++
+		tx.SetQuota(q)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fakeHostReads(t, nil, nil)
+	m := checkModule(sysinfo.Firewall{Manager: "ufw", Active: true, Default: "deny", Limits: []string{}}, nil, nil)
+	m.driveChecks = driveChecks(p.drive, p.keep, slog.New(slog.DiscardHandler))
+	for _, v := range m.checkVerbs() {
+		if v.Verb != "sys.checks" {
+			continue
+		}
+		got, err := v.Call(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var said []Check
+		if err := json.Unmarshal(raw, &said); err != nil {
+			t.Fatal(err)
+		}
+		if !v.Public || !slices.Contains(said, Check{ID: "drive-figures", Severity: alert, Detail: "1"}) || strings.Contains(string(raw), vera.name) {
+			t.Errorf("public %v: %s", v.Public, raw)
+		}
+		return
+	}
+	t.Fatal("no sys.checks")
+}
+
+// TestAReportOfOlderSettingsIsRefused, and one the core can't place: neither is
+// answered as taken, so the process lists the bucket again.
+func TestAReportOfOlderSettingsIsRefused(t *testing.T) {
+	d := newDriveAsks(t)
+	ctx := context.Background()
+	now, err := d.keep.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := hostdrive.Swept{Whole: true, Listing: &hostdrive.Listing{Unknown: 3}}
+	for _, c := range []struct {
+		generation int64
+		want       hostdrive.Status
+		unknown    int
+	}{{now.Generation - 1, hostdrive.Stopped, 0}, {now.Generation + 1, hostdrive.Stopped, 0}, {now.Generation, hostdrive.OK, 3}} {
+		q.Generation = c.generation
+		st, err := d.ask.Swept(ctx, q)
+		f, ferr := d.keep.Found(ctx)
+		if err != nil || ferr != nil || st != c.want || f.Unknown != c.unknown {
+			t.Errorf("generation %d: %q, %v; found %+v, %v; want %q", c.generation, st, err, f, ferr, c.want)
+		}
+	}
+	locked := driveCore{keep: coredrive.NewBuckets(driveVault{st: d.st, vault: &keyslot.Vault{}}, d.st.Drives(), anyBucket{}, d.sw), log: slog.New(slog.DiscardHandler)}
+	if st := locked.Swept(ctx, q); st != hostdrive.Unavailable {
+		t.Errorf("the vault locked: %q", st)
 	}
 }
 

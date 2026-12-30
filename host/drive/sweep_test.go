@@ -65,6 +65,7 @@ type sweptCore struct {
 	asked []OwedAsk
 	gone  []int64
 	found []Swept
+	words []Status // what the next reports are answered; OK after them
 }
 
 func (c *sweptCore) Owed(_ context.Context, q OwedAsk) (Owed, Status, error) {
@@ -81,6 +82,11 @@ func (c *sweptCore) Settings(context.Context) (Settings, Status, error) {
 }
 func (c *sweptCore) Swept(_ context.Context, q Swept) (Status, error) {
 	c.found = append(c.found, q)
+	if len(c.words) > 0 {
+		st := c.words[0]
+		c.words = c.words[1:]
+		return st, nil
+	}
 	return OK, nil
 }
 func (c *sweptCore) Gone(_ context.Context, id int64) (Status, error) {
@@ -233,6 +239,28 @@ func TestASweepThatFailedIsNotWhole(t *testing.T) {
 	}
 	if f := core.found[0]; f.Whole || f.Why != WhyBucket || f.Failed != 1 || f.Listing == nil {
 		t.Errorf("the core was told %+v", f)
+	}
+}
+
+// TestAListTheCoreDidNotTakeIsMadeAgain: by the next sweep; and one it took is
+// not made again the same day.
+func TestAListTheCoreDidNotTakeIsMadeAgain(t *testing.T) {
+	core := &sweptCore{words: []Status{Unavailable, Stopped}}
+	b := memory.New()
+	if err := b.Put(t.Context(), "notes.txt", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(core, func(Settings) (storage.Store, error) { return b, nil }, DefaultTimes(), DefaultCounts(), discard())
+	var had []bool
+	for range 4 {
+		if err := s.Sweep(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		l := core.found[len(core.found)-1].Listing
+		had = append(had, l != nil && l.Others == 1)
+	}
+	if !slices.Equal(had, []bool{true, true, true, false}) {
+		t.Errorf("the reports had the list %v, want it until it was taken", had)
 	}
 }
 

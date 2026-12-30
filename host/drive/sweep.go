@@ -128,8 +128,12 @@ func (s *Server) Sweep(ctx context.Context) error {
 	if found.Why = why(err); found.Why == WhyBucket && timed.Err() != nil {
 		found.Why = WhyTime // what failed was cut short
 	}
-	if st, terr := s.core.Swept(ctx, found); terr != nil || st != OK {
+	switch st, terr := s.core.Swept(ctx, found); {
+	case terr != nil || st != OK:
+		// A list of the objects that was not taken is made again by the next sweep.
 		s.log.Warn("drive: the core did not take what a sweep found", "err", cmpErr(terr, st))
+	case found.Listing != nil:
+		s.counted = time.Now()
 	}
 	return err
 }
@@ -203,7 +207,7 @@ func (s *Server) sweepOnce(ctx context.Context, found *Swept) error {
 		if l, err := s.count(ctx, v); err != nil {
 			failed.add("the list of objects", err)
 		} else {
-			s.counted, found.Listing = time.Now(), l
+			found.Listing = l
 		}
 	}
 	return failed.err()

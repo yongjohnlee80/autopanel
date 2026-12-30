@@ -69,6 +69,7 @@ var (
 	ErrBucketOn    = errors.New("drive: the drive is on")
 	ErrProbe       = errors.New("drive: the bucket could not be used")
 	ErrNotAsKept   = errors.New("drive: not the bucket that is set, or not what it is owed")
+	ErrOldReport   = errors.New("drive: a sweep's word of older settings")
 )
 
 const (
@@ -166,7 +167,13 @@ func (b *Buckets) Set(ctx context.Context, next Bucket, secret string) (Bucket, 
 	if err != nil {
 		return Bucket{}, err
 	}
-	return next, b.vault.Put(ctx, bucketSecret, raw)
+	if err := b.vault.Put(ctx, bucketSecret, raw); err != nil {
+		return next, err
+	}
+	if moves {
+		b.forget() // also when the bucket before is set again some day
+	}
+	return next, nil
 }
 
 // Leaving names the bucket an administrator gives up on, and how many deletes

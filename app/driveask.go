@@ -255,7 +255,8 @@ func (c driveCore) Unknown(ctx context.Context, objects []string) ([]string, hos
 	return names, c.status("unknown", err)
 }
 
-// Swept keeps what the process says a sweep found.
+// Swept keeps what the process says a sweep found. Stopped is for a sweep of
+// older settings: nothing of it is kept.
 func (c driveCore) Swept(ctx context.Context, q hostdrive.Swept) hostdrive.Status {
 	r := coredrive.Report{Whole: q.Whole, Why: q.Why, Failed: q.Failed}
 	if l := q.Listing; l != nil {
@@ -264,6 +265,9 @@ func (c driveCore) Swept(ctx context.Context, q hostdrive.Swept) hostdrive.Statu
 	err := c.keep.Swept(ctx, q.Generation, r)
 	if errors.Is(err, coredrive.ErrLocked) || errors.Is(err, coredrive.ErrNoBucket) {
 		return hostdrive.Unavailable
+	}
+	if errors.Is(err, coredrive.ErrOldReport) {
+		return hostdrive.Stopped
 	}
 	return c.status("swept", err)
 }

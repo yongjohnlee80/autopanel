@@ -77,7 +77,7 @@ type (
 		AsOf  int64 `json:"as_of,omitempty"` // the first answer's, for every later page
 	}
 	// Swept is what one sweep found: no question, and only its status is
-	// answered. Whole is that every dead content was looked at and nothing
+	// answered: OK when it was kept, Stopped when the settings are others now. Whole is that every dead content was looked at and nothing
 	// failed; Why the reason of what did, one of the words below.
 	Swept struct {
 		Generation int64    `json:"generation"` // the settings' it swept with

@@ -1892,8 +1892,8 @@
         <translation>AutoPanel은 Podman으로 스택을 실행합니다. Docker가 필요 없어지면 제거하세요.</translation>
     </message>
     <message id="autopanel.notice.check.driveFigures">
-        <source>What a drive is said to hold is not the sum of its files. No file is lost by it, but uploads may be refused too early or too late. This is a fault of AutoPanel's: please report it.</source>
-        <translation>드라이브가 담고 있다고 표시된 크기가 파일들의 합과 다릅니다. 잃는 파일은 없지만 업로드가 너무 일찍 또는 너무 늦게 거절될 수 있습니다. AutoPanel의 결함이니 알려 주십시오.</translation>
+        <source>What a drive is said to hold is not the sum of its files. No file is lost by it, but uploads may be refused too early or too late. This is a fault of AutoPanel's: please report it. drive.sweep.get names the members.</source>
+        <translation>드라이브가 담고 있다고 표시된 크기가 파일들의 합과 다릅니다. 잃는 파일은 없지만 업로드가 너무 일찍 또는 너무 늦게 거절될 수 있습니다. AutoPanel의 결함이니 알려 주십시오. drive.sweep.get이 구성원의 이름을 보여 줍니다.</translation>
     </message>
     <message id="autopanel.notice.check.driveKeepsOld">
         <source>AutoPanel has stopped cleaning the bucket. What was removed stays there and may be billed. Turning versions off again does not help. Move to a bucket that never kept versions; if only removed files are left, the old one can be given up on (drive.bucket.leave).</source>
@@ -3352,8 +3352,8 @@
         <translation>Docker가 설치되었거나 실행 중입니다</translation>
     </message>
     <message id="autopanel.value.check.driveFigures">
-        <source>The drive's figures of these members do not add up: %1</source>
-        <translation>다음 구성원의 드라이브 수치가 맞지 않습니다: %1</translation>
+        <source>Drives whose figures do not add up: %1</source>
+        <translation>수치가 맞지 않는 드라이브: %1</translation>
     </message>
     <message id="autopanel.value.check.driveKeepsOld">
         <source>The drive's bucket keeps old versions: nothing removed from it is really gone</source>

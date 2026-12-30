@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
-	"strings"
 
 	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
 )
@@ -17,8 +16,9 @@ import (
 //   - drive-late, an alert: contents that have been dead for a day are still
 //     in the bucket. Not said beside the first, which is why;
 //   - drive-unknown, a notice: the bucket has objects no content has;
-//   - drive-figures, an alert: members whose drive's figures are not what its
-//     rows add up to.
+//   - drive-figures, an alert: how many drives' figures are not what their
+//     rows add up to. Whose they are is an administrator's to know
+//     (drive.sweep.get): a viewer's token reads these checks.
 //
 // What a sweep has not looked at yet is no finding: drive.sweep.get says when
 // it last did.
@@ -46,7 +46,7 @@ func driveChecks(d *coredrive.Drive, keep *coredrive.Buckets, log *slog.Logger) 
 			out = append(out, Check{ID: "drive-unknown", Severity: notice, Detail: strconv.Itoa(found.Unknown)})
 		}
 		if names, err := d.Astray(ctx); !failed("drive-figures", err) && len(names) > 0 {
-			out = append(out, Check{ID: "drive-figures", Severity: alert, Detail: strings.Join(names, ", ")})
+			out = append(out, Check{ID: "drive-figures", Severity: alert, Detail: strconv.Itoa(len(names))})
 		}
 		return out
 	}

@@ -1892,8 +1892,8 @@
         <translation>O AutoPanel roda pilhas com Podman; remova o Docker quando nada precisar dele.</translation>
     </message>
     <message id="autopanel.notice.check.driveFigures">
-        <source>What a drive is said to hold is not the sum of its files. No file is lost by it, but uploads may be refused too early or too late. This is a fault of AutoPanel's: please report it.</source>
-        <translation>O que o drive diz conter não é a soma dos seus arquivos. Nenhum arquivo se perde, mas envios podem ser recusados cedo ou tarde demais. É uma falha do AutoPanel: relate-a, por favor.</translation>
+        <source>What a drive is said to hold is not the sum of its files. No file is lost by it, but uploads may be refused too early or too late. This is a fault of AutoPanel's: please report it. drive.sweep.get names the members.</source>
+        <translation>O que o drive diz conter não é a soma dos seus arquivos. Nenhum arquivo se perde, mas envios podem ser recusados cedo ou tarde demais. É uma falha do AutoPanel: relate-a, por favor. drive.sweep.get mostra os nomes dos membros.</translation>
     </message>
     <message id="autopanel.notice.check.driveKeepsOld">
         <source>AutoPanel has stopped cleaning the bucket. What was removed stays there and may be billed. Turning versions off again does not help. Move to a bucket that never kept versions; if only removed files are left, the old one can be given up on (drive.bucket.leave).</source>
@@ -3352,8 +3352,8 @@
         <translation>O Docker está instalado ou rodando</translation>
     </message>
     <message id="autopanel.value.check.driveFigures">
-        <source>The drive's figures of these members do not add up: %1</source>
-        <translation>Os números do drive destes membros não batem: %1</translation>
+        <source>Drives whose figures do not add up: %1</source>
+        <translation>Drives cujos números não batem: %1</translation>
     </message>
     <message id="autopanel.value.check.driveKeepsOld">
         <source>The drive's bucket keeps old versions: nothing removed from it is really gone</source>

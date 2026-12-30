@@ -260,8 +260,11 @@ bucket, leaves a thing as it is for the next sweep.
 the bucket it is about. No table: after a start, and for another bucket, it says that nothing was
 looked at yet, which is not "nothing found".
 
+- **Setting another bucket drops it all,** in the same step, so setting the first one again finds
+  nothing of before. A word from a sweep with older settings is refused.
 - **Three times are kept apart:** the last sweep, the last that did all of it, and the last whole list
-  of the bucket's objects. A list that failed or was cut short replaces nothing.
+  of the bucket's objects. A list that failed or was cut short replaces nothing, and one the core did
+  not take is made again by the next sweep, not a day later.
 - **A failure is one word** (`keeps_old`, `bucket`, `core`, `time`). The bucket's own words are another
   host's: they are in the drive's log alone. That the bucket keeps old versions is said whatever else
   failed before it.
@@ -270,7 +273,8 @@ looked at yet, which is not "nothing found".
 - **System › Host checks says what is wrong:** `drive-keeps-old`, an alert: nothing removed goes, and
   the sweep has stopped. `drive-late`, an alert: contents dead for a day that are still owed a delete;
   not said beside the first, which is why. `drive-unknown`, a notice: objects no content has.
-  `drive-figures`, an alert: members whose drive's figures are not the sum of its contents. The second
+  `drive-figures`, an alert: how many drives' figures are not the sum of their contents. It names no
+  member, since a viewer's token reads Host checks; `drive.sweep.get` does, to an administrator. The second
   and the last are read from the rows, so they hold after a start too.
 
 **In the code:** `core/drive/found.go`, `app/drivechecks.go`, `host/drive/sweep.go`, `core/drive/tidy.go` (`Owed`, `Unsent`, `Unknown`, `Owing`),
