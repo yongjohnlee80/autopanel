@@ -3,6 +3,7 @@ package drive_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -133,7 +134,17 @@ func TestAPassTakesEveryPage(t *testing.T) {
 type tidyThen struct {
 	drive.Store
 	then  func()
+	owned func() // the same, once the drive an old content is in was found
 	fails int64
+}
+
+func (s *tidyThen) ContentOwner(ctx context.Context, id int64) (int64, error) {
+	owner, err := s.Store.ContentOwner(ctx, id)
+	if s.owned != nil {
+		s.owned()
+		s.owned = nil
+	}
+	return owner, err
 }
 
 func (s *tidyThen) after(ids []int64, err error) ([]int64, error) {
@@ -190,18 +201,24 @@ func TestAPassReadsAgainWhatItEnds(t *testing.T) {
 			})
 		})
 	}
-	t.Run("an old content purged", func(t *testing.T) {
-		each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
-			ann, f := r.who("ann"), r.put("ann", 0, "f", 10)
-			r.must2(r.commit(r.sent("ann", drive.Upload{File: f.ID, Size: 4})))
-			r.pass(month)
-			d := r.over(&tidyThen{Store: r.drives(), then: func() { r.must(r.d.Purge(r.ctx, ann, 0, true)) }})
-			if got, err := d.Tidy(r.ctx); err != nil || got != (drive.Tidied{}) {
-				t.Errorf("it ended %+v, %v", got, err)
-			}
-			r.holds("ann", 4, 0)
+	for _, late := range []bool{false, true} {
+		t.Run(fmt.Sprint("an old content purged, its drive found first: ", late), func(t *testing.T) {
+			each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+				ann, f := r.who("ann"), r.put("ann", 0, "f", 10)
+				r.must2(r.commit(r.sent("ann", drive.Upload{File: f.ID, Size: 4})))
+				r.pass(month)
+				purge := func() { r.must(r.d.Purge(r.ctx, ann, 0, true)) }
+				s := &tidyThen{Store: r.drives(), then: purge}
+				if late {
+					s.then, s.owned = nil, purge
+				}
+				if got, err := r.over(s).Tidy(r.ctx); err != nil || got != (drive.Tidied{}) {
+					t.Errorf("it ended %+v, %v", got, err)
+				}
+				r.holds("ann", 4, 0)
+			})
 		})
-	})
+	}
 }
 
 // TestADriveThatFailsKeepsBackNoOther: the pass says so, ends the others',
