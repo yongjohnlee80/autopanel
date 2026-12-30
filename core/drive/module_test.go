@@ -208,7 +208,7 @@ func TestTheDrivesContracts(t *testing.T) {
 	if m.Name() != "drive" {
 		t.Fatal(m.Name())
 	}
-	admin := map[string]bool{"drive.bucket.get": true, "drive.bucket.set": true, "drive.bucket.leave": true, "drive.get": true, "drive.set": true, "drive.usage": true, "drive.quota.set": true, "drive.remove": true}
+	admin := map[string]bool{"drive.bucket.get": true, "drive.bucket.set": true, "drive.bucket.leave": true, "drive.get": true, "drive.sweep.get": true, "drive.set": true, "drive.usage": true, "drive.quota.set": true, "drive.remove": true}
 	seen := 0
 	for _, v := range m.Verbs() {
 		seen++
@@ -222,8 +222,8 @@ func TestTheDrivesContracts(t *testing.T) {
 			t.Errorf("%s: personal %v", v.Verb, v.Personal)
 		}
 	}
-	if seen != 19 {
-		t.Fatalf("%d verbs, want 19", seen)
+	if seen != 20 {
+		t.Fatalf("%d verbs, want 20", seen)
 	}
 	codes, names := map[int64]bool{}, map[string]bool{}
 	for _, e := range m.Errors() {

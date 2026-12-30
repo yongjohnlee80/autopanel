@@ -1891,6 +1891,22 @@
         <source>AutoPanel runs stacks under Podman; remove Docker once nothing needs it.</source>
         <translation>AutoPanel 使用 Podman 运行堆栈；不再需要时请移除 Docker。</translation>
     </message>
+    <message id="autopanel.notice.check.driveFigures">
+        <source>What a drive is said to hold is not the sum of its files. No file is lost by it, but uploads may be refused too early or too late. This is a fault of AutoPanel's: please report it. drive.sweep.get names the members.</source>
+        <translation>网盘显示的占用量与其文件之和不符。不会丢失文件，但上传可能过早或过晚被拒绝。这是 AutoPanel 的故障，请报告。drive.sweep.get 会列出成员的名称。</translation>
+    </message>
+    <message id="autopanel.notice.check.driveKeepsOld">
+        <source>AutoPanel has stopped cleaning the bucket. What was removed stays there and may be billed. Turning versions off again does not help. Move to a bucket that never kept versions; if only removed files are left, the old one can be given up on (drive.bucket.leave).</source>
+        <translation>AutoPanel 已停止清理该存储桶。已删除的内容仍在其中，并可能计费。重新关闭版本控制也无济于事。请改用从未保留过版本的存储桶；如果只剩下已删除的文件，可以放弃旧的存储桶（drive.bucket.leave）。</translation>
+    </message>
+    <message id="autopanel.notice.check.driveLate">
+        <source>AutoPanel tries again at least once an hour, and until then they may be billed. The drive's log says why (sudo journalctl -u autopanel-drive). Often the bucket's key has expired or may not delete: set a new one (drive.bucket.set).</source>
+        <translation>AutoPanel 至少每小时重试一次，在此之前它们可能计费。原因见网盘的日志（sudo journalctl -u autopanel-drive）。通常是存储桶的密钥已过期或无权删除：请设置新的密钥（drive.bucket.set）。</translation>
+    </message>
+    <message id="autopanel.notice.check.driveUnknown">
+        <source>AutoPanel leaves them alone. They may be from after a backup that was restored, or another AutoPanel's that uses the same bucket: each needs a bucket of its own. drive.sweep.get names some of them.</source>
+        <translation>AutoPanel 不会动它们。它们可能产生于所恢复的备份之后，或属于使用同一存储桶的另一个 AutoPanel：每个都需要自己的存储桶。drive.sweep.get 会列出其中一些的名称。</translation>
+    </message>
     <message id="autopanel.notice.check.firewallOff">
         <source>System → Firewall → Turn on shows what it would block before it does.</source>
         <translation>系统 → 防火墙 → 开启 会在开启前显示将阻止什么。</translation>
@@ -3334,6 +3350,22 @@
     <message id="autopanel.value.check.dockerPresent">
         <source>Docker is installed or running</source>
         <translation>Docker 已安装或正在运行</translation>
+    </message>
+    <message id="autopanel.value.check.driveFigures">
+        <source>Drives whose figures do not add up: %1</source>
+        <translation>数据对不上的网盘：%1</translation>
+    </message>
+    <message id="autopanel.value.check.driveKeepsOld">
+        <source>The drive's bucket keeps old versions: nothing removed from it is really gone</source>
+        <translation>网盘的存储桶保留旧版本：删除的内容并未真正消失</translation>
+    </message>
+    <message id="autopanel.value.check.driveLate">
+        <source>Removed files still in the drive's bucket after a day: %1</source>
+        <translation>一天后仍留在网盘存储桶中的已删除文件：%1</translation>
+    </message>
+    <message id="autopanel.value.check.driveUnknown">
+        <source>Objects in the drive's bucket that belong to no file: %1</source>
+        <translation>网盘存储桶中不属于任何文件的对象：%1</translation>
     </message>
     <message id="autopanel.value.check.firewallOff">
         <source>No firewall is on (%1)</source>

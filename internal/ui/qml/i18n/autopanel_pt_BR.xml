@@ -1891,6 +1891,22 @@
         <source>AutoPanel runs stacks under Podman; remove Docker once nothing needs it.</source>
         <translation>O AutoPanel roda pilhas com Podman; remova o Docker quando nada precisar dele.</translation>
     </message>
+    <message id="autopanel.notice.check.driveFigures">
+        <source>What a drive is said to hold is not the sum of its files. No file is lost by it, but uploads may be refused too early or too late. This is a fault of AutoPanel's: please report it. drive.sweep.get names the members.</source>
+        <translation>O que o drive diz conter não é a soma dos seus arquivos. Nenhum arquivo se perde, mas envios podem ser recusados cedo ou tarde demais. É uma falha do AutoPanel: relate-a, por favor. drive.sweep.get mostra os nomes dos membros.</translation>
+    </message>
+    <message id="autopanel.notice.check.driveKeepsOld">
+        <source>AutoPanel has stopped cleaning the bucket. What was removed stays there and may be billed. Turning versions off again does not help. Move to a bucket that never kept versions; if only removed files are left, the old one can be given up on (drive.bucket.leave).</source>
+        <translation>O AutoPanel parou de limpar o bucket. O que foi removido continua lá e pode ser cobrado. Desativar as versões de novo não resolve. Mude para um bucket que nunca guardou versões; se só restarem arquivos removidos, é possível abandonar o antigo (drive.bucket.leave).</translation>
+    </message>
+    <message id="autopanel.notice.check.driveLate">
+        <source>AutoPanel tries again at least once an hour, and until then they may be billed. The drive's log says why (sudo journalctl -u autopanel-drive). Often the bucket's key has expired or may not delete: set a new one (drive.bucket.set).</source>
+        <translation>O AutoPanel tenta de novo ao menos uma vez por hora; até lá, eles podem ser cobrados. O log do drive diz por quê (sudo journalctl -u autopanel-drive). Muitas vezes a chave do bucket expirou ou não pode apagar: defina uma nova (drive.bucket.set).</translation>
+    </message>
+    <message id="autopanel.notice.check.driveUnknown">
+        <source>AutoPanel leaves them alone. They may be from after a backup that was restored, or another AutoPanel's that uses the same bucket: each needs a bucket of its own. drive.sweep.get names some of them.</source>
+        <translation>O AutoPanel não mexe neles. Podem ser posteriores a um backup restaurado, ou de outro AutoPanel que usa o mesmo bucket: cada um precisa do seu. drive.sweep.get mostra o nome de alguns.</translation>
+    </message>
     <message id="autopanel.notice.check.firewallOff">
         <source>System → Firewall → Turn on shows what it would block before it does.</source>
         <translation>Sistema → Firewall → Ligar mostra o que bloquearia antes de fazê-lo.</translation>
@@ -3334,6 +3350,22 @@
     <message id="autopanel.value.check.dockerPresent">
         <source>Docker is installed or running</source>
         <translation>O Docker está instalado ou rodando</translation>
+    </message>
+    <message id="autopanel.value.check.driveFigures">
+        <source>Drives whose figures do not add up: %1</source>
+        <translation>Drives cujos números não batem: %1</translation>
+    </message>
+    <message id="autopanel.value.check.driveKeepsOld">
+        <source>The drive's bucket keeps old versions: nothing removed from it is really gone</source>
+        <translation>O bucket do drive guarda versões antigas: nada do que é removido some de verdade</translation>
+    </message>
+    <message id="autopanel.value.check.driveLate">
+        <source>Removed files still in the drive's bucket after a day: %1</source>
+        <translation>Arquivos removidos ainda no bucket do drive após um dia: %1</translation>
+    </message>
+    <message id="autopanel.value.check.driveUnknown">
+        <source>Objects in the drive's bucket that belong to no file: %1</source>
+        <translation>Objetos no bucket do drive que não pertencem a nenhum arquivo: %1</translation>
     </message>
     <message id="autopanel.value.check.firewallOff">
         <source>No firewall is on (%1)</source>

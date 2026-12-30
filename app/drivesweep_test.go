@@ -38,14 +38,18 @@ type refusing struct {
 	noLength bool   // no object is measured
 	noList   bool   // the list of uploads fails
 	noAbort  bool
+	keepsOld bool // a removal only hides
 }
 
 func (r *refusing) set(f func()) { r.mu.Lock(); defer r.mu.Unlock(); f() }
 
 func (r *refusing) Remove(ctx context.Context, object string) error {
 	r.mu.Lock()
-	no, lie := r.object == object, r.lies == object
+	no, lie, old := r.object == object, r.lies == object, r.keepsOld
 	r.mu.Unlock()
+	if old {
+		return storage.ErrKeepsOld
+	}
 	if lie {
 		return nil
 	}
