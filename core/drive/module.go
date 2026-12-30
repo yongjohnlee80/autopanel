@@ -134,6 +134,8 @@ func (m *Module) Verbs() []module.Verb {
 			Doc: "Asks to upload a file of exactly size bytes into a folder you may change (none: the root of your drive), or a new content for the file you may change. replace: true puts it in the place of a file of that name. number: true gives it the next free name when that one is taken, which the upload's answer has. The ticket is good once, in this session, for 15 minutes: PUT the bytes to /v1/drive/upload/<ticket>."}), m.uploadBegin),
 		module.Handle(mine(module.Contract{Verb: "drive.upload.get", Param: "{ticket}", Result: "{state: waiting | sending | kept | not_kept, now?: file | trash | replaced | removed, id?, name?}",
 			Doc: "What became of an upload of yours, by its ticket, for when its answer was lost. waiting: the ticket can still be used. not_kept: no file was made, and none will be. kept: it was, and now is where its content is; id and name are the file's as it is now, while you may read it. No such file is no answer to whether it was kept: an upload is forgotten a while after its content is gone. It changes nothing but this: an upload whose sender has been silent for longer than it may be is ended, as the hourly pass would end it."}), m.uploadGet),
+		module.Handle(mine(module.Contract{Verb: "drive.upload.cancel", Mutates: true, Param: "{ticket}", Result: "as drive.upload.get",
+			Doc: "Ends an upload of yours whose bytes have not come yet: its ticket is good for nothing from then on, and its place and room are free. One that is being sent, or is over, is left as it is. Answers what became of it."}), m.uploadCancel),
 		module.Handle(mine(module.Contract{Verb: "drive.node.previous.list", Param: "{id, after?}", Result: "{versions: [{content, size, kept, by}], next?}",
 			Doc: "What a file of yours held before it was replaced, the latest first, a hundred at a time; kept is when it was replaced, by who uploaded it. They are kept for 30 days, a hundred of a file at most, and are its owner's alone to see."}), m.previousList),
 		module.Handle(mine(module.Contract{Verb: "drive.node.previous.restore", Mutates: true, Param: "{id, content}", Result: "{id, kind, name, ...}",
@@ -316,6 +318,14 @@ func (m *Module) uploadGet(ctx context.Context, p Ticket) (Outcome, error) {
 		return Outcome{}, err
 	}
 	return m.drive.Outcome(ctx, who.ID, p.Ticket)
+}
+
+func (m *Module) uploadCancel(ctx context.Context, p Ticket) (Outcome, error) {
+	who, err := m.member(ctx)
+	if err != nil {
+		return Outcome{}, err
+	}
+	return m.drive.Cancel(ctx, who.ID, p.Ticket)
 }
 
 // PreviousAsk is drive.node.previous.*'s param.

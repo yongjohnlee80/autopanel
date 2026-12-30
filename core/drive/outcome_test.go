@@ -194,3 +194,51 @@ func TestANameThatIsTakenIsNumbered(t *testing.T) {
 		}
 	})
 }
+
+// TestAnUploadThatIsCancelled: before its claim it is over for good, and its place
+// and its room are free; a claim that comes after it is refused. One that is
+// being sent goes on, one that was kept stays, and another member's is untouched.
+func TestAnUploadThatIsCancelled(t *testing.T) {
+	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+		ann, bob := r.who("ann"), r.who("bob")
+		first, err := r.begin("ann", drive.Upload{Name: "a", Size: 5})
+		r.must(err)
+		sent := r.sent("ann", drive.Upload{Name: "b", Size: 7})
+		if _, err := r.begin("ann", drive.Upload{Name: "c", Size: 1}); !errors.Is(err, drive.ErrBusy) {
+			t.Fatalf("a third: %v", err) // the control
+		}
+		if o, err := r.d.Cancel(r.ctx, bob, first); !errors.Is(err, drive.ErrNotFound) || o.State != "" {
+			t.Errorf("by another member: %+v, %v", o, err)
+		}
+		if q := r.figures("ann"); q.Reserved != 12 {
+			t.Errorf("reserved %d after another member's word, want 12", q.Reserved)
+		}
+		for range 2 {
+			if o, err := r.d.Cancel(r.ctx, ann, first); err != nil || o != (drive.Outcome{State: drive.OutcomeNot}) {
+				t.Errorf("cancelled: %+v, %v", o, err)
+			}
+			if q := r.figures("ann"); q.Reserved != 7 {
+				t.Errorf("reserved %d, want 7", q.Reserved)
+			}
+		}
+		if _, err := r.d.Claim(r.ctx, first, ann, r.session("ann")); !errors.Is(err, drive.ErrNoUpload) {
+			t.Errorf("a claim after it: %v", err)
+		}
+		again, err := r.begin("ann", drive.Upload{Name: "c", Size: 1})
+		r.must(err)
+		c, err := r.d.Claim(r.ctx, again, ann, r.session("ann"))
+		r.must(err)
+		if o, err := r.d.Cancel(r.ctx, ann, again); err != nil || o.State != drive.OutcomeSending {
+			t.Errorf("one that is being sent: %+v, %v", o, err)
+		}
+		f, err := r.commit(c)
+		r.must(err)
+		if o, err := r.d.Cancel(r.ctx, ann, again); err != nil || o != (drive.Outcome{State: drive.OutcomeKept, Now: drive.NowFile, ID: f.ID, Name: "c"}) {
+			t.Errorf("one that was kept: %+v, %v", o, err)
+		}
+		r.must2(r.commit(sent))
+		if o, err := r.d.Cancel(r.ctx, ann, "no such ticket"); !errors.Is(err, drive.ErrNotFound) {
+			t.Errorf("no such ticket: %+v, %v", o, err)
+		}
+	})
+}

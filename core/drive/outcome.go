@@ -53,6 +53,31 @@ func (d *Drive) Outcome(ctx context.Context, who int64, ticket string) (Outcome,
 	return out, err
 }
 
+// Cancel ends the upload of a ticket that no sender has claimed, and answers
+// what became of it. Its bytes may still be on their way: a claim that comes
+// after this is refused, so "not kept" is for good, and the place and the room it
+// held are free at once. One that has a sender, or is over, is left as it is: the
+// sender learns from its browser that it is gone.
+func (d *Drive) Cancel(ctx context.Context, who int64, ticket string) (Outcome, error) {
+	hash := TicketHash(ticket)
+	owner, err := d.store.TicketOwner(ctx, hash)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if owner != 0 {
+		err := d.change(ctx, who, owner, func(tx Tx) error {
+			if c, ok := tx.ContentByTicket(hash); ok && c.By == who && c.State == Pending {
+				d.giveBack(tx, c)
+			}
+			return nil
+		})
+		if err != nil {
+			return Outcome{}, err
+		}
+	}
+	return d.Outcome(ctx, who, ticket)
+}
+
 // outcome reads it at one moment. late is the content of a sender whose time is
 // over.
 func (d *Drive) outcome(ctx context.Context, who int64, hash []byte) (out Outcome, late int64, err error) {
