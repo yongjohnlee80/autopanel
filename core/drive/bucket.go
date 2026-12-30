@@ -68,6 +68,7 @@ var (
 	ErrBucketInUse = errors.New("drive: the bucket holds contents")
 	ErrBucketOn    = errors.New("drive: the drive is on")
 	ErrProbe       = errors.New("drive: the bucket could not be used")
+	ErrNotAsKept   = errors.New("drive: not the bucket that is set, or not what it is owed")
 )
 
 const (
@@ -164,6 +165,111 @@ func (b *Buckets) Set(ctx context.Context, next Bucket, secret string) (Bucket, 
 		return Bucket{}, err
 	}
 	return next, b.vault.Put(ctx, bucketSecret, raw)
+}
+
+// Leaving names the bucket an administrator gives up on, and how many deletes
+// they were told it is owed.
+type Leaving struct {
+	Endpoint  string `json:"endpoint"`
+	Region    string `json:"region"`
+	Name      string `json:"bucket"`
+	PathStyle bool   `json:"path_style"`
+	Owed      int64  `json:"owed"`
+}
+
+func (p Leaving) place() Bucket {
+	return Bucket{Endpoint: p.Endpoint, Region: p.Region, Name: p.Name, PathStyle: p.PathStyle}
+}
+
+// placed is the place in the audit log's words. It has no key.
+func (p Leaving) placed() string {
+	how := "a name under the host"
+	if p.PathStyle {
+		how = "in the path"
+	}
+	return "endpoint " + p.Endpoint + ", region " + p.Region + ", " + how
+}
+
+// Kept is the bucket that is set and how many deletes it is owed, both of one
+// moment between two sets.
+func (b *Buckets) Kept(ctx context.Context) (Bucket, int64, error) {
+	b.door.RLock()
+	defer b.door.RUnlock()
+	s, err := b.Settings(ctx)
+	if err != nil {
+		return Bucket{}, 0, err
+	}
+	owed, err := b.store.DeadCount(ctx)
+	return s.Bucket, owed, err
+}
+
+// Leave forgets what the bucket is owed, so that another can be set when this
+// one can't be reached any more. It is no word that anything is gone: the
+// objects and the unfinished uploads stay there, where nothing of the drive's
+// will remove them.
+//
+// The drive is off, and no content is left but dead ones. halt stops the
+// drive's process first, so that no sweep is under way, and nothing starts it
+// before what halt answers is called. The bucket and the
+// count are then compared again, and the rows go with the audit log's entry in
+// one transaction. While that runs no bucket is set, no upload begins and the
+// drive can't be turned on (mu, door).
+func (b *Buckets) Leave(ctx context.Context, p Leaving, halt func(ctx context.Context) (release func(), err error)) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.leavable(ctx, p); err != nil {
+		return err
+	}
+	if halt != nil {
+		release, err := halt(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	b.door.Lock()
+	defer b.door.Unlock()
+	if err := b.leavable(ctx, p); err != nil {
+		return err
+	}
+	dead, others, err := b.store.ForgetDead(ctx, p.Owed, "drive.bucket.leave", "bucket "+p.Name, p.placed()+", "+strconv.FormatInt(p.Owed, 10)+" deletes given up")
+	switch {
+	case err != nil:
+		return err
+	case others:
+		return ErrBucketInUse
+	case dead != p.Owed:
+		return ErrNotAsKept
+	}
+	return nil
+}
+
+func (b *Buckets) leavable(ctx context.Context, p Leaving) error {
+	now, err := b.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	on, err := b.sw.On(ctx)
+	if err != nil {
+		return err
+	}
+	if on {
+		return ErrBucketOn
+	}
+	if !p.place().samePlace(now.Bucket) {
+		return ErrNotAsKept
+	}
+	switch living, err := b.store.Living(ctx); {
+	case err != nil:
+		return err
+	case living:
+		return ErrBucketInUse
+	}
+	dead, err := b.store.DeadCount(ctx)
+	if err == nil && (p.Owed != dead || dead == 0) {
+		err = ErrNotAsKept
+	}
+	return err
 }
 
 // free reports, as an error, why the bucket can't be left: the drive is on,
