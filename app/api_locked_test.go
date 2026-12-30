@@ -60,41 +60,45 @@ func TestEveryPublicVerbAnswersWithTheVaultLocked(t *testing.T) {
 	if err := Init(bg, cfg, "root", strings.NewReader(pass+"\n")); err != nil {
 		t.Fatal(err)
 	}
-	// run starts the core and answers what stops it and waits for its end.
-	// Stopping it is registered before its sockets are waited for, and may be
-	// asked for twice: whatever fails after this, no core outlives the test.
-	run := func() (stop func()) {
-		ctx, cancel := context.WithCancel(bg)
-		ended := make(chan struct{})
-		var endErr error
-		go func() {
-			endErr = CoreContext(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
-			close(ended)
-		}()
-		var once sync.Once
-		stop = func() {
-			once.Do(func() {
-				cancel()
-				select {
-				case <-ended:
-					if endErr != nil {
-						t.Errorf("the core stopped with %v", endErr)
-					}
-				case <-time.After(15 * time.Second):
-					t.Error("the core did not stop")
-				}
-			})
+	// run starts the core. Its end is waited for by join, which may be asked
+	// any number of times: by the cleanup registered here, before the core's
+	// sockets are waited for, so that whatever fails after this no core
+	// outlives the test; and by the test itself between its two cores.
+	type running struct {
+		cancel context.CancelFunc
+		ended  chan struct{}
+		err    error // read once ended is closed
+	}
+	join := func(k *running) bool {
+		k.cancel()
+		select {
+		case <-k.ended:
+			return true
+		case <-time.After(15 * time.Second):
+			return false
 		}
-		t.Cleanup(stop)
+	}
+	run := func() *running {
+		ctx, cancel := context.WithCancel(bg)
+		k := &running{cancel: cancel, ended: make(chan struct{})}
+		go func() {
+			k.err = CoreContext(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+			close(k.ended)
+		}()
+		t.Cleanup(func() {
+			if !join(k) {
+				t.Error("a core of this test did not stop")
+			}
+		})
 		until(t, "the core's sockets never came up", func() bool {
 			select {
-			case <-ended:
-				t.Fatalf("the core stopped before its sockets came up: %v", endErr)
+			case <-k.ended:
+				t.Fatalf("the core stopped before its sockets came up: %v", k.err)
 			default:
 			}
 			return hostcontrol.InUse(cfg.Socket) && hostcontrol.InUse(cfg.LinkSocket)
 		})
-		return stop
+		return k
 	}
 	// closing closes what was opened when the test ends, if it was not closed before.
 	closing := func(c io.Closer) (closeNow func()) {
@@ -105,7 +109,7 @@ func TestEveryPublicVerbAnswersWithTheVaultLocked(t *testing.T) {
 	}
 
 	// 1. With its keyfile: a domain, a route under it, and an admin's token.
-	stop := run()
+	first := run()
 	c, err := hostcontrol.Dial(bg, cfg.Socket)
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +129,14 @@ func TestEveryPublicVerbAnswersWithTheVaultLocked(t *testing.T) {
 		t.Fatalf("auth.token.create: %+v, %v", made.ID, err)
 	}
 	closeC()
-	stop()
+	// The store has one core at a time: the second is not started, nor the
+	// store opened, unless the first has ended.
+	if !join(first) {
+		t.Fatal("the first core did not stop: nothing more is done beside it")
+	}
+	if first.err != nil {
+		t.Fatalf("the first core stopped with %v", first.err)
+	}
 
 	// 2. A certificate for the route's name, in the store as the core keeps
 	// one: under the service in use, sealed by the vault.
