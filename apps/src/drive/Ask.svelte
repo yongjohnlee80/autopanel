@@ -1,13 +1,15 @@
 <script>
   // One question over the page: a name for a folder or a new one for an entry,
   // or whether to remove something for good.
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
 
-  let { speech, act, name, done, close } = $props();
+  let { session, speech, act, name, done, close } = $props();
   const { t, say } = $derived(speech);
   let given = $state(untrack(() => name));
   let busy = $state(false);
   let failed = $state('');
+
+  onMount(() => session.onBack(() => (failed = ''))); // what is typed stays
 
   const open = (node) => node.showModal(); // the browser gives the focus back as it closes
 

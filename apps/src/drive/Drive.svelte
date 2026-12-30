@@ -31,7 +31,15 @@
       if (to) folder.open(to);
     });
   });
-  onMount(figures);
+  onMount(() => {
+    figures();
+    // The same person signed in again: what the ended session refused is asked anew.
+    return session.onBack(() => {
+      failed = '';
+      figures();
+      if (at) folder.again();
+    });
+  });
 
   const title = $derived.by(() => {
     if (!at) return t('no_such');
@@ -167,7 +175,7 @@
 </main>
 
 {#if ask?.act === 'move'}
-  <MoveTo speech={own} {call} entry={ask.entry} from={list.path} done={questions.move} close={() => (ask = null)} />
+  <MoveTo {session} speech={own} {call} entry={ask.entry} from={list.path} done={questions.move} close={() => (ask = null)} />
 {:else if ask}
-  <Ask speech={own} act={ask.act} name={ask.entry?.name ?? ''} done={questions[ask.act]} close={() => (ask = null)} />
+  <Ask {session} speech={own} act={ask.act} name={ask.entry?.name ?? ''} done={questions[ask.act]} close={() => (ask = null)} />
 {/if}

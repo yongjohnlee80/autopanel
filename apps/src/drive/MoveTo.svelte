@@ -1,10 +1,10 @@
 <script>
   // Where to move an entry: the folders are walked, beginning where it is. An
   // entry of another member's stays under the folder that was shared.
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { Folder } from './folder.js';
 
-  let { speech, call, entry, from, done, close } = $props();
+  let { session, speech, call, entry, from, done, close } = $props();
   const { t, say } = $derived(speech);
   let seen = $state(0);
   const folder = new Folder((verb, param) => call(verb, param), () => seen++);
@@ -12,6 +12,11 @@
   const start = untrack(() => from.at(-1)?.id ?? 0);
   let busy = $state(false);
   let failed = $state('');
+
+  onMount(() => session.onBack(() => {
+    failed = '';
+    return folder.again();
+  }));
 
   // Once: what the first list changes must not open it again.
   const open = (node) => untrack(() => {
