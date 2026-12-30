@@ -26,6 +26,7 @@ type fakeStore struct {
 	state      *State
 	domains    []string
 	domainsErr error // what Domains answers, when set
+	forgetErr  error // what DeleteOwned answers, when set
 	owned      map[string]map[string]Owned
 	dkim       map[string]map[string]DKIMRow
 }
@@ -128,6 +129,9 @@ func (f *fakeStore) PutOwned(_ context.Context, owner string, o Owned) error {
 func (f *fakeStore) DeleteOwned(_ context.Context, owner, name, typ string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.forgetErr != nil {
+		return f.forgetErr
+	}
 	delete(f.owned[owner], name+" "+typ)
 	return nil
 }

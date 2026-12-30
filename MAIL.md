@@ -486,8 +486,9 @@ If the token is gone for good, or the zone is no longer in its account, tell it 
 sudo autopanel --call mail.remove '{"leave_records":true}'
 ```
 
-It withdraws what it can and answers the records it left published (`left`). Delete those at your
-DNS provider: a record left pointing at this host is someone else's later.
+It withdraws each record it can and answers the ones it could not confirm withdrawn (`left`).
+Look for those at your DNS provider and delete them: a record left pointing at this host is
+someone else's later.
 
 ## From the command line
 

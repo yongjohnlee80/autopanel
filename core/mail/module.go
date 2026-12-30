@@ -385,7 +385,7 @@ func (m *Module) Verbs() []module.Verb {
 			"Opens mail's public ports in the firewall, as mail's: for a host where they were not opened at set-up. Closes nothing."), m.portsOpen),
 		module.Handle(func() module.Contract {
 			c := adminChange("mail.remove", "{purge?, leave_records?}",
-				"Removes mail: its ports closed (each through the lockout guard), its stack (with purge, its mailboxes too), the loopback rule, the definition, the DNS records AutoPanel published, and its record. Refused while it has accounts, and while a record it published cannot be withdrawn: with leave_records it goes on, withdraws what it can, and answers the records left published, which are then the administrator's to delete. A step that fails says which; asking again finishes.")
+				"Removes mail: its ports closed (each through the lockout guard), its stack (with purge, its mailboxes too), the loopback rule, the definition, the DNS records AutoPanel published, and its record. Refused while it has accounts, and while a record it published cannot be withdrawn: with leave_records it goes on, withdraws each record it can, and answers the records it could not confirm withdrawn, which are then the administrator's to delete. A step that fails says which; asking again finishes.")
 			c.Result = "{left?: [{type, name, value}]}"
 			return c
 		}(), m.remove),
@@ -671,9 +671,9 @@ type RemoveAsk struct {
 
 // Removed is mail.remove's answer.
 type Removed struct {
-	// Left are the records AutoPanel published that are published still, for
-	// the administrator to delete at the DNS provider. Only a removal told to
-	// leave records leaves any.
+	// Left are the records AutoPanel published and could not confirm
+	// withdrawn, for the administrator to look for and delete at the DNS
+	// provider. Only a removal told to leave records leaves any.
 	Left []Record `json:"left,omitempty"`
 }
 
@@ -1722,6 +1722,48 @@ func (m *Module) portsOpen(ctx context.Context, p PortsAsk) (struct{}, error) {
 	return struct{}{}, m.firewall.Open(ctx, corefw.OwnerMail, open)
 }
 
+// withdrawOrLeave withdraws the records AutoPanel published for owner, for a
+// removal told to leave what it cannot withdraw. It asks the provider for
+// each record by itself: one the provider will not delete does not keep the
+// others of its owner from being deleted. It answers the records it could
+// not confirm withdrawn, each said in the log, since the rows that name them
+// are dropped with the rest. Those are not known to be published still: with
+// no token, or a zone that cannot be reached, nothing was asked.
+//
+// Only the provider's failures are passed over. The store failing is an
+// error: a record deleted at the provider whose row could not be forgotten is
+// not one to answer as left, and mail's rows stay for the next asking.
+func (m *Module) withdrawOrLeave(ctx context.Context, owner string) ([]Record, error) {
+	owned, err := m.store.Owned(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	zone, zoneErr := "", ErrNoDNS
+	if m.dns != nil {
+		zone, zoneErr = m.dns.Zone(ctx, owner)
+	}
+	var left []Record
+	for _, o := range owned {
+		if !o.Merged { // someone's own SPF that AutoPanel added itself to is left as it is, and forgotten
+			err := zoneErr
+			if err == nil {
+				if err = m.dns.Delete(ctx, zone, o.RemoteID); notFound(err) {
+					err = nil
+				}
+			}
+			if err != nil {
+				left = append(left, o.Record)
+				m.log.Warn("mail: a record AutoPanel published is not confirmed withdrawn", "type", o.Type, "name", o.Name, "why", err)
+				continue
+			}
+		}
+		if err := m.store.DeleteOwned(ctx, owner, o.Name, o.Type); err != nil {
+			return nil, err
+		}
+	}
+	return left, nil
+}
+
 // remove takes mail down, each step one that asking again finishes: the
 // accounts checked while the server still runs (once its stack is gone the
 // check was passed), the gate's mail streams off, mail's firewall rules closed
@@ -1794,22 +1836,16 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (Removed, error) {
 	}
 	var out Removed
 	for _, owner := range owners {
-		_, err := m.keep(ctx, owner, nil)
-		switch {
+		if p.LeaveRecords {
+			left, err := m.withdrawOrLeave(ctx, owner)
+			if err != nil {
+				return Removed{}, err
+			}
+			out.Left = append(out.Left, left...)
+			continue
+		}
+		switch _, err := m.keep(ctx, owner, nil); {
 		case err == nil:
-		case p.LeaveRecords:
-			// Told to go on: what this owner still has published is left, and
-			// said, here and in the log, since the rows that name it go next.
-			owned, oerr := m.store.Owned(ctx, owner)
-			if oerr != nil {
-				return Removed{}, oerr
-			}
-			for _, o := range owned {
-				if !o.Merged {
-					out.Left = append(out.Left, o.Record)
-					m.log.Warn("mail: a record AutoPanel published is left published", "type", o.Type, "name", o.Name, "why", err)
-				}
-			}
 		case errors.Is(err, ErrNoDNS):
 			return Removed{}, ErrRecordsPublished // the token went since the check above
 		default:

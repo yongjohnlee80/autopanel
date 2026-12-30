@@ -511,18 +511,24 @@ finishes it:
 leave the account: without a way out, such a host could never remove mail. `mail.remove` with
 `leave_records` is that way out, and it is asked for in so many words, never assumed:
 
-- it still withdraws every record it can;
-- each record it leaves published is in its answer (`left`: the type, the name and the value) and
-  in the core's log, since the rows that named it are dropped with the rest;
-- from then on those records are the administrator's to delete at the DNS provider. AutoPanel no
-  longer knows them.
+- it still withdraws every record it can, asking the provider for each by itself: one record the
+  provider will not delete does not keep the others of its domain from being deleted;
+- each record it could not confirm withdrawn is in its answer (`left`: the type, the name and
+  the value) and in the core's log, since the rows that named it are dropped with the rest. "Not
+  confirmed" is the most it knows: with no token, or a zone it cannot reach, nothing was asked,
+  and such a record may be gone already;
+- from then on those records are the administrator's to look for and delete at the DNS provider.
+  AutoPanel no longer knows them;
+- only the provider's failures are passed over. If the store fails, the removal stops with that
+  error and mail's rows stay: a record deleted at the provider whose row could not be forgotten
+  is not answered as left.
 
 **Why an option and not the default:** a record left published is a stranger's later, when the
 name or the address behind it is someone else's. Leaving one is a choice somebody made, with the
 list in hand.
 
-**In the code:** `core/mail/module.go` (`remove`, `RemoveAsk`, `Removed`), `core/mail/dns.go`
-(`published`, `tokenless`), `core/services/module.go` (`RemoveOwned`), `store/mail.go` (`Drop`);
+**In the code:** `core/mail/module.go` (`remove`, `withdrawOrLeave`, `RemoveAsk`, `Removed`),
+`core/mail/dns.go` (`published`, `tokenless`), `core/services/module.go` (`RemoveOwned`), `store/mail.go` (`Drop`);
 `TestMailIsRemovedWholeAndOnlyByMail`, `TestRemovingMailIsRefusedWhileItHasNoTokenToWithdrawWith`,
 `TestATokenGoneWhileMailIsRemovedLosesNoRecord`, `TestRemovingMailNeedsNoDNSForWhatItDidNotPublish`,
 `TestMailIsRemovedWithItsRecordsLeftWhenItIsToldTo`.

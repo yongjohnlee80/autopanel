@@ -546,6 +546,49 @@ func TestMailIsRemovedWithItsRecordsLeftWhenItIsToldTo(t *testing.T) {
 			t.Fatal("mail's record is left")
 		}
 	})
+	t.Run("one record the provider will not delete", func(t *testing.T) {
+		m, st, zone, state, _, _ := twoDomainsUp(t)
+		m.syncAll(ctx, state)
+		zone.failsAt("_dmarc.example.org", errors.New("the DNS provider will not delete this record"))
+		out, err := m.remove(ctx, RemoveAsk{LeaveRecords: true})
+		if err != nil {
+			t.Fatalf("removing mail, told to leave its records: %v", err)
+		}
+		if len(out.Left) != 1 || out.Left[0].Name != "_dmarc.example.org" {
+			t.Fatalf("it answers %+v as left; want the one record the provider kept", out.Left)
+		}
+		if got := zone.published("example.org") + zone.published("example.net"); got != 1 {
+			t.Fatalf("%d records are published still; want the one the provider kept: the others of its domain were not asked for", got)
+		}
+		if _, ok, _ := st.State(ctx); ok {
+			t.Fatal("mail's record is left")
+		}
+	})
+	t.Run("the store failing is not the provider failing", func(t *testing.T) {
+		m, st, zone, state, _, _ := twoDomainsUp(t)
+		m.syncAll(ctx, state)
+		failing := errors.New("the store is failing")
+		st.mu.Lock()
+		st.forgetErr = failing
+		st.mu.Unlock()
+		out, err := m.remove(ctx, RemoveAsk{LeaveRecords: true})
+		if !errors.Is(err, failing) {
+			t.Fatalf("removing mail while the store cannot forget a record it withdrew: %v, %+v left; want the store's error", err, out.Left)
+		}
+		if _, ok, _ := st.State(ctx); !ok {
+			t.Fatal("mail's record was dropped, with rows that no longer say what is published")
+		}
+		st.mu.Lock()
+		st.forgetErr = nil
+		st.mu.Unlock()
+		out, err = m.remove(ctx, RemoveAsk{LeaveRecords: true})
+		if err != nil || len(out.Left) != 0 {
+			t.Fatalf("asking again, the store answering: %v, %+v left; want it finished with nothing left", err, out.Left)
+		}
+		if got := zone.published("example.org") + zone.published("example.net"); got != 0 {
+			t.Fatalf("%d records are published still", got)
+		}
+	})
 	t.Run("nothing in the way", func(t *testing.T) {
 		m, _, zone, state, _, _ := twoDomainsUp(t)
 		m.syncAll(ctx, state)
