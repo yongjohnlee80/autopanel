@@ -109,11 +109,18 @@ func (u *sender) alive() error {
 
 // renew says one renewal, and answers whether the core accepted it. An error
 // is why the upload must stop: the core refused it, or the lease was over
-// before it was asked or before it was answered. A core that can't answer
-// accepts nothing, extends nothing and ends nothing: the lease does.
+// before it was asked or before it was answered. The upload is ended here, with
+// asking held, so that a commit that waits for its turn finds it ended. A core
+// that can't answer accepts nothing, extends nothing and ends nothing: the
+// lease does.
 func (u *sender) renew() (accepted bool, err error) {
 	u.asking.Lock()
 	defer u.asking.Unlock()
+	defer func() {
+		if err != nil {
+			u.end(err)
+		}
+	}()
 	if err := u.alive(); err != nil { // the wait for its turn may have been long
 		return false, err
 	}
@@ -121,9 +128,9 @@ func (u *sender) renew() (accepted bool, err error) {
 		return false, nil
 	}
 	sent := time.Now()
-	_, st, err := u.s.core.Renew(u.ctx, u.word())
+	_, st, failed := u.s.core.Renew(u.ctx, u.word())
 	switch {
-	case err != nil, st == Unavailable:
+	case failed != nil, st == Unavailable:
 		return false, nil
 	case st != OK:
 		return false, errOver
@@ -172,7 +179,6 @@ func (u *sender) keep() {
 			continue // nothing moves: the lease runs out
 		}
 		if _, err := u.renew(); err != nil {
-			u.end(err)
 			return
 		}
 	}
