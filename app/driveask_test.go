@@ -1,0 +1,230 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"path/filepath"
+	"testing"
+	"time"
+
+	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
+	hostdrive "github.com/yongjohnlee80/autopanel/host/drive"
+	hostgate "github.com/yongjohnlee80/autopanel/host/gate"
+	"github.com/yongjohnlee80/autopanel/internal/auth"
+)
+
+// driveAsks is the drive's process as the core meets it: the real rules over
+// a real store, the browser login's own checks, and the socket between.
+type driveAsks struct {
+	*appFixture
+	drive *coredrive.Drive
+	sw    driveSwitch
+	ask   hostdrive.Client
+	log   *bytes.Buffer
+}
+
+func newDriveAsks(t *testing.T) *driveAsks {
+	t.Helper()
+	f := newAppCore(t)
+	d := &driveAsks{appFixture: f, drive: coredrive.New(f.st.Drives(), coredrive.DefaultLimits(), driveSessionLive),
+		sw: driveSwitch{&fakeSettings{m: map[string]string{}}}, log: &bytes.Buffer{}}
+	if err := d.sw.Set(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(t.TempDir(), "core.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = hostdrive.ServeCore(l, driveCore{drive: d.drive, sw: d.sw, api: f.m, log: slog.New(slog.NewTextHandler(d.log, nil))})
+		close(done)
+	}()
+	t.Cleanup(func() { _ = l.Close(); <-done })
+	d.ask = hostdrive.NewClient(sock)
+	return d
+}
+
+// request is a change as the app host's own page sends it.
+func (d *driveAsks) request(cookie, csrf string) hostdrive.Request {
+	return hostdrive.Request{Method: "PUT", Authority: webHost, Client: "203.0.113.9", Session: cookie, CSRF: csrf, Origin: webOrigin, FetchSite: "same-origin", ID: "r1"}
+}
+
+func (d *driveAsks) begin(t *testing.T, name, cookie, file string) string {
+	t.Helper()
+	h := auth.SessionHash(cookie)
+	ticket, err := d.drive.Begin(context.Background(), d.ids[name], h[:], coredrive.Upload{Name: file, Size: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ticket
+}
+
+// TestAnUploadAndADownloadAskedOfTheCore: the whole life of a file by the
+// socket's questions, from the claim to a read of what was committed.
+func TestAnUploadAndADownloadAskedOfTheCore(t *testing.T) {
+	d, ctx := newDriveAsks(t), context.Background()
+	cookie, csrf := d.signIn(t, hostgate.HostApp, "vera")
+	r := d.request(cookie, csrf)
+	ticket := d.begin(t, "vera", cookie, "a.txt")
+	c, st, err := d.ask.Claim(ctx, hostdrive.ClaimAsk{Request: r, Ticket: ticket})
+	if err != nil || st != hostdrive.OK || c.Size != 3 || c.Object == "" || len(c.Attempt) != 16 || c.Member != d.ids["vera"] || c.Chunk == 0 || c.Format != coredrive.Format {
+		t.Fatalf("the claim: %+v, %q, %v", c, st, err)
+	}
+	if _, st, err := d.ask.Claim(ctx, hostdrive.ClaimAsk{Request: r, Ticket: ticket}); err != nil || st != hostdrive.NoUpload {
+		t.Errorf("a ticket used twice: %q, %v", st, err)
+	}
+	word := hostdrive.AttemptAsk{Content: c.Content, Attempt: c.Attempt}
+	if st, err := d.ask.Renew(ctx, word); err != nil || st != hostdrive.OK {
+		t.Errorf("a renewal: %q, %v", st, err)
+	}
+	if st, err := d.ask.Renew(ctx, hostdrive.AttemptAsk{Content: c.Content, Attempt: []byte("another attempt!")}); err != nil || st != hostdrive.Stopped {
+		t.Errorf("another sender's renewal: %q, %v", st, err)
+	}
+	key := bytes.Repeat([]byte{7}, coredrive.WrappedKey)
+	if _, st, err := d.ask.Commit(ctx, hostdrive.CommitAsk{AttemptAsk: word, Key: key[1:], KeyGen: 1}); err != nil || st != hostdrive.Stopped {
+		t.Errorf("a commit with no key of the right length: %q, %v", st, err)
+	}
+	var file hostdrive.File
+	for range 2 { // said again after a lost answer: the same one
+		f, st, err := d.ask.Commit(ctx, hostdrive.CommitAsk{AttemptAsk: word, Key: key, KeyGen: 1})
+		if err != nil || st != hostdrive.OK || f.Name != "a.txt" || f.Size != 3 || file.ID != 0 && f != file {
+			t.Fatalf("the commit: %+v, %q, %v", f, st, err)
+		}
+		file = f
+	}
+	if st, err := d.ask.Abort(ctx, word); err != nil || st != hostdrive.Stopped {
+		t.Errorf("an abort of what is whole: %q, %v", st, err)
+	}
+	// A download is a link the browser follows: the cookie, and neither an
+	// origin nor a second token.
+	link := hostdrive.Request{Method: "GET", Authority: webHost, Client: "203.0.113.9", Session: cookie}
+	for _, content := range []int64{0, c.Content} {
+		s, st, err := d.ask.Read(ctx, hostdrive.ReadAsk{Request: link, File: file.ID, Content: content})
+		if err != nil || st != hostdrive.OK || s.Name != "a.txt" || s.Content != c.Content || s.Object != c.Object || s.Size != 3 || !bytes.Equal(s.Key, key) || s.KeyGen != 1 || s.Member != d.ids["vera"] {
+			t.Fatalf("the read of content %d: %+v, %q, %v", content, s, st, err)
+		}
+	}
+	if _, st, _ := d.ask.Read(ctx, hostdrive.ReadAsk{Request: link, File: file.ID, Content: c.Content + 1}); st != hostdrive.NotFound {
+		t.Errorf("another content of the file: %q", st)
+	}
+	// Another member, an administrator among them, is told what they would be
+	// told of no file at all.
+	ada, _ := d.signIn(t, hostgate.HostApp, "ada")
+	link.Session = ada
+	for _, id := range []int64{file.ID, 1 << 40} {
+		if s, st, err := d.ask.Read(ctx, hostdrive.ReadAsk{Request: link, File: id}); err != nil || st != hostdrive.NotFound || s.Key != nil || s.Name != "" {
+			t.Errorf("another member's read of %d: %+v, %q, %v", id, s, st, err)
+		}
+	}
+}
+
+// TestAClaimCarriesEveryCheckOfAChange: each check broken alone refuses it,
+// and the ticket is still good after: a request that was refused spent
+// nothing.
+func TestAClaimCarriesEveryCheckOfAChange(t *testing.T) {
+	d, ctx := newDriveAsks(t), context.Background()
+	cookie, csrf := d.signIn(t, hostgate.HostApp, "vera")
+	other, otherCSRF := d.signIn(t, hostgate.HostApp, "neo")
+	admin, adminCSRF := d.signIn(t, hostgate.HostAdmin, "ada")
+	good := d.request(cookie, csrf)
+	ticket := d.begin(t, "vera", cookie, "a.txt")
+	for name, c := range map[string]struct {
+		change func(r *hostdrive.Request)
+		want   hostdrive.Status
+	}{
+		"no session":              {func(r *hostdrive.Request) { r.Session = "" }, hostdrive.SignIn},
+		"an admin host's session": {func(r *hostdrive.Request) { r.Session, r.CSRF = admin, adminCSRF }, hostdrive.SignIn},
+		"no second token":         {func(r *hostdrive.Request) { r.CSRF = "" }, hostdrive.Forbidden},
+		"another's second token":  {func(r *hostdrive.Request) { r.CSRF = otherCSRF }, hostdrive.Forbidden},
+		"no origin":               {func(r *hostdrive.Request) { r.Origin = "" }, hostdrive.Forbidden},
+		"another site's origin":   {func(r *hostdrive.Request) { r.Origin = "https://evil.example.net" }, hostdrive.Forbidden},
+		"a cross-site fetch":      {func(r *hostdrive.Request) { r.FetchSite = "cross-site" }, hostdrive.Forbidden},
+		"another host":            {func(r *hostdrive.Request) { r.Authority = adminHost }, hostdrive.Forbidden},
+		"another member":          {func(r *hostdrive.Request) { r.Session, r.CSRF = other, otherCSRF }, hostdrive.NoUpload},
+	} {
+		r := good
+		c.change(&r)
+		if got, st, err := d.ask.Claim(ctx, hostdrive.ClaimAsk{Request: r, Ticket: ticket}); err != nil || st != c.want || got.Object != "" {
+			t.Errorf("%s: %+v, %q, %v; want %q", name, got, st, err, c.want)
+		}
+	}
+	if _, st, err := d.ask.Claim(ctx, hostdrive.ClaimAsk{Request: good, Ticket: ticket}); err != nil || st != hostdrive.OK {
+		t.Fatalf("the ticket after the refusals: %q, %v", st, err)
+	}
+}
+
+// TestADriveTurnedOffAnswersNoTransfer: neither a claim, a renewal, a commit
+// nor a read; and an upload is still given up, which frees its reservation.
+func TestADriveTurnedOffAnswersNoTransfer(t *testing.T) {
+	d, ctx := newDriveAsks(t), context.Background()
+	cookie, csrf := d.signIn(t, hostgate.HostApp, "vera")
+	r := d.request(cookie, csrf)
+	waiting := d.begin(t, "vera", cookie, "b.txt")
+	c, st, err := d.ask.Claim(ctx, hostdrive.ClaimAsk{Request: r, Ticket: d.begin(t, "vera", cookie, "a.txt")})
+	if err != nil || st != hostdrive.OK {
+		t.Fatalf("the claim: %q, %v", st, err)
+	}
+	if err := d.sw.Set(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	word := hostdrive.AttemptAsk{Content: c.Content, Attempt: c.Attempt}
+	if _, st, _ := d.ask.Claim(ctx, hostdrive.ClaimAsk{Request: r, Ticket: waiting}); st != hostdrive.Unavailable {
+		t.Errorf("a claim: %q", st)
+	}
+	if st, _ := d.ask.Renew(ctx, word); st != hostdrive.Unavailable {
+		t.Errorf("a renewal: %q", st)
+	}
+	if _, st, _ := d.ask.Commit(ctx, hostdrive.CommitAsk{AttemptAsk: word, Key: make([]byte, coredrive.WrappedKey), KeyGen: 1}); st != hostdrive.Unavailable {
+		t.Errorf("a commit: %q", st)
+	}
+	if _, st, _ := d.ask.Read(ctx, hostdrive.ReadAsk{Request: r, File: 1}); st != hostdrive.Unavailable {
+		t.Errorf("a read: %q", st)
+	}
+	if st, err := d.ask.Abort(ctx, word); err != nil || st != hostdrive.OK {
+		t.Errorf("an abort: %q, %v", st, err)
+	}
+	if kept, _, err := d.drive.Figures(ctx, d.ids["vera"]); err != nil || kept.Reserved != 3 { // the upload that was never claimed
+		t.Errorf("reserved after the abort: %+v, %v", kept, err)
+	}
+}
+
+// TestAFailureOfTheCoresIsSaidNowhere: the store gone, the process hears
+// that the core can't answer; the reason is in the core's log, and no ticket,
+// cookie or token is.
+func TestAFailureOfTheCoresIsSaidNowhere(t *testing.T) {
+	d, ctx := newDriveAsks(t), context.Background()
+	cookie, csrf := d.signIn(t, hostgate.HostApp, "vera")
+	r := d.request(cookie, csrf)
+	if err := d.st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, st, err := d.ask.Claim(ctx, hostdrive.ClaimAsk{Request: r, Ticket: "a-ticket-to-keep"}); err != nil || st != hostdrive.Unavailable {
+		t.Errorf("a claim: %q, %v", st, err)
+	}
+	if st, err := d.ask.Abort(ctx, hostdrive.AttemptAsk{Content: 1, Attempt: []byte("x")}); err != nil || st != hostdrive.Unavailable {
+		t.Errorf("an abort: %q, %v", st, err)
+	}
+	time.Sleep(10 * time.Millisecond)
+	for _, secret := range []string{cookie, csrf, "a-ticket-to-keep"} {
+		if bytes.Contains(d.log.Bytes(), []byte(secret)) {
+			t.Errorf("the log holds a secret:\n%s", d.log)
+		}
+	}
+	if d.log.Len() == 0 {
+		t.Error("the failure is logged nowhere")
+	}
+}
+
+// TestNoCoreIsNoAnswer: a socket nobody listens on is an error of its own,
+// apart from every refusal.
+func TestNoCoreIsNoAnswer(t *testing.T) {
+	none := hostdrive.NewClient(filepath.Join(t.TempDir(), "none.sock"))
+	if st, err := none.Renew(context.Background(), hostdrive.AttemptAsk{}); !errors.Is(err, hostdrive.ErrCoreDown) || st != "" {
+		t.Fatalf("%q, %v", st, err)
+	}
+}

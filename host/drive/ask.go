@@ -1,0 +1,296 @@
+// Package drive is the drive's process and the socket it asks the core on.
+// The process moves and encrypts bytes. It decides no right and no content's
+// fate: for every request it asks the core, which holds the store and the
+// vault and never sees a file's bytes.
+//
+// Decision: docs/decisions/drive.md#the-drives-process
+package drive
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"time"
+)
+
+// THE CORE'S SOCKET — one question and one answer a connection, each one
+// line of JSON of at most AskMessage bytes, within AskTime. The core answers
+// at most AskInFlight at once; one more is told it is busy. The socket is
+// the drive's process's alone (peercred), speaks nothing else, and reaches
+// no verb.
+
+const (
+	AskMessage  = 16 << 10
+	AskTime     = 5 * time.Second
+	AskInFlight = 16
+)
+
+// Request is a browser's request as it came: what the core checks a session,
+// an origin and a second token from. The process reads none of it.
+type Request struct {
+	Method    string `json:"method"`
+	Authority string `json:"authority"` // the host the request was sent to, with its port if it had one
+	Client    string `json:"client"`    // the address the gate named
+	Session   string `json:"session"`   // the session cookie's value
+	CSRF      string `json:"csrf"`
+	Origin    string `json:"origin"`
+	FetchSite string `json:"fetch_site"`
+	ID        string `json:"id"` // the request's, for the log
+}
+
+// The questions. Exactly one is asked on a connection.
+type (
+	// ClaimAsk gives a ticket's content to the sender that asks.
+	ClaimAsk struct {
+		Request Request `json:"request"`
+		Ticket  string  `json:"ticket"`
+	}
+	// AttemptAsk is a word about a content by its one sender: a renewal, or
+	// an upload given up.
+	AttemptAsk struct {
+		Content int64  `json:"content"`
+		Attempt []byte `json:"attempt"`
+	}
+	// CommitAsk says that the object is whole in the bucket, and hands over
+	// its wrapped key.
+	CommitAsk struct {
+		AttemptAsk
+		Key    []byte `json:"key"`
+		KeyGen int    `json:"key_gen"`
+	}
+	// ReadAsk is a download: Content is 0 at first, and the content that is
+	// being sent when the question is asked again.
+	ReadAsk struct {
+		Request Request `json:"request"`
+		File    int64   `json:"file"`
+		Content int64   `json:"content,omitempty"`
+	}
+)
+
+// Status is how the core answered.
+type Status string
+
+const (
+	OK          Status = "ok"
+	Unavailable Status = "unavailable" // the drive is off, the vault is locked, or the core failed: 503
+	SignIn      Status = "sign_in"     // no live session: 401
+	Forbidden   Status = "forbidden"   // not this host's own page, or a passphrase to change first: 403
+	NotFound    Status = "not_found"   // no such file, or one the caller may not know of: 404
+	Trashed     Status = "trashed"     // the caller's own file, in the trash: 409
+	NoUpload    Status = "no_upload"   // a ticket that is good for nothing: 404
+	Stopped     Status = "stopped"     // the upload is over: its sender stops
+	statusBusy  Status = "busy"        // too many questions at once: asked again, never an answer
+)
+
+// Claimed is a content its sender may send.
+type Claimed struct {
+	Content int64  `json:"content"`
+	Object  string `json:"object"`
+	Size    int64  `json:"size"`
+	Chunk   int    `json:"chunk"`
+	Format  int    `json:"format"`
+	Attempt []byte `json:"attempt"`
+	Member  int64  `json:"member"` // whose transfer it is, for the count of transfers at once
+}
+
+// File is the file a commit made.
+type File struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Size int64  `json:"size"`
+}
+
+// Source is a file's content, for a download.
+type Source struct {
+	Name    string `json:"name"`
+	Content int64  `json:"content"`
+	Object  string `json:"object"`
+	Size    int64  `json:"size"`
+	Chunk   int    `json:"chunk"`
+	Format  int    `json:"format"`
+	Key     []byte `json:"key"`
+	KeyGen  int    `json:"key_gen"`
+	Member  int64  `json:"member"`
+}
+
+// Core is what the socket asks.
+type Core interface {
+	Claim(ctx context.Context, q ClaimAsk) (Claimed, Status)
+	Renew(ctx context.Context, q AttemptAsk) Status
+	Commit(ctx context.Context, q CommitAsk) (File, Status)
+	Abort(ctx context.Context, q AttemptAsk) Status
+	Read(ctx context.Context, q ReadAsk) (Source, Status)
+}
+
+// question is one line on the socket.
+type question struct {
+	Claim  *ClaimAsk   `json:"claim,omitempty"`
+	Renew  *AttemptAsk `json:"renew,omitempty"`
+	Commit *CommitAsk  `json:"commit,omitempty"`
+	Abort  *AttemptAsk `json:"abort,omitempty"`
+	Read   *ReadAsk    `json:"read,omitempty"`
+}
+
+func (q question) asked() (n int) {
+	for _, is := range []bool{q.Claim != nil, q.Renew != nil, q.Commit != nil, q.Abort != nil, q.Read != nil} {
+		if is {
+			n++
+		}
+	}
+	return n
+}
+
+// answer is the line that answers it. What it carries beside the status is
+// there only when the status is OK.
+type answer struct {
+	Status Status   `json:"status"`
+	Claim  *Claimed `json:"claim,omitempty"`
+	File   *File    `json:"file,omitempty"`
+	Read   *Source  `json:"read,omitempty"`
+}
+
+// ServeCore answers the drive's process on l from core until l closes. A
+// peer that is not allowed is the listener's to refuse (peercred).
+func ServeCore(l net.Listener, core Core) error {
+	slots := make(chan struct{}, AskInFlight)
+	for {
+		c, err := l.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return err
+		}
+		go func() {
+			defer c.Close()
+			_ = c.SetDeadline(time.Now().Add(AskTime))
+			select {
+			case slots <- struct{}{}:
+				defer func() { <-slots }()
+			default:
+				_ = json.NewEncoder(c).Encode(answer{Status: statusBusy})
+				return
+			}
+			line, err := readLine(c)
+			var q question
+			if err != nil || json.Unmarshal(line, &q) != nil || q.asked() != 1 {
+				return // no question, or two: no answer
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), AskTime)
+			defer cancel()
+			_ = json.NewEncoder(c).Encode(answered(ctx, core, q))
+		}()
+	}
+}
+
+func answered(ctx context.Context, core Core, q question) (a answer) {
+	switch {
+	case q.Claim != nil:
+		var c Claimed
+		if c, a.Status = core.Claim(ctx, *q.Claim); a.Status == OK {
+			a.Claim = &c
+		}
+	case q.Renew != nil:
+		a.Status = core.Renew(ctx, *q.Renew)
+	case q.Commit != nil:
+		var f File
+		if f, a.Status = core.Commit(ctx, *q.Commit); a.Status == OK {
+			a.File = &f
+		}
+	case q.Abort != nil:
+		a.Status = core.Abort(ctx, *q.Abort)
+	case q.Read != nil:
+		var s Source
+		if s, a.Status = core.Read(ctx, *q.Read); a.Status == OK {
+			a.Read = &s
+		}
+	}
+	return a
+}
+
+// readLine is one line of at most AskMessage bytes.
+func readLine(r io.Reader) ([]byte, error) {
+	line, err := bufio.NewReader(io.LimitReader(r, AskMessage+1)).ReadBytes('\n')
+	if err == nil && len(line) > AskMessage {
+		err = errors.New("drive: a message too long")
+	}
+	return line, err
+}
+
+// ErrCoreDown is the core not answering. No answer is never a yes, and it is
+// not a no either: a commit that got none may have been made, and is said
+// again.
+var ErrCoreDown = errors.New("drive: the core does not answer")
+
+// Client asks the core at a socket.
+type Client struct{ sock string }
+
+// NewClient asks the core at sock.
+func NewClient(sock string) Client { return Client{sock} }
+
+// ask sends one question and reads its answer. Any failure, and an answer
+// that lacks what its status promises, is ErrCoreDown.
+func (k Client) ask(ctx context.Context, q question) (a answer, err error) {
+	line, err := json.Marshal(q)
+	if err != nil || len(line)+1 > AskMessage {
+		return answer{}, ErrCoreDown
+	}
+	ctx, cancel := context.WithTimeout(ctx, AskTime)
+	defer cancel()
+	var d net.Dialer
+	c, err := d.DialContext(ctx, "unix", k.sock)
+	if err != nil {
+		return answer{}, ErrCoreDown
+	}
+	defer c.Close()
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
+	if _, err := c.Write(append(line, '\n')); err != nil {
+		return answer{}, ErrCoreDown
+	}
+	got, err := readLine(c)
+	if err != nil || json.Unmarshal(got, &a) != nil || a.Status == "" || a.Status == statusBusy ||
+		a.Status == OK && (q.Claim != nil && a.Claim == nil || q.Commit != nil && a.File == nil || q.Read != nil && a.Read == nil) {
+		return answer{}, ErrCoreDown
+	}
+	return a, nil
+}
+
+// Claim, Renew, Commit, Abort and Read ask the core. An error is ErrCoreDown
+// and nothing else; a refusal is a status.
+func (k Client) Claim(ctx context.Context, q ClaimAsk) (Claimed, Status, error) {
+	a, err := k.ask(ctx, question{Claim: &q})
+	if err != nil || a.Status != OK {
+		return Claimed{}, a.Status, err
+	}
+	return *a.Claim, OK, nil
+}
+
+func (k Client) Renew(ctx context.Context, q AttemptAsk) (Status, error) {
+	a, err := k.ask(ctx, question{Renew: &q})
+	return a.Status, err
+}
+
+func (k Client) Commit(ctx context.Context, q CommitAsk) (File, Status, error) {
+	a, err := k.ask(ctx, question{Commit: &q})
+	if err != nil || a.Status != OK {
+		return File{}, a.Status, err
+	}
+	return *a.File, OK, nil
+}
+
+func (k Client) Abort(ctx context.Context, q AttemptAsk) (Status, error) {
+	a, err := k.ask(ctx, question{Abort: &q})
+	return a.Status, err
+}
+
+func (k Client) Read(ctx context.Context, q ReadAsk) (Source, Status, error) {
+	a, err := k.ask(ctx, question{Read: &q})
+	if err != nil || a.Status != OK {
+		return Source{}, a.Status, err
+	}
+	return *a.Read, OK, nil
+}
