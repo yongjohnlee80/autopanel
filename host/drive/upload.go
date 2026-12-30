@@ -16,8 +16,8 @@ import (
 
 // AN UPLOAD — one sender, which claims the ticket and keeps the lease. The
 // body is read, sealed and sent a part at a time. Once the whole body is
-// read and every part is taken, what is left (the finish, the object's
-// length, the commit) no longer hangs on the browser's request: the gate
+// read, what is left (the last part, the finish, the object's length, the
+// commit) no longer hangs on the browser's request: the gate
 // ends a request in which nothing moves long before a large finish may be
 // done. A browser that is gone by then finds the file in its list.
 //
@@ -166,9 +166,9 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, ticket string) {
 	u.leased(sent)
 	go u.keep()
 
-	// While the body moves, the browser gone ends the upload; and an upload
-	// that ends lets go of a read that waits for the browser.
-	browser := context.AfterFunc(r.Context(), func() { end(errGone) })
+	// A browser that goes ends the read of its body, and so the upload, but
+	// only while there is body to read. An upload that ends lets go of a read
+	// that waits for the browser.
 	reads := http.NewResponseController(w)
 	unblock := context.AfterFunc(ctx, func() { _ = reads.SetReadDeadline(time.Now()) })
 
@@ -186,12 +186,12 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, ticket string) {
 	}
 	up, wrapped, err := u.send(counted{r.Body, &u.moved})
 	unblock()
-	if err == nil && !browser() && ctx.Err() != nil {
-		err = context.Cause(ctx) // it went as the last part was taken
-	}
 	if err != nil {
-		if cause := context.Cause(ctx); cause != nil {
+		switch cause := context.Cause(ctx); {
+		case cause != nil:
 			err = cause
+		case r.Context().Err() != nil:
+			err = errGone
 		}
 		s.giveUp(u, up)
 		over()

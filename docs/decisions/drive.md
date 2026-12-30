@@ -363,7 +363,8 @@ never sees a file's bytes. The core starts it while the drive is on, and stops i
   ticket is not spent. An upload can still be given up, which frees what it had reserved.
 
 - **It holds the drive's key and the bucket's credentials in memory** and writes them nowhere. Until
-  it has them it answers `503`.
+  it has them it answers `503`. A transfer keeps the credentials it began with to its end, so an old
+  key of the bucket is best revoked once no transfer runs on it.
 - **It reaches its bucket and nothing else.** A request to another scheme, host or port is refused
   before it is dialled. A name is looked up once a connection, and the address that was checked is
   the one dialled: never this host's own, unless the endpoint is itself a loopback address, and
@@ -386,8 +387,8 @@ time, seals it and sends it, and keeps the content's lease while something moves
   A sender takes its lease to be over 10 seconds early, counted from when it sent the renewal, and
   begins no call after that. A core that does not answer extends nothing.
 - **The body is exactly the size that was asked for.** A shorter or a longer one makes no file.
-- **Once the whole body is read, the rest does not hang on the browser:** the finish, the object's
-  length and the commit. The gate ends a request in which nothing moves for 5 minutes, and a large
+- **Once the whole body is read, the rest does not hang on the browser:** the last part, the finish,
+  the object's length and the commit. The gate ends a request in which nothing moves for 5 minutes, and a large
   finish may take longer. A browser that is still there gets the file's number; one that is gone
   finds the file in its list. Before the last byte, a browser that goes ends the upload.
 - **The object's length settles every write,** whatever the bucket answered.
