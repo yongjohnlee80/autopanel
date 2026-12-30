@@ -133,7 +133,7 @@ func (s *Server) Sweep(ctx context.Context) error {
 		// A list of the objects that was not taken is made again by the next sweep.
 		s.log.Warn("drive: the core did not take what a sweep found", "err", cmpErr(terr, st))
 	case found.Listing != nil:
-		s.counted = time.Now()
+		s.counted, s.countedGen = time.Now(), found.Generation
 	}
 	return err
 }
@@ -203,7 +203,9 @@ func (s *Server) sweepOnce(ctx context.Context, found *Swept) error {
 		s.log.Info("drive: swept", "removed", removed, "gone", gone)
 	}
 
-	if time.Since(s.counted) >= countEvery {
+	// Once a day, and at once under other settings: they can name another bucket,
+	// and the core then knows nothing of this one.
+	if v.Generation != s.countedGen || time.Since(s.counted) >= countEvery {
 		if l, err := s.count(ctx, v); err != nil {
 			failed.add("the list of objects", err)
 		} else {

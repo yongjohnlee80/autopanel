@@ -66,19 +66,20 @@ type sweptCore struct {
 	gone  []int64
 	found []Swept
 	words []Status // what the next reports are answered; OK after them
+	gen   int64    // the settings'
 }
 
 func (c *sweptCore) Owed(_ context.Context, q OwedAsk) (Owed, Status, error) {
 	c.asked = append(c.asked, q)
 	for _, o := range c.owes {
 		if o.ID > q.After {
-			return Owed{Contents: []Owing{o}, More: true, AsOf: 1000 + int64(len(c.asked))}, OK, nil // pages of one
+			return Owed{Contents: []Owing{o}, More: true, Generation: c.gen, AsOf: 1000 + int64(len(c.asked))}, OK, nil // pages of one
 		}
 	}
-	return Owed{}, OK, nil
+	return Owed{Generation: c.gen}, OK, nil
 }
 func (c *sweptCore) Settings(context.Context) (Settings, Status, error) {
-	return Settings{Generation: 1}, OK, nil
+	return Settings{Generation: max(c.gen, 1), Bucket: fmt.Sprint("bucket ", c.gen)}, OK, nil
 }
 func (c *sweptCore) Swept(_ context.Context, q Swept) (Status, error) {
 	c.found = append(c.found, q)
@@ -261,6 +262,42 @@ func TestAListTheCoreDidNotTakeIsMadeAgain(t *testing.T) {
 	}
 	if !slices.Equal(had, []bool{true, true, true, false}) {
 		t.Errorf("the reports had the list %v, want it until it was taken", had)
+	}
+}
+
+// TestAnotherBucketIsListedAtOnce: by a process that outlives the change, and
+// also when the first bucket is set again and the other was never swept, since
+// the core dropped what it knew. Under the same settings it is once a day.
+func TestAnotherBucketIsListedAtOnce(t *testing.T) {
+	core := &sweptCore{gen: 1}
+	stores := map[string]storage.Store{}
+	for i, objects := range map[int]int{1: 1, 2: 2, 4: 1} { // 1 and 4 are the first bucket
+		b := memory.New()
+		for n := range objects {
+			if err := b.Put(t.Context(), fmt.Sprint("notes ", n), []byte("x")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		stores[fmt.Sprint("bucket ", i)] = b
+	}
+	s := NewServer(core, func(k Settings) (storage.Store, error) { return stores[k.Bucket], nil }, DefaultTimes(), DefaultCounts(), discard())
+	for _, step := range []struct {
+		gen   int64
+		want  int // the objects listed; -1 for no list
+		after time.Duration
+	}{{1, 1, 0}, {1, -1, 0}, {2, 2, 0}, {2, -1, countEvery - time.Minute}, {2, 2, time.Minute}, {4, 1, 0}, {4, -1, 0}} {
+		core.gen = step.gen
+		s.counted = s.counted.Add(-step.after)
+		if err := s.Sweep(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		f, got := core.found[len(core.found)-1], -1
+		if f.Listing != nil {
+			got = f.Listing.Others
+		}
+		if f.Generation != step.gen || got != step.want {
+			t.Errorf("settings %d: told of %d with the list %d, want %d", step.gen, f.Generation, got, step.want)
+		}
 	}
 }
 

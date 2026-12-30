@@ -90,9 +90,10 @@ type Server struct {
 	mu   sync.Mutex
 	held *vault // what the core gave last; nil before
 
-	sweep   sync.Mutex // one sweep at a time; it holds what is below
-	sweptTo int64      // the content a sweep that was cut short had come to; 0: from the first
-	counted time.Time  // when every object was last listed whole
+	sweep      sync.Mutex // one sweep at a time; it holds what is below
+	sweptTo    int64      // the content a sweep that was cut short had come to; 0: from the first
+	counted    time.Time  // when every object was last listed whole
+	countedGen int64      // and under which settings
 }
 
 // vault is the settings and the bucket they open.

@@ -245,7 +245,7 @@ bucket, leaves a thing as it is for the next sweep.
   host moved to a new machine while the old one still runs on a copy of the store: the old one aborts
   the new one's uploads, and after 30 days empties a trash the new one may have restored from. So
   turn the old host's drive off, or change the bucket's key, before the new host starts.
-- **Once a day, and at its start, every object is listed.** Objects no content has are counted in the
+- **Once a day, at its start, and at once under new settings, every object is listed.** Objects no content has are counted in the
   log, up to ten of them by name, and never deleted: the row that would say why they are there is what
   is missing.
 - **With the drive off, the process runs for as long as anything is dead.** The core answers a sweep's
