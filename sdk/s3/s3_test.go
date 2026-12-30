@@ -752,3 +752,48 @@ func TestABucketThatNamesNothing(t *testing.T) {
 		t.Errorf("part 2 after a part 1 that failed: %v, want ErrOrder", err)
 	}
 }
+
+// TestABucketThatKeepsOldVersions: a removal that only hid the object is not
+// one, although the bucket then says that it holds no such object. So it is
+// at every removal, and also after the versions were turned off again. A
+// bucket that names a version and hides nothing is believed.
+func TestABucketThatKeepsOldVersions(t *testing.T) {
+	ctx := context.Background()
+	f, c := served(t)
+	s := store(t, c)
+	put := func(object string) {
+		t.Helper()
+		if err := s.Put(ctx, object, []byte("bytes")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turn := func(to string) { f.mu.Lock(); f.versions = to; f.mu.Unlock() }
+
+	put("before")
+	if err := s.Remove(ctx, "before"); err != nil {
+		t.Fatalf("a bucket that keeps none: %v", err)
+	}
+	put("a") // and versions are turned on after it
+	turn("Enabled")
+	for _, when := range []string{"the first removal", "the next", "versions turned off again"} {
+		if when == "versions turned off again" {
+			turn("Suspended")
+		}
+		if err := s.Remove(ctx, "a"); !errors.Is(err, storage.ErrKeepsOld) {
+			t.Errorf("%s: %v, want ErrKeepsOld", when, err)
+		}
+		if _, err := s.Length(ctx, "a"); !errors.Is(err, storage.ErrNoObject) {
+			t.Errorf("%s: its length: %v, want ErrNoObject: the bucket hides it", when, err)
+		}
+		if n := len(f.old["a"]); n != 1 {
+			t.Errorf("%s: the bucket holds %d old versions, want 1", when, n)
+		}
+	}
+
+	c.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+		return canned(req, http.StatusNoContent, "", http.Header{"X-Amz-Version-Id": {"v1"}, "X-Amz-Delete-Marker": {"false"}}), nil
+	})
+	if err := store(t, c).Remove(ctx, "a"); err != nil {
+		t.Errorf("a version named and nothing hidden: %v", err)
+	}
+}

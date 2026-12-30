@@ -136,7 +136,7 @@ func (m *Module) Verbs() []module.Verb {
 		// Not a browser session's: the secret is typed on the host.
 		module.Handle(module.Contract{Verb: "drive.bucket.set", Area: "drive.admin", Since: since, Mutates: true, Privileged: true,
 			Param: "{endpoint, region, bucket, path_style?, key_id, secret}", Result: "{endpoint, region, bucket, path_style, key_id}",
-			Doc: "Keeps the files' contents in an S3-compatible bucket, encrypted on this host. The bucket is tried before it is kept. While it holds any content only key_id and secret can change; another bucket needs the drive off and no content left. The endpoint is https; http is taken only for a loopback address."}, m.bucketSet),
+			Doc: "Keeps the files' contents in an S3-compatible bucket, encrypted on this host. The bucket is tried before it is kept, and one that keeps old versions of its objects is refused. While it holds any content only key_id and secret can change; another bucket needs the drive off and no content left. The endpoint is https; http is taken only for a loopback address."}, m.bucketSet),
 		module.Handle(admin(module.Contract{Verb: "drive.usage", Discloses: module.Plain, Result: "[{member, allowed, used, reserved, trash, kept, nodes}]",
 			Doc: "Each drive's size, in bytes and in folders and files. No name of a file, and no file."}), m.usage),
 		module.Handle(admin(module.Contract{Verb: "drive.quota.set", Mutates: true, Param: "{name, allowed}", Result: "{member, allowed, used, reserved}",

@@ -3,7 +3,10 @@ package drive
 import (
 	"context"
 	"crypto/rand"
+	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,11 +43,14 @@ func TestWhoseANameIs(t *testing.T) {
 			t.Errorf("a try's %q", name)
 		}
 	}
-	content := strings.Repeat("a7", 26)
+	content := strings.Repeat("7a", 26)
 	if !isContent(content) || isTry(content) {
 		t.Error("a content's name")
 	}
-	for _, other := range []string{"", content[1:], content + "a", strings.ToUpper(content), content[1:] + "1", content[1:] + "/", "try-", "try-" + rand.Text()[1:], "try-" + rand.Text() + "x",
+	if !isContent(content[:51] + "q") {
+		t.Error("a content's name that ends in q")
+	}
+	for _, other := range []string{"", content[:51] + "b", content[:51] + "7", content[:51] + "z", content[1:], content + "a", strings.ToUpper(content), content[1:] + "1", content[1:] + "/", "try-", "try-" + rand.Text()[1:], "try-" + rand.Text() + "x",
 		"try-" + strings.ToLower(rand.Text()[:25]) + "a", "try-" + rand.Text()[1:] + "-", "retry-" + rand.Text()} {
 		if isContent(other) || isTry(other) {
 			t.Errorf("%q is taken for the drive's", other)
@@ -127,6 +133,51 @@ func TestASweepCutShortGoesOn(t *testing.T) {
 				t.Errorf("sweep %d, question %d: %+v, want it to begin once, after %d, and then as of the first answer", i, j, q, want.from)
 			}
 		}
+	}
+}
+
+// hiding is a bucket that keeps old versions: what is removed is not listed
+// and has no length, and its bytes are still there.
+type hiding struct {
+	storage.Store
+	on      bool
+	removed int
+}
+
+func (h *hiding) Remove(ctx context.Context, object string) error {
+	h.removed++
+	if err := h.Store.Remove(ctx, object); err != nil || !h.on {
+		return err
+	}
+	return fmt.Errorf("remove %s: %w", object, storage.ErrKeepsOld)
+}
+
+// TestABucketThatKeepsOldVersions: it is refused by a try. A sweep lets no
+// row go there and removes nothing more, since each delete leaves a marker;
+// in a bucket that keeps none, the same rows go.
+func TestABucketThatKeepsOldVersions(t *testing.T) {
+	b := &hiding{Store: memory.New(), on: true}
+	if err := Try(t.Context(), b); !errors.Is(err, ErrTry) || !errors.Is(err, storage.ErrKeepsOld) {
+		t.Errorf("a try: %v, want ErrTry for ErrKeepsOld", err)
+	}
+	core := &sweptCore{}
+	for i, n := range []string{"a", "q"} {
+		o := Owing{ID: int64(i + 1), Object: strings.Repeat(n, 52), Over: true}
+		core.owes = append(core.owes, o)
+		if err := b.Put(t.Context(), o.Object, []byte("bytes")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := NewServer(core, func(Settings) (storage.Store, error) { return b, nil }, DefaultTimes(), DefaultCounts(), discard())
+	for range 2 {
+		b.removed = 0
+		if err := s.Sweep(t.Context()); !errors.Is(err, storage.ErrKeepsOld) || b.removed != 1 || len(core.gone) != 0 {
+			t.Errorf("a sweep: %v, %d removals, gone %v; want ErrKeepsOld, 1 and none", err, b.removed, core.gone)
+		}
+	}
+	b.on = false
+	if err := s.Sweep(t.Context()); err != nil || !slices.Equal(core.gone, []int64{1, 2}) {
+		t.Errorf("a bucket that keeps none: %v, gone %v", err, core.gone)
 	}
 }
 
