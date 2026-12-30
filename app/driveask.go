@@ -44,7 +44,7 @@ func (c driveCore) signedIn(ctx context.Context, r hostdrive.Request, change boo
 	if c.api.sessions == nil || c.api.appHostOf(hostgate.HostApp) == "" || !c.on(ctx) {
 		return 0, nil, hostdrive.Unavailable
 	}
-	if _, ours := c.api.sentTo(hostgate.HostApp, r.Authority); !ours || !slices.Contains(methods, r.Method) || !c.api.reachable(hostgate.HostApp, r.Client) {
+	if _, _, ours := c.api.sentTo(hostgate.HostApp, r.Authority); !ours || !slices.Contains(methods, r.Method) || !c.api.reachable(hostgate.HostApp, r.Client) {
 		return 0, nil, hostdrive.Forbidden
 	}
 	s, u, err := c.api.resolve(ctx, r.Session, hostgate.HostApp)
