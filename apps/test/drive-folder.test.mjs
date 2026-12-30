@@ -99,3 +99,99 @@ test('the file that has a name is found on any page of its folder; a folder of t
   assert.equal(await fileNamed(call, 7, 'DIR'), null);
   assert.equal(await fileNamed(call, 7, 'none'), null);
 });
+
+const limit = (wait) => Object.assign(new Error('limit'), { status: 429, wait });
+
+test('past the host\'s limit the same page is asked for again, when the host says, and nothing has failed', async () => {
+  const asked = [], waited = [], states = [];
+  let refuse = 2;
+  const f = new Folder(async (verb, p) => {
+    asked.push(p.after ?? '');
+    if (p.after && refuse-- > 0) throw limit(refuse ? 7 : 0);
+    return p.after ? { path: [], nodes: [entry(2)] } : { path: [], nodes: [entry(1)], next: 'b' };
+  }, () => states.push(f.state), async (s) => { waited.push(s); });
+  await f.open(where('/drive'));
+  await f.more();
+  assert.deepEqual([asked, waited, f.nodes.map((n) => n.id), f.state], [['', 'b', 'b', 'b'], [7, 1], [1, 2], 'read']);
+  assert.ok(!states.includes('failed'));
+});
+
+test('a list that is left while its page waits asks for nothing more', async () => {
+  const wait = later(), asked = [];
+  const f = new Folder(async (verb, p) => { asked.push(p.folder ?? 0); if (p.folder === 1) throw limit(1); return { path: [], nodes: [entry(9)] }; }, undefined, () => wait.done);
+  const slow = f.open(where('/drive/folder/1'));
+  await f.open(where('/drive'));
+  wait.ok();
+  await slow;
+  assert.deepEqual([asked, f.state, f.nodes.map((n) => n.id)], [[1, 0], 'read', [9]]);
+});
+
+// A folder of 6 pages of 200, of which `read` have been read.
+async function long(read) {
+  const name = (i) => `n${String(i).padStart(4, '0')}`;
+  const s = { asked: 0, down: false, hold: null };
+  s.f = new Folder(async (verb, p) => {
+    s.asked++;
+    if (s.hold) await s.hold;
+    if (s.down) throw new Error('down');
+    const from = Number(p.after ?? 0);
+    return { path: [], nodes: Array.from({ length: 200 }, (_, i) => entry(from + i + 1, { name: name(from + i + 1) })), next: from + 200 < 1200 ? String(from + 200) : '' };
+  });
+  await s.f.open(where('/drive'));
+  while (s.f.nodes.length < read * 200) await s.f.more();
+  s.asked = 0;
+  s.names = () => s.f.nodes.map((n) => n.name);
+  s.near = (n) => { const all = s.names(), i = all.indexOf(n); return [all[i - 1], all[i + 1]]; };
+  return s;
+}
+
+test('a long list shows a change without being read again; one of 1,000 is read', async () => {
+  const s = await long(6);
+  await s.f.again({ drop: 7 });
+  assert.deepEqual([s.f.nodes.length, s.near('n0008')], [1199, ['n0006', 'n0009']]);
+  await s.f.again({ put: [entry(8, { name: 'N0500 b' })] }); // renamed: at its new place, whatever its case, and not at the old
+  assert.deepEqual([s.f.nodes.length, s.near('N0500 b'), s.names().includes('n0008')], [1199, ['n0500', 'n0501'], false]);
+  await s.f.again({ put: [entry(5000, { name: 'zz' }), entry(5001, { name: 'a' })] });
+  assert.deepEqual([s.names()[0], s.names().at(-1), s.asked], ['a', 'zz', 0]);
+  await s.f.again();
+  assert.equal(s.asked, 0);
+
+  const short = await long(5);
+  await short.f.again({ drop: 7 });
+  assert.deepEqual([short.asked, short.f.nodes.length], [5, 1000]);
+});
+
+test('letters sort as the core sorts them', async () => {
+  const s = await long(6);
+  for (const [i, name] of ['n0100\u00df', 'n0100_', 'n0100a', 'N0100B', 'n0100\u{1F600}', 'n0100\uFF21'].entries()) await s.f.again({ put: [entry(6000 + i, { name })] });
+  const all = s.names();
+  assert.deepEqual(all.slice(all.indexOf('n0100') + 1, all.indexOf('n0101')), ['n0100a', 'N0100B', 'n0100_', 'n0100\u00df', 'n0100\uFF21', 'n0100\u{1F600}']);
+});
+
+test('what belongs on a page still to be read comes with it; a change while a page is out stays', async () => {
+  const s = await long(6);
+  s.f.nodes = s.f.nodes.slice(0, 1100);
+  s.f.next = '1100';
+  await s.f.again({ put: [entry(5000, { name: 'zz' })] });
+  assert.equal(s.f.nodes.length, 1100);
+  const wait = later();
+  s.hold = wait.done;
+  const page = s.f.more();
+  await s.f.again({ drop: 5 });
+  wait.ok();
+  await page;
+  assert.deepEqual([s.names().includes('n0005'), s.f.state], [false, 'read']);
+});
+
+test('a long list whose next page failed goes on from there', async () => {
+  const s = await long(6);
+  s.f.nodes = s.f.nodes.slice(0, 1100);
+  s.f.next = '1100';
+  s.down = true;
+  await s.f.more();
+  assert.deepEqual([s.f.state, s.f.nodes.length], ['failed', 1100]);
+  s.down = false;
+  s.asked = 0;
+  await s.f.again();
+  assert.deepEqual([s.f.state, s.asked, s.f.nodes.length], ['read', 1, 1300]);
+});

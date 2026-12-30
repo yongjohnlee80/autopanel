@@ -24,6 +24,7 @@
 
   let moved = $state(0); // the same for the queue
   let shown = 0; // how many files of the queue the list has been read for
+  const listed = new WeakSet(); // and which: one is put into a long list once
   const queue = new Queue(call, (...a) => session.put(...a), () => {
     moved++;
     arrived();
@@ -69,13 +70,19 @@
   // Reads the list again for what has arrived: once the queue rests, or after ten
   // files, since each reading is a request that the queue could use.
   function arrived() {
-    const done = queue.files.filter((f) => f.state === State.done).length;
+    const kept = queue.files.filter((f) => f.state === State.done);
+    const done = kept.length;
     if (done < shown) shown = done; // the list of them was cleared
     if (done === shown || (done - shown < 10 && queue.files.some((f) => f.state === State.sending || f.state === State.waiting))) return;
     shown = done;
-    if (at) folder.again();
+    const fresh = kept.filter((f) => !listed.has(f));
+    fresh.forEach((f) => listed.add(f));
+    if (at) folder.again({ put: at.of === '' ? fresh.filter((f) => f.folder === at.folder && f.outcome.now === 'file').map(asRow) : [] });
     figures();
   }
+
+  // A file that was sent, as the list would tell of it. It is whose the folder is.
+  const asRow = (f) => ({ ...folder.nodes[0], added_by: undefined, id: f.outcome.id, kind: 'file', name: f.outcome.name, size: f.size, changed: Math.floor(Date.now() / 1000), write: true });
 
   function send(chosen) {
     failed = '';
@@ -131,20 +138,29 @@
     }
   }
 
-  /** Makes a change, then reads the list again. A refusal is
-   *  thrown to the question that asked, or said over the list. */
+  // What a change leaves in the list that is shown.
+  function leaves(verb, param, entry) {
+    const gone = ['drive.node.trash', 'drive.node.purge'].includes(verb) || (verb === 'drive.node.move' && (param.to ?? 0) !== at?.folder) || at?.of === 'trash';
+    return gone ? { drop: param.id } : { put: [entry] };
+  }
+
+  /** Makes a change, then shows it in the list. A refusal is thrown to the question
+   *  that asked, or said over the list. One that is answered when another list is
+   *  shown is not told of there. */
   async function change(verb, param, words, thrown = false) {
     failed = '';
+    const from = at;
+    let entry;
     try {
-      await call(verb, param);
+      entry = await call(verb, param);
     } catch (e) {
       if (thrown) throw e;
       failed = say(e);
       return false;
     }
-    told = words;
-    await Promise.all([folder.again(), ...(verb === 'drive.node.purge' ? [figures()] : [])]);
-    return true;
+    if (at === from) told = words;
+    await Promise.all([folder.again(at === from ? leaves(verb, param, entry) : {}), ...(verb === 'drive.node.purge' ? [figures()] : [])]);
+    return at === from;
   }
 
   async function trash(entry) {

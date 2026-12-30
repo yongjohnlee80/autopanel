@@ -38,7 +38,21 @@ export async function fileNamed(call, folder, name) {
   return null;
 }
 
-/** A list, read a page at a time. changed is run after every step of it. */
+// A list of more rows than this is not read again after a change: every page is a
+// request, and the host answers sixty a minute. The change itself is shown in it.
+const LONG = 1000;
+
+// As the core orders names: by code point, with no difference of case. It serves
+// to find a row's place in a long list; the core's own order comes with the next reading.
+const folded = (name) => Array.from(name, (c) => Math.min(...[c, c.toLowerCase(), c.toUpperCase()].filter((x) => [...x].length === 1).map((x) => x.codePointAt(0))));
+function before(a, b) {
+  for (let i = 0; i < a.length && i < b.length; i++) if (a[i] !== b[i]) return a[i] < b[i];
+  return a.length < b.length;
+}
+
+const seconds = (n) => new Promise((ok) => setTimeout(ok, n * 1000));
+
+/** One list of the drive, read a page at a time. */
 export class Folder {
   at = { of: '', folder: 0 };
   path = [];
@@ -48,11 +62,13 @@ export class Folder {
   error = null;
   #call;
   #changed;
+  #wait;
   #turn = 0; // an answer that comes after another list was asked for is dropped
 
-  constructor(call, changed = () => {}) {
+  constructor(call, changed = () => {}, wait = seconds) {
     this.#call = call;
     this.#changed = changed;
+    this.#wait = wait;
   }
 
   /** Shows another list, from its beginning. */
@@ -60,19 +76,48 @@ export class Folder {
     this.at = at;
     this.path = [];
     this.nodes = [];
+    this.next = '';
     await this.#read('reading', false);
   }
 
-  /** The same list again after a change, as far as it was read; what is shown
-   *  stays until the answer is here. */
-  async again() {
-    await this.#read(this.state === 'failed' ? 'reading' : 'more', true);
+  /** The same list after a change: { put } are entries that are in it now, { drop }
+   *  the id of one that is not. It is read again as far as it was, and what is shown
+   *  stays until the answer is here; a long one takes the change as it is told, and
+   *  reads on only when that had failed. */
+  async again({ put = [], drop = 0 } = {}) {
+    if (this.nodes.length <= LONG) return this.#read(this.state === 'failed' ? 'reading' : 'more', true);
+    if (drop) this.nodes = this.nodes.filter((n) => n.id !== drop);
+    for (const entry of put) this.#put(entry);
+    this.#changed();
+    if (this.state === 'failed') await this.#read('more', false, this.next);
+  }
+
+  #put(entry) {
+    const nodes = this.nodes.filter((n) => n.id !== entry.id);
+    const name = folded(entry.name);
+    const at = nodes.findIndex((n) => before(name, folded(n.name)));
+    this.nodes = nodes;
+    if (at >= 0) nodes.splice(at, 0, entry);
+    else if (!this.next) nodes.push(entry); // otherwise it is on a page still to be read
   }
 
   /** The next page, when there is one and none is being read. */
   async more() {
     if (this.state !== 'read' || !this.next) return;
     await this.#read('more', false, this.next);
+  }
+
+  // One page; past the host's limit it is asked for again when the host says.
+  async #page(turn, after) {
+    for (;;) {
+      try {
+        return await this.#call('drive.list', { of: this.at.of || undefined, folder: this.at.folder || undefined, after: after || undefined });
+      } catch (e) {
+        if (e.status !== 429) throw e;
+        await this.#wait(Math.max(e.wait || 0, 1));
+        if (turn !== this.#turn) return null;
+      }
+    }
   }
 
   async #read(state, whole, after = '') {
@@ -82,12 +127,13 @@ export class Folder {
     this.error = null;
     this.#changed();
     try {
-      let nodes = after ? this.nodes : [];
+      let nodes = [];
       let path;
       let next = after;
       do {
-        const page = await this.#call('drive.list', { of: this.at.of || undefined, folder: this.at.folder || undefined, after: next || undefined });
+        const page = await this.#page(turn, next);
         if (turn !== this.#turn) return;
+        if (after) nodes = this.nodes; // as it is now: a change may have come meanwhile
         // A page can begin with what the one before ended with, when it was renamed between the two.
         const known = new Set(nodes.map((n) => n.id));
         nodes = nodes.concat(page.nodes.filter((n) => !known.has(n.id)));
