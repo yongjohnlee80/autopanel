@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/drive/storage"
+	"github.com/yongjohnlee80/autopanel/core/drive/storage/memory"
 )
 
 // late is a core that accepts a renewal when the test lets it: every one that
@@ -194,5 +195,57 @@ func TestAFailedUploadsObjectWaitsForTheCoresWord(t *testing.T) {
 		if gone := len(bucket.objects) == 1 && bucket.objects[0] == "o"; gone != c.gone || len(bucket.objects) > 1 {
 			t.Errorf("%s: removed %q", name, bucket.objects)
 		}
+	}
+}
+
+// closing is a core that counts the last words of an upload: what is
+// committed, and what is given up.
+type closing struct {
+	*late
+	commits, aborts int
+}
+
+func (c *closing) Commit(context.Context, CommitAsk) (File, Status, error) {
+	c.commits++
+	return File{ID: 7}, OK, nil
+}
+
+func (c *closing) Abort(context.Context, AttemptAsk) (Status, error) { c.aborts++; return OK, nil }
+
+// TestTheCommitWaitsForTheRenewalThatIsOut, and none is asked for after it. An
+// upload that the renewal ended, or whose lease was over by then, is not
+// committed: it is given up, and is in no doubt.
+func TestTheCommitWaitsForTheRenewalThatIsOut(t *testing.T) {
+	for name, over := range map[string]bool{"accepted": false, "too late": true} {
+		t.Run(name, func(t *testing.T) {
+			core := &closing{late: newLate()}
+			u := leasedSender(core, time.Minute)
+			u.s.base, u.v = context.Background(), &vault{store: memory.New()}
+			renewed, settled := make(chan error, 1), make(chan error, 1)
+			go func() { _, err := u.renew(); renewed <- err }()
+			soon(t, "the question", core.asked)
+			go func() { _, _, err := u.settle(nil, nil); settled <- err }()
+			select {
+			case <-settled:
+				t.Fatal("it was settled while a renewal was out")
+			case <-time.After(50 * time.Millisecond):
+			}
+			if over {
+				u.lapse()
+			}
+			close(core.answer)
+			soon(t, "the renewal's end", renewed)
+			err := soon(t, "the upload's", settled)
+			want := [2]int{1, 0}
+			if over {
+				want = [2]int{0, 1}
+			}
+			if got := [2]int{core.commits, core.aborts}; got != want || over != errors.Is(err, errLease) || errors.Is(err, errUnsure) {
+				t.Errorf("%v: commits and aborts %v, want %v", err, got, want)
+			}
+			if ok, _ := u.renew(); ok || len(core.asked) != 0 {
+				t.Error("it was renewed after its commit was asked for")
+			}
+		})
 	}
 }
