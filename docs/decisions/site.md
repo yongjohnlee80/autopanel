@@ -334,6 +334,19 @@ application host: `app` and `admin`. Nothing is built on the host.
   memory alone, and asks for it again after a reload. A person whose passphrase was set for them
   changes it before anything else is shown. That is the core's rule: the page only shows it.
 - **A build from source has no pages** unless `make apps` was run first.
+- **What every application's page is given** (`apps/src/lib/`), so that there is one of each:
+  - **The session** (`session.js`): a call of a verb, and a file sent with its progress. The token
+    goes with both and is never handed to a page.
+  - **A session that ends does not lose the page.** The sign-in is shown in its place, and the page
+    is kept, hidden. The same person signing in again gets it back as it was, and work that stopped
+    is told to go on. Another person never sees it: their page is made anew.
+  - **Addresses** (`router.js`): a page goes from one to the next without a reload, and never to an
+    address that is not its own. After a change the heading has the focus.
+  - **Six languages** (`speech.js`, `words/`), the panel's, chosen by the browser's setting. The
+    build fails when a language lacks a key, a value or a plural form, and when a page holds words
+    of its own. A refusal the page has no words for is said in the core's, in English.
+- **`GET /v1/session` and the sign-in say which applications there are** (`apps`), by name, for the
+  menu alone: an application that is not named still answers for itself at each call.
 
 **In the code:** `host/site/apps.go`, `host/gate/apps.go` (`serveAppFile`), `app/siteconf.go`
 (`siteWanted`); `TestTheApplicationsFilesAreServed`,

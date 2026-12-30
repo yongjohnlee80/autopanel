@@ -1,7 +1,6 @@
 <script>
-  import { say } from './lib/words.js';
-
-  let { session, notice, done } = $props();
+  let { session, speech, notice, done } = $props();
+  const { t, say } = $derived(speech);
   let name = $state('');
   let passphrase = $state('');
   let code = $state('');
@@ -27,19 +26,19 @@
 </script>
 
 <main class="card">
-  <h1>Sign in</h1>
+  <h1>{t('sign_in')}</h1>
   {#if notice && !failed}<p role="status">{notice}</p>{/if}
   <form onsubmit={submit}>
-    <label>Name
+    <label>{t('name')}
       <input bind:value={name} name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="32">
     </label>
-    <label>Passphrase
+    <label>{t('passphrase')}
       <input bind:value={passphrase} type="password" name="password" autocomplete="current-password" required>
     </label>
-    <label>Code <span class="hint">from your authenticator, if you have set one up</span>
+    <label>{t('code')} <span class="hint">{t('code_hint')}</span>
       <input bind:value={code} name="code" inputmode="numeric" autocomplete="one-time-code" spellcheck="false" maxlength="16">
     </label>
     {#if failed}<p class="bad" role="alert">{failed}</p>{/if}
-    <button disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+    <button disabled={busy}>{busy ? t('signing_in') : t('sign_in')}</button>
   </form>
 </main>

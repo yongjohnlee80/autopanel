@@ -372,6 +372,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	// module ends them when a user changes.
 	apiMod.logins = am
 	apiMod.sessions = auth.NewSessions(st.Sessions())
+	apiMod.apps = []webApp{{"drive", func(ctx context.Context, _ auth.User) (bool, error) { return driveSwitch{st}.On(ctx) }}}
 	am.SetSessions(apiMod.sessions)
 	// Port forwards: the gate carries them beside mail's ports.
 	fm := forward.NewModule(st.Forwards(), forwardHost{fw: firewallHost()}, forwardReserved(cfg), nil)

@@ -412,6 +412,44 @@ func TestTheCoreChecksTheAdminHostsSourcesAgain(t *testing.T) {
 	}
 }
 
+// TestASessionIsToldItsApplications: those the person has, on the app host
+// alone; one that can't be read is left out, and none is an empty list.
+func TestASessionIsToldItsApplications(t *testing.T) {
+	f := newAppCore(t)
+	told := func(kind, name string) (opened, state string) {
+		t.Helper()
+		host := webHost
+		if kind == hostgate.HostAdmin {
+			host = adminHost
+		}
+		a := f.session(t, hostgate.SessionAsk{Op: hostgate.SessionOpen, Host: kind, Authority: host, Origin: "https://" + host, FetchSite: "same-origin",
+			Param: []byte(`{"name":"` + name + `","passphrase":"` + goodPass + `"}`)})
+		b := f.session(t, hostgate.SessionAsk{Op: hostgate.SessionGet, Host: kind, Session: a.Cookie, Method: "GET"})
+		var o, s struct {
+			Apps json.RawMessage `json:"apps"`
+		}
+		if json.Unmarshal(a.Result, &o) != nil || json.Unmarshal(b.Result, &s) != nil {
+			t.Fatalf("%s %s: %s %s", kind, name, a.Result, b.Result)
+		}
+		return string(o.Apps), string(s.Apps)
+	}
+	is := func(what, kind, name, want string) {
+		t.Helper()
+		if o, s := told(kind, name); o != want || s != want {
+			t.Errorf("%s: the sign-in says %s and the session %s, not %s", what, o, s, want)
+		}
+	}
+	is("no application", hostgate.HostApp, "vera", `[]`)
+	f.m.apps = []webApp{
+		{"drive", func(context.Context, auth.User) (bool, error) { return true, nil }},
+		{"broken", func(context.Context, auth.User) (bool, error) { return true, errors.New("no store") }},
+		{"mail", func(_ context.Context, u auth.User) (bool, error) { return u.Name == "vera", nil }},
+	}
+	is("two, and one that can't be read", hostgate.HostApp, "vera", `["drive","mail"]`)
+	is("another person", hostgate.HostApp, "neo", `["drive"]`)
+	is("the admin host", hostgate.HostAdmin, "ada", `[]`)
+}
+
 // TestASessionsStateTokenAndSignOut: the page asks who it is with the cookie
 // alone; its token again from its own origin; signing out is a change.
 func TestASessionsStateTokenAndSignOut(t *testing.T) {

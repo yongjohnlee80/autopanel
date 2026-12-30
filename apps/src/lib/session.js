@@ -13,18 +13,44 @@ export class CallError extends Error {
   }
 }
 
+function refusal(status, data, wait) {
+  const e = data?.error ?? {};
+  return new CallError(status, e.name || 'app.failed', e.message || `the server answered ${status}`, Number(wait) || 0);
+}
+
 export class Session {
   #fetch;
+  #newRequest;
   #csrf = '';
+  #who = '';
   #lost = () => {};
+  #back = new Set();
 
-  constructor(fetcher = (...a) => fetch(...a)) {
+  constructor(fetcher = (...a) => fetch(...a), newRequest = () => new XMLHttpRequest()) {
     this.#fetch = fetcher;
+    this.#newRequest = newRequest;
   }
 
   /** fn is run when a call finds that the session has ended. */
   onLost(fn) {
     this.#lost = fn;
+  }
+
+  /** fn is run each time the same person has signed in again after that, so
+   *  that work which stopped goes on. The answer takes fn away again. */
+  onBack(fn) {
+    this.#back.add(fn);
+    return () => this.#back.delete(fn);
+  }
+
+  // over looks at a refusal of a request that was sent with token: was it that
+  // the session has ended? Another refusal is not that, whatever its status. And
+  // one of a request sent before the person signed in again says nothing of the
+  // session they have now.
+  #over(e, token) {
+    if (e.status !== 401 || e.name !== 'app.unauthorized' || !token || token !== this.#csrf) return;
+    this.#csrf = '';
+    this.#lost();
   }
 
   async #ask(method, path, body) {
@@ -47,12 +73,11 @@ export class Session {
     } catch {
       // an answer that is not JSON is the gate's or a proxy's: the status says enough
     }
-    if (res.ok && data) return 'result' in data ? data.result : data;
-    const e = data?.error ?? {};
-    throw new CallError(res.status, e.name || 'app.failed', e.message || `the server answered ${res.status}`, Number(res.headers.get('Retry-After')) || 0);
+    if (res.ok && data) return data;
+    throw refusal(res.status, data, res.headers.get('Retry-After'));
   }
 
-  /** The user of the live session, or null when there is none. */
+  /** Who is signed in, with the applications they have (user.apps), or null. */
   async state() {
     let s;
     try {
@@ -62,7 +87,12 @@ export class Session {
       throw e;
     }
     await this.#token();
-    return s.user;
+    return this.#is(s);
+  }
+
+  #is(s) {
+    this.#who = s.user.name;
+    return { ...s.user, apps: s.apps ?? [] };
   }
 
   async #token() {
@@ -70,10 +100,14 @@ export class Session {
   }
 
   async signIn(name, passphrase, code) {
+    const before = this.#who;
     this.#csrf = '';
     const s = await this.#ask('POST', '/v1/session', { name, passphrase, code });
     this.#csrf = s.csrf;
-    return s.user;
+    const user = this.#is(s);
+    if (before === user.name) for (const fn of [...this.#back]) fn();
+    else this.#back.clear(); // the work was another person's
+    return user;
   }
 
   async signOut() {
@@ -81,19 +115,54 @@ export class Session {
       await this.#ask('DELETE', '/v1/session');
     } finally {
       this.#csrf = '';
+      this.#who = '';
+      this.#back.clear();
     }
   }
 
   /** One call of a verb. A session that has ended is told of once, and thrown. */
   async call(verb, param = {}) {
+    const token = this.#csrf;
     try {
       return await this.#ask('POST', `/v1/call/${verb}`, param);
     } catch (e) {
-      if (e.status === 401 && this.#csrf) {
-        this.#csrf = '';
-        this.#lost();
-      }
+      this.#over(e, token);
       throw e;
     }
+  }
+
+  /** Sends body (a File) to a path of this host's API, telling onProgress(sent,
+   *  total) as it goes. done is its answer, or throws CallError; stop() ends it,
+   *  and done throws "app.stopped". The token goes with it and is not shown. */
+  put(path, body, onProgress = () => {}) {
+    if (!path.startsWith('/v1/')) throw new TypeError('put: a path of the API');
+    const token = this.#csrf;
+    const r = this.#newRequest();
+    const done = new Promise((resolve, reject) => {
+      const fail = (name, message) => () => reject(new CallError(0, name, message, 0));
+      r.upload.onprogress = (e) => onProgress(e.loaded, e.lengthComputable ? e.total : body.size);
+      r.onerror = r.ontimeout = fail('app.no_answer', 'no answer');
+      r.onabort = fail('app.stopped', 'stopped');
+      r.onload = () => {
+        let data = null;
+        try {
+          data = JSON.parse(r.responseText);
+        } catch {
+          // as in #ask
+        }
+        if (r.status >= 200 && r.status < 300) {
+          resolve(data);
+          return;
+        }
+        const e = refusal(r.status, data, r.getResponseHeader('Retry-After'));
+        this.#over(e, token);
+        reject(e);
+      };
+    });
+    r.open('PUT', path);
+    r.setRequestHeader('X-AP-CSRF', token);
+    r.setRequestHeader('Content-Type', 'application/octet-stream');
+    r.send(body);
+    return { done, stop: () => r.abort() };
   }
 }

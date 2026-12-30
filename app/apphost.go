@@ -310,12 +310,41 @@ type SessionUser struct {
 type SessionOpened struct {
 	CSRF      string      `json:"csrf"`
 	User      SessionUser `json:"user"`
+	Apps      []string    `json:"apps"`
 	ExpiresAt int64       `json:"expires_at"`
 }
 
+// SessionState says who is signed in and which applications they have here, by
+// name. It is for the page's menu: each verb checks for itself.
 type SessionState struct {
 	User      SessionUser `json:"user"`
+	Apps      []string    `json:"apps"`
 	ExpiresAt int64       `json:"expires_at"`
+}
+
+// appsOf is the applications u has on this kind of host, never nil. One whose
+// state can't be read is left out.
+func (m *apiModule) appsOf(ctx context.Context, kind string, u auth.User) []string {
+	out := []string{}
+	if kind != hostgate.HostApp {
+		return out
+	}
+	for _, a := range m.apps {
+		has, err := a.has(ctx, u)
+		if err != nil {
+			m.log.Warn("app: whether an application is on could not be read", "app", a.name, "err", err)
+		}
+		if err == nil && has {
+			out = append(out, a.name)
+		}
+	}
+	return out
+}
+
+// webApp is an application with a page on the app host.
+type webApp struct {
+	name string
+	has  func(ctx context.Context, u auth.User) (bool, error)
 }
 
 // signIn is POST /v1/session's body.
@@ -384,14 +413,14 @@ func (m *apiModule) session(ctx context.Context, ask hostgate.SessionAsk) (ans h
 			return sessionGone, nil
 		}
 		m.note(ctx, u.Name+" (browser "+client+")", "auth.session.open", ask.Host, "session "+o.ShortID)
-		b, _ := json.Marshal(SessionOpened{CSRF: o.CSRF, User: SessionUser{Name: u.Name, Role: u.Role, MustChange: u.MustChange}, ExpiresAt: o.ExpiresAt})
+		b, _ := json.Marshal(SessionOpened{CSRF: o.CSRF, User: SessionUser{Name: u.Name, Role: u.Role, MustChange: u.MustChange}, Apps: m.appsOf(ctx, ask.Host, u), ExpiresAt: o.ExpiresAt})
 		return hostgate.SessionAnswer{Result: b, Cookie: o.Cookie}, nil
 	case hostgate.SessionGet:
 		s, u, err := m.resolve(ctx, ask.Session, ask.Host)
 		if err != nil {
 			return m.lost(err), nil
 		}
-		b, _ := json.Marshal(SessionState{User: SessionUser{Name: u.Name, Role: u.Role, MustChange: u.MustChange}, ExpiresAt: m.sessions.ExpiresAt(s)})
+		b, _ := json.Marshal(SessionState{User: SessionUser{Name: u.Name, Role: u.Role, MustChange: u.MustChange}, Apps: m.appsOf(ctx, ask.Host, u), ExpiresAt: m.sessions.ExpiresAt(s)})
 		return hostgate.SessionAnswer{Result: b}, nil
 	case hostgate.SessionCSRF:
 		s, _, err := m.resolve(ctx, ask.Session, ask.Host)

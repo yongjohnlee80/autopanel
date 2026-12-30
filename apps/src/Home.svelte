@@ -1,15 +1,18 @@
 <script>
   // What a signed-in person sees until an application stands here. Mail and
-  // the drive each add a page of their own (docs/decisions/site.md).
-  let { user, signOut } = $props();
+  // the drive each add a page of their own (docs/decisions/site.md): its
+  // component by its first name in the address, given session, speech, router,
+  // path and user.
+  let { user, speech, signOut } = $props();
+  const { t } = $derived(speech);
 </script>
 
 <header>
   <strong>AutoPanel</strong>
   <span class="who">{user.name}</span>
-  <button class="quiet" onclick={signOut}>Sign out</button>
+  <button class="quiet" onclick={signOut}>{t('sign_out')}</button>
 </header>
 <main class="card">
-  <h1>You are signed in</h1>
-  <p>There is no application here yet.</p>
+  <h1>{t('signed_in')}</h1>
+  <p>{t('none_yet')}</p>
 </main>
