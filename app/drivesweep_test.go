@@ -12,6 +12,7 @@ import (
 
 	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
 	"github.com/yongjohnlee80/autopanel/core/drive/storage"
+	"github.com/yongjohnlee80/autopanel/core/drive/storage/memory"
 	hostdrive "github.com/yongjohnlee80/autopanel/host/drive"
 	hostgate "github.com/yongjohnlee80/autopanel/host/gate"
 )
@@ -223,6 +224,25 @@ func TestASweepRemovesWhatIsDead(t *testing.T) {
 	}
 	if s := p.logs.String(); !strings.Contains(s, `objects that no content has; they are left" objects=1 `) || !strings.Contains(s, nobodys) || !strings.Contains(s, odd) {
 		t.Errorf("it did not say what it left:\n%s", s)
+	}
+}
+
+// TestEveryUploadOfANameIsAborted: an object's uploads can go on over the
+// pages of the bucket's list.
+func TestEveryUploadOfANameIsAborted(t *testing.T) {
+	limits := coredrive.DefaultLimits()
+	limits.Chunk = chunk
+	p := newProcessWith(t, limits, quick(), func(s storage.Store) storage.Store { return s.(*memory.Store).Pages(2) })
+	dead := p.dead(p.member("vera"), "f")
+	for range 5 {
+		p.begun(dead)
+	}
+	if n := len(p.uploads()); n != 5 {
+		t.Fatalf("%d uploads were begun", n)
+	}
+	p.sweep(true)
+	if u := p.uploads(); len(u) != 0 {
+		t.Errorf("one sweep left %d of them", len(u))
 	}
 }
 
