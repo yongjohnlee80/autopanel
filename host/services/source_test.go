@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/yongjohnlee80/autopanel/core/services"
@@ -404,4 +405,146 @@ func TestGoingBackTakesNothingItCannotSeeForAbsent(t *testing.T) {
 	if got := texts(t, filepath.Join(defs, "blog")); len(got) != 0 {
 		t.Fatalf("after going back, the import folder readable again: %v; want the new definition gone", got)
 	}
+}
+
+// TestWhatAnOlderImportLeftIsNeverLost: before an import waited for its
+// review, it moved a stack's definition aside as <name>.<time>.old beside the
+// definition it was building, <name>.<time>, moved the new one in, and removed
+// the old. A core stopped in that, and then upgraded, is found by this code:
+// none of those files is an adoption's own.
+//
+//   - Stopped between its two moves, the stack has no definition, and the one
+//     moved aside is its only copy: it goes back.
+//   - Stopped before the old one was removed, the new definition is in place:
+//     the old one is left where it is, and said (LeftAside), never removed.
+//   - What it was still building was never a definition: it is removed.
+//   - Two moved aside and no definition: nothing says which is the stack's.
+//     Nothing is touched, and the answer names both.
+func TestWhatAnOlderImportLeftIsNeverLost(t *testing.T) {
+	ctx := context.Background()
+	old := map[string]string{"compose.yaml": "services: {old: {}}\n", "extra.conf": "the old one's\n"}
+	built := map[string]string{"compose.yaml": "services: {new: {}}\n"}
+	fresh := func(t *testing.T) (*Host, string, string) {
+		root, defs := filepath.Join(t.TempDir(), "services"), filepath.Join(t.TempDir(), "stacks")
+		work := filepath.Join(defs, importDir)
+		if err := os.MkdirAll(work, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return New(root, defs), defs, work
+	}
+	names := func(t *testing.T, dir string) []string {
+		t.Helper()
+		es, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, e := range es {
+			out = append(out, e.Name())
+		}
+		return out
+	}
+
+	t.Run("stopped between its two moves", func(t *testing.T) {
+		h, defs, work := fresh(t)
+		tree(t, filepath.Join(work, "blog.kx1"), built)
+		tree(t, filepath.Join(work, "blog.kx1.old"), old)
+		open, err := h.Unsettled(ctx)
+		if err != nil || !reflect.DeepEqual(open, []string{"blog"}) {
+			t.Fatalf("what is to be ended: %v, %v; want blog, which has no definition", open, err)
+		}
+		if err := h.Restore(ctx, "blog"); err != nil {
+			t.Fatal(err)
+		}
+		if got := texts(t, filepath.Join(defs, "blog")); !reflect.DeepEqual(got, old) {
+			t.Fatalf("the stack's definition = %v; want the one that was moved aside, whole", got)
+		}
+		if left := names(t, work); len(left) != 0 {
+			t.Fatalf("left beside the definitions: %v", left)
+		}
+		if aside, _ := h.LeftAside(ctx); len(aside) != 0 {
+			t.Fatalf("still said to be aside: %v", aside)
+		}
+	})
+	t.Run("stopped before the old one was removed", func(t *testing.T) {
+		h, defs, work := fresh(t)
+		tree(t, filepath.Join(defs, "blog"), built)
+		tree(t, filepath.Join(work, "blog.kx1.old"), old)
+		if open, err := h.Unsettled(ctx); err != nil || len(open) != 0 {
+			t.Fatalf("what is to be ended: %v, %v; want nothing: the stack has its definition", open, err)
+		}
+		for what, end := range map[string]func(context.Context, string) error{"going back": h.Restore, "going forward": h.Settle} {
+			if err := end(ctx, "blog"); err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
+			if got := texts(t, filepath.Join(work, "blog.kx1.old")); !reflect.DeepEqual(got, old) {
+				t.Fatalf("%s: the definition an older import moved aside = %v; want it left whole", what, got)
+			}
+			if got := texts(t, filepath.Join(defs, "blog")); !reflect.DeepEqual(got, built) {
+				t.Fatalf("%s: the definition in place = %v; want it as it was", what, got)
+			}
+		}
+		aside, err := h.LeftAside(ctx)
+		if err != nil || !reflect.DeepEqual(aside, []string{filepath.Join(work, "blog.kx1.old")}) {
+			t.Fatalf("what is said to be aside: %v, %v", aside, err)
+		}
+		// It is in nobody's way: the stack can be imported again.
+		if open, err := h.unsettled("blog"); err != nil || open {
+			t.Fatalf("the stack is held up by it: %v, %v", open, err)
+		}
+	})
+	t.Run("stopped while it was building", func(t *testing.T) {
+		h, defs, work := fresh(t)
+		tree(t, filepath.Join(defs, "blog"), old)
+		tree(t, filepath.Join(work, "blog.kx1"), built)
+		if err := h.Restore(ctx, "blog"); err != nil {
+			t.Fatal(err)
+		}
+		if got := texts(t, filepath.Join(defs, "blog")); !reflect.DeepEqual(got, old) {
+			t.Fatalf("the definition in place = %v; want it untouched", got)
+		}
+		if left := names(t, work); len(left) != 0 {
+			t.Fatalf("left beside the definitions: %v", left)
+		}
+	})
+	t.Run("two moved aside and no definition", func(t *testing.T) {
+		h, defs, work := fresh(t)
+		tree(t, filepath.Join(work, "blog.kx1.old"), old)
+		tree(t, filepath.Join(work, "blog.kx2.old"), built)
+		err := h.Restore(ctx, "blog")
+		if err == nil || !strings.Contains(err.Error(), "blog.kx1.old") || !strings.Contains(err.Error(), "blog.kx2.old") {
+			t.Fatalf("going back with two to choose from: %v; want an answer that names both", err)
+		}
+		if left := names(t, work); !reflect.DeepEqual(left, []string{"blog.kx1.old", "blog.kx2.old"}) {
+			t.Fatalf("beside the definitions: %v; want both left", left)
+		}
+		if _, err := os.Lstat(filepath.Join(defs, "blog")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a definition was put in place: %v", err)
+		}
+	})
+	t.Run("an adoption of now beside what an older import left", func(t *testing.T) {
+		h, defs, work := fresh(t)
+		tree(t, filepath.Join(defs, "blog"), built)
+		tree(t, filepath.Join(work, "blog.kx1.old"), old)
+		src := filepath.Join(t.TempDir(), "blog")
+		tree(t, src, map[string]string{"compose.yaml": "services: {newer: {}}\n"})
+		if _, _, err := h.StageSource(ctx, "blog", src); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err := h.StageSourcePaths(ctx, "blog", src, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.Adopt(ctx, "blog", true, services.Adoption{SHA256: "aa", At: 1}); err != nil {
+			t.Fatalf("an import beside what an older one left: %v", err)
+		}
+		if err := h.Restore(ctx, "blog"); err != nil {
+			t.Fatal(err)
+		}
+		if got := texts(t, filepath.Join(defs, "blog")); !reflect.DeepEqual(got, built) {
+			t.Fatalf("after going back the definition = %v; want the one this adoption replaced", got)
+		}
+		if got := texts(t, filepath.Join(work, "blog.kx1.old")); !reflect.DeepEqual(got, old) {
+			t.Fatalf("what the older import moved aside = %v; want it left whole", got)
+		}
+	})
 }

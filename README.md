@@ -254,7 +254,7 @@ The same from the command line:
 ```sh
 sudo autopanel --call services.browse '{"path":"/home/admin/services"}'          # a folder, for the browser
 sudo autopanel --call services.import '{"from":"/home/admin/services/site"}'    # what an import would copy; writes nothing
-sudo autopanel --call services.check '{"name":"site","from":"/home/admin/services/site"}'   # the review of the folder; changes nothing
+sudo autopanel --call services.source.check '{"name":"site","from":"/home/admin/services/site"}'   # the review of the folder; changes nothing
 sudo autopanel --call services.add '{"name":"site","from":"/home/admin/services/site","accept":"<the review's sha256>"}'   # copies it in, and starts it
 sudo autopanel --call services.list                               # each stack and its containers
 sudo autopanel --call services.logs '{"name":"site","service":"web"}'
@@ -267,7 +267,7 @@ reason.
 #### Changing a stack
 
 Edit the files in the stack's source folder, then **Update from source** (`s`) in the panel, or
-`services.check` and `services.apply` with `"source": true`. The folder is reviewed where it is,
+`services.source.check` and `services.apply` with `"source": true`. The folder is reviewed where it is,
 and copied over the stack's definition only when you confirm. A definition you keep in
 `/etc/autopanel/stacks/<name>/` by hand is edited there and applied with `p`. Nothing changes until
 you apply: an apply shows the review again, and then:

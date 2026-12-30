@@ -312,7 +312,11 @@ func (u uiClient) ReimportStack(ctx context.Context, name string) (services.Impo
 
 func (u uiClient) CheckStack(ctx context.Context, name string, o services.Origin) (services.Review, error) {
 	var r services.Review
-	return r, u.call(ctx, "services.check", services.CheckAsk{Name: name, Origin: o}, &r)
+	if o.From == "" && !o.Source {
+		return r, u.call(ctx, "services.check", services.Named{Name: name}, &r)
+	}
+	// A definition outside the stacks' directory is reviewed by a verb of its own.
+	return r, u.call(ctx, "services.source.check", services.CheckAsk{Name: name, Origin: o}, &r)
 }
 
 func (u uiClient) ApplyStack(ctx context.Context, verb, name, accept string, open []corefw.Want, o services.Origin) error {

@@ -52,7 +52,8 @@ func TestEveryVerbHasADecision(t *testing.T) {
 
 		"services.available": {"services", false, true}, "services.check": {"services", false, true}, "services.list": {"services", false, true},
 		"services.browse": {"services", false, false}, "services.preview": {"services", false, false}, "services.logs": {"services", false, false},
-		"services.import": {"services", true, false}, "services.reimport": {"services", true, false}, "services.prepare": {"services", true, false},
+		"services.source.check": {"services", false, false},
+		"services.import":       {"services", true, false}, "services.reimport": {"services", true, false}, "services.prepare": {"services", true, false},
 		"services.add": {"services", true, false}, "services.apply": {"services", true, false}, "services.pull": {"services", true, false},
 		"services.start": {"services", true, false}, "services.stop": {"services", true, false}, "services.restart": {"services", true, false},
 		"services.remove": {"services", true, false},
@@ -127,6 +128,9 @@ func TestWhatEachRoleReaches(t *testing.T) {
 		want bool
 	}{
 		{auth.RoleViewer, "services.list", true}, {auth.RoleViewer, "services.logs", false}, {auth.RoleViewer, "services.browse", false},
+		// A viewer reads a stack's own review, and has no folder of the host read for it.
+		{auth.RoleViewer, "services.check", true}, {auth.RoleViewer, "services.source.check", false}, {auth.RoleOperator, "services.source.check", true},
+		{auth.RoleMail, "services.source.check", false},
 		{auth.RoleViewer, "sys.logins", false}, {auth.RoleViewer, "sys.audit.list", false}, {auth.RoleViewer, "gate.route.add", false},
 		{auth.RoleMail, "mail.account.add", true}, {auth.RoleMail, "mail.setup", false}, {auth.RoleMail, "services.list", false},
 		{auth.RoleMail, "gate.route.list", true}, {auth.RoleOperator, "services.logs", true}, {auth.RoleOperator, "certs.cloudflare.set", false},

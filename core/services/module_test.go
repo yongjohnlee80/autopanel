@@ -28,17 +28,18 @@ type machine struct {
 	users  map[string]bool
 	// registry is what each image reference resolves to; held is what each
 	// stack's user has pulled.
-	registry map[string]string
-	held     map[string]map[string]bool
-	offline  bool
-	listen   []PortUse
-	changed  bool
-	src      map[string]map[string]string // the host's folders, for the browser and the import
-	aside    map[string]map[string]string // stack → the definition an Adopt replaced, until Settle or Restore; nil for none
-	begun    map[string]Adoption          // stack → the adoption begun and not ended
-	fail     map[string]error             // a method's name → the error its next call answers
-	die      string                       // the step the core stops at: see stop
-	log      []string
+	registry  map[string]string
+	held      map[string]map[string]bool
+	offline   bool
+	listen    []PortUse
+	changed   bool
+	src       map[string]map[string]string // the host's folders, for the browser and the import
+	aside     map[string]map[string]string // stack → the definition an Adopt replaced, until Settle or Restore; nil for none
+	begun     map[string]Adoption          // stack → the adoption begun and not ended
+	leftAside []string                     // what an older import moved aside and never removed, by path
+	fail      map[string]error             // a method's name → the error its next call answers
+	die       string                       // the step the core stops at: see stop
+	log       []string
 }
 
 // died is what a fake panics with to play the core stopping: nothing after
@@ -473,6 +474,12 @@ func (h *machine) Unsettled(context.Context) ([]string, error) {
 	out := slices.Collect(maps.Keys(h.begun))
 	sort.Strings(out)
 	return out, nil
+}
+
+func (h *machine) LeftAside(context.Context) ([]string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.leftAside), nil
 }
 
 func (h *machine) Settle(_ context.Context, name string) error {

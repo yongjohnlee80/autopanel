@@ -2,11 +2,14 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yongjohnlee80/autopanel/internal/module"
 )
 
 const shopFolder = "/home/admin/services/shop"
@@ -507,5 +510,80 @@ func TestAnImportOfTheSameFilesInTheSameSecondIsNotTakenForTheOneBefore(t *testi
 	}
 	if left, _ := f.h.Unsettled(ctx); len(left) != 0 {
 		t.Errorf("an adoption is left begun: %v", left)
+	}
+}
+
+// TestAFolderOutsideIsReviewedByAVerbOfItsOwn: services.check reviews a
+// stack's own definition, and any role may read it. It takes no folder: asked
+// with one, it refuses the param. The review of a folder outside the stacks'
+// directory is services.source.check, whose answer is not for the read-only
+// roles and which needs what an import needs: the core reads a folder of the
+// host for it. Before, a viewer could have any folder read by asking for its
+// review.
+func TestAFolderOutsideIsReviewedByAVerbOfItsOwn(t *testing.T) {
+	f := imported(t)
+	ctx := context.Background()
+	verbs := map[string]module.Verb{}
+	for _, v := range f.m.Verbs() {
+		verbs[v.Verb] = v
+	}
+	own, outside := verbs["services.check"], verbs["services.source.check"]
+	if own.Call == nil || outside.Call == nil {
+		t.Fatalf("the two verbs: %v, %v", own.Call != nil, outside.Call != nil)
+	}
+	if own.Discloses != module.Plain || own.Mutates {
+		t.Errorf("services.check is no longer a plain read: %+v", own.Contract)
+	}
+	if outside.Discloses == module.Plain || outside.Right != deploy {
+		t.Errorf("services.source.check is open to the read-only roles, or asks no right: %+v", outside.Contract)
+	}
+	f.h.calls("") // what the fixture had the host do is not this test's
+	for what, param := range map[string]map[string]any{
+		"a folder":            {"name": "shop", "from": shopFolder},
+		"its recorded source": {"name": "shop", "source": true},
+	} {
+		if _, err := own.Call(ctx, []any{param}); !errors.Is(err, module.ErrInvalidParams) {
+			t.Errorf("services.check asked with %s = %v; want the param refused", what, err)
+		}
+	}
+	if got := f.h.calls(""); len(got) != 0 {
+		t.Errorf("services.check asked with a folder had the host do %v", got)
+	}
+	if _, err := outside.Call(ctx, []any{map[string]any{"name": "shop"}}); !errors.Is(err, ErrNoOrigin) {
+		t.Errorf("services.source.check with no folder and no source = %v; want ErrNoOrigin", err)
+	}
+	got, err := outside.Call(ctx, []any{map[string]any{"name": "shop", "from": shopFolder}})
+	if err != nil {
+		t.Fatalf("services.source.check with a folder: %v", err)
+	}
+	want, err := f.m.check(ctx, CheckAsk{Name: "shop", Origin: Origin{From: shopFolder}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(got); !strings.Contains(string(b), want.SHA256) {
+		t.Errorf("its answer %s is not the review of that folder (%s)", b, want.SHA256)
+	}
+}
+
+// TestWhatAnOlderImportMovedAsideIsSaidAtTheStartAndLeft: a definition that an
+// import of an older AutoPanel moved aside and never removed is not an
+// adoption to end, and nothing removes it. The start says where it is, each
+// time, until a person has dealt with it.
+func TestWhatAnOlderImportMovedAsideIsSaidAtTheStartAndLeft(t *testing.T) {
+	f := imported(t)
+	ctx := context.Background()
+	if err := f.m.Settle(ctx); err != nil {
+		t.Fatalf("a start with nothing left: %v", err)
+	}
+	f.h.calls("")
+	f.h.leftAside = []string{"/var/lib/autopanel-stacks/.import/shop.kx1.old"}
+	for range 2 {
+		err := f.m.Settle(ctx)
+		if err == nil || !strings.Contains(err.Error(), "shop.kx1.old") {
+			t.Fatalf("a start beside a definition an older import moved aside = %v; want it named", err)
+		}
+	}
+	if got := f.h.calls(""); len(got) != 0 {
+		t.Errorf("it was taken for something to end: the host was asked %v", got)
 	}
 }

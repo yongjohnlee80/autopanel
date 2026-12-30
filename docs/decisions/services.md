@@ -115,8 +115,8 @@ the last writes:
 
 1. `services.import` reads the folder, refuses what an import refuses (a bad `.env` line, a missing
    file, a link), and answers what it would copy. It writes nothing and keeps nothing.
-2. `services.check` with `from` reviews the folder where it is: it is staged as any definition is,
-   into a folder only root reaches.
+2. `services.source.check` with `from` reviews the folder where it is: it is staged as any
+   definition is, into a folder only root reaches.
 3. `services.add` (or `services.prepare`) with `from` and the review's hash stages the folder again,
    is refused if it is not what was reviewed, and only then writes the definition into the stacks'
    directory, **from the staged copy**: what was reviewed is what is written, whatever the folder
@@ -166,8 +166,8 @@ moved in, then the plan is written. So that a stop after any of them can be told
 
 **The source can change:** a stack's view says whether its source is the same as what was imported,
 changed, or missing. `services.reimport` reads the source again and answers what it holds now,
-writing nothing. `services.check` and `services.apply` with `source` then review it where it is,
-and write it over the stack's definition when that review is accepted: the definition that runs is
+writing nothing. `services.source.check` and `services.apply` with `source` then review it where
+it is, and write it over the stack's definition when that review is accepted: the definition that runs is
 the one on disk until then. The caller says only that it means the stack's source; where that is
 comes from the record, never from the call.
 
@@ -177,6 +177,27 @@ A preview hides every value of a `.env` file and the value of each line whose ke
 (`secret`, `password`, `token`, `api_key` and the like), commented-out lines included. A review of
 a folder reads its files into root's staging folder, as a review of any definition does, and
 refuses a source that is, or holds, a link out of it.
+
+**The review of a folder outside is a verb of its own.** `services.check` reviews a stack's own
+definition, in the stacks' directory, and every role may read it. `services.source.check` reviews
+a definition where it is, a folder to import or a stack's recorded source, and is not for the
+read-only roles: the core, as root, reads a folder of the host for it and answers what it holds,
+which is what an import does. One verb with both would have let a viewer have any folder read by
+asking for its review. Found in review. `services.check` asked with a folder refuses the param.
+
+**What an older import left is never removed.** Before an import waited for its review, it built
+the new definition as `<name>.<time>` beside the definitions, moved the old one aside as
+`<name>.<time>.old`, moved the new one in, and removed the old. A core stopped in that, and
+upgraded since, left files that are no adoption's own. Found in review: the start took them for an
+adoption to end, and removed a definition moved aside that was the stack's only one.
+
+- What it was still building was never a definition: it is removed, as an adoption's is.
+- What it moved aside is not an adoption's to remove, ever. With **no definition in place**, it is
+  the stack's only one and goes back. With several and none in place, nothing says which is the
+  stack's: none is touched, and the start names them.
+- With **a definition in place**, the one moved aside is left where it is, is in nobody's way
+  (the stack can be imported again), and is named at every start until a person has put it back
+  or removed it.
 
 **Known and left:**
 
@@ -193,7 +214,8 @@ refuses a source that is, or holds, a link out of it.
 `sourceView`, `Adoption`, `attempt`, `settle`, `Settle`), `core/services/apply.go` (`review`, `run`),
 `store/services.go` (`Accept`), `host/services/stage.go` (`StageSource`, `StageSourcePaths`),
 `host/services/source.go` (`Browse`, `Preview`, `Adopt`, `Adopting`, `Unsettled`, `Settle`,
-`Restore`), `app/core.go` (the settle at the start);
+`Restore`, `entryOf`, `putBack`, `LeftAside`), `core/services/apply.go` (`checkOwn`, `checkSource`),
+`app/core.go` (the settle at the start);
 `TestAStackIsImportedFromAnywhere`, `TestAnImportThatIsQuitLeavesNothing`,
 `TestAReimportKeepsTheDefinitionUntilItsReviewIsAccepted`, `TestWhatIsWrittenIsWhatWasReviewed`,
 `TestAnImportIsUndoneWhenItsPlanCannotBeWritten`, `TestASourceIsPutBackWhenItsPlanCannotBeWritten`,

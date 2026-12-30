@@ -186,6 +186,24 @@ func (m *Module) check(ctx context.Context, a CheckAsk) (Review, error) {
 	return m.checkOf(ctx, a.Name, nil, a.Origin)
 }
 
+// checkOwn is services.check: the review of a stack's own definition, which
+// any role may read. It takes no folder: a param that names one is refused as
+// a param the verb does not take.
+func (m *Module) checkOwn(ctx context.Context, a Named) (Review, error) {
+	return m.check(ctx, CheckAsk{Name: a.Name})
+}
+
+// checkSource is services.source.check: the review of a definition outside
+// the stacks' directory, a folder to import or a stack's recorded source. It
+// has the core read a folder of the host, so it is a verb of its own, which
+// the read-only roles may not call (docs/decisions/services.md).
+func (m *Module) checkSource(ctx context.Context, a CheckAsk) (Review, error) {
+	if a.From == "" && !a.Source {
+		return Review{}, ErrNoOrigin
+	}
+	return m.check(ctx, a)
+}
+
 // Check is services.check for another module: the review of name's
 // definition as it is written, registered or not.
 func (m *Module) Check(ctx context.Context, name string) (Review, error) {
