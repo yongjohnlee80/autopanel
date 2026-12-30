@@ -6,7 +6,9 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -327,13 +329,16 @@ func TestWhoTheApplicationHostTurnsAway(t *testing.T) {
 	turnedAway("an address not admitted", vera, vcsrf, hostdrive.Forbidden)
 }
 
-// TestNoBucketIsKeptYet: this build has no program that can try one, so the
-// drive can't be turned on.
-func TestNoBucketIsKeptYet(t *testing.T) {
+// TestNoBucketIsKeptWithoutATry: a core that can't run the drive's program
+// (it is not root here) keeps none, and says why.
+func TestNoBucketIsKeptWithoutATry(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("as root the try is made for real")
+	}
 	f, ctx := newAppCore(t), context.Background()
-	sw := driveSwitch{f.m.st}
-	b := coredrive.NewBuckets(driveVault{st: f.st, vault: openVault(t)}, f.st.Drives(), noProbe{}, sw)
-	if _, err := b.Set(ctx, coredrive.Bucket{Endpoint: "https://s3.example.com", Region: "auto", Name: "files", KeyID: "id"}, "s"); !errors.Is(err, coredrive.ErrProbe) {
+	b := coredrive.NewBuckets(driveVault{st: f.st, vault: openVault(t)}, f.st.Drives(), driveProbe{slog.New(slog.DiscardHandler)}, driveSwitch{f.m.st})
+	_, err := b.Set(ctx, coredrive.Bucket{Endpoint: "https://s3.example.com", Region: "auto", Name: "files", KeyID: "id"}, "S3cr3t-value")
+	if !errors.Is(err, coredrive.ErrProbe) || strings.Contains(err.Error(), "S3cr3t") {
 		t.Fatalf("a bucket was kept: %v", err)
 	}
 	if _, err := b.Settings(ctx); !errors.Is(err, coredrive.ErrNoBucket) {
