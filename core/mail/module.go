@@ -206,6 +206,7 @@ var (
 	ErrDomainExists      = errors.New("mail: the domain receives mail already")
 	ErrNoDomain          = errors.New("mail: the domain does not receive mail")
 	ErrDomainHasAccounts = errors.New("mail: the domain has accounts")
+	ErrDomainHoldsAdmin  = errors.New("mail: the domain holds the mail server's administrator")
 	ErrNotMailPort       = errors.New("mail: a port to open is not one of mail's")
 	ErrNotOurs           = errors.New("mail: the mail stack's definition is not AutoPanel's")
 	ErrHasAccounts       = errors.New("mail: mail still has accounts")
@@ -336,6 +337,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrDomainExists, Code: -32137, Name: "mail.domain_exists", Message: "the domain receives mail already"},
 		{Err: ErrNoDomain, Code: -32138, Name: "mail.no_domain", Message: "the domain does not receive mail"},
 		{Err: ErrDomainHasAccounts, Code: -32139, Name: "mail.domain_has_accounts", Message: "the domain has accounts, or aliases of accounts: remove them first"},
+		{Err: ErrDomainHoldsAdmin, Code: -32228, Name: "mail.domain_holds_admin", Message: "the domain holds the mail server's own administrator, which is how AutoPanel manages the server and is no mailbox: the domain goes when mail is removed (mail.remove), not by itself"},
 		{Err: ErrNotMailPort, Code: -32215, Name: "mail.not_mail_port", Message: "a port to open is not one of mail's (25, 465, 587, 993)"},
 		{Err: ErrNotOurs, Code: -32216, Name: "mail.not_ours", Message: "the mail stack's definition is not AutoPanel's: Mail cannot go on from it"},
 		{Err: ErrHasAccounts, Code: -32217, Name: "mail.has_accounts", Message: "mail still has accounts: remove them first"},
@@ -1190,8 +1192,14 @@ func (m *Module) domainRemove(ctx context.Context, p Name) (struct{}, error) {
 		if d.Name != name {
 			continue
 		}
+		// The server's administrator is an account of the first domain to the
+		// server, and no mailbox to Mail: it is not what "has accounts" means.
+		// Its domain is not removed from under it, and is said to be its.
+		holdsAdmin := false
 		for _, a := range accounts {
-			if a.DomainID == d.ID {
+			if a.DomainID == d.ID && a.Admin {
+				holdsAdmin = true
+			} else if a.DomainID == d.ID {
 				return struct{}{}, ErrDomainHasAccounts
 			}
 			// An alias of another domain's account in this one holds it too.
@@ -1200,6 +1208,9 @@ func (m *Module) domainRemove(ctx context.Context, p Name) (struct{}, error) {
 					return struct{}{}, ErrDomainHasAccounts
 				}
 			}
+		}
+		if holdsAdmin {
+			return struct{}{}, ErrDomainHoldsAdmin
 		}
 		if err := c.RemoveDomain(ctx, d.ID); err != nil {
 			return struct{}{}, serverErr(err)
@@ -1792,8 +1803,12 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (Removed, error) {
 		if err != nil {
 			return Removed{}, serverErr(err)
 		}
-		if len(accounts) > 0 {
-			return Removed{}, ErrHasAccounts
+		// The server's own administrator is always there, and is no mailbox:
+		// it goes with the server.
+		for _, a := range accounts {
+			if !a.Admin {
+				return Removed{}, ErrHasAccounts
+			}
 		}
 	}
 	// Refused before anything is taken down, where it is known already that

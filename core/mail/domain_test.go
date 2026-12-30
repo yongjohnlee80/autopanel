@@ -192,6 +192,70 @@ func TestADomainAddedAgainStartsItsKeysAfresh(t *testing.T) {
 	}
 }
 
+// TestAPairWhoseKeysAreGoneIsMadeAfresh: removing a domain destroys its keys at
+// the mail server first, one call each, and the domain after. Stopped between
+// the two (a call that times out, the server restarting, the core killed), the
+// domain is still the server's and mail's, its rows are in the store, and its
+// keys are gone for good: nobody but the server ever held their private
+// halves. Before, the rows kept the rotation from making a pair, and the
+// domain sent mail unsigned for the ninety days a pair lasts, with nothing
+// saying so. Now a row whose key the server does not hold is forgotten at the
+// next pass, and the domain gets a pair afresh, under names not used before.
+func TestAPairWhoseKeysAreGoneIsMadeAfresh(t *testing.T) {
+	m, st, _, state := twoDomains(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	rowsOf := func() []string {
+		rows, err := st.DKIM(ctx, "example.org")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, r := range rows {
+			out = append(out, r.Selector)
+		}
+		slices.Sort(out)
+		return out
+	}
+	sorted := func(s []string) []string { s = slices.Clone(s); slices.Sort(s); return s }
+	first := sorted(keysOf(t, m, "example.org"))
+	other := sorted(keysOf(t, m, "example.net"))
+	if len(first) != 2 || !slices.Equal(first, rowsOf()) {
+		t.Fatalf("the first pair: keys %v, rows %v", first, rowsOf())
+	}
+
+	// The removal's first half, and no more.
+	org := domainIDOf(t, m, "example.org")
+	ks, err := mem(m).DKIMKeys(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range ks {
+		if k.DomainID == org {
+			if err := mem(m).RemoveDKIMKey(ctx, k.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if got := keysOf(t, m, "example.org"); len(got) != 0 || len(rowsOf()) != 2 {
+		t.Fatalf("after the keys are destroyed: keys %v, rows %v; the test did not make the state it is about", got, rowsOf())
+	}
+
+	m.syncAll(ctx, state)
+	again := sorted(keysOf(t, m, "example.org"))
+	if len(again) != 2 || !slices.Equal(again, rowsOf()) {
+		t.Fatalf("after the next pass: keys %v, rows %v; want a pair afresh, each row a key the server holds", again, rowsOf())
+	}
+	for _, s := range again {
+		if slices.Contains(first, s) {
+			t.Fatalf("the selector %s is used again: a resolver may still hold the old key under it", s)
+		}
+	}
+	if got := sorted(keysOf(t, m, "example.net")); !slices.Equal(got, other) {
+		t.Fatalf("the other domain's keys: %v, were %v", got, other)
+	}
+}
+
 // TestADomainAddedAgainDuringAPassKeepsItsRecords: a pass reads which domains
 // are mail's as it begins. A domain whose removal left records, and that is
 // added again while that pass is under way, is mail's again: the pass must not
@@ -233,6 +297,31 @@ func TestADomainAddedAgainDuringAPassKeepsItsRecords(t *testing.T) {
 	}
 	if owners, _ := st.Owners(ctx); !slices.Contains(owners, "example.org") {
 		t.Fatal("the store no longer names the records of a domain that is mail's again")
+	}
+}
+
+// TestMailIsRemovedThoughTheServersAdministratorIsThere: the mail server
+// lists its own administrator as an account, on every host that is set up. It
+// is no mailbox. Before, removing mail counted it and answered "mail still has
+// accounts" for ever: mail could not be removed while it ran.
+func TestMailIsRemovedThoughTheServersAdministratorIsThere(t *testing.T) {
+	m, st, _, _ := twoDomains(t)
+	ctx := context.Background()
+	mem(m).AddAdmin("admin", domainIDOf(t, m, "example.net")) // as a bootstrap leaves it
+	if _, err := m.accountAdd(ctx, AccountAsk{Address: "ana@example.net"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.remove(ctx, RemoveAsk{}); !errors.Is(err, ErrHasAccounts) {
+		t.Fatalf("removing mail with a mailbox: %v; want ErrHasAccounts", err)
+	}
+	if _, err := m.accountRemove(ctx, AccountAsk{Address: "ana@example.net"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.remove(ctx, RemoveAsk{}); err != nil {
+		t.Fatalf("removing mail with no mailbox, the server's administrator being there: %v", err)
+	}
+	if _, ok, _ := st.State(ctx); ok {
+		t.Fatal("mail's record is still there")
 	}
 }
 

@@ -114,6 +114,24 @@ func (m *Module) rotate(ctx context.Context, c provider.Server, domain, domainID
 	now := m.now()
 	by := map[string][]DKIMRow{}
 	taken := map[string]bool{}
+	// A row whose key the mail server does not hold stands for a key that is
+	// gone: a removal that destroyed the domain's keys and then failed, or a
+	// row an older removal left. It will never sign, and while it is counted
+	// no pair is made. So it is forgotten, and the domain gets a pair afresh.
+	// Its selector stays taken: a resolver may still hold the old key under it.
+	held := rows[:0:0]
+	for _, r := range rows {
+		taken[r.Selector] = true
+		if _, ok := keyID[r.Selector]; ok {
+			held = append(held, r)
+			continue
+		}
+		if err := m.store.DeleteDKIM(ctx, domain, r.Selector); err != nil {
+			return nil, err
+		}
+		m.log.Warn("mail: a DKIM key the mail server no longer holds is forgotten, and the domain gets a new pair", "domain", domain, "selector", r.Selector)
+	}
+	rows = held
 	for _, r := range rows {
 		by[r.Step] = append(by[r.Step], r)
 		taken[r.Selector] = true

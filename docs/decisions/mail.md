@@ -162,6 +162,22 @@ only the core can reach the management port it works on.
 **Stalwart's administrator is not a mailbox:** it is how AutoPanel manages Stalwart. Mail's account
 verbs leave it out, and refuse to change or remove it (`mail.admin_account`).
 
+**Nor is it an account to a removal.** The mail server lists its administrator as an account of
+the first domain, on every host that is set up (asked of a server of the pinned version: it
+answers `admin@<first domain>`, in that domain, as an administrator). Mail's list leaves it out,
+and "has accounts" means mailboxes.
+
+- **Removing mail** is refused while a mailbox exists, and not for the administrator, which goes
+  with the server. Before, it counted every account the server listed, so it answered
+  `mail.has_accounts` for ever: mail could not be removed while it ran. Found in a second review;
+  a live removal had never been run.
+- **The first domain is not removed from under the administrator.** With a mailbox it is
+  `mail.domain_has_accounts`, as any domain. With none it is `mail.domain_holds_admin`, which says
+  that it goes when mail is removed. Before, it read "has accounts" with none listed.
+- **Not shown on a live host:** the two refusals were seen in tests with the administrator
+  placed as a bootstrap leaves it, and the server's listing was read from a real one. Mail was
+  not removed on a host to see it.
+
 **In the code:** `core/mail/module.go` (`Run`, `bootstrap`), `core/mail/bootenv.go`,
 `sdk/stalwart/product.go` (`Bootstrap`), `sdk/stalwart/jmap.go`,
 `host/mail/host.go` (`Journal`, `Forwarder`), `store/mail.go`,
@@ -225,9 +241,20 @@ or off.
   AutoPanel wrote, and a pass withdraws them once a token is set.
 - The SDK looks for accounts, groups and aliases. Were a domain held at the mail server by
   something else, its keys would be removed and the domain then refused, with the server's words:
-  it would stay and sign nothing, until what holds it is removed and the removal asked again. No
-  such object is known; the rotation does not yet start a domain's keys afresh when the server
-  holds none of them.
+  it would stay, and sign nothing until the next pass gives it a pair afresh (below). No such
+  object is known.
+- **A removal stopped after the keys went is mended at the next pass.** The keys go one call
+  each and the domain after them, so a call that times out, the server restarting or the core
+  killed in between leaves the domain the server's and mail's, with its rows in the store and no
+  key at the server. Found in a second review: the rows then kept the rotation from making a
+  pair, the pass withdrew the keys' records, and the domain sent mail unsigned for the ninety
+  days a pair lasts, with nothing saying so. Asking the removal again finished it; nobody was
+  told to.
+  - **The rotation now forgets a row whose key the server does not hold,** and the domain gets a
+    pair afresh in that pass, under selectors not used before (a resolver may still hold the old
+    key under the old one). The core's log says which key was forgotten.
+  - The same mends rows an older removal left behind, which a domain added again would
+    otherwise never sign past.
 
 **In the code:** `core/mail/module.go` (`domainRemove`, `domainAdd`, `remove`), `core/mail/sync.go`
 (`withdrawRemoved`, `withdrawIfRemoved`), `store/mail.go` (`RemoveDomain`, `Owners`),
