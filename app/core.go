@@ -399,12 +399,11 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	driveMod := coredrive.NewModule(drives, drivePeople{am}, driveSwitch{st})
 	buckets := coredrive.NewBuckets(driveVault{st: st, vault: vault}, st.Drives(), driveProbe{log}, driveSwitch{st})
 	driveMod.SetBuckets(buckets)
-	driveMod.SetTurned(func(ctx context.Context) { keepDriveUnit(ctx, driveSwitch{st}, log) })
 	// Its process asks on a socket of its own.
 	if err := serveDriveCore(ctx, driveCore{drive: drives, sw: driveSwitch{st}, keep: buckets, api: apiMod, log: log}, log); err != nil {
 		return fmt.Errorf("the drive's socket: %w", err)
 	}
-	keepDriveUnit(ctx, driveSwitch{st}, log)
+	driveMod.SetTurned(keepDriveUnit(ctx, driveSwitch{st}, log)) // after its socket is there to be asked
 	mods := []module.Module{am, gm, fm, tm, &certsModule{sw: sw}, sys, firewallModule{fwm}, servicesModule{svcs}, mailMod, apiMod, siteMod, driveMod}
 	if err := apiMod.serve(mods...); err != nil {
 		return err

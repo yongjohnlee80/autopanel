@@ -39,6 +39,8 @@ type wire struct {
 	lost    int    // the commits still to be made whose answer is lost
 	commits int    // how many were asked
 	before  func() // runs before the next commit is asked
+	mute    bool   // renewals alone are not answered
+	renews  int    // how many were
 }
 
 func (l *wire) cut(down bool) { l.mu.Lock(); l.down = down; l.mu.Unlock() }
@@ -59,7 +61,13 @@ func (l *wire) Claim(ctx context.Context, q hostdrive.ClaimAsk) (hostdrive.Claim
 }
 
 func (l *wire) Renew(ctx context.Context, q hostdrive.AttemptAsk) (int64, hostdrive.Status, error) {
-	if l.isDown() {
+	l.mu.Lock()
+	deaf := l.down || l.mute
+	if !deaf {
+		l.renews++
+	}
+	l.mu.Unlock()
+	if deaf {
 		return 0, "", hostdrive.ErrCoreDown
 	}
 	return l.Client.Renew(ctx, q)
@@ -728,6 +736,32 @@ func TestALeaseIsKeptWhileSomethingMoves(t *testing.T) {
 		release()
 		p.holds("vera", 0, 0, 0, 0)
 	})
+	for name, n := range map[string]int{"a small file": 100, "a file in parts": int(size)} {
+		t.Run("no renewal answered before the object is made, "+name, func(t *testing.T) {
+			p := newProcess(t, quick(), nil)
+			vera, body := p.member("vera"), noise(n)
+			mute := func(on bool) { p.line.mu.Lock(); p.line.mute = on; p.line.mu.Unlock() }
+			mute(true)
+			a := p.send(vera, coredrive.Upload{Name: "f"}, body)
+			if a.status != http.StatusRequestTimeout {
+				t.Errorf("%d %s", a.status, a.body)
+			}
+			if o, _, _ := p.bucket.Objects(context.Background(), ""); len(o) != 0 {
+				t.Errorf("an object was made with no word of the core's: %v", o)
+			}
+			if p.line.commits != 0 {
+				t.Errorf("%d commits were asked", p.line.commits)
+			}
+			p.holds("vera", 0, 0, 0, 0)
+			// The control: answered in time, late or not, the file is made.
+			got := begin(p, vera, bytes.NewReader(noise(int(size))))
+			time.Sleep(150 * time.Millisecond)
+			mute(false)
+			if a := <-got; a.status != 200 {
+				t.Errorf("answered at last: %d %s %v\nthe core: %s\nthe process: %s", a.status, a.body, a.err, p.log, p.logs)
+			}
+		})
+	}
 	t.Run("a core that is gone", func(t *testing.T) {
 		p := newProcess(t, quick(), nil)
 		vera := p.member("vera")
@@ -864,6 +898,9 @@ func TestAFileThatIsDamaged(t *testing.T) {
 		return res.StatusCode, got, answered{body: got}.name(), err
 	}
 	set(5, false)
+	if a := p.do(p.get(vera, id, "Range", "bytes=0-9")); a.status != http.StatusBadGateway || a.header.Get("Content-Range") != "" || a.header.Get("ETag") != "" {
+		t.Errorf("a range of a damaged chunk: %d %v", a.status, a.header)
+	}
 	if status, _, name, err := fetch(); status != http.StatusBadGateway || name != "drive.damaged" || err != nil {
 		t.Errorf("the first chunk damaged: %d %q %v", status, name, err)
 	}
@@ -874,7 +911,7 @@ func TestAFileThatIsDamaged(t *testing.T) {
 	if status, got, _, err := fetch("Range", "bytes=0-99"); status != 206 || err != nil || !bytes.Equal(got, body[:100]) {
 		t.Errorf("a range that does not touch it: %d, %d bytes, %v", status, len(got), err)
 	}
-	if n := strings.Count(p.logs.String(), "damaged or gone"); n != 2 || strings.Contains(p.logs.String(), "diary") {
+	if n := strings.Count(p.logs.String(), "damaged or gone"); n != 3 || strings.Contains(p.logs.String(), "diary") {
 		t.Errorf("recorded %d times:\n%s", n, p.logs)
 	}
 	set(-1, true)
@@ -1076,4 +1113,39 @@ func TestUploadsAtOnceInTheProcess(t *testing.T) {
 	}
 	p.holds("vera", 0, 0, 0, 0)
 	p.until("a place", func() bool { return one(ada).status == 200 }, func() string { return "still busy" })
+}
+
+// TestAnObjectIsRemovedOnlyOnTheCoresWord: an upload that failed with the
+// core out of reach leaves its object, which may be a file's for all the
+// process knows; its parts, which no file is, are removed.
+func TestAnObjectIsRemovedOnlyOnTheCoresWord(t *testing.T) {
+	for name, size := range map[string]int{"whole": 10, "in parts": 5 * chunk} {
+		t.Run(name, func(t *testing.T) {
+			p := newProcess(t, quick(), nil)
+			vera := p.member("vera")
+			p.line.before = func() { p.line.cut(true) }
+			if a := p.send(vera, coredrive.Upload{Name: "f"}, noise(size)); a.name() != "drive.unsure" {
+				t.Fatalf("%d %s", a.status, a.body)
+			}
+			if o, _, _ := p.bucket.Objects(context.Background(), ""); len(o) != 1 {
+				t.Errorf("%d objects are left", len(o))
+			}
+		})
+	}
+	t.Run("parts", func(t *testing.T) {
+		p := newProcess(t, quick(), nil)
+		vera := p.member("vera")
+		slow := &slowBody{first: noise(3 * chunk), sent: make(chan struct{}), more: make(chan struct{})}
+		r := p.put(context.Background(), vera, p.ticket(vera, coredrive.Upload{Name: "f", Size: 5 * chunk}), slow, 5*chunk)
+		go func() {
+			if res, err := p.client.Do(r); err == nil {
+				_ = res.Body.Close()
+			}
+		}()
+		<-slow.sent
+		p.until("its first part", func() bool { u, _, _ := p.bucket.Unfinished(context.Background(), ""); return len(u) == 1 }, func() string { return "no upload" })
+		p.line.cut(true)
+		close(slow.more)
+		p.until("no parts", func() bool { u, _, _ := p.bucket.Unfinished(context.Background(), ""); return len(u) == 0 }, func() string { return "parts are left" })
+	})
 }

@@ -344,7 +344,8 @@ the vault. The core keeps them and gives them to the drive's process; the core r
 
 **Decided:** the process that moves the bytes (`autopanel --drive`) decides no right and no
 content's fate. It asks the core on a socket only it reaches, and does what it is told. The core
-never sees a file's bytes. The core starts it while the drive is on, and stops it after.
+never sees a file's bytes. The core starts it while the drive is on, and stops it after; a start or
+a stop the host did not take is asked for again until it is done, always of the latest setting.
 
 - **It asks, and the core answers:** the settings, a claim, a renewal, a commit, an abort, a read.
   One question and one answer a connection, each one bounded line. At most 16 are answered at once.
@@ -385,7 +386,10 @@ time, seals it and sends it, and keeps the content's lease while something moves
 - **The lease is renewed every 30 seconds** while a byte came or a call to the bucket is out, and
   each call has a time of its own: 5 minutes for a part, 10 for a finish, 30 seconds for a length.
   A sender takes its lease to be over 10 seconds early, counted from when it sent the renewal, and
-  begins no call after that. A core that does not answer extends nothing.
+  begins no call after that; the lease is looked at again as each request leaves, a second try of the
+  client's among them. A core that does not answer extends nothing.
+- **The bucket is told to make an object only after a renewal the core accepted.** A sender the core
+  has ended, or that can't learn whether it has, makes none.
 - **The body is exactly the size that was asked for.** A shorter or a longer one makes no file.
 - **Once the whole body is read, the rest does not hang on the browser:** the last part, the finish,
   the object's length and the commit. The gate ends a request in which nothing moves for 5 minutes, and a large
@@ -394,7 +398,8 @@ time, seals it and sends it, and keeps the content's lease while something moves
 - **The object's length settles every write,** whatever the bucket answered.
 - **A commit that got no answer is said again** with the same attempt, until the lease is over. Then
   the browser is told that the file may be there, and nothing is removed on a guess.
-- **An upload that fails removes its parts and its object** and gives back what it reserved.
+- **An upload that fails removes its parts,** and gives back what it reserved. It removes its object
+  only once the core has said that the content is dead: with no answer it may be a file's.
 - **At once:** 2 uploads a member and 4 in all; a place is held until the last word is said.
 
 **In the code:** `host/drive/upload.go`, `app/driveproc_test.go`.

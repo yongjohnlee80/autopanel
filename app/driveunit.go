@@ -52,28 +52,31 @@ func DriveProcess(log *slog.Logger) error {
 	return hostdrive.NewServer(hostdrive.NewClient(DriveCoreSocket()), openBucket, hostdrive.DefaultTimes(), hostdrive.DefaultCounts(), log).Serve(ctx, l)
 }
 
-// keepDriveUnit runs the drive's process while the drive is on, and stops it
-// while it is off: on a host that has its unit, as root.
-func keepDriveUnit(ctx context.Context, sw coredrive.Switch, log *slog.Logger) {
-	if os.Getuid() != 0 {
-		return
-	}
-	if _, err := os.Stat(filepath.Join("/etc/systemd/system", driveUnit)); err != nil {
-		return
-	}
-	on, err := sw.On(ctx)
-	if err != nil {
-		log.Warn("drive: whether it is on, to run its process", "err", err)
-		return
-	}
+// driveUnitJob asks for the drive's process to run or to stop. It does not
+// wait for it: a stop lets uploads under way be given up first.
+func driveUnitJob(ctx context.Context, on bool) error {
 	verb := "stop"
 	if on {
 		verb = "start"
 	}
-	// Not waited for: a stop lets uploads under way be given up first.
-	if _, err := hostcmd.Run(ctx, hostcmd.Systemctl, "--no-block", verb, driveUnit); err != nil {
-		log.Warn("drive: its process's unit", "verb", verb, "err", err)
+	_, err := hostcmd.Run(ctx, hostcmd.Systemctl, "--no-block", verb, driveUnit)
+	return err
+}
+
+// keepDriveUnit runs the drive's process while the drive is on, and stops it
+// while it is off, until ctx ends; it answers what to call after the switch
+// was turned. Nothing is kept by a core that is not root, or on a host that
+// lacks the unit.
+func keepDriveUnit(ctx context.Context, sw coredrive.Switch, log *slog.Logger) (turned func(context.Context)) {
+	if os.Getuid() != 0 {
+		return func(context.Context) {}
 	}
+	if _, err := os.Stat(filepath.Join("/etc/systemd/system", driveUnit)); err != nil {
+		return func(context.Context) {}
+	}
+	k := newKeeper(sw.On, driveUnitJob, log)
+	go k.run(ctx)
+	return k.turned
 }
 
 // driveProbe is the drive's Prober: the drive's own program, in a transient

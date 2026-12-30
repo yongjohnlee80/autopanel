@@ -197,6 +197,9 @@ func refuse(w http.ResponseWriter, status int, name, message string) {
 	for _, k := range []string{"Content-Disposition", "Content-Length", "Accept-Ranges", "ETag"} {
 		h.Del(k)
 	}
+	if status != http.StatusRequestedRangeNotSatisfiable {
+		h.Del("Content-Range")
+	}
 	h.Set("Content-Type", "application/json")
 	if status == http.StatusServiceUnavailable {
 		h.Set("Retry-After", "5")

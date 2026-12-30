@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
@@ -96,5 +99,48 @@ func TestTheProcessOverAGivenBucket(t *testing.T) {
 	objects, uploads := mine()
 	if len(objects) != len(before)+5 || len(uploads) != len(pending) {
 		t.Errorf("%d objects and %d unfinished uploads; want %d and %d", len(objects), len(uploads), len(before)+5, len(pending))
+	}
+}
+
+// TestNoRequestLeavesAfterItsLease: over the program's own client, a call
+// whose lease ended is not sent, and a second try the client makes by itself
+// is not either. The control: with the lease kept, the second try is made.
+func TestNoRequestLeavesAfterItsLease(t *testing.T) {
+	var asked atomic.Int32
+	over := errors.New("the lease is over")
+	var alive atomic.Bool
+	ends := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		if ends {
+			alive.Store(false)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable) // one the client tries again
+	}))
+	defer srv.Close()
+	b, err := openBucket(hostdrive.Settings{Endpoint: srv.URL, Region: "r", Bucket: "files", KeyID: "id", Secret: "s", PathStyle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := hostdrive.While(context.Background(), func() error {
+		if !alive.Load() {
+			return over
+		}
+		return nil
+	})
+	for _, c := range []struct {
+		name        string
+		alive, ends bool
+		want        int32
+	}{{"kept", true, false, 2}, {"over before", false, false, 0}, {"over between two tries", true, true, 1}} {
+		asked.Store(0)
+		alive.Store(c.alive)
+		ends = c.ends
+		if err := b.Put(ctx, "o", []byte("x")); err == nil || (c.want < 2) != errors.Is(err, over) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if got := asked.Load(); got != c.want {
+			t.Errorf("%s: the bucket was asked %d times, want %d", c.name, got, c.want)
+		}
 	}
 }

@@ -94,12 +94,31 @@ func at(u *url.URL) string {
 	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
 }
 
+type whileKey struct{}
+
+// While is ctx for calls that may be sent only while alive answers nil: a
+// request is refused as it leaves otherwise, whoever sends it again.
+func While(ctx context.Context, alive func() error) context.Context {
+	return context.WithValue(ctx, whileKey{}, alive)
+}
+
+func still(ctx context.Context) error {
+	if alive, ok := ctx.Value(whileKey{}).(func() error); ok {
+		return alive()
+	}
+	return nil
+}
+
 func (r *Reach) RoundTrip(q *http.Request) (*http.Response, error) {
-	if q.URL.Scheme != r.scheme || at(q.URL) != r.host {
+	err := still(q.Context())
+	if err == nil && (q.URL.Scheme != r.scheme || at(q.URL) != r.host) {
+		err = errReach
+	}
+	if err != nil {
 		if q.Body != nil {
 			_ = q.Body.Close()
 		}
-		return nil, errReach
+		return nil, err
 	}
 	return r.rt.RoundTrip(q)
 }
@@ -128,6 +147,10 @@ func (r *Reach) dialled(ctx context.Context, network, address string) (net.Conn,
 		}
 		c, err := r.dial(ctx, network, net.JoinHostPort(a.Unmap().String(), port))
 		if err == nil {
+			if err := still(ctx); err != nil { // it took a while to be answered
+				_ = c.Close()
+				return nil, err
+			}
 			return c, nil
 		}
 		last = err
