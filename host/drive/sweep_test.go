@@ -206,6 +206,36 @@ func TestABucketThatKeepsOldVersions(t *testing.T) {
 	}
 }
 
+// stubborn is a bucket that refuses to remove one object.
+type stubborn struct {
+	storage.Store
+	object string
+}
+
+func (b stubborn) Remove(ctx context.Context, object string) error {
+	if object == b.object {
+		return errors.New("AccessDenied")
+	}
+	return b.Store.Remove(ctx, object)
+}
+
+// TestASweepThatFailedIsNotWhole: it went through all of it, and one removal
+// failed; the list of the objects was made all the same.
+func TestASweepThatFailedIsNotWhole(t *testing.T) {
+	core := &sweptCore{}
+	for i, n := range []string{"a", "q"} {
+		core.owes = append(core.owes, Owing{ID: int64(i + 1), Object: strings.Repeat(n, 52), Over: true})
+	}
+	s := NewServer(core, func(Settings) (storage.Store, error) { return stubborn{memory.New(), core.owes[0].Object}, nil }, DefaultTimes(), DefaultCounts(), discard())
+	err := s.Sweep(t.Context())
+	if err == nil || !slices.Equal(core.gone, []int64{2}) || len(core.found) != 1 {
+		t.Fatalf("%v, gone %v, told %+v", err, core.gone, core.found)
+	}
+	if f := core.found[0]; f.Whole || f.Why != WhyBucket || f.Failed != 1 || f.Listing == nil {
+		t.Errorf("the core was told %+v", f)
+	}
+}
+
 // TestWhyASweepFailed: in one word, and never the bucket's own.
 func TestWhyASweepFailed(t *testing.T) {
 	for want, err := range map[string]error{
