@@ -92,6 +92,8 @@ type Buckets struct {
 	// so until the new one is kept. The try of a bucket is outside it. One
 	// core holds the store at a time, so a lock in its memory is enough.
 	door sync.RWMutex
+
+	found finds // what the sweeps said of the bucket
 }
 
 // NewBuckets keeps the bucket's settings in vault.
@@ -210,6 +212,7 @@ func (b *Buckets) Leave(ctx context.Context, p Leaving, halt func(ctx context.Co
 	case dead != p.Owed:
 		return ErrNotAsKept
 	}
+	b.forget()
 	return nil
 }
 

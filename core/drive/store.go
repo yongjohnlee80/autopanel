@@ -50,6 +50,8 @@ type Store interface {
 	AnyContent(ctx context.Context) (bool, error)
 	// DeadCount is how many contents are dead.
 	DeadCount(ctx context.Context) (int64, error)
+	// DeadSince is how many have been dead since before or longer.
+	DeadSince(ctx context.Context, before int64) (int64, error)
 	// ForgetDead deletes the rows of every dead content, when they are
 	// exactly count and no content in another state has a row, with an entry
 	// of the audit log; else it changes nothing. It answers how many are

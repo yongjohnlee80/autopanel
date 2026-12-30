@@ -417,6 +417,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	driveMod := coredrive.NewModule(drives, drivePeople{am}, driveSwitch{st})
 	buckets := coredrive.NewBuckets(driveVault{st: st, vault: vault}, st.Drives(), driveProbe{log}, driveSwitch{st})
 	driveMod.SetBuckets(buckets)
+	sys.driveChecks = driveChecks(drives, buckets, log)
 	// Its process asks on a socket of its own.
 	driveTurned, followDrive := keepDriveUnit(ctx, func(ctx context.Context) (bool, error) { return driveWanted(ctx, driveSwitch{st}, drives) }, log)
 	if err := serveDriveCore(ctx, driveCore{drive: drives, sw: driveSwitch{st}, keep: buckets, api: apiMod, log: log, turned: driveTurned}, log); err != nil {

@@ -64,6 +64,7 @@ type sweptCore struct {
 	owes  []Owing
 	asked []OwedAsk
 	gone  []int64
+	found []Swept
 }
 
 func (c *sweptCore) Owed(_ context.Context, q OwedAsk) (Owed, Status, error) {
@@ -75,7 +76,13 @@ func (c *sweptCore) Owed(_ context.Context, q OwedAsk) (Owed, Status, error) {
 	}
 	return Owed{}, OK, nil
 }
-func (c *sweptCore) Settings(context.Context) (Settings, Status, error) { return Settings{}, OK, nil }
+func (c *sweptCore) Settings(context.Context) (Settings, Status, error) {
+	return Settings{Generation: 1}, OK, nil
+}
+func (c *sweptCore) Swept(_ context.Context, q Swept) (Status, error) {
+	c.found = append(c.found, q)
+	return OK, nil
+}
 func (c *sweptCore) Gone(_ context.Context, id int64) (Status, error) {
 	c.gone = append(c.gone, id)
 	return OK, nil
@@ -124,6 +131,9 @@ func TestASweepCutShortGoesOn(t *testing.T) {
 		got := ""
 		for _, o := range b.removed {
 			got += o[:1]
+		}
+		if n := len(core.found); i == 0 && n != 0 || i > 0 && (n != i || core.found[i-1].Whole != (i == 2)) {
+			t.Errorf("sweep %d: the core was told %+v; one cut by the process's end says nothing, and only one from the first is whole", i, core.found)
 		}
 		if (err == nil) != want.fine || got != want.removed || len(core.gone) != len(want.removed) {
 			t.Errorf("sweep %d: %v, removed %q, gone %v; want %q", i, err, got, core.gone, want.removed)
@@ -186,6 +196,30 @@ func TestABucketThatKeepsOldVersions(t *testing.T) {
 	b.on, b.noList = false, false
 	if err := s.Sweep(t.Context()); err != nil || !slices.Equal(core.gone, []int64{1, 2}) {
 		t.Errorf("a bucket that keeps none: %v, gone %v", err, core.gone)
+	}
+	var said []string
+	for _, f := range core.found {
+		said = append(said, fmt.Sprintf("%v %s %d %v", f.Whole, f.Why, f.Failed, f.Listing != nil))
+	}
+	if want := []string{"false keeps_old 1 false", "false keeps_old 1 false", "false keeps_old 2 false", "true  0 true"}; !slices.Equal(said, want) {
+		t.Errorf("the core was told %q, want %q", said, want)
+	}
+}
+
+// TestWhyASweepFailed: in one word, and never the bucket's own.
+func TestWhyASweepFailed(t *testing.T) {
+	for want, err := range map[string]error{
+		"":          nil,
+		WhyKeepsOld: fmt.Errorf("the sweep stopped: %w", fmt.Errorf("remove: %w", storage.ErrKeepsOld)),
+		WhyBucket:   errors.New("AccessDenied"),
+		WhyCore:     fmt.Errorf("report it gone: %w", cmpErr(nil, Unavailable)),
+	} {
+		if got := why(err); got != want {
+			t.Errorf("%v: %q, want %q", err, got, want)
+		}
+	}
+	if got := why(fmt.Errorf("1 failed: %w", ErrCoreDown)); got != WhyCore {
+		t.Errorf("no answer: %q", got)
 	}
 }
 

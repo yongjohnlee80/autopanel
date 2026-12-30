@@ -240,6 +240,10 @@ func (d drives) DeadCount(ctx context.Context) (int64, error) {
 // errKept takes a transaction back whose answer was found and is no failure.
 var errKept = errors.New("store: nothing was changed")
 
+func (d drives) DeadSince(ctx context.Context, before int64) (int64, error) {
+	return d.first(ctx, "SELECT count(*) FROM drive_content WHERE state = 'dead' AND died_at <= ? AND lease_until <= ?", before, before)
+}
+
 // ForgetDead deletes first and looks after: dead is a content's last state, so
 // what the delete left is alive, or died since and was alive then. Either is
 // another content that has a row, and the delete is taken back.

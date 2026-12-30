@@ -97,12 +97,45 @@ func (t *troubles) err() error {
 	return fmt.Errorf("%d failed, the first: %w", t.n, t.first)
 }
 
-// Sweep goes once through what is owed. It answers what failed.
+// errCore is the core answering a sweep's question with a refusal.
+var errCore = errors.New("the core refused")
+
+// why is a sweep's error in the one word the core is told.
+func why(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, storage.ErrKeepsOld):
+		return WhyKeepsOld
+	case errors.Is(err, errCore), errors.Is(err, ErrCoreDown):
+		return WhyCore
+	}
+	return WhyBucket
+}
+
+// Sweep goes once through what is owed, and tells the core what it found. It
+// answers what failed.
 func (s *Server) Sweep(ctx context.Context) error {
 	s.sweep.Lock()
 	defer s.sweep.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, sweepMost)
+	found := Swept{}
+	timed, cancel := context.WithTimeout(ctx, sweepMost)
 	defer cancel()
+	err := s.sweepOnce(timed, &found)
+	if errors.Is(err, errNotNow) || found.Generation == 0 || ctx.Err() != nil {
+		return err // nothing was looked at, or the process stops
+	}
+	if found.Why = why(err); found.Why == WhyBucket && timed.Err() != nil {
+		found.Why = WhyTime // what failed was cut short
+	}
+	if st, terr := s.core.Swept(ctx, found); terr != nil || st != OK {
+		s.log.Warn("drive: the core did not take what a sweep found", "err", cmpErr(terr, st))
+	}
+	return err
+}
+
+func (s *Server) sweepOnce(ctx context.Context, found *Swept) error {
+	from := s.sweptTo
 
 	// The core ends what is over before it answers, so an upload whose sender
 	// is gone is among the dead of this sweep.
@@ -117,7 +150,9 @@ func (s *Server) Sweep(ctx context.Context) error {
 	if v == nil {
 		return errNotNow
 	}
+	found.Generation = v.Generation
 	var failed troubles
+	defer func() { found.Failed = max(found.Failed, failed.n) }()
 	asOf := page.AsOf // before the uploads are listed
 
 	// The uploads first: a finish that comes after its upload was aborted
@@ -138,6 +173,7 @@ func (s *Server) Sweep(ctx context.Context) error {
 			if errors.Is(err, storage.ErrKeepsOld) {
 				// So it would be with each, and every delete leaves a marker. This
 				// is what is said, whatever failed before it.
+				found.Failed = failed.n + 1
 				return fmt.Errorf("the sweep stopped, after %d that failed: %w", failed.n, err)
 			}
 			failed.add("a dead content", err)
@@ -158,15 +194,16 @@ func (s *Server) Sweep(ctx context.Context) error {
 		}
 	}
 	s.sweptTo = 0
+	found.Whole = failed.n == 0 && from == 0
 	if removed > 0 {
 		s.log.Info("drive: swept", "removed", removed, "gone", gone)
 	}
 
 	if time.Since(s.counted) >= countEvery {
-		if err := s.count(ctx, v); err != nil {
+		if l, err := s.count(ctx, v); err != nil {
 			failed.add("the list of objects", err)
 		} else {
-			s.counted = time.Now()
+			s.counted, found.Listing = time.Now(), l
 		}
 	}
 	return failed.err()
@@ -175,7 +212,7 @@ func (s *Server) Sweep(ctx context.Context) error {
 // cmpErr is why a question has no answer to go on with.
 func cmpErr(err error, st Status) error {
 	if err == nil && st != OK {
-		err = fmt.Errorf("the core answered %q", st)
+		err = fmt.Errorf("%w: it answered %q", errCore, st)
 	}
 	return err
 }
@@ -285,9 +322,9 @@ func (s *Server) isOver(u storage.Unfinished) bool {
 	return age >= tryHeld
 }
 
-// count lists every object of the bucket and says how many of them are no
+// count lists every object of the bucket and answers how many of them are no
 // content's. None is removed: the row that would say so is what is missing.
-func (s *Server) count(ctx context.Context, v *vault) error {
+func (s *Server) count(ctx context.Context, v *vault) (*Listing, error) {
 	after, unknown, others := "", 0, 0
 	var named []string
 	for {
@@ -298,14 +335,14 @@ func (s *Server) count(ctx context.Context, v *vault) error {
 			err = errors.New("the bucket's list does not move on")
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		names := slices.DeleteFunc(slices.Clone(page), func(o string) bool { return !isContent(o) })
 		others += len(page) - len(names)
 		for some := range slices.Chunk(names, namesAsked) {
 			got, st, err := s.core.Unknown(ctx, some)
 			if err = cmpErr(err, st); err != nil {
-				return err
+				return nil, err
 			}
 			unknown += len(got)
 			named = append(named, got[:min(len(got), strangersNamed-len(named))]...)
@@ -321,7 +358,7 @@ func (s *Server) count(ctx context.Context, v *vault) error {
 	if others > 0 {
 		s.log.Info("drive: the bucket has objects that are not the drive's; they are left", "objects", others)
 	}
-	return nil
+	return &Listing{Unknown: unknown, Names: named, Others: others}, nil
 }
 
 // isContent reports whether an object's name has the form of a content's: 32

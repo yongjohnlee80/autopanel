@@ -76,10 +76,35 @@ type (
 		Begin bool  `json:"begin,omitempty"`
 		AsOf  int64 `json:"as_of,omitempty"` // the first answer's, for every later page
 	}
+	// Swept is what one sweep found: no question, and only its status is
+	// answered. Whole is that every dead content was looked at and nothing
+	// failed; Why the reason of what did, one of the words below.
+	Swept struct {
+		Generation int64    `json:"generation"` // the settings' it swept with
+		Whole      bool     `json:"whole,omitempty"`
+		Why        string   `json:"why,omitempty"`
+		Failed     int      `json:"failed,omitempty"`
+		Listing    *Listing `json:"listing,omitempty"` // of a whole list of the objects, when one was made
+	}
+	// Listing is what a list of every object found.
+	Listing struct {
+		Unknown int      `json:"unknown"` // objects no content has
+		Names   []string `json:"names"`   // some of them
+		Others  int      `json:"others"`  // objects that are not the drive's
+	}
 	// NamesAsk is about objects' names, at most a hundred.
 	NamesAsk struct {
 		Objects []string `json:"objects"`
 	}
+)
+
+// Why a sweep did not do all it was to do. The bucket's own words are for the
+// log.
+const (
+	WhyKeepsOld = "keeps_old"
+	WhyBucket   = "bucket"
+	WhyCore     = "core"
+	WhyTime     = "time"
 )
 
 // Status is how the core answered.
@@ -180,6 +205,7 @@ type Core interface {
 	Gone(ctx context.Context, content int64) Status
 	Unsent(ctx context.Context, objects []string) ([]string, Status)
 	Unknown(ctx context.Context, objects []string) ([]string, Status)
+	Swept(ctx context.Context, q Swept) Status
 }
 
 // question is one line on the socket.
@@ -194,11 +220,12 @@ type question struct {
 	Gone     *int64      `json:"gone,omitempty"`
 	Unsent   *NamesAsk   `json:"unsent,omitempty"`
 	Unknown  *NamesAsk   `json:"unknown,omitempty"`
+	Swept    *Swept      `json:"swept,omitempty"`
 }
 
 func (q question) asked() (n int) {
 	for _, is := range []bool{q.Settings != nil, q.Claim != nil, q.Renew != nil, q.Commit != nil, q.Abort != nil, q.Read != nil,
-		q.Owed != nil, q.Gone != nil, q.Unsent != nil, q.Unknown != nil} {
+		q.Owed != nil, q.Gone != nil, q.Unsent != nil, q.Unknown != nil, q.Swept != nil} {
 		if is {
 			n++
 		}
@@ -291,6 +318,8 @@ func answered(ctx context.Context, core Core, q question) (a answer) {
 		a.Names, a.Status = core.Unsent(ctx, q.Unsent.Objects)
 	case q.Unknown != nil:
 		a.Names, a.Status = core.Unknown(ctx, q.Unknown.Objects)
+	case q.Swept != nil:
+		a.Status = core.Swept(ctx, *q.Swept)
 	}
 	return a
 }
@@ -407,4 +436,9 @@ func (k Client) Unsent(ctx context.Context, objects []string) ([]string, Status,
 func (k Client) Unknown(ctx context.Context, objects []string) ([]string, Status, error) {
 	a, err := k.ask(ctx, question{Unknown: &NamesAsk{objects}})
 	return a.Names, a.Status, err
+}
+
+func (k Client) Swept(ctx context.Context, q Swept) (Status, error) {
+	a, err := k.ask(ctx, question{Swept: &q})
+	return a.Status, err
 }

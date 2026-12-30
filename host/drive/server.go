@@ -71,6 +71,7 @@ type Asker interface {
 	Gone(ctx context.Context, content int64) (Status, error)
 	Unsent(ctx context.Context, objects []string) ([]string, Status, error)
 	Unknown(ctx context.Context, objects []string) ([]string, Status, error)
+	Swept(ctx context.Context, q Swept) (Status, error)
 }
 
 // Server is the process.

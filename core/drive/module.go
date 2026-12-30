@@ -138,6 +138,8 @@ func (m *Module) Verbs() []module.Verb {
 			Doc: "Turns the drive on or off for every member. Off, no member's verb answers; nothing is removed. On needs a bucket."}), m.set),
 		module.Handle(admin(module.Contract{Verb: "drive.bucket.get", Discloses: module.Plain, Result: "{endpoint, region, bucket, path_style, key_id, owed}",
 			Doc: "Where the files' contents are kept. owed is how many removed contents the bucket still has to delete. The key's secret is shown by no verb."}), m.bucketGet),
+		module.Handle(admin(module.Contract{Verb: "drive.sweep.get", Discloses: module.Plain, Result: "{owed, late, tried, why, failed, whole, listed, unknown, names, others}",
+			Doc: "How the bucket's clean-up stands. owed is how many removed contents it still has to delete, late those that have waited for a day. tried, whole and listed are when the last sweep ended, the last that did all of it, and the last whole list of the bucket's objects; 0 is not since the core started or the bucket was set. why is what stopped or failed the last sweep: keeps_old (the bucket keeps old versions of what is removed), bucket, core or time. unknown is how many objects no content has, names ten of them at most, others how many are not the drive's."}), m.sweepGet),
 		// Not a browser session's: the secret is typed on the host.
 		module.Handle(module.Contract{Verb: "drive.bucket.set", Area: "drive.admin", Since: since, Mutates: true, Privileged: true,
 			Param: "{endpoint, region, bucket, path_style?, key_id, secret}", Result: "{endpoint, region, bucket, path_style, key_id}",
