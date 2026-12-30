@@ -12,6 +12,8 @@ import (
 
 func DriveProcess(*slog.Logger) error { return errors.New("the drive's process runs on Linux") }
 
+func haltDriveUnit(context.Context) error { return nil }
+
 func keepDriveUnit(context.Context, func(context.Context) (bool, error), *slog.Logger) (func(context.Context), func()) {
 	return func(context.Context) {}, func() {}
 }

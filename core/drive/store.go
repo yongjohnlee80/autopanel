@@ -48,6 +48,13 @@ type Store interface {
 	// AnyContent reports whether any content has a row, in any state: a dead
 	// one is still owed a delete in the bucket.
 	AnyContent(ctx context.Context) (bool, error)
+	// DeadCount is how many contents are dead.
+	DeadCount(ctx context.Context) (int64, error)
+	// ForgetDead deletes the rows of every dead content, when they are
+	// exactly count and no content in another state has a row, with an entry
+	// of the audit log; else it changes nothing. It answers how many are
+	// dead, and whether another has a row.
+	ForgetDead(ctx context.Context, count int64, action, subject, detail string) (dead int64, others bool, err error)
 	// Quotas are every drive's figures, by its owner's name.
 	Quotas(ctx context.Context) ([]Quota, error)
 }

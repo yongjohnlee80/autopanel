@@ -63,6 +63,18 @@ func driveUnitJob(ctx context.Context, on bool) error {
 	return err
 }
 
+// haltDriveUnit stops the drive's process and waits until it has: its unit
+// gives it 75 seconds. A core that is not root runs none.
+func haltDriveUnit(ctx context.Context) error {
+	if os.Getuid() != 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	_, err := hostcmd.Run(ctx, hostcmd.Systemctl, "stop", driveUnit)
+	return err
+}
+
 // keepDriveUnit runs the drive's process while it is wanted, and stops it
 // while it is not, from follow on until ctx ends. turned is what to call when
 // that may have changed. Nothing is kept by a core that is not root, or on a

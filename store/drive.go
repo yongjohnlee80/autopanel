@@ -233,6 +233,33 @@ func (d drives) AnyContent(ctx context.Context) (held bool, err error) {
 	return held, errors.Join(rows.Err(), rows.Close())
 }
 
+func (d drives) DeadCount(ctx context.Context) (int64, error) {
+	return d.first(ctx, "SELECT count(*) FROM drive_content WHERE state = 'dead'")
+}
+
+// errKept takes a transaction back whose answer was found and is no failure.
+var errKept = errors.New("store: nothing was changed")
+
+// ForgetDead deletes first and looks after: dead is a content's last state, so
+// what the delete left is alive, or died since and was alive then. Either is
+// another content that has a row, and the delete is taken back.
+func (d drives) ForgetDead(ctx context.Context, count int64, action, subject, detail string) (dead int64, others bool, err error) {
+	err = d.s.tx(ctx, func(tx dao.TxConn) error {
+		t := &driveTx{ctx: ctx, s: d.s, tx: tx}
+		dead = t.exec("DELETE FROM drive_content WHERE state = 'dead'")
+		others = t.number("SELECT count(*) FROM drive_content") > 0
+		if t.err == nil && (dead != count || others) {
+			return errKept
+		}
+		t.Audit(action, subject, detail)
+		return t.err
+	})
+	if errors.Is(err, errKept) {
+		err = nil
+	}
+	return dead, others, err
+}
+
 func (d drives) Quotas(ctx context.Context) (out []drive.Quota, err error) {
 	rows, err := d.s.conn.QueryContext(ctx, `SELECT q.owner_id, q.allowed, q.used, q.reserved, q.nodes
 FROM drive_quota q JOIN app_user u ON u.id = q.owner_id ORDER BY u.name`)

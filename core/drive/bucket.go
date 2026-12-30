@@ -68,6 +68,7 @@ var (
 	ErrBucketInUse = errors.New("drive: the bucket holds contents")
 	ErrBucketOn    = errors.New("drive: the drive is on")
 	ErrProbe       = errors.New("drive: the bucket could not be used")
+	ErrNotAsKept   = errors.New("drive: not the bucket that is set, or not what it is owed")
 )
 
 const (
@@ -164,6 +165,71 @@ func (b *Buckets) Set(ctx context.Context, next Bucket, secret string) (Bucket, 
 		return Bucket{}, err
 	}
 	return next, b.vault.Put(ctx, bucketSecret, raw)
+}
+
+// Leaving names the bucket an administrator gives up on, and how many deletes
+// they were told it is owed.
+type Leaving struct {
+	Endpoint string `json:"endpoint"`
+	Name     string `json:"bucket"`
+	Owed     int64  `json:"owed"`
+}
+
+// Leave forgets what the bucket is owed, so that another can be set when this
+// one can't be reached any more. It is no word that anything is gone: the
+// objects and the unfinished uploads stay there, where nothing of the drive's
+// will remove them.
+//
+// The drive is off, and no content is left but dead ones. halt stops the
+// drive's process first, so that no sweep is under way. The bucket and the
+// count are then compared again, and the rows go with the audit log's entry in
+// one transaction. While that runs no bucket is set, no upload begins and the
+// drive can't be turned on (mu, door).
+func (b *Buckets) Leave(ctx context.Context, p Leaving, halt func(ctx context.Context) error) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.leavable(ctx, p); err != nil {
+		return err
+	}
+	if halt != nil {
+		if err := halt(ctx); err != nil {
+			return err
+		}
+	}
+	b.door.Lock()
+	defer b.door.Unlock()
+	if err := b.leavable(ctx, p); err != nil {
+		return err
+	}
+	dead, others, err := b.store.ForgetDead(ctx, p.Owed, "drive.bucket.leave", "bucket "+p.Name, "endpoint "+p.Endpoint+", "+strconv.FormatInt(p.Owed, 10)+" deletes given up")
+	switch {
+	case err != nil:
+		return err
+	case others:
+		return ErrBucketInUse
+	case dead != p.Owed:
+		return ErrNotAsKept
+	}
+	return nil
+}
+
+func (b *Buckets) leavable(ctx context.Context, p Leaving) error {
+	now, err := b.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	on, err := b.sw.On(ctx)
+	if err != nil {
+		return err
+	}
+	if on {
+		return ErrBucketOn
+	}
+	dead, err := b.store.DeadCount(ctx)
+	if err == nil && (p.Endpoint != now.Endpoint || p.Name != now.Name || p.Owed != dead || dead == 0) {
+		err = ErrNotAsKept
+	}
+	return err
 }
 
 // free reports, as an error, why the bucket can't be left: the drive is on,

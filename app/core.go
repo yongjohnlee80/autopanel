@@ -423,6 +423,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 		return fmt.Errorf("the drive's socket: %w", err)
 	}
 	driveMod.SetTurned(driveTurned)
+	driveMod.SetHalt(haltDriveUnit)
 	followDrive() // after its socket is there to be asked
 	mods := []module.Module{am, gm, fm, tm, &certsModule{sw: sw}, sys, firewallModule{fwm}, servicesModule{svcs}, mailMod, apiMod, siteMod, driveMod}
 	if err := apiMod.serve(mods...); err != nil {
