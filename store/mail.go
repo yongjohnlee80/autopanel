@@ -3,11 +3,13 @@ package store
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"github.com/yongjohnlee80/golib/dao"
 
 	"github.com/yongjohnlee80/autopanel/core/audit"
 	"github.com/yongjohnlee80/autopanel/core/mail"
+	"github.com/yongjohnlee80/autopanel/internal/auth"
 )
 
 // Mail is the mail module's Store port on the store: that mail exists, how far
@@ -229,4 +231,104 @@ func (ms mailStore) DeleteDKIM(ctx context.Context, domain, selector string) err
 		}
 		return ms.audit(ctx, tx, "mail.dkim.deleted", "domain "+domain+" selector "+selector)
 	})
+}
+
+// UserID is the id of the user of that name, for a join.
+func (ms mailStore) UserID(ctx context.Context, name string) (int64, bool, error) {
+	rows, err := ms.s.conn.QueryContext(ctx, ms.s.q("SELECT id FROM app_user WHERE name = ?"), name)
+	if err != nil {
+		return 0, false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return 0, false, rows.Err()
+	}
+	var id int64
+	return id, true, errors.Join(rows.Scan(&id), rows.Err())
+}
+
+const boxColumns = "user_id, account, address, state, gen, way_id, way_made, joined_at, joined_by"
+
+// Boxes are the joins of users to mailboxes, by address.
+func (ms mailStore) Boxes(ctx context.Context) ([]mail.Box, error) {
+	rows, err := ms.s.conn.QueryContext(ctx, ms.s.q("SELECT "+boxColumns+" FROM mail_box ORDER BY address, account"))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []mail.Box{}
+	for rows.Next() {
+		var b mail.Box
+		if err := rows.Scan(&b.UserID, &b.Account, &b.Address, &b.State, &b.Gen, &b.WayID, &b.WayMade, &b.JoinedAt, &b.JoinedBy); err != nil {
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+// BoxJoin writes a join's row at its first generation. The user's row is
+// held until the row is written (holdUser): a removal of the user then either
+// sees the join and is refused, or has committed and the join finds no user.
+// Without the hold the removal could pass its own look, meet the new row at
+// its delete, and fail on the table's own refusal.
+func (ms mailStore) BoxJoin(ctx context.Context, b mail.Box) error {
+	return ms.s.tx(ctx, func(tx dao.TxConn) error {
+		if err := ms.s.holdUser(ctx, tx, b.UserID); err != nil {
+			if errors.Is(err, auth.ErrNoUser) {
+				return mail.ErrNoSuchUser
+			}
+			return err
+		}
+		res, err := tx.ExecContext(ctx, ms.s.q(`INSERT INTO mail_box(user_id, account, address, state, joined_at, joined_by)
+VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`), b.UserID, b.Account, b.Address, b.State, b.JoinedAt, b.JoinedBy)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return mail.ErrBoxTaken // the user has a row, or the account has
+		}
+		return ms.audit(ctx, tx, "mail.box."+b.State, "user "+strconv.FormatInt(b.UserID, 10)+" mailbox "+b.Address)
+	})
+}
+
+// BoxStep moves the row was names to state, with that app password, and adds
+// one to its generation. It changes the row only when it is still the one
+// that was read: the same user, account and generation.
+func (ms mailStore) BoxStep(ctx context.Context, was mail.Box, state, wayID string, wayMade int64) (bool, error) {
+	moved := false
+	err := ms.s.tx(ctx, func(tx dao.TxConn) error {
+		res, err := tx.ExecContext(ctx, ms.s.q(`UPDATE mail_box SET state = ?, way_id = ?, way_made = ?, gen = gen + 1
+WHERE user_id = ? AND account = ? AND gen = ?`), state, wayID, wayMade, was.UserID, was.Account, was.Gen)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n != 1 {
+			return err
+		}
+		moved = true
+		return ms.audit(ctx, tx, "mail.box."+state, "user "+strconv.FormatInt(was.UserID, 10)+" mailbox "+was.Address)
+	})
+	return moved && err == nil, err
+}
+
+// BoxEnd deletes the row was names, when it is still the one that was read.
+func (ms mailStore) BoxEnd(ctx context.Context, was mail.Box) (bool, error) {
+	ended := false
+	err := ms.s.tx(ctx, func(tx dao.TxConn) error {
+		res, err := tx.ExecContext(ctx, ms.s.q("DELETE FROM mail_box WHERE user_id = ? AND account = ? AND gen = ?"), was.UserID, was.Account, was.Gen)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n != 1 {
+			return err
+		}
+		ended = true
+		return ms.audit(ctx, tx, "mail.box.ended", "user "+strconv.FormatInt(was.UserID, 10)+" mailbox "+was.Address)
+	})
+	return ended && err == nil, err
 }

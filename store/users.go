@@ -134,15 +134,18 @@ func (us userStore) othersLeft(ctx context.Context, tx dao.TxConn, id int64) (in
 	return n, rows.Scan(&n)
 }
 
-// ownsNothing refuses to remove a user whose files or documents are still
-// there. The tables refuse it too, whatever happens between this read and the
-// delete; their refusal says nothing an administrator could act on.
+// ownsNothing refuses to remove a user whose files, documents or mailbox are
+// still there. The tables refuse it too, whatever happens between this read
+// and the delete; their refusal says nothing an administrator could act on.
+// A join to a mailbox is ended first because ending it has work to do at the
+// mail server, which a removal of a user must never be left to finish.
 func (us userStore) ownsNothing(ctx context.Context, tx dao.TxConn, id int64) error {
 	for _, owned := range []struct {
-		table string
-		held  error
-	}{{"drive_node", auth.ErrHasDrive}, {"drive_content", auth.ErrHasDrive}, {"site_node", auth.ErrHasDocs}} {
-		rows, err := tx.QueryContext(ctx, us.s.q("SELECT 1 FROM "+owned.table+" WHERE owner_id = ? LIMIT 1"), id)
+		table, by string
+		held      error
+	}{{"drive_node", "owner_id", auth.ErrHasDrive}, {"drive_content", "owner_id", auth.ErrHasDrive}, {"site_node", "owner_id", auth.ErrHasDocs},
+		{"mail_box", "user_id", auth.ErrHasMailbox}} {
+		rows, err := tx.QueryContext(ctx, us.s.q("SELECT 1 FROM "+owned.table+" WHERE "+owned.by+" = ? LIMIT 1"), id)
 		if err != nil {
 			return err
 		}

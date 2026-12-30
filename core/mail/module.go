@@ -51,6 +51,24 @@ type Store interface {
 	DKIM(ctx context.Context, domain string) ([]DKIMRow, error)
 	PutDKIM(ctx context.Context, domain string, r DKIMRow) error
 	DeleteDKIM(ctx context.Context, domain, selector string) error
+
+	// The joins of users to mailboxes (box.go).
+	//
+	// UserID is the id of the user of that name; false when there is none.
+	UserID(ctx context.Context, name string) (id int64, found bool, err error)
+	// Boxes are the joins, by address.
+	Boxes(ctx context.Context) ([]Box, error)
+	// BoxJoin writes a join's row, at its first generation. The user must be
+	// there, and is kept from being removed until the row is written:
+	// ErrNoSuchUser otherwise. ErrBoxTaken when the user has a mailbox or the
+	// account a user.
+	BoxJoin(ctx context.Context, b Box) error
+	// BoxStep moves the row was names (its user, its account and the
+	// generation that was read) to state, with that app password. False, and
+	// nothing changed, when the row is no longer that one.
+	BoxStep(ctx context.Context, was Box, state, wayID string, wayMade int64) (bool, error)
+	// BoxEnd deletes the row was names. False when it is no longer that one.
+	BoxEnd(ctx context.Context, was Box) (bool, error)
 }
 
 // Vault keeps mail's keys and settings, sealed under the master key. Get
