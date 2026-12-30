@@ -390,3 +390,29 @@ func TestABeginThatLookedIsWaitedFor(t *testing.T) {
 		r.is(err, drive.ErrBucketInUse)
 	})
 }
+
+// TestTheHostIsToldOfATurn: after the switch is written, on and off alike,
+// and not when it was not: with no bucket, or a setting that can't be kept.
+func TestTheHostIsToldOfATurn(t *testing.T) {
+	r := rigs(t, drive.DefaultLimits())["sqlite"]
+	sw := &lever{}
+	m := drive.NewModule(r.d, callers{}, sw)
+	var told []bool
+	m.SetTurned(func(context.Context) { told = append(told, sw.on) })
+	if _, err := call[drive.State](t, m, "adm", "drive.set", params{"on": true}); !errors.Is(err, drive.ErrNoBucket) {
+		t.Fatal(err)
+	}
+	b := r.buckets(sw, &prober{})
+	m.SetBuckets(b)
+	r.must2(b.Set(r.ctx, aBucket(), "s"))
+	for _, on := range []bool{true, false} {
+		r.must2(call[drive.State](t, m, "adm", "drive.set", params{"on": on}))
+	}
+	sw.err = errors.New("the disk is full")
+	if _, err := call[drive.State](t, m, "adm", "drive.set", params{"on": false}); err == nil {
+		t.Error("a setting that was not kept")
+	}
+	if len(told) != 2 || !told[0] || told[1] {
+		t.Errorf("the host was told %v, want on and then off", told)
+	}
+}
