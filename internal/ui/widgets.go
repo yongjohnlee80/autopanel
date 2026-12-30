@@ -28,6 +28,7 @@ import (
 //	Ports         sys.ports: the listening sockets
 //	Activity      sys.audit.list: the newest audit entries
 //	Mail          mail.status and mail.queue: its state, what waits to leave, the records not ok
+//	Newsletter    nothing: the samples compiled into the panel (newsletter.go)
 //
 // A read that fails shows in its widget, in one line, and the widget keeps
 // what it last showed: a dialog would stop the screen every few seconds. Each
@@ -86,6 +87,8 @@ func (w *widgets) state() map[string]any {
 		"App.portSummary":     w.ports,
 		"App.activity":        w.activity,
 		"App.mailWidgetQueue": w.mailQueue,
+		"App.newsNote":        "",
+		"App.newsText":        "",
 		"App.mailWidgetState": "", "App.mailWidgetWaiting": "", "App.mailWidgetOldest": "", "App.mailWidgetRecords": "",
 		"App.trafficRequests": "",
 		"App.certIssuer":      "",
@@ -483,6 +486,7 @@ func (h *host) renderWidgets() {
 	h.renderPortSummary()
 	h.renderActivity()
 	h.renderMailWidget()
+	h.renderNews()
 }
 
 func firstErr(errs ...error) error {

@@ -4411,5 +4411,29 @@
         <source>waiting</source>
         <translation>대기 중</translation>
     </message>
+    <message id="autopanel.title.widget.news">
+        <source>Newsletter</source>
+        <translation>뉴스레터</translation>
+    </message>
+    <message id="autopanel.menu.view.news">
+        <source>Ne&amp;wsletter</source>
+        <translation>뉴스레터(&amp;W)</translation>
+    </message>
+    <message id="autopanel.note.news.samples">
+        <source>Samples: no news is read yet.</source>
+        <translation>예시입니다. 아직 소식을 가져오지 않습니다.</translation>
+    </message>
+    <message id="autopanel.value.news.release">
+        <source>release</source>
+        <translation>릴리스</translation>
+    </message>
+    <message id="autopanel.value.news.security">
+        <source>security</source>
+        <translation>보안</translation>
+    </message>
+    <message id="autopanel.value.news.changelog">
+        <source>changes</source>
+        <translation>변경</translation>
+    </message>
 </context>
 </TS>
