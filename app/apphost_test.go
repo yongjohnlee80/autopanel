@@ -470,6 +470,10 @@ func TestASessionsStateTokenAndSignOut(t *testing.T) {
 		t.Fatal("the token, to another origin")
 	}
 	a = f.session(t, hostgate.SessionAsk{Op: hostgate.SessionCSRF, Host: hostgate.HostApp, Session: cookie, Authority: webHost, Origin: webOrigin})
+	var again SessionOpened
+	if a.Error == nil && (json.Unmarshal(a.Result, &again) != nil || again.User != st.User || again.ExpiresAt != st.ExpiresAt || again.Apps == nil) {
+		t.Fatalf("the token again comes with %s; want whose it is, as the session's state has it: %+v", a.Result, st)
+	}
 	if a.Error != nil || !strings.Contains(string(a.Result), `"csrf":"`+csrf+`"`) {
 		t.Fatalf("the token again: %s %+v; want the same in every tab", a.Result, a.Error)
 	}

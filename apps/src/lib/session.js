@@ -44,11 +44,13 @@ export class Session {
   }
 
   // over looks at a refusal of a request that was sent with token: was it that
-  // the session has ended? Another refusal is not that, whatever its status. And
+  // the session has ended, or that the browser has another one now, since a
+  // person signed in from another tab, which this token is not good for?
+  // Another refusal is neither, whatever its status. And
   // one of a request sent before the person signed in again says nothing of the
   // session they have now.
   #over(e, token) {
-    if (e.status !== 401 || e.name !== 'app.unauthorized' || !token || token !== this.#csrf) return;
+    if (!['app.unauthorized', 'app.cross_origin'].includes(e.name) || !token || token !== this.#csrf) return;
     this.#csrf = '';
     this.#lost();
   }
@@ -81,22 +83,18 @@ export class Session {
   async state() {
     let s;
     try {
-      s = await this.#ask('GET', '/v1/session');
+      s = await this.#ask('POST', '/v1/session/csrf', {}); // the token and whose it is, in one answer
     } catch (e) {
       if (e.status === 401) return null;
       throw e;
     }
-    await this.#token();
+    this.#csrf = s.csrf;
     return this.#is(s);
   }
 
   #is(s) {
     this.#who = s.user.id;
     return { ...s.user, apps: s.apps ?? [] };
-  }
-
-  async #token() {
-    this.#csrf = (await this.#ask('POST', '/v1/session/csrf', {})).csrf;
   }
 
   async signIn(name, passphrase, code) {
