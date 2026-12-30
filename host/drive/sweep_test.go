@@ -1,0 +1,154 @@
+package drive
+
+import (
+	"context"
+	"crypto/rand"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yongjohnlee80/autopanel/core/drive/storage"
+	"github.com/yongjohnlee80/autopanel/core/drive/storage/memory"
+)
+
+// named keeps the names a try uses.
+type named struct {
+	storage.Store
+	names map[string]bool
+}
+
+func (n named) Put(ctx context.Context, object string, body []byte) error {
+	n.names[object] = true
+	return n.Store.Put(ctx, object, body)
+}
+
+func (n named) Begin(ctx context.Context, object string) (storage.Upload, error) {
+	n.names[object] = true
+	return n.Store.Begin(ctx, object)
+}
+
+// TestWhoseANameIs: a content's name, and a try's as Try makes it; nothing
+// that only looks like either.
+func TestWhoseANameIs(t *testing.T) {
+	n := named{memory.New(), map[string]bool{}}
+	if err := Try(t.Context(), n); err != nil || len(n.names) == 0 {
+		t.Fatalf("a try: %v, %d names", err, len(n.names))
+	}
+	for name := range n.names {
+		if !isTry(name) || isContent(name) {
+			t.Errorf("a try's %q", name)
+		}
+	}
+	content := strings.Repeat("a7", 26)
+	if !isContent(content) || isTry(content) {
+		t.Error("a content's name")
+	}
+	for _, other := range []string{"", content[1:], content + "a", strings.ToUpper(content), content[1:] + "1", content[1:] + "/", "try-", "try-" + rand.Text()[1:], "try-" + rand.Text() + "x",
+		"try-" + strings.ToLower(rand.Text()[:25]) + "a", "try-" + rand.Text()[1:] + "-", "retry-" + rand.Text()} {
+		if isContent(other) || isTry(other) {
+			t.Errorf("%q is taken for the drive's", other)
+		}
+	}
+}
+
+// sweptCore is a core that owes what it is given, and takes every word.
+type sweptCore struct {
+	Asker
+	owes  []Owing
+	asked []OwedAsk
+	gone  []int64
+}
+
+func (c *sweptCore) Owed(_ context.Context, q OwedAsk) (Owed, Status, error) {
+	c.asked = append(c.asked, q)
+	for _, o := range c.owes {
+		if o.ID > q.After {
+			return Owed{Contents: []Owing{o}, More: true}, OK, nil // pages of one
+		}
+	}
+	return Owed{}, OK, nil
+}
+func (c *sweptCore) Settings(context.Context) (Settings, Status, error) { return Settings{}, OK, nil }
+func (c *sweptCore) Gone(_ context.Context, id int64) (Status, error) {
+	c.gone = append(c.gone, id)
+	return OK, nil
+}
+
+// cutting ends the sweep's time when one object is to be removed.
+type cutting struct {
+	storage.Store
+	at      string
+	cut     context.CancelFunc
+	removed []string
+}
+
+func (c *cutting) Remove(ctx context.Context, object string) error {
+	if object == c.at {
+		c.at = ""
+		c.cut()
+		return ctx.Err()
+	}
+	c.removed = append(c.removed, object)
+	return c.Store.Remove(ctx, object)
+}
+
+// TestASweepCutShortGoesOn: the next one goes on after the last content that
+// was looked at, so a slow bucket's later ones have their turn; the one after
+// that begins from the first again.
+func TestASweepCutShortGoesOn(t *testing.T) {
+	core := &sweptCore{}
+	for i, n := range []string{"a", "b", "c"} {
+		core.owes = append(core.owes, Owing{ID: int64(i + 1), Object: strings.Repeat(n, 52), Over: true})
+	}
+	b := &cutting{Store: memory.New(), at: core.owes[1].Object}
+	s := NewServer(core, func(Settings) (storage.Store, error) { return b, nil }, DefaultTimes(), DefaultCounts(), discard())
+	ctx, cut := context.WithCancel(t.Context())
+	b.cut = cut
+	for i, want := range []struct {
+		fine    bool
+		removed string
+		from    int64
+	}{{false, "a", 0}, {true, "bc", 1}, {true, "abc", 0}} {
+		if i > 0 {
+			ctx = t.Context()
+		}
+		b.removed, core.asked, core.gone = nil, nil, nil
+		err := s.Sweep(ctx)
+		got := ""
+		for _, o := range b.removed {
+			got += o[:1]
+		}
+		if (err == nil) != want.fine || got != want.removed || len(core.gone) != len(want.removed) {
+			t.Errorf("sweep %d: %v, removed %q, gone %v; want %q", i, err, got, core.gone, want.removed)
+		}
+		for j, q := range core.asked {
+			if q.Begin != (j == 0) || j == 0 && q.After != want.from {
+				t.Errorf("sweep %d, question %d: %+v, want it to begin once, after %d", i, j, q, want.from)
+			}
+		}
+	}
+}
+
+// TestAnUploadOfATryIsLeftWhileYoung: by the bucket's clock, and also when
+// that says nothing.
+func TestAnUploadOfATryIsLeftWhileYoung(t *testing.T) {
+	s := NewServer(nil, nil, DefaultTimes(), DefaultCounts(), discard())
+	for name, c := range map[string]struct {
+		begun time.Time
+		over  bool
+	}{
+		"young":            {time.Now().Add(-tryHeld + time.Minute), false},
+		"old":              {time.Now().Add(-tryHeld - time.Minute), true},
+		"a little ahead":   {time.Now().Add(tryAhead - time.Minute), false},
+		"far ahead":        {time.Now().Add(tryAhead + time.Hour), false},
+		"no time":          {time.Time{}, false},
+		"the clock's zero": {time.Unix(0, 0), false},
+	} {
+		if got := s.isOver(storage.Unfinished{Object: "try-x", Begun: c.begun}); got != c.over {
+			t.Errorf("%s: over %v", name, got)
+		}
+	}
+}
+
+func discard() *slog.Logger { return slog.New(slog.DiscardHandler) }

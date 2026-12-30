@@ -210,6 +210,41 @@ folder it was in, or purged.
 **In the code:** `core/drive/nodes.go` (`Trash`, `Restore`, `Purge`), `core/drive/tidy.go`,
 `app/drivetidy.go`.
 
+## The sweep
+
+**Decided:** the drive's process removes from the bucket what the core says is dead, once an hour and
+at its start. Nothing is removed on any other word: no answer from the core, or a failure of the
+bucket, leaves a thing as it is for the next sweep.
+
+- **First the unfinished uploads, then the objects.** A finish that comes after its upload was
+  aborted makes no object. The core ends the uploads whose time is over before it answers a sweep's
+  first question, so a sender that is gone holds up nothing.
+- **An unfinished upload is aborted when no content being sent has its name.** The bucket's list is
+  read before the core is asked, so an upload begun meanwhile is not on it.
+- **A dead content's object is deleted at every sweep until its row goes,** also when it was deleted
+  before: a write the bucket had taken can land after the first delete.
+- **The row goes when three things are so:** its grace is over, the bucket's whole list of unfinished
+  uploads has none of its name, and the bucket itself answers that it has no such object. A sweep that
+  aborted an upload of that name leaves the row for the next one.
+- **One that fails holds up no other.** The sweep goes on, says how many failed and the first reason,
+  and is tried again after a minute, then two, and so on up to the hour. A sweep takes half an hour at
+  most, and the next goes on where it stopped.
+- **What is not the drive's is left alone.** A content's object is 52 random letters and digits, and
+  the sweep aborts uploads of that form only. It also aborts one that a try of the bucket left behind,
+  once it is an hour old by the bucket's clock; with no time, or one that can't be, it stays and the
+  log says so. Two panels must not share a bucket: neither knows the other's contents.
+- **Once a day, and at its start, every object is listed.** Objects no content has are counted in the
+  log, up to ten of them by name, and never deleted: the row that would say why they are there is what
+  is missing.
+- **With the drive off, the process runs for as long as anything is dead.** The core answers a sweep's
+  questions, and refuses every claim, renewal, commit and read. When the last dead row is gone the
+  core stops the process. It looks again after each of its own hourly passes, which can leave a
+  content dead with the drive off. Without this another bucket could never be set, since that needs
+  the drive off and no content left.
+
+**In the code:** `host/drive/sweep.go`, `core/drive/tidy.go` (`Owed`, `Unsent`, `Unknown`, `Owing`),
+`app/driveask.go` (`driveWanted`), `app/drivesweep_test.go`, `app/drivegarage_test.go`.
+
 ## How a content is encrypted
 
 **Decided:** a content's bytes are encrypted on the host, before they go anywhere, under a key of
@@ -350,11 +385,13 @@ the vault. The core keeps them and gives them to the drive's process; the core r
 
 **Decided:** the process that moves the bytes (`autopanel --drive`) decides no right and no
 content's fate. It asks the core on a socket only it reaches, and does what it is told. The core
-never sees a file's bytes. The core starts it while the drive is on, and stops it after; a start or
-a stop the host did not take is asked for again until it is done, always of the latest setting.
+never sees a file's bytes. The core starts it while the drive is on, or while it is off and the
+bucket is owed a delete, and stops it after; a start or a stop the host did not take is asked for
+again until it is done, always of the latest setting.
 
-- **It asks, and the core answers:** the settings, a claim, a renewal, a commit, an abort, a read.
-  One question and one answer a connection, each one bounded line. At most 16 are answered at once.
+- **It asks, and the core answers:** the settings, a claim, a renewal, a commit, an abort, a read,
+  and the sweep's. One question and one answer a connection, each one bounded line. At most 16 are
+  answered at once.
 - **The socket is one user's,** the process's own: the kernel says who is at the other end, and any
   other user is refused. It reaches no verb.
 - **It passes a browser's request as it came,** and parses no session. The core checks

@@ -41,6 +41,17 @@ type wire struct {
 	before  func() // runs before the next commit is asked
 	mute    bool   // renewals alone are not answered
 	renews  int    // how many were
+	unsaid  bool   // whose an upload is, is not answered
+}
+
+func (l *wire) Unsent(ctx context.Context, objects []string) ([]string, hostdrive.Status, error) {
+	l.mu.Lock()
+	unsaid := l.unsaid
+	l.mu.Unlock()
+	if unsaid {
+		return nil, "", hostdrive.ErrCoreDown
+	}
+	return l.Client.Unsent(ctx, objects)
 }
 
 func (l *wire) cut(down bool) { l.mu.Lock(); l.down = down; l.mu.Unlock() }
@@ -111,6 +122,7 @@ type process struct {
 	client *http.Client
 	logs   *lockedBuffer
 	stop   func()
+	srv    *hostdrive.Server
 }
 
 type lockedBuffer struct {
@@ -140,7 +152,18 @@ func newProcess(t *testing.T, times hostdrive.Times, open func(storage.Store) st
 
 func newProcessWith(t *testing.T, limits coredrive.Limits, times hostdrive.Times, open func(storage.Store) storage.Store) *process {
 	t.Helper()
-	p := &process{driveAsks: newDriveAsksWith(t, limits), t: t, bucket: memory.New(), logs: &lockedBuffer{}}
+	return startProcess(t, newDriveAsksWith(t, limits), memory.New(), times, open)
+}
+
+// again is the process started once more, over the same core and bucket.
+func (p *process) again() *process {
+	p.t.Helper()
+	return startProcess(p.t, p.driveAsks, p.bucket, quick(), nil)
+}
+
+func startProcess(t *testing.T, core *driveAsks, bucket *memory.Store, times hostdrive.Times, open func(storage.Store) storage.Store) *process {
+	t.Helper()
+	p := &process{driveAsks: core, t: t, bucket: bucket, logs: &lockedBuffer{}}
 	p.line = &wire{Client: p.ask}
 	srv := hostdrive.NewServer(p.line, func(s hostdrive.Settings) (storage.Store, error) {
 		if s.Bucket != "files" || s.Secret != "S3cr3t-value" || len(s.Key) != format.KeySize {
@@ -151,6 +174,7 @@ func newProcessWith(t *testing.T, limits coredrive.Limits, times hostdrive.Times
 		}
 		return p.bucket, nil
 	}, times, hostdrive.DefaultCounts(), slog.New(slog.NewTextHandler(p.logs, nil)))
+	p.srv = srv
 	sock := filepath.Join(t.TempDir(), "drive.sock")
 	l, err := net.Listen("unix", sock)
 	if err != nil {

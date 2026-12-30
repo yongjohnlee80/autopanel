@@ -42,6 +42,8 @@ type Times struct {
 	Check  time.Duration // an object's length; and giving an upload up
 	Again  time.Duration // between two questions about a download that runs
 	Stall  time.Duration // a download in which no byte moved, from the bucket or to the browser
+	Sweep  time.Duration // between two sweeps; 0: none by itself
+	Retry  time.Duration // before a sweep that failed is tried again, and doubled after each
 }
 
 // Counts are the transfers at once.
@@ -50,7 +52,7 @@ type Counts struct{ UploadsMember, Uploads, DownloadsMember, Downloads int }
 // DefaultTimes and DefaultCounts are what a host with 2 GB carries.
 func DefaultTimes() Times {
 	return Times{Renew: 30 * time.Second, Lease: 2 * time.Minute, Margin: 10 * time.Second, Upload: 6 * time.Hour, Part: 5 * time.Minute,
-		Finish: 10 * time.Minute, Check: 30 * time.Second, Again: 30 * time.Second, Stall: time.Minute}
+		Finish: 10 * time.Minute, Check: 30 * time.Second, Again: 30 * time.Second, Stall: time.Minute, Sweep: time.Hour, Retry: time.Minute}
 }
 
 func DefaultCounts() Counts {
@@ -65,6 +67,10 @@ type Asker interface {
 	Commit(ctx context.Context, q CommitAsk) (File, Status, error)
 	Abort(ctx context.Context, q AttemptAsk) (Status, error)
 	Read(ctx context.Context, q ReadAsk) (Source, Status, error)
+	Owed(ctx context.Context, q OwedAsk) (Owed, Status, error)
+	Gone(ctx context.Context, content int64) (Status, error)
+	Unsent(ctx context.Context, objects []string) ([]string, Status, error)
+	Unknown(ctx context.Context, objects []string) ([]string, Status, error)
 }
 
 // Server is the process.
@@ -76,12 +82,16 @@ type Server struct {
 
 	base context.Context // ends when the process stops
 	stop context.CancelFunc
-	wg   sync.WaitGroup // the uploads that outlive their request
+	wg   sync.WaitGroup // the uploads that outlive their request, and the sweep
 
 	up, down counter
 
 	mu   sync.Mutex
 	held *vault // what the core gave last; nil before
+
+	sweep   sync.Mutex // one sweep at a time; it holds what is below
+	sweptTo int64      // the content a sweep that was cut short had come to; 0: from the first
+	counted time.Time  // when every object was last listed whole
 }
 
 // vault is the settings and the bucket they open.
@@ -238,6 +248,10 @@ func busy(w http.ResponseWriter) {
 func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	srv := &http.Server{Handler: s, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
 		ErrorLog: slog.NewLogLogger(s.log.Handler(), slog.LevelDebug)}
+	if s.times.Sweep > 0 {
+		s.wg.Add(1)
+		go s.sweeping()
+	}
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)

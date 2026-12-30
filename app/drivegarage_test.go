@@ -3,19 +3,41 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
 	"github.com/yongjohnlee80/autopanel/core/drive/storage"
 	hostdrive "github.com/yongjohnlee80/autopanel/host/drive"
 )
+
+// givenBucket is the throwaway bucket the environment gives, or the test is
+// not run.
+func givenBucket(t *testing.T) hostdrive.Settings {
+	t.Helper()
+	s := hostdrive.Settings{Endpoint: os.Getenv("AUTOPANEL_TEST_S3_ENDPOINT"), Region: os.Getenv("AUTOPANEL_TEST_S3_REGION"), Bucket: os.Getenv("AUTOPANEL_TEST_S3_BUCKET"),
+		KeyID: os.Getenv("AUTOPANEL_TEST_S3_KEY_ID"), Secret: os.Getenv("AUTOPANEL_TEST_S3_SECRET"), PathStyle: os.Getenv("AUTOPANEL_TEST_S3_HOST_STYLE") == ""}
+	if s.Endpoint == "" || s.Region == "" || s.Bucket == "" || s.KeyID == "" || s.Secret == "" {
+		t.Skip("needs a throwaway bucket: AUTOPANEL_TEST_S3_ENDPOINT, _REGION, _BUCKET, _KEY_ID and _SECRET")
+	}
+	return s
+}
+
+// noSweep are the program's own times, and only the sweeps the test asks for.
+func noSweep() hostdrive.Times {
+	times := hostdrive.DefaultTimes()
+	times.Sweep = 0
+	return times
+}
 
 // TestTheProcessOverAGivenBucket: the program's own way to a bucket, against
 // a real one when it is given (sdk/s3's TestAGivenBucketConforms says how):
@@ -23,11 +45,7 @@ import (
 // real chunk go up and come down, whole and by a range; and nothing of the
 // run is left.
 func TestTheProcessOverAGivenBucket(t *testing.T) {
-	s := hostdrive.Settings{Endpoint: os.Getenv("AUTOPANEL_TEST_S3_ENDPOINT"), Region: os.Getenv("AUTOPANEL_TEST_S3_REGION"), Bucket: os.Getenv("AUTOPANEL_TEST_S3_BUCKET"),
-		KeyID: os.Getenv("AUTOPANEL_TEST_S3_KEY_ID"), Secret: os.Getenv("AUTOPANEL_TEST_S3_SECRET"), PathStyle: os.Getenv("AUTOPANEL_TEST_S3_HOST_STYLE") == ""}
-	if s.Endpoint == "" || s.Region == "" || s.Bucket == "" || s.KeyID == "" || s.Secret == "" {
-		t.Skip("needs a throwaway bucket: AUTOPANEL_TEST_S3_ENDPOINT, _REGION, _BUCKET, _KEY_ID and _SECRET")
-	}
+	s := givenBucket(t)
 	in, _ := json.Marshal(s)
 	if err := driveCheck(bytes.NewReader(in)); err != nil {
 		t.Fatalf("the try of a good bucket: %v", err)
@@ -43,7 +61,7 @@ func TestTheProcessOverAGivenBucket(t *testing.T) {
 		t.Fatal(err)
 	}
 	limits := coredrive.DefaultLimits()
-	p := newProcessWith(t, limits, hostdrive.DefaultTimes(), func(storage.Store) storage.Store { return real })
+	p := newProcessWith(t, limits, noSweep(), func(storage.Store) storage.Store { return real })
 	ctx, vera := context.Background(), p.member("vera")
 	// Other tests may use the bucket at the same time: a content's object is
 	// known by its name's form, and only those this run made are its own.
@@ -142,5 +160,142 @@ func TestNoRequestLeavesAfterItsLease(t *testing.T) {
 		if got := asked.Load(); got != c.want {
 			t.Errorf("%s: the bucket was asked %d times, want %d", c.name, got, c.want)
 		}
+	}
+}
+
+// TestNothingDeadIsLeftInAGivenBucket: the sweep against a real bucket, when
+// one is given. Uploads that ended in every way are made for real, and each is
+// seen there first: a purged file of one part and of several, parts of a dead
+// upload, a write that lands after the first removal, and a removal the bucket
+// refuses once. After the grace its two lists and its own word about each
+// object have none of them, and the core has forgotten them all. A file that
+// lives and a try in progress are there as before.
+func TestNothingDeadIsLeftInAGivenBucket(t *testing.T) {
+	s := givenBucket(t)
+	real, err := openBucket(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := coredrive.DefaultLimits()
+	limits.Grace, limits.Lease = 3*time.Second, 0
+	refused := &refusing{Store: real}
+	p := newProcessWith(t, limits, noSweep(), func(storage.Store) storage.Store { return refused })
+	ctx, vera := context.Background(), p.member("vera")
+
+	// What the bucket holds, listed whole.
+	objects := func() (all []string) {
+		t.Helper()
+		for after := ""; ; {
+			page, next, err := real.Objects(ctx, after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if all = append(all, page...); next == "" {
+				return all
+			}
+			after = next
+		}
+	}
+	uploads := func() (all []string) {
+		t.Helper()
+		for after := ""; ; {
+			page, next, err := real.Unfinished(ctx, after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, u := range page {
+				all = append(all, u.Object)
+			}
+			if next == "" {
+				return all
+			}
+			after = next
+		}
+	}
+	made := func(name string, size int) (id int64, object string) {
+		t.Helper()
+		before := objects()
+		id = p.kept(vera, name, noise(size))
+		for _, o := range objects() {
+			if !slices.Contains(before, o) {
+				return id, o
+			}
+		}
+		t.Fatalf("%s made no object", name)
+		return 0, ""
+	}
+	alive, stays := made("stays", 1000)
+	t.Cleanup(func() { _ = real.Remove(ctx, stays) })
+	dead := map[string]string{}
+	for name, size := range map[string]int{"one part": 1000, "parts": 11 << 20, "late": 10, "refused": 10} {
+		id, object := made(name, size)
+		dead[name] = object
+		t.Cleanup(func() { _ = real.Remove(ctx, object) })
+		if err := errors.Join(p.drive.Trash(ctx, p.ids["vera"], id), p.drive.Purge(ctx, p.ids["vera"], id, false)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	begin := func(object string) storage.Upload {
+		t.Helper()
+		u, err := real.Begin(ctx, object)
+		if err == nil {
+			err = u.Part(ctx, 1, noise(1000))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = u.Abort(ctx) })
+		return u
+	}
+	begin(dead["parts"])
+	late := begin(dead["late"])
+	try := "try-" + rand.Text()
+	begin(try)
+	there, listed := objects(), uploads()
+	for name, o := range dead {
+		if !slices.Contains(there, o) {
+			t.Fatalf("%s: its object is not there to be removed", name)
+		}
+	}
+	if !slices.Contains(listed, dead["parts"]) || !slices.Contains(listed, dead["late"]) || !slices.Contains(listed, try) {
+		t.Fatal("the uploads are not there to be aborted")
+	}
+
+	refused.set(func() { refused.object = dead["refused"] })
+	if err := p.srv.Sweep(ctx); err == nil {
+		t.Error("a sweep with a removal refused said nothing")
+	}
+	there, listed = objects(), uploads()
+	for name, o := range dead {
+		if slices.Contains(there, o) != (name == "refused") || slices.Contains(listed, o) {
+			t.Errorf("%s, after the first sweep: an object %v, an upload %v", name, slices.Contains(there, o), slices.Contains(listed, o))
+		}
+	}
+	if err := late.Finish(ctx); err == nil {
+		t.Error("an upload was finished after it was aborted")
+	}
+	if err := real.Put(ctx, dead["late"], []byte("late")); err != nil { // as a write that was on its way
+		t.Fatal(err)
+	}
+	refused.set(func() { refused.object = "" })
+	for end := time.Now().Add(30 * time.Second); p.owing(); time.Sleep(time.Second) {
+		if err := p.srv.Sweep(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if time.Now().After(end) {
+			t.Fatalf("a dead content is never forgotten\n%s", p.logs)
+		}
+	}
+	there, listed = objects(), uploads()
+	for name, o := range dead {
+		if _, err := real.Length(ctx, o); !errors.Is(err, storage.ErrNoObject) || slices.Contains(there, o) || slices.Contains(listed, o) {
+			t.Errorf("%s, after the last sweep: %v, listed %v, an upload %v", name, err, slices.Contains(there, o), slices.Contains(listed, o))
+		}
+	}
+	if !slices.Contains(there, stays) || !slices.Contains(listed, try) {
+		t.Errorf("the living file is there: %v; the try's upload: %v", slices.Contains(there, stays), slices.Contains(listed, try))
+	}
+	if a := p.do(p.get(vera, alive)); a.status != http.StatusOK || len(a.body) != 1000 {
+		t.Errorf("the living file: %d, %d bytes", a.status, len(a.body))
 	}
 }

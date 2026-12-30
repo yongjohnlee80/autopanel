@@ -102,6 +102,13 @@ func (d *Drive) Owed(ctx context.Context, after int64) (page []DeadContent, more
 	return page, len(page) == most, err
 }
 
+// Owing reports whether any content is dead: whether the bucket is owed a
+// delete.
+func (d *Drive) Owing(ctx context.Context) (bool, error) {
+	one, err := d.store.Dead(ctx, 0, 0, 1)
+	return len(one) > 0, err
+}
+
 // Unsent are those of the names, each of an unfinished upload the bucket has,
 // that no content being sent owns: nobody will finish them. The names were
 // listed before they are asked for, so an upload begun since is not among them.
