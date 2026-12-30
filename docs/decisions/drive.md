@@ -327,8 +327,9 @@ the vault. The core keeps them and gives them to the drive's process; the core r
 - **While any content has a row, in any state, only the bucket's key changes.** The contents are in
   the bucket that is set, an upload under way has parts there, and a dead one is still owed a
   delete there. Another endpoint, region, bucket or way of addressing it needs the drive off and no
-  content left. The look for contents is made again after the new bucket was tried, so an upload
-  that was being asked for as the drive went off is found.
+  content left. The look for contents is made again after the new bucket was tried, and from
+  that look until the new bucket is kept no upload can begin and the drive can't be turned on: both
+  wait. The drive is turned off only once an upload being asked for has its row.
 - **The drive's key is made once, at the first set, and no set replaces it.** It is kept before the
   settings that name it.
 - **The settings have a generation,** which rises at every set. The core says it with every claim,
@@ -347,8 +348,9 @@ the core on a socket only it reaches, and does what it is told. The core never s
   One question and one answer a connection, each one bounded line. At most 16 are answered at once.
 - **The socket is one user's,** the process's own: the kernel says who is at the other end, and any
   other user is refused. It reaches no verb.
-- **It passes a browser's request as it came,** and parses no session. The core finds the member by
-  the browser login's own checks: for an upload the session, the page's own origin and its second
+- **It passes a browser's request as it came,** and parses no session. The core checks
+  that it was sent to the application host by the method that step has, and finds the member by the
+  browser login's own checks: for an upload the session, the page's own origin and its second
   token, as for every change; for a download, which is a link a browser follows, the session.
 - **A download is asked again while it runs,** naming the content that is being sent. It is refused
   once the share, the member, the session or that content is gone.

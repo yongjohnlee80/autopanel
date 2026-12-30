@@ -84,6 +84,13 @@ type Buckets struct {
 	sw    Switch
 
 	mu sync.Mutex // one set at a time: a set reads, tries and then writes
+	// door is held to read by a begin, from its look at the switch until its
+	// row is committed, and to write by a turn of the switch and by the last
+	// look and the write of a set. So a bucket is left only while the drive
+	// is off, no content has a row and no begin is under way, and it stays
+	// so until the new one is kept. The try of a bucket is outside it. One
+	// core holds the store at a time, so a lock in its memory is enough.
+	door sync.RWMutex
 }
 
 // NewBuckets keeps the bucket's settings in vault.
@@ -115,9 +122,9 @@ func (b *Buckets) Settings(ctx context.Context) (Settings, error) {
 //
 // While any content has a row, in any state, only the key changes: the
 // contents are in the bucket that is set, and an upload under way has parts
-// there. Another place needs the drive off too, and the look is made again
-// after the try: an upload that was being asked for as the drive was turned
-// off has its row by then, and none can begin after it.
+// there. Another place needs the drive off too. The look is made again
+// after the try, and nothing can begin or turn the drive on between that
+// look and the write (door).
 func (b *Buckets) Set(ctx context.Context, next Bucket, secret string) (Bucket, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -145,6 +152,8 @@ func (b *Buckets) Set(ctx context.Context, next Bucket, secret string) (Bucket, 
 	if err := b.probe.Probe(ctx, s); err != nil {
 		return Bucket{}, err
 	}
+	b.door.Lock()
+	defer b.door.Unlock()
 	if moves {
 		if err := b.free(ctx); err != nil {
 			return Bucket{}, err

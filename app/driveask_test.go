@@ -112,6 +112,25 @@ func TestAnUploadAndADownloadAskedOfTheCore(t *testing.T) {
 			t.Fatalf("the read of content %d: %+v, %q, %v", content, s, st, err)
 		}
 	}
+	for name, change := range map[string]func(r *hostdrive.Request){
+		"another host":      func(r *hostdrive.Request) { r.Authority = adminHost },
+		"no host":           func(r *hostdrive.Request) { r.Authority = "" },
+		"a host under it":   func(r *hostdrive.Request) { r.Authority = "x." + webHost },
+		"a change's method": func(r *hostdrive.Request) { r.Method = "PUT" },
+		"no method":         func(r *hostdrive.Request) { r.Method = "" },
+	} {
+		q := link
+		change(&q)
+		if s, st, err := d.ask.Read(ctx, hostdrive.ReadAsk{Request: q, File: file.ID}); err != nil || st != hostdrive.Forbidden || s.Key != nil {
+			t.Errorf("a read by %s: %q, %v", name, st, err)
+		}
+	}
+	for _, q := range []hostdrive.Request{{Method: "HEAD", Authority: webHost}, {Method: "GET", Authority: webHost + ":443"}} {
+		q.Client, q.Session = link.Client, link.Session
+		if _, st, err := d.ask.Read(ctx, hostdrive.ReadAsk{Request: q, File: file.ID}); err != nil || st != hostdrive.OK {
+			t.Errorf("%s of %s: %q, %v", q.Method, q.Authority, st, err)
+		}
+	}
 	if _, st, _ := d.ask.Read(ctx, hostdrive.ReadAsk{Request: link, File: file.ID, Content: c.Content + 1}); st != hostdrive.NotFound {
 		t.Errorf("another content of the file: %q", st)
 	}
@@ -148,6 +167,7 @@ func TestAClaimCarriesEveryCheckOfAChange(t *testing.T) {
 		"another site's origin":   {func(r *hostdrive.Request) { r.Origin = "https://evil.example.net" }, hostdrive.Forbidden},
 		"a cross-site fetch":      {func(r *hostdrive.Request) { r.FetchSite = "cross-site" }, hostdrive.Forbidden},
 		"another host":            {func(r *hostdrive.Request) { r.Authority = adminHost }, hostdrive.Forbidden},
+		"another method":          {func(r *hostdrive.Request) { r.Method = "POST" }, hostdrive.Forbidden},
 		"another member":          {func(r *hostdrive.Request) { r.Session, r.CSRF = other, otherCSRF }, hostdrive.NoUpload},
 	} {
 		r := good
@@ -185,6 +205,7 @@ func TestADriveTurnedOffAnswersNoTransfer(t *testing.T) {
 	if _, st, _ := d.ask.Commit(ctx, hostdrive.CommitAsk{AttemptAsk: word, Key: make([]byte, coredrive.WrappedKey), KeyGen: 1}); st != hostdrive.Unavailable {
 		t.Errorf("a commit: %q", st)
 	}
+	r.Method = "GET"
 	if _, st, _ := d.ask.Read(ctx, hostdrive.ReadAsk{Request: r, File: 1}); st != hostdrive.Unavailable {
 		t.Errorf("a read: %q", st)
 	}
@@ -285,6 +306,7 @@ func TestWhoTheApplicationHostTurnsAway(t *testing.T) {
 		if _, st, err := d.ask.Claim(ctx, hostdrive.ClaimAsk{Request: r, Ticket: "none"}); err != nil || st != want {
 			t.Errorf("%s: a claim: %q, %v; want %q", who, st, err, want)
 		}
+		r.Method = "GET"
 		read := hostdrive.NotFound
 		if want == hostdrive.Forbidden {
 			read = want
