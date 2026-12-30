@@ -19,6 +19,10 @@ StartLimitIntervalSec=0
 Type=simple
 User=autopanel-agent
 Group=autopanel-agent
+# Asked before each start: with a file or a key it cannot use, the start is
+# refused where it was asked for (systemctl start fails), in place of a
+# service that is "started" and found failed in the journal.
+ExecStartPre=/usr/local/bin/autopanel-agent check
 ExecStart=/usr/local/bin/autopanel-agent run
 Restart=always
 RestartSec=5s

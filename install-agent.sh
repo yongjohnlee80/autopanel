@@ -4,7 +4,9 @@
 # at the far end of a tunnel, not the server.
 #
 #   sudo ./install-agent.sh panel.example.com   # first install: installs the agent, then enrols it.
-#                                               # It asks for the enrolment token the panel showed
+#                                               # It asks for the enrolment token the panel showed.
+#                                               # panel.example.com:8443 where the server's HTTPS
+#                                               # port is not 443
 #   sudo ./install-agent.sh                     # upgrade: replaces the binary and the unit, and
 #                                               # restarts the agent if it runs. Keeps everything else
 #
@@ -18,12 +20,19 @@
 #   3. installs /usr/local/bin/autopanel-agent and its systemd unit;
 #   4. creates /etc/autopanel-agent, the agent's alone (0700): its key and its
 #      file go there;
-#   5. with a server's name, on a machine that has no key yet: enrols, as that
-#      user. The agent asks for the token on the terminal, makes its key here,
-#      and prints the key's fingerprint;
-#   6. once it is enrolled: enables the agent and starts it. A machine that is
-#      not enrolled is left with the agent installed and off, since a service
-#      with no key would only fail and be started again, for ever.
+#   5. asks the agent itself, as that user, whether it could run with what
+#      this machine holds (autopanel-agent check): its file as it reads it, and
+#      its key where the file says the key is. A file or a key that is there
+#      and cannot be used stops the script here, with the agent's own words:
+#      nothing is enrolled over it, and nothing is started or restarted;
+#   6. with a server's name, on a machine that is not enrolled yet: enrols, as
+#      that user. The agent asks for the token on the terminal, makes its key
+#      here, and prints the key's fingerprint;
+#   7. once it is enrolled: enables the agent and starts it, or restarts one
+#      that ran. A machine that is not enrolled is left with the agent
+#      installed and off, since a service with no key would only fail and be
+#      started again, for ever. For the same reason an agent that does not
+#      start is stopped again.
 #
 # It never changes a key or a file that is there. The agent's file,
 # /etc/autopanel-agent/agent.yaml, is the only list of what can be reached
@@ -40,7 +49,6 @@ UNIT_DIR=/etc/systemd/system
 UNIT=$UNIT_DIR/autopanel-agent.service
 CONF_DIR=/etc/autopanel-agent
 CONF=$CONF_DIR/agent.yaml
-KEY=$CONF_DIR/agent.key
 SVC_USER=autopanel-agent
 SVC=autopanel-agent.service
 
@@ -60,7 +68,8 @@ AutoPanel tunnel agent installer
 USAGE:
   sudo ./install-agent.sh [OPTIONS] [SERVER]
 
-  SERVER      A name your AutoPanel server has a certificate for (panel.example.com).
+  SERVER      A name your AutoPanel server has a certificate for (panel.example.com),
+              with its HTTPS port when that is not 443 (panel.example.com:8443).
               Given on a machine that is not enrolled yet, the agent is enrolled:
               it asks for the token the panel showed when the agent was added.
               Without it, or on a machine already enrolled, nothing is enrolled.
@@ -87,12 +96,26 @@ done
 need systemctl "(the agent runs as a systemd service)"
 need useradd "(to make the agent's user)"
 need install ""
+command -v runuser >/dev/null 2>&1 || command -v sudo >/dev/null 2>&1 || die "runuser or sudo is required (the agent's key is made and read as its own user)"
 
-# A server's name is a host name: nothing else is handed to the agent as one.
-case "$SERVER" in
-  "") ;;
-  *[!A-Za-z0-9.-]*|.*|*.|-*) die "not a host name: $SERVER" ;;
-esac
+# A server's name is a host name, with a port when it is not 443: nothing else
+# is handed to the agent as one. Each label is letters, digits and hyphens,
+# and neither begins nor ends with a hyphen.
+server_name() {
+  host=$1
+  case "$1" in
+    *:*)
+      host=${1%:*}
+      port=${1##*:}
+      case "$port" in ""|*[!0-9]*|??????*) return 1 ;; esac
+      [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || return 1
+      ;;
+  esac
+  case "$host" in
+    ""|*[!A-Za-z0-9.-]*|.*|*.|*..*|-*|*-|*.-*|*-.*) return 1 ;;
+  esac
+}
+[ -z "$SERVER" ] || server_name "$SERVER" || die "not a host name, or a host name and a port: $SERVER"
 
 BINARY=$HERE/autopanel-agent
 UNIT_SRC=$HERE/autopanel-agent.service
@@ -108,18 +131,34 @@ VERSION=$("$BINARY" version 2>/dev/null) || die "the autopanel-agent beside this
 as_agent() {
   if command -v runuser >/dev/null 2>&1; then
     runuser -u "$SVC_USER" -- "$@"
-  elif command -v sudo >/dev/null 2>&1; then
-    sudo -u "$SVC_USER" -- "$@"
   else
-    die "runuser or sudo is required (to enrol as $SVC_USER)"
+    sudo -u "$SVC_USER" -- "$@"
   fi
+}
+
+# Whether the agent could run here is the agent's to say, as its own user: it
+# reads its file, finds its key where the file says (which need not be beside
+# it), and looks at both as it does when it starts. Its status is 0 when it
+# could run, 3 when this machine is not enrolled, and anything else when what
+# is there cannot be used; SAID is what it said.
+agent_check() {
+  CHECKED=0
+  SAID=$(as_agent "$PREFIX_BIN/autopanel-agent" check 2>&1) || CHECKED=$?
 }
 
 WAS_ACTIVE=0
 systemctl is-active --quiet "$SVC" 2>/dev/null && WAS_ACTIVE=1
-HAD_KEY=0
-[ -e "$KEY" ] && HAD_KEY=1
+WAS_ENABLED=0
+systemctl is-enabled --quiet "$SVC" 2>/dev/null && WAS_ENABLED=1
 ENROLLED_NOW=0
+
+# An agent that does not start is not left to be started again and again: it
+# is stopped, and enabled only if it was before this run.
+not_started() {
+  systemctl stop "$SVC" >/dev/null 2>&1 || true
+  [ "$WAS_ENABLED" -eq 1 ] || systemctl disable "$SVC" >/dev/null 2>&1 || true
+  die "the agent did not $1, and is left stopped: journalctl -u $SVC"
+}
 
 say "AutoPanel tunnel agent $VERSION"
 
@@ -144,10 +183,20 @@ info "installed $PREFIX_BIN/autopanel-agent and $UNIT"
 # set again, since the agent refuses a key that others can read.
 install -d -m 0700 -o "$SVC_USER" -g "$SVC_USER" "$CONF_DIR"
 
-# 5. The enrolment.
-if [ "$HAD_KEY" -eq 1 ]; then
+# 5. What this machine holds, as the agent finds it. Something there that
+# cannot be used is not enrolled over, and nothing is started with it: an
+# agent that ran goes on running what it started from.
+agent_check
+case "$CHECKED" in
+  0) ENROLLED=1 ;;
+  3) ENROLLED=0 ;;
+  *) die "the agent is installed, and cannot run with what is in $CONF_DIR. Nothing was started or restarted. It says: $SAID" ;;
+esac
+
+# 6. The enrolment.
+if [ "$ENROLLED" -eq 1 ]; then
   if [ -n "$SERVER" ]; then
-    info "this machine has a key already ($KEY): it is not enrolled again"
+    info "this machine is enrolled already: it is not enrolled again"
     info "to enrol it again with a new token: sudo -u $SVC_USER autopanel-agent enroll $SERVER"
   fi
 elif [ -n "$SERVER" ]; then
@@ -158,34 +207,41 @@ elif [ -n "$SERVER" ]; then
     die "the enrolment did not finish. The agent is installed and not enrolled. A token works once: if it was refused, add the agent in the panel again for a new one. Then run this again"
   fi
   ENROLLED_NOW=1
+  agent_check
+  [ "$CHECKED" -eq 0 ] || die "enrolled, and the agent cannot run with what is in $CONF_DIR. It was not started. It says: $SAID"
+  ENROLLED=1
 else
   info "not enrolled: run this again with your server's name, or"
   info "  sudo -u $SVC_USER autopanel-agent enroll panel.example.com"
 fi
 
-# 6. Enabled and started, once there is a key to start with.
-if [ ! -e "$KEY" ]; then
+# 7. Enabled and started, once it is enrolled. The unit asks the same check
+# before each start, where its own limits hold (a key under /home is out of
+# the service's reach, and only the unit finds that): a start that cannot
+# work is refused here, and not found in the journal afterwards.
+if [ "$ENROLLED" -eq 0 ]; then
   info "left off: it has no key until it is enrolled. Once it is: systemctl enable --now $SVC"
 else
+  FINGERPRINT=$(as_agent "$PREFIX_BIN/autopanel-agent" fingerprint) || die "the key's fingerprint could not be read. Nothing was started or restarted"
   systemctl enable "$SVC" >/dev/null 2>&1 || die "could not enable $SVC"
   if [ "$START" -eq 0 ]; then
     info "enabled, and left stopped (--no-start)"
   elif [ "$WAS_ACTIVE" -eq 1 ]; then
-    systemctl restart "$SVC" || die "the agent did not restart: journalctl -u $SVC"
+    systemctl restart "$SVC" || not_started restart
     info "restarted"
   else
-    systemctl start "$SVC" || die "the agent did not start: journalctl -u $SVC"
+    systemctl start "$SVC" || not_started start
     info "started"
   fi
 fi
 
 say ""
-if [ -e "$KEY" ]; then
+if [ "$ENROLLED" -eq 1 ]; then
   # The enrolment has just printed the fingerprint; any other run prints it here.
   if [ "$ENROLLED_NOW" -eq 0 ]; then
     say "The key's fingerprint, to compare with the one the panel lists for this agent"
     say "before you route anything to it:"
-    as_agent "$PREFIX_BIN/autopanel-agent" fingerprint | sed 's/^/  /'
+    info "$FINGERPRINT"
     say ""
   fi
   say "What can be reached through the tunnel is what $CONF lists, and"

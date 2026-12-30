@@ -428,7 +428,8 @@ On the machine, unpack the one for its architecture, and as root:
 sudo ./install-agent.sh panel.example.com   # paste the token when it waits
 ```
 
-`panel.example.com` is any name your server already has a certificate for. The installer makes
+`panel.example.com` is any name your server already has a certificate for (with its port, as
+`panel.example.com:8443`, when your server's HTTPS port is not 443). The installer makes
 the user `autopanel-agent`, installs the agent and its unit, makes `/etc/autopanel-agent` (the
 agent's alone), enrols, and starts the agent. It prints the key's fingerprint. **Compare it with
 the one the panel lists for the agent** before you route anything to it: whoever uses a token
@@ -438,6 +439,9 @@ first becomes that agent.
   out of the shell's history.
 - **To upgrade,** unpack a newer release and run `sudo ./install-agent.sh` with no name: it
   replaces the agent and its unit and restarts it. It never changes the key or the file.
+- Before it starts or restarts the agent, the installer asks the agent whether it could run
+  (`autopanel-agent check`). If the file or the key cannot be used, it stops and says why, and
+  an agent that was running is left as it was.
 - A token that is refused leaves the agent installed and not enrolled: add the agent in the panel
   again for a new token, and run the installer again.
 
