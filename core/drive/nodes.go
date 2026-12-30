@@ -359,6 +359,14 @@ const (
 func (d *Drive) SetShare(ctx context.Context, who, id int64, member, access string) error {
 	return d.onNode(ctx, who, id, func(tx Tx, at Place) error {
 		m, ok := tx.MemberNamed(member)
+		held := false
+		var shares []Share
+		if ok && May(who, ActOwn, at) {
+			shares = tx.Shares(id)
+			for _, s := range shares {
+				held = held || s.Member == m.ID
+			}
+		}
 		switch {
 		case !May(who, ActOwn, at):
 			return ErrNotYours
@@ -366,7 +374,7 @@ func (d *Drive) SetShare(ctx context.Context, who, id int64, member, access stri
 			return ErrTrashed
 		case access != AccessNone && access != AccessRead && access != AccessWrite:
 			return ErrBadShare
-		case !ok || m.Disabled:
+		case !ok, m.Disabled && !(held && access == AccessNone): // a share that is there can always be ended
 			return ErrNoMember
 		case m.ID == at.Owner:
 			return ErrBadShare
@@ -374,11 +382,6 @@ func (d *Drive) SetShare(ctx context.Context, who, id int64, member, access stri
 		if access == AccessNone {
 			tx.RemoveShare(id, m.ID)
 		} else {
-			held := false
-			shares := tx.Shares(id)
-			for _, s := range shares {
-				held = held || s.Member == m.ID
-			}
 			if !held && len(shares) >= d.limits.Shares {
 				return limit{ErrTooManyShares, int64(d.limits.Shares), "members a folder or a file"}
 			}
