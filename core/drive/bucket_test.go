@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/drive"
 	"github.com/yongjohnlee80/autopanel/core/drive/format"
@@ -278,4 +279,111 @@ func TestNoVerbShowsTheSecret(t *testing.T) {
 			t.Errorf("answered %v", a)
 		}
 	}
+}
+
+// gapped is a store and a vault whose test runs something between a set's
+// last look and its write.
+type gapped struct {
+	drive.Store
+	looks int
+	then  func()
+}
+
+func (g *gapped) AnyContent(ctx context.Context) (bool, error) {
+	held, err := g.Store.AnyContent(ctx)
+	if g.looks++; g.looks == 2 {
+		g.then()
+	}
+	return held, err
+}
+
+// TestNothingBeginsBetweenTheLookAndTheWrite: after a set's last look found
+// the bucket empty, the drive is turned on and an upload is asked for, by the
+// module's own verbs. Both wait until the new bucket is kept; and a begin
+// that has looked at the switch and not yet its row is waited for in turn.
+func TestNothingBeginsBetweenTheLookAndTheWrite(t *testing.T) {
+	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+		sw := &lever{}
+		st := &gapped{Store: r.drives()}
+		b := drive.NewBuckets(&box{m: map[string][]byte{}}, st, &prober{}, sw)
+		m := drive.NewModule(r.d, callers{"ann": {ID: r.who("ann"), Session: r.session("ann")}, "adm": {ID: r.admin("adm")}}, sw)
+		m.SetBuckets(b)
+		_, err := b.Set(r.ctx, aBucket(), "s")
+		r.must(err)
+		began := make(chan string, 1)
+		st.then = func() {
+			go func() {
+				if _, err := call[drive.State](t, m, "adm", "drive.set", params{"on": true}); err != nil {
+					began <- err.Error()
+					return
+				}
+				if _, err := call[drive.Ticket](t, m, "ann", "drive.upload.begin", params{"name": "f", "size": 1}); err != nil {
+					began <- err.Error()
+					return
+				}
+				s, err := b.Settings(r.ctx)
+				began <- fmt.Sprint(s.Name, " ", err)
+			}()
+			select {
+			case got := <-began:
+				t.Errorf("between the look and the write: %s", got)
+				began <- got
+			case <-time.After(300 * time.Millisecond):
+			}
+		}
+		next := aBucket()
+		next.Name = "others"
+		_, err = b.Set(r.ctx, next, "s")
+		r.must(err)
+		if got := <-began; got != "others <nil>" {
+			t.Errorf("the upload began over %q", got)
+		}
+	})
+}
+
+// slowSwitch is a switch whose next look waits after it has read.
+type slowSwitch struct {
+	lever
+	looked, go_ chan struct{}
+	once        sync.Once
+}
+
+func (s *slowSwitch) On(ctx context.Context) (bool, error) {
+	on, err := s.lever.On(ctx)
+	s.once.Do(func() { close(s.looked); <-s.go_ })
+	return on, err
+}
+
+// TestABeginThatLookedIsWaitedFor: it saw the drive on and has no row yet.
+// Turning the drive off waits for it, so the set after that finds its row.
+func TestABeginThatLookedIsWaitedFor(t *testing.T) {
+	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+		sw := &slowSwitch{looked: make(chan struct{}), go_: make(chan struct{})}
+		sw.on = true
+		b := drive.NewBuckets(&box{m: map[string][]byte{}}, r.drives(), &prober{}, &sw.lever)
+		m := drive.NewModule(r.d, callers{"ann": {ID: r.who("ann"), Session: r.session("ann")}, "adm": {ID: r.admin("adm")}}, sw)
+		m.SetBuckets(b)
+		_, err := b.Set(r.ctx, aBucket(), "s")
+		r.must(err)
+		began, off := make(chan error, 1), make(chan error, 1)
+		go func() {
+			_, err := call[drive.Ticket](t, m, "ann", "drive.upload.begin", params{"name": "f", "size": 1})
+			began <- err
+		}()
+		<-sw.looked
+		go func() { _, err := call[drive.State](t, m, "adm", "drive.set", params{"on": false}); off <- err }()
+		select {
+		case <-off:
+			t.Error("the drive went off under a begin that had seen it on")
+			off <- nil
+		case <-time.After(300 * time.Millisecond):
+		}
+		close(sw.go_)
+		r.must(<-began)
+		r.must(<-off)
+		next := aBucket()
+		next.Name = "others"
+		_, err = b.Set(r.ctx, next, "s")
+		r.is(err, drive.ErrBucketInUse)
+	})
 }

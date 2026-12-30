@@ -289,6 +289,10 @@ type Ticket struct {
 }
 
 func (m *Module) uploadBegin(ctx context.Context, p UploadAsk) (Ticket, error) {
+	if m.bucket != nil { // from the look at the switch until the row is there
+		m.bucket.door.RLock()
+		defer m.bucket.door.RUnlock()
+	}
 	who, err := m.member(ctx)
 	if err != nil {
 		return Ticket{}, err
@@ -312,6 +316,10 @@ func (m *Module) get(ctx context.Context, _ struct{}) (State, error) {
 }
 
 func (m *Module) set(ctx context.Context, p State) (State, error) {
+	if m.bucket != nil {
+		m.bucket.door.Lock()
+		defer m.bucket.door.Unlock()
+	}
 	if p.On {
 		if _, err := m.settings(ctx); err != nil {
 			return State{}, err

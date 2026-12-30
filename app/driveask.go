@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
+	"slices"
 
 	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
 	hostdrive "github.com/yongjohnlee80/autopanel/host/drive"
@@ -33,15 +35,16 @@ func (c driveCore) on(ctx context.Context) bool {
 	return err == nil && on
 }
 
-// signedIn is the member a request is from, and their session. A change
+// signedIn is the member a request is from, and their session. The request
+// was sent to the application host, by one of the methods given. A change
 // carries the three checks every change on the application host does: the
 // session, the page's own origin, and its second token. A read is a link the
 // browser follows, which can carry the cookie alone.
-func (c driveCore) signedIn(ctx context.Context, r hostdrive.Request, change bool) (who int64, session []byte, _ hostdrive.Status) {
+func (c driveCore) signedIn(ctx context.Context, r hostdrive.Request, change bool, methods ...string) (who int64, session []byte, _ hostdrive.Status) {
 	if c.api.sessions == nil || c.api.appHostOf(hostgate.HostApp) == "" || !c.on(ctx) {
 		return 0, nil, hostdrive.Unavailable
 	}
-	if !c.api.reachable(hostgate.HostApp, r.Client) {
+	if _, ours := c.api.sentTo(hostgate.HostApp, r.Authority); !ours || !slices.Contains(methods, r.Method) || !c.api.reachable(hostgate.HostApp, r.Client) {
 		return 0, nil, hostdrive.Forbidden
 	}
 	s, u, err := c.api.resolve(ctx, r.Session, hostgate.HostApp)
@@ -106,7 +109,7 @@ func (c driveCore) status(what string, err error) hostdrive.Status {
 }
 
 func (c driveCore) Claim(ctx context.Context, q hostdrive.ClaimAsk) (hostdrive.Claimed, hostdrive.Status) {
-	who, session, st := c.signedIn(ctx, q.Request, true)
+	who, session, st := c.signedIn(ctx, q.Request, true, http.MethodPut)
 	if st != hostdrive.OK {
 		return hostdrive.Claimed{}, st
 	}
@@ -147,7 +150,7 @@ func (c driveCore) Abort(ctx context.Context, q hostdrive.AttemptAsk) hostdrive.
 }
 
 func (c driveCore) Read(ctx context.Context, q hostdrive.ReadAsk) (hostdrive.Source, hostdrive.Status) {
-	who, session, st := c.signedIn(ctx, q.Request, false)
+	who, session, st := c.signedIn(ctx, q.Request, false, http.MethodGet, http.MethodHead)
 	if st != hostdrive.OK {
 		return hostdrive.Source{}, st
 	}
