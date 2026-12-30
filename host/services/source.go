@@ -435,8 +435,58 @@ func (h *Host) aside(name string, has bool) error {
 	return os.Mkdir(h.unkept(name), 0o700)
 }
 
-// unsettled reports whether an adoption of name left anything in importDir:
-// its record, what it kept aside, or what it was building.
+// What importDir may hold for a stack, told apart by what follows its name. A
+// stack's name has no dot, so what is before an entry's first dot is the name.
+//
+// An import of before adoptions had no record: it built the new definition as
+// <name>.<time>, moved the old one aside as <name>.<time>.old, moved the new
+// one in and removed the old. A core stopped in that, and upgraded since, left
+// files of that shape. What it was building is as an adoption's own: a copy
+// that was never a definition. What it moved aside is not: it may be the only
+// copy of a stack's definition, and nothing here removes it.
+const (
+	notOurs  = iota // not a stack's entry at all, or of a shape nothing here made
+	ownEntry        // an adoption's record, what it kept, its mark, or a definition being built
+	oldAside        // <name>.<time>.old: a definition an older import moved aside
+)
+
+func entryOf(entry string) (name string, kind int) {
+	name, rest, ok := strings.Cut(entry, ".")
+	switch {
+	case !ok || !services.ValidName(name) || rest == "":
+		return "", notOurs
+	case !strings.Contains(rest, "."), rest == "adopt.tmp":
+		return name, ownEntry
+	case strings.HasSuffix(rest, ".old") && !strings.Contains(strings.TrimSuffix(rest, ".old"), "."):
+		return name, oldAside
+	}
+	return "", notOurs
+}
+
+// asideOf are the definitions an older import moved aside for name, by path.
+func (h *Host) asideOf(name string) ([]string, error) {
+	work := filepath.Join(h.defs, importDir)
+	entries, err := os.ReadDir(work)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if owner, kind := entryOf(e.Name()); kind == oldAside && owner == name {
+			out = append(out, filepath.Join(work, e.Name()))
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// unsettled reports whether name has something to end: an adoption's record,
+// what it kept aside or what it was building; or a definition an older import
+// moved aside while the stack has none in place, which is then the stack's
+// only one. One moved aside beside a definition in place is nothing to end,
+// and is in nobody's way.
 func (h *Host) unsettled(name string) (bool, error) {
 	entries, err := os.ReadDir(filepath.Join(h.defs, importDir))
 	if errors.Is(err, os.ErrNotExist) {
@@ -444,13 +494,62 @@ func (h *Host) unsettled(name string) (bool, error) {
 	} else if err != nil {
 		return false, err
 	}
+	aside := false
 	for _, e := range entries {
-		// A stack's name has no dot, so what is before the first is the name.
-		if owner, _, ok := strings.Cut(e.Name(), "."); ok && owner == name {
+		switch owner, kind := entryOf(e.Name()); {
+		case owner != name:
+		case kind == ownEntry:
 			return true, nil
+		case kind == oldAside:
+			aside = true
 		}
 	}
-	return false, nil
+	if !aside {
+		return false, nil
+	}
+	in, err := there(filepath.Join(h.defs, name))
+	return !in, err
+}
+
+// putBack gives name the definition an older import moved aside, when name
+// has none in place and there is exactly one. With several there is nothing
+// to say which is the stack's: none is touched, and the answer names them.
+func (h *Host) putBack(name string) error {
+	final := filepath.Join(h.defs, name)
+	if in, err := there(final); err != nil || in {
+		return err
+	}
+	aside, err := h.asideOf(name)
+	switch {
+	case err != nil:
+		return err
+	case len(aside) == 0:
+		return nil
+	case len(aside) > 1:
+		return fmt.Errorf("services: %s has no definition, and an older import moved more than one aside: %s. Put the right one back as %s by hand", name, strings.Join(aside, ", "), final)
+	}
+	return os.Rename(aside[0], final)
+}
+
+// LeftAside are the definitions an older import moved aside that are still
+// beside the definitions, by path: each beside a stack that has its
+// definition in place, or one of several where none could be chosen. They
+// are left as they are, for a person to look at.
+func (h *Host) LeftAside(context.Context) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(h.defs, importDir))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if _, kind := entryOf(e.Name()); kind == oldAside {
+			out = append(out, filepath.Join(h.defs, importDir, e.Name()))
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // Adopting is the adoption of name that was begun and is neither settled nor
@@ -485,8 +584,13 @@ func (h *Host) Unsettled(context.Context) ([]string, error) {
 	}
 	var out []string
 	for _, e := range entries {
-		name, _, ok := strings.Cut(e.Name(), ".")
-		if ok && services.ValidName(name) && !slices.Contains(out, name) {
+		name, kind := entryOf(e.Name())
+		if kind == notOurs || slices.Contains(out, name) {
+			continue
+		}
+		if open, err := h.unsettled(name); err != nil {
+			return nil, err
+		} else if open {
 			out = append(out, name)
 		}
 	}
@@ -495,7 +599,8 @@ func (h *Host) Unsettled(context.Context) ([]string, error) {
 }
 
 // leftovers removes what an adoption of name was building, and the record
-// half-written: every entry of importDir that is name's and not one of others.
+// half-written: every entry of importDir that is an adoption's of name and not
+// one of others. A definition an older import moved aside is never among them.
 func (h *Host) leftovers(name string, others ...string) error {
 	work := filepath.Join(h.defs, importDir)
 	entries, err := os.ReadDir(work)
@@ -507,7 +612,7 @@ func (h *Host) leftovers(name string, others ...string) error {
 	var errs []error
 	for _, e := range entries {
 		p := filepath.Join(work, e.Name())
-		if owner, _, ok := strings.Cut(e.Name(), "."); !ok || owner != name || slices.Contains(others, p) {
+		if owner, kind := entryOf(e.Name()); kind != ownEntry || owner != name || slices.Contains(others, p) {
 			continue
 		}
 		errs = append(errs, os.RemoveAll(p))
@@ -538,6 +643,8 @@ func (h *Host) Settle(_ context.Context, name string) error {
 			if err := os.Rename(h.kept(name), final); err != nil {
 				return err
 			}
+		} else if err := h.putBack(name); err != nil {
+			return err
 		}
 	}
 	if err := h.leftovers(name, h.begun(name)); err != nil {
@@ -575,6 +682,13 @@ func (h *Host) Restore(_ context.Context, name string) error {
 		}
 	case none:
 		if err := os.RemoveAll(final); err != nil {
+			return err
+		}
+	default:
+		// No adoption of this code kept anything: what an older import moved
+		// aside, if the stack has no definition, goes back before anything of
+		// the stack's is removed.
+		if err := h.putBack(name); err != nil {
 			return err
 		}
 	}

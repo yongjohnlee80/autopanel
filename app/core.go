@@ -153,6 +153,7 @@ func (notRoot) Adopting(context.Context, string) (services.Adoption, bool, error
 	return services.Adoption{}, false, nil
 }
 func (notRoot) Unsettled(context.Context) ([]string, error) { return nil, nil }
+func (notRoot) LeftAside(context.Context) ([]string, error) { return nil, nil }
 func (notRoot) Running(_ context.Context, _ string, units []string) (map[string]services.Running, error) {
 	out := map[string]services.Running{}
 	for _, u := range units {

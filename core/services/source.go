@@ -25,6 +25,7 @@ var (
 	ErrNotInStack = errors.New("services: the file is in no stack's folder")
 	ErrNotText    = errors.New("services: the file is not text")
 	ErrNoSource   = errors.New("services: the stack was not imported")
+	ErrNoOrigin   = errors.New("services: say where the definition is read from: from, or source")
 )
 
 // Listing is a folder of the host, as the browser shows it.
@@ -131,6 +132,16 @@ func (m *Module) Settle(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}
 		unlock()
+	}
+	// What an import of an older AutoPanel moved aside and never removed is
+	// not touched: it may be a definition someone still wants. It is said at
+	// every start until it is gone.
+	aside, err := m.host.LeftAside(ctx)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	for _, p := range aside {
+		errs = append(errs, fmt.Errorf("%s is a stack's definition that an older import moved aside: it is left as it is, and is yours to put back or remove", p))
 	}
 	return errors.Join(errs...)
 }
