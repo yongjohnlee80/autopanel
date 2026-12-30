@@ -8,6 +8,8 @@ import (
 	"io"
 	"math/rand"
 	"net"
+	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -453,6 +455,93 @@ func TestTheAgentEndsWithItsContextAndTheClientLearnsOfIt(t *testing.T) {
 	case <-c.Done():
 	case <-time.After(5 * time.Second):
 		t.Fatal("the client never learnt the agent had gone")
+	}
+}
+
+// heldAtItsStop is a connection that holds Serve's stopping function at its
+// last step. The connection is closed several times on the way down: by the
+// server as it shuts down, by Serve itself, and last by the function Serve
+// gave its context, straight from that function. Only that last Close waits
+// here to be let go; it says so first (in).
+type heldAtItsStop struct {
+	net.Conn
+	once    sync.Once
+	in      chan struct{}
+	release chan struct{}
+}
+
+func (c *heldAtItsStop) Close() error {
+	pcs := make([]uintptr, 16)
+	frames := runtime.CallersFrames(pcs[:runtime.Callers(2, pcs)])
+	stopping, server := false, false
+	for {
+		f, more := frames.Next()
+		stopping = stopping || strings.Contains(f.Function, "internal/tunnel.Serve.func")
+		server = server || strings.Contains(f.Function, "net/http.")
+		if !more {
+			break
+		}
+	}
+	if stopping && !server {
+		c.once.Do(func() { close(c.in) })
+		<-c.release
+	}
+	return c.Conn.Close()
+}
+
+// TestServeReturnsOnlyOnceItsStoppingIsDone: when its context ends, Serve
+// stops the agent's side in a function of its own (it takes no new stream,
+// waits for the ones in flight, and closes the connection). Serve does not
+// return while that function is still under way: nothing of Serve runs once
+// Serve has returned. Without that, a caller that waits for Serve and then
+// changes what the function reads, as a test that sets Drain does, races it.
+func TestServeReturnsOnlyOnceItsStoppingIsDone(t *testing.T) {
+	agent, gate := pair(t)
+	held := &heldAtItsStop{Conn: agent, in: make(chan struct{}), release: make(chan struct{})}
+	var once sync.Once
+	letGo := func() { once.Do(func() { close(held.release) }) }
+	defer letGo()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	over := make(chan struct{}) // the one stream's target has been let go: the tunnel is idle
+	dial := targets{"echo": func(c net.Conn) { echo(c); close(over) }}.dial(t)
+	go func() { served <- Serve(ctx, held, dial, 4) }()
+	c, err := NewClient(context.Background(), gate, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	s := open(t, c, "echo") // the tunnel is up, and has carried a stream
+	echoes(t, s, "up")
+	_ = s.Close()
+	select {
+	case <-over:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream never ended on the agent's side")
+	}
+
+	cancel()
+	select {
+	case <-held.in: // the stopping function is at its last step, and held there
+	case err := <-served:
+		t.Fatalf("Serve returned (%v) before what it does to stop had come to its last step", err)
+	case <-time.After(3 * Drain):
+		t.Fatal("the stopping function never came to closing the connection")
+	}
+	select {
+	case err := <-served:
+		t.Fatalf("Serve returned (%v) while what it does to stop was still under way", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	letGo()
+	select {
+	case err := <-served:
+		if err != nil {
+			t.Fatalf("Serve: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Serve never returned once its stopping was done")
 	}
 }
 
