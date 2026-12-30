@@ -249,21 +249,41 @@ put_back() {
   if [ "$TOUCHED" -eq 1 ]; then
     systemctl stop "$SVC" >/dev/null 2>&1 || true
   fi
-  if [ -n "$KEPT_BIN" ]; then mv -f "$KEPT_BIN" "$BIN"; KEPT_BIN=""; fi
+  # A file that cannot be put back does not end the way back. This runs as the
+  # script ends, under set -e: a mv that failed (a file system gone read-only,
+  # a file made immovable) would end the run here, after the stop and before
+  # the start, with nothing said, and the machine would have no agent. What
+  # could not be put back is said, with where the file that was here is, and
+  # the start below is still tried.
+  NOT_BACK=""
+  if [ -n "$KEPT_BIN" ]; then
+    mv -f "$KEPT_BIN" "$BIN" 2>/dev/null || NOT_BACK="$NOT_BACK $BIN (what was here is $KEPT_BIN)"
+    KEPT_BIN=""
+  fi
   if [ -n "$KEPT_UNIT" ]; then
-    mv -f "$KEPT_UNIT" "$UNIT"; KEPT_UNIT=""
+    mv -f "$KEPT_UNIT" "$UNIT" 2>/dev/null || NOT_BACK="$NOT_BACK $UNIT (what was here is $KEPT_UNIT)"
+    KEPT_UNIT=""
   elif [ "$MADE_UNIT" -eq 1 ]; then
-    rm -f "$UNIT" # the unit that was there is another file, and is the one again
+    # the unit that was there is another file, and is the one again
+    rm -f "$UNIT" 2>/dev/null || NOT_BACK="$NOT_BACK $UNIT (new with this run, and still there)"
   fi
   MADE_UNIT=0
   systemctl daemon-reload >/dev/null 2>&1 || true
-  PUT_BACK="The agent and the unit that were here before this run were put back."
+  if [ -z "$NOT_BACK" ]; then
+    PUT_BACK="The agent and the unit that were here before this run were put back."
+  else
+    PUT_BACK="NOT ALL THAT WAS HERE BEFORE THIS RUN COULD BE PUT BACK:$NOT_BACK."
+  fi
   # An agent that ran and was never touched still runs what it started from.
   # One this run restarted is started again on what was put back, and seen to
   # stay up.
   if [ "$WAS_ACTIVE" -eq 1 ] && [ "$TOUCHED" -eq 1 ]; then
     if systemctl start "$SVC" >/dev/null 2>&1 && running; then
-      PUT_BACK="$PUT_BACK The agent that ran is running again."
+      if [ -z "$NOT_BACK" ]; then
+        PUT_BACK="$PUT_BACK The agent that ran is running again."
+      else
+        PUT_BACK="$PUT_BACK An agent is running, on the files as they are now: see which before you trust it."
+      fi
     else
       PUT_BACK="$PUT_BACK THE AGENT THAT RAN IS NOT RUNNING NOW: it did not stay up on what was put back. To start it: systemctl start $SVC. Why it did not: journalctl -u $SVC"
     fi

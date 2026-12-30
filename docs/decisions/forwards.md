@@ -215,6 +215,15 @@ services already published through it, and nothing else on that network.
     restarted and the kept files beside it.
   - **When the agent that ran cannot be started again, the script says that it is not running,**
     and gives the command to start it, on the terminal and in the journal.
+  - **A file that cannot be put back does not end the way back.** The way back runs as the
+    script ends, where a command that fails ends the run. A kept file that could not be moved
+    into place (a file system gone read-only, a file made immovable) ended it there: after the
+    stop, before the start, and before a word was said. The machine was left with no agent
+    running, the new binary in place and the unit not put back. Now each file is tried, what
+    could not be put back is named with where the file that was there is, on the terminal and in
+    the journal, and the start is still tried. When an agent then runs on files that are not all
+    the ones from before, the script says that too, and not that the agent that ran is back.
+    Found by reading the script after its merge.
   - **The journal is given only sentences the script wrote itself.** What it says on the
     terminal may quote the unit's command line or the agent's own words, which are the
     administrator's to see. The journal's line, and the process list a logger's argument is in,
