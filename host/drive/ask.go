@@ -75,7 +75,7 @@ type Status string
 
 const (
 	OK          Status = "ok"
-	Unavailable Status = "unavailable" // the drive is off, the vault is locked, or the core failed: 503
+	Unavailable Status = "unavailable" // the drive is off, the vault is locked, no bucket is set, or the core failed: 503
 	SignIn      Status = "sign_in"     // no live session: 401
 	Forbidden   Status = "forbidden"   // not this host's own page, or a passphrase to change first: 403
 	NotFound    Status = "not_found"   // no such file, or one the caller may not know of: 404
@@ -94,6 +94,9 @@ type Claimed struct {
 	Format  int    `json:"format"`
 	Attempt []byte `json:"attempt"`
 	Member  int64  `json:"member"` // whose transfer it is, for the count of transfers at once
+	// Generation is the settings' now: a process that holds older ones asks
+	// for them before it touches the bucket.
+	Generation int64 `json:"generation"`
 }
 
 // File is the file a commit made.
@@ -114,12 +117,31 @@ type Source struct {
 	Key     []byte `json:"key"`
 	KeyGen  int    `json:"key_gen"`
 	Member  int64  `json:"member"`
+
+	Generation int64 `json:"generation"`
+}
+
+// Settings are the bucket and the drive's key. They are kept in memory and
+// written nowhere.
+type Settings struct {
+	Generation int64  `json:"generation"`
+	Endpoint   string `json:"endpoint"`
+	Region     string `json:"region"`
+	Bucket     string `json:"bucket"`
+	PathStyle  bool   `json:"path_style"`
+	KeyID      string `json:"key_id"`
+	Secret     string `json:"secret"`
+	KeyGen     int    `json:"key_gen"` // the generation of Key, which wraps new contents' keys
+	Key        []byte `json:"key"`
 }
 
 // Core is what the socket asks.
 type Core interface {
+	Settings(ctx context.Context) (Settings, Status)
 	Claim(ctx context.Context, q ClaimAsk) (Claimed, Status)
-	Renew(ctx context.Context, q AttemptAsk) Status
+	// Renew answers the settings' generation too: a long upload learns of a
+	// new key while it runs.
+	Renew(ctx context.Context, q AttemptAsk) (generation int64, _ Status)
 	Commit(ctx context.Context, q CommitAsk) (File, Status)
 	Abort(ctx context.Context, q AttemptAsk) Status
 	Read(ctx context.Context, q ReadAsk) (Source, Status)
@@ -127,15 +149,16 @@ type Core interface {
 
 // question is one line on the socket.
 type question struct {
-	Claim  *ClaimAsk   `json:"claim,omitempty"`
-	Renew  *AttemptAsk `json:"renew,omitempty"`
-	Commit *CommitAsk  `json:"commit,omitempty"`
-	Abort  *AttemptAsk `json:"abort,omitempty"`
-	Read   *ReadAsk    `json:"read,omitempty"`
+	Settings *struct{}   `json:"settings,omitempty"`
+	Claim    *ClaimAsk   `json:"claim,omitempty"`
+	Renew    *AttemptAsk `json:"renew,omitempty"`
+	Commit   *CommitAsk  `json:"commit,omitempty"`
+	Abort    *AttemptAsk `json:"abort,omitempty"`
+	Read     *ReadAsk    `json:"read,omitempty"`
 }
 
 func (q question) asked() (n int) {
-	for _, is := range []bool{q.Claim != nil, q.Renew != nil, q.Commit != nil, q.Abort != nil, q.Read != nil} {
+	for _, is := range []bool{q.Settings != nil, q.Claim != nil, q.Renew != nil, q.Commit != nil, q.Abort != nil, q.Read != nil} {
 		if is {
 			n++
 		}
@@ -150,6 +173,9 @@ type answer struct {
 	Claim  *Claimed `json:"claim,omitempty"`
 	File   *File    `json:"file,omitempty"`
 	Read   *Source  `json:"read,omitempty"`
+
+	Settings   *Settings `json:"settings,omitempty"`
+	Generation int64     `json:"generation,omitempty"` // a renewal's
 }
 
 // ServeCore answers the drive's process on l from core until l closes. A
@@ -188,13 +214,18 @@ func ServeCore(l net.Listener, core Core) error {
 
 func answered(ctx context.Context, core Core, q question) (a answer) {
 	switch {
+	case q.Settings != nil:
+		var s Settings
+		if s, a.Status = core.Settings(ctx); a.Status == OK {
+			a.Settings = &s
+		}
 	case q.Claim != nil:
 		var c Claimed
 		if c, a.Status = core.Claim(ctx, *q.Claim); a.Status == OK {
 			a.Claim = &c
 		}
 	case q.Renew != nil:
-		a.Status = core.Renew(ctx, *q.Renew)
+		a.Generation, a.Status = core.Renew(ctx, *q.Renew)
 	case q.Commit != nil:
 		var f File
 		if f, a.Status = core.Commit(ctx, *q.Commit); a.Status == OK {
@@ -253,14 +284,22 @@ func (k Client) ask(ctx context.Context, q question) (a answer, err error) {
 	}
 	got, err := readLine(c)
 	if err != nil || json.Unmarshal(got, &a) != nil || a.Status == "" || a.Status == statusBusy ||
-		a.Status == OK && (q.Claim != nil && a.Claim == nil || q.Commit != nil && a.File == nil || q.Read != nil && a.Read == nil) {
+		a.Status == OK && (q.Settings != nil && a.Settings == nil || q.Claim != nil && a.Claim == nil || q.Commit != nil && a.File == nil || q.Read != nil && a.Read == nil) {
 		return answer{}, ErrCoreDown
 	}
 	return a, nil
 }
 
-// Claim, Renew, Commit, Abort and Read ask the core. An error is ErrCoreDown
+// Settings, Claim, Renew, Commit, Abort and Read ask the core. An error is ErrCoreDown
 // and nothing else; a refusal is a status.
+func (k Client) Settings(ctx context.Context) (Settings, Status, error) {
+	a, err := k.ask(ctx, question{Settings: &struct{}{}})
+	if err != nil || a.Status != OK {
+		return Settings{}, a.Status, err
+	}
+	return *a.Settings, OK, nil
+}
+
 func (k Client) Claim(ctx context.Context, q ClaimAsk) (Claimed, Status, error) {
 	a, err := k.ask(ctx, question{Claim: &q})
 	if err != nil || a.Status != OK {
@@ -269,9 +308,9 @@ func (k Client) Claim(ctx context.Context, q ClaimAsk) (Claimed, Status, error) 
 	return *a.Claim, OK, nil
 }
 
-func (k Client) Renew(ctx context.Context, q AttemptAsk) (Status, error) {
+func (k Client) Renew(ctx context.Context, q AttemptAsk) (generation int64, _ Status, _ error) {
 	a, err := k.ask(ctx, question{Renew: &q})
-	return a.Status, err
+	return a.Generation, a.Status, err
 }
 
 func (k Client) Commit(ctx context.Context, q CommitAsk) (File, Status, error) {

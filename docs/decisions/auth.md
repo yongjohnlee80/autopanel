@@ -21,7 +21,7 @@ whether its answer is **sensitive**.
 | mail.admin (setting mail up, repairing it) | all | all | none | none | none |
 | auth (users, tokens) | all | own account | own account | own account | own account |
 | drive (one's own folders and files, and what is shared with one) | all | all | all | all | all |
-| drive.admin (turning the drive on, quotas, removing a drive) | all | none | none | none | none |
+| drive.admin (the bucket, turning the drive on, quotas, removing a drive) | all | none | none | none | none |
 
 - **Read** means a verb that changes nothing and is not sensitive.
 - **Sensitive** is the default: a verb nobody marked is kept from the read-only roles, so a new

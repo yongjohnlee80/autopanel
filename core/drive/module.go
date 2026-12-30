@@ -38,7 +38,11 @@ type Module struct {
 	drive  *Drive
 	people People
 	sw     Switch
+	bucket *Buckets // nil: no bucket can be set, and the drive can't be turned on
 }
+
+// SetBuckets gives the module where the contents are kept.
+func (m *Module) SetBuckets(b *Buckets) { m.bucket = b }
 
 // NewModule is the drive's verbs over d. With nothing given it only lists
 // its contracts.
@@ -72,6 +76,12 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrQuotaInUse, Code: -32419, Name: "drive.quota_in_use", Message: "the drive holds more than that"},
 		{Err: ErrOff, Code: -32420, Name: "drive.off", Message: "the drive is off on this host"},
 		{Err: ErrNotMember, Code: -32421, Name: "drive.not_member", Message: "the drive is a member's, signed in: a token reaches no drive"},
+		{Err: ErrLocked, Code: -32422, Name: "drive.locked", Message: "the vault is locked: log in on the host first"},
+		{Err: ErrNoBucket, Code: -32423, Name: "drive.no_bucket", Message: "no bucket is set: set one first (drive.bucket.set)"},
+		{Err: ErrBadBucket, Code: -32424, Name: "drive.bad_bucket", Message: "the bucket's settings can't be used"},
+		{Err: ErrBucketInUse, Code: -32425, Name: "drive.bucket_in_use", Message: "the bucket holds members' contents: only its key can change until none is left"},
+		{Err: ErrBucketOn, Code: -32426, Name: "drive.bucket_on", Message: "turn the drive off before another bucket is set"},
+		{Err: ErrProbe, Code: -32427, Name: "drive.bucket_failed", Message: "the bucket could not be written, read and cleared with these settings: nothing was changed"},
 	}
 }
 
@@ -115,7 +125,13 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(admin(module.Contract{Verb: "drive.get", Discloses: module.Plain, Result: "{on}",
 			Doc: "Whether the drive is on, on this host."}), m.get),
 		module.Handle(admin(module.Contract{Verb: "drive.set", Mutates: true, Privileged: true, Param: "{on}", Result: "{on}",
-			Doc: "Turns the drive on or off for every member. Off, no member's verb answers; nothing is removed."}), m.set),
+			Doc: "Turns the drive on or off for every member. Off, no member's verb answers; nothing is removed. On needs a bucket."}), m.set),
+		module.Handle(admin(module.Contract{Verb: "drive.bucket.get", Discloses: module.Plain, Result: "{endpoint, region, bucket, path_style, key_id}",
+			Doc: "Where the files' contents are kept. The key's secret is shown by no verb."}), m.bucketGet),
+		// Not a browser session's: the secret is typed on the host.
+		module.Handle(module.Contract{Verb: "drive.bucket.set", Area: "drive.admin", Since: since, Mutates: true, Privileged: true,
+			Param: "{endpoint, region, bucket, path_style?, key_id, secret}", Result: "{endpoint, region, bucket, path_style, key_id}",
+			Doc: "Keeps the files' contents in an S3-compatible bucket, encrypted on this host. The bucket is tried before it is kept. While it holds any content only key_id and secret can change; another bucket needs the drive off and no content left. The endpoint is https; http is taken only for a loopback address."}, m.bucketSet),
 		module.Handle(admin(module.Contract{Verb: "drive.usage", Discloses: module.Plain, Result: "[{member, allowed, used, reserved, trash, kept, nodes}]",
 			Doc: "Each drive's size, in bytes and in folders and files. No name of a file, and no file."}), m.usage),
 		module.Handle(admin(module.Contract{Verb: "drive.quota.set", Mutates: true, Param: "{name, allowed}", Result: "{member, allowed, used, reserved}",
@@ -296,7 +312,37 @@ func (m *Module) get(ctx context.Context, _ struct{}) (State, error) {
 }
 
 func (m *Module) set(ctx context.Context, p State) (State, error) {
+	if p.On {
+		if _, err := m.settings(ctx); err != nil {
+			return State{}, err
+		}
+	}
 	return p, m.sw.Set(ctx, p.On)
+}
+
+func (m *Module) settings(ctx context.Context) (Settings, error) {
+	if m.bucket == nil {
+		return Settings{}, ErrNoBucket
+	}
+	return m.bucket.Settings(ctx)
+}
+
+func (m *Module) bucketGet(ctx context.Context, _ struct{}) (Bucket, error) {
+	s, err := m.settings(ctx)
+	return s.Bucket, err
+}
+
+// BucketAsk is drive.bucket.set's param.
+type BucketAsk struct {
+	Bucket
+	Secret string `json:"secret"`
+}
+
+func (m *Module) bucketSet(ctx context.Context, p BucketAsk) (Bucket, error) {
+	if m.bucket == nil {
+		return Bucket{}, ErrNoBucket
+	}
+	return m.bucket.Set(ctx, p.Bucket, p.Secret)
 }
 
 func (m *Module) usage(ctx context.Context, _ struct{}) ([]Usage, error) {

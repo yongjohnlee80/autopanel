@@ -3,9 +3,9 @@
 Each member has a drive: folders and files, shared with other members by name. This page grows
 with the feature. So far the store and the rules exist (folders, shares, quotas, the trash, and
 the life of an upload from the moment it is asked for), and so do the format a content's bytes
-are encrypted in and the storage that keeps them. **No file can be uploaded or downloaded yet:**
-no process moves a member's bytes, and no host is given a bucket. The drive is off on a host
-until an administrator turns it on (`drive.set`).
+are encrypted in, the storage that keeps them, and what the core answers the process that will
+move them. **No file can be uploaded or downloaded yet:** that process is not here, so no bucket
+can be tried, none can be kept, and the drive, which is off on every host, can't be turned on.
 
 ## The structure is the store's; a file's bytes are never in it
 
@@ -311,6 +311,55 @@ bucket, and one package speaks the protocol.
 **In the code:** `core/drive/storage/storage.go`, `core/drive/storage/memory/memory.go`,
 `core/drive/storage/conformance/conformance.go`, `sdk/s3/s3.go`, `core/drive/boundary_test.go`.
 
+## The bucket and the drive's key
+
+**Decided:** where the contents are kept, the bucket's secret and the drive's own key are sealed in
+the vault. The core keeps them and gives them to the drive's process; the core reaches no bucket.
+
+- **`drive.bucket.set` keeps a bucket only after it was tried:** one small object written,
+  measured, read and removed there, under a name no content can have. A try that fails leaves what
+  was set before.
+- **The drive can't be turned on with no bucket.**
+- **The endpoint is `https`.** Contents are encrypted either way, but a request that is read on its
+  way could be sent again. `http` is taken only for a literal loopback address (`127.0.0.1`,
+  `[::1]`), where a tunnel to another machine ends. A name is refused there, `localhost` too: a name
+  can come to mean another host. Nothing allows it anyway.
+- **While any content has a row, in any state, only the bucket's key changes.** The contents are in
+  the bucket that is set, an upload under way has parts there, and a dead one is still owed a
+  delete there. Another endpoint, region, bucket or way of addressing it needs the drive off and no
+  content left. The look for contents is made again after the new bucket was tried, so an upload
+  that was being asked for as the drive went off is found.
+- **The drive's key is made once, at the first set, and no set replaces it.** It is kept before the
+  settings that name it.
+- **The settings have a generation,** which rises at every set. The core says it with every claim,
+  read and renewal, so the process asks for a new key before the old one is refused.
+- **No verb shows the secret or the drive's key,** and the audit log holds neither.
+  `drive.bucket.set` is not a browser session's: the secret is typed on the host.
+
+**In the code:** `core/drive/bucket.go`, `core/drive/bucket_test.go`, `app/drive.go` (`driveVault`).
+
+## The drive's process
+
+**Decided:** the process that will move the bytes decides no right and no content's fate. It asks
+the core on a socket only it reaches, and does what it is told. The core never sees a file's bytes.
+
+- **It asks, and the core answers:** the settings, a claim, a renewal, a commit, an abort, a read.
+  One question and one answer a connection, each one bounded line. At most 16 are answered at once.
+- **The socket is one user's,** the process's own: the kernel says who is at the other end, and any
+  other user is refused. It reaches no verb.
+- **It passes a browser's request as it came,** and parses no session. The core finds the member by
+  the browser login's own checks: for an upload the session, the page's own origin and its second
+  token, as for every change; for a download, which is a link a browser follows, the session.
+- **A download is asked again while it runs,** naming the content that is being sent. It is refused
+  once the share, the member, the session or that content is gone.
+- **No answer is never a yes, and it is not a no either.** A core that does not answer is told
+  apart from every refusal, because a commit that got no answer may have been made: it is said again
+  with the same attempt.
+- **With the drive off, the vault locked or no bucket set, nothing is claimed or read,** and a
+  ticket is not spent. An upload can still be given up, which frees what it had reserved.
+
+**In the code:** `host/drive/ask.go`, `app/driveask.go`, `app/drivesock.go`, `core/drive/read.go`.
+
 ## The bounds
 
 **Decided:** everything is bounded, and each bound is refused at its figure, saying the figure.
@@ -337,12 +386,12 @@ bucket, and one package speaks the protocol.
 
 ## An administrator's part
 
-**Decided:** an administrator turns the drive on or off, sets a member's quota, sees each drive's
-size, and removes a member's drive whole. None of it reads a name or a file. Turning the drive on
+**Decided:** an administrator sets the bucket, turns the drive on or off, sets a member's quota, sees each drive's
+size, and removes a member's drive whole. None of it reads a name or a file. Setting the bucket, turning the drive on
 or off, setting a quota and removing a drive are in the audit log.
 
 - **These verbs are their own area,** the admin's only, and are served on the admin host, never
-  on the application host.
+  on the application host. The one that takes the bucket's secret is the host's console's alone.
 - **Removing a drive makes every content of it dead in that transaction,** so every key is erased
   there and an upload under way is refused at its sender's next word.
 - **A member whose drive holds anything is not removed,** and the refusal says so

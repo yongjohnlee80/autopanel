@@ -11,6 +11,7 @@ import (
 	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
 	hostgate "github.com/yongjohnlee80/autopanel/host/gate"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
+	"github.com/yongjohnlee80/autopanel/internal/keyslot"
 	"github.com/yongjohnlee80/autopanel/internal/module"
 	"github.com/yongjohnlee80/autopanel/store"
 )
@@ -27,13 +28,43 @@ func (c storeCallers) Caller(ctx context.Context) (auth.User, error) {
 	return u, nil
 }
 
+// anyBucket is a Prober that finds every bucket good.
+type anyBucket struct{}
+
+func (anyBucket) Probe(context.Context, coredrive.Settings) error { return nil }
+
+// keptBucket is a bucket set in a real store, under a vault that is open.
+func keptBucket(t *testing.T, st *store.Store, sw coredrive.Switch) *coredrive.Buckets {
+	t.Helper()
+	b := coredrive.NewBuckets(driveVault{st: st, vault: openVault(t)}, st.Drives(), anyBucket{}, sw)
+	if _, err := b.Set(context.Background(), coredrive.Bucket{Endpoint: "https://s3.example.com", Region: "auto", Name: "files", KeyID: "id"}, "S3cr3t-value"); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func openVault(t *testing.T) *keyslot.Vault {
+	t.Helper()
+	mk, err := keyslot.NewMasterKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := &keyslot.Vault{}
+	if err := v.Unlock(mk); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
 // newDriveCore is the app fixture with the drive's verbs served over its
 // store, as the core wires them.
 func newDriveCore(t *testing.T) *appFixture {
 	t.Helper()
 	f := newAppCore(t)
 	d := coredrive.New(f.st.Drives(), coredrive.DefaultLimits(), driveSessionLive)
-	if err := f.m.serve(f.verbs, f.m, coredrive.NewModule(d, drivePeople{storeCallers{f.st}}, driveSwitch{f.m.st})); err != nil {
+	mod := coredrive.NewModule(d, drivePeople{storeCallers{f.st}}, driveSwitch{f.m.st})
+	mod.SetBuckets(keptBucket(t, f.st, driveSwitch{f.m.st}))
+	if err := f.m.serve(f.verbs, f.m, mod); err != nil {
 		t.Fatal(err)
 	}
 	return f
