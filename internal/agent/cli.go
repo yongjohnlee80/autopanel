@@ -32,6 +32,14 @@ type File struct {
 	Targets    map[string]Target `yaml:"targets"`
 }
 
+// ErrNotEnrolled is a machine with no file, or with no key where its file
+// says the key is: there is nothing to run with yet, and nothing is wrong.
+var ErrNotEnrolled = errors.New("agent: not enrolled")
+
+// notEnrolled is check's status for ErrNotEnrolled: apart from 1, so that an
+// installer can leave such a machine off and stop for anything else.
+const notEnrolled = 3
+
 // reach changes how the server is reached. Nil but in a test, which has no
 // server at a public name.
 var reach func(*Options)
@@ -56,6 +64,12 @@ const usage = `autopanel-agent: the far end of an AutoPanel tunnel.
 
   autopanel-agent [--config FILE] fingerprint
       Print the key's fingerprint.
+
+  autopanel-agent [--config FILE] check
+      Read the file and the key as run does, and say what is wrong with
+      them. It dials nothing and changes nothing. Its status is 0 when the
+      agent could run, 3 when this machine is not enrolled yet, and 1 when
+      the file or the key is there and cannot be used.
 
   autopanel-agent version
 
@@ -95,6 +109,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, version stri
 		err = enrolCmd(*config, rest, stdin, stdout)
 	case "fingerprint":
 		err = fingerprintCmd(*config, stdout)
+	case "check":
+		err = checkCmd(*config, stdout)
 	case "version":
 		fmt.Fprintln(stdout, version)
 	case "help":
@@ -105,6 +121,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, version stri
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "autopanel-agent:", strings.TrimPrefix(err.Error(), "agent: "))
+		if cmd == "check" && errors.Is(err, ErrNotEnrolled) {
+			return notEnrolled
+		}
 		return 1
 	}
 	return 0
@@ -164,7 +183,7 @@ func options(config string) (Options, error) {
 	key, err := readKey(keyPath(config, f))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return Options{}, fmt.Errorf("agent: no key yet: enrol first (autopanel-agent enroll %s)", f.Server)
+			return Options{}, fmt.Errorf("%w: no key yet: enrol first (autopanel-agent enroll %s)", ErrNotEnrolled, f.Server)
 		}
 		return Options{}, err
 	}
@@ -181,6 +200,25 @@ func runCmd(config string, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return Run(ctx, o)
+}
+
+// checkCmd says whether run would have what it needs: the file read as run
+// reads it, the key where the file says it is, and targets of the right
+// shape. It is what an installer asks before it starts or restarts the
+// agent, and what the unit asks before each start, so that a start which
+// cannot work is refused where it is asked for, and not found in the journal
+// afterwards. A machine with no file, or no key yet, is not enrolled: that is
+// said apart (ErrNotEnrolled), since nothing is wrong there.
+func checkCmd(config string, stdout io.Writer) error {
+	o, err := options(config)
+	switch {
+	case errors.Is(err, fs.ErrNotExist): // no file: options answers a missing key itself
+		return fmt.Errorf("%w: there is no %s", ErrNotEnrolled, config)
+	case err != nil:
+		return err
+	}
+	fmt.Fprintf(stdout, "ready: server %s, %d targets\n", o.Server, len(o.Targets))
+	return nil
 }
 
 func fingerprintCmd(config string, stdout io.Writer) error {

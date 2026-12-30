@@ -175,6 +175,15 @@ services already published through it, and nothing else on that network.
   token: the agent reads it from the terminal. It never changes a key or a file that is there,
   and it leaves an agent that is not enrolled off, since a service with no key would only fail
   and be started again. Run with no name on a machine that has the agent, it is the upgrade.
+- **Whether the agent could run is the agent's to say** (`autopanel-agent check`): it reads its
+  file and finds its key as it does when it starts, dials nothing, and answers by its status: it
+  could run, this machine is not enrolled, or what is here cannot be used. The installer asks it,
+  as the agent's user, in place of looking for a key file itself, since the file may name the key
+  elsewhere. Something there that cannot be used stops the installer: nothing is enrolled over
+  it, and nothing is started or restarted. The unit asks the same before each start
+  (`ExecStartPre`), so a start that cannot work fails where it was asked for; and it asks under
+  the unit's own limits, which the installer's question is not under (a key under `/home` is out
+  of the service's reach).
 - Whoever uses a token first becomes that agent. So the agent prints its key's fingerprint, the
   panel lists the fingerprint and the address the agent enrolled from, and the administrator
   compares them before routing anything to it.
