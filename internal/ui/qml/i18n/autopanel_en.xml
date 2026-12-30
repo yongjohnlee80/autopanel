@@ -4411,5 +4411,29 @@
         <source>waiting</source>
         <translation>waiting</translation>
     </message>
+    <message id="autopanel.title.widget.news">
+        <source>Newsletter</source>
+        <translation>Newsletter</translation>
+    </message>
+    <message id="autopanel.menu.view.news">
+        <source>Ne&amp;wsletter</source>
+        <translation>Ne&amp;wsletter</translation>
+    </message>
+    <message id="autopanel.note.news.samples">
+        <source>Samples: no news is read yet.</source>
+        <translation>Samples: no news is read yet.</translation>
+    </message>
+    <message id="autopanel.value.news.release">
+        <source>release</source>
+        <translation>release</translation>
+    </message>
+    <message id="autopanel.value.news.security">
+        <source>security</source>
+        <translation>security</translation>
+    </message>
+    <message id="autopanel.value.news.changelog">
+        <source>changes</source>
+        <translation>changes</translation>
+    </message>
 </context>
 </TS>

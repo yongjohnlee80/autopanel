@@ -188,6 +188,7 @@ func (h *host) attach(p *tuidecl.Program) {
 	h.minimized.Observe(func() { h.p.Post(h.refreshDock) })
 	h.p.Post(func() {
 		h.retext()
+		h.renderNews() // it reads nothing, so no poll brings it
 		h.hideAway()
 		h.refreshDock()
 	})

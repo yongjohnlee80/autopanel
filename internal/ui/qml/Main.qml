@@ -174,6 +174,7 @@ Window {
             MenuItem { text: qsTrId("autopanel.menu.view.ports"); checkable: true; checked: App.portsShown; onTriggered: App.toggleWidget("portsWidget") }
             MenuItem { text: qsTrId("autopanel.menu.view.activity"); checkable: true; checked: App.activityShown; onTriggered: App.toggleWidget("activityWidget") }
             MenuItem { text: qsTrId("autopanel.menu.view.mail"); checkable: true; checked: App.mailWidgetShown; onTriggered: App.toggleWidget("mailWidget") }
+            MenuItem { text: qsTrId("autopanel.menu.view.news"); checkable: true; checked: App.newsShown; onTriggered: App.toggleWidget("newsWidget") }
             MenuSeparator {}
             MenuItem { text: qsTrId("autopanel.menu.view.reset"); onTriggered: App.resetLayout() }
         }
@@ -200,6 +201,27 @@ Window {
     // Alt-right drag moves a shared border, Alt-left drag re-docks or swaps a
     // tile; its place is kept for the session (dock.go). ----
     TileManager {
+        // the newsletter: what the project says about AutoPanel. Samples
+        // compiled into the panel until there is a source; it reads nothing.
+        // Declared first, so that shown it takes the screen's left side, top
+        // to bottom
+        TilePanel {
+            id: newsWidget
+            heading: qsTrId("autopanel.title.widget.news")
+            edge: App.newsEdge; size: App.newsSize
+            edges: "left right top bottom center"
+            minimumWidth: 30; minimumHeight: 5
+            onChanged: App.widgetChanged()
+            onDocked: App.widgetDocked("newsWidget", edge)
+            onResized: App.widgetResized("newsWidget", size)
+            Flex {
+                direction: Tui.Vertical
+                Text { text: App.newsNote; color: Theme.syntax.comment; wrapMode: Tui.WordWrap }
+                Text { text: " " }
+                Text { text: App.newsText; wrapMode: Tui.WordWrap; Layout.fillHeight: true }
+            }
+        }
+
         // the host: four gauges and two lines, in two columns (widgets.go: hostGauges)
         TilePanel {
             id: hostWidget

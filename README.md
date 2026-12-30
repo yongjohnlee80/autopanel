@@ -108,6 +108,8 @@ leaves.
 | Ports | the sockets listening on the server |
 | Certificates | the certificate service in use, and the names it certifies |
 | Activity | the newest entries of the audit log |
+| Mail | hidden at first: whether mail is ready, what waits to leave, the DNS records not ok |
+| Newsletter | hidden at first: what the project says about AutoPanel. Samples for now; nothing is fetched |
 
 Drag a widget with Alt (Option) and the left mouse button to put it elsewhere or swap it with
 another; drag the border between two with Alt and the right button. The icons at the right of the
