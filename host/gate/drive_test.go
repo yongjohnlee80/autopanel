@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -19,9 +20,9 @@ import (
 
 // driveAt answers as the drive's process on a socket of its own, which the
 // gate is told, until the test ends.
-func driveAt(t *testing.T, h http.HandlerFunc) {
+func driveAt(t *testing.T, h http.HandlerFunc) (sock string) {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "drive.sock")
+	sock = filepath.Join(t.TempDir(), "drive.sock")
 	l, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -31,9 +32,9 @@ func driveAt(t *testing.T, h http.HandlerFunc) {
 	SetDriveSocket(sock)
 	t.Cleanup(func() {
 		SetDriveSocket("")
-		driveTransport.CloseIdleConnections()
 		_ = srv.Close()
 	})
+	return sock
 }
 
 // TestTheDrivesPathsGoToItsProcess: on the application's host alone, with
@@ -122,7 +123,6 @@ func TestADriveThatIsNotThere(t *testing.T) {
 	defer SetDriveSocket("")
 	for _, sock := range []string{"", gone} {
 		SetDriveSocket(sock)
-		driveTransport.CloseIdleConnections()
 		rec := httptest.NewRecorder()
 		driveFiles(noTrust).ServeHTTP(rec, httptest.NewRequest("GET", "https://"+appTestHost+"/v1/drive/file/1", nil))
 		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"drive.unavailable"`) || rec.Header().Get("Retry-After") == "" ||
@@ -136,8 +136,8 @@ func TestADriveThatIsNotThere(t *testing.T) {
 // ledger counts, given up before the process gives them up; and no time on
 // the answer but the request's own clock.
 func TestTheDrivesConnectionsAreBounded(t *testing.T) {
-	driveAt(t, func(http.ResponseWriter, *http.Request) {})
-	c, err := driveTransport.DialContext(context.Background(), "tcp", "drive.local:80")
+	sock := driveAt(t, func(http.ResponseWriter, *http.Request) {})
+	c, err := driveTransport.DialContext(context.Background(), "tcp", socketHost(sock)+":80")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -315,5 +315,90 @@ func TestADownloadPassesAsItIs(t *testing.T) {
 	driveFiles(noTrust).ServeHTTP(rec, req)
 	if rec.Code != http.StatusPartialContent || rec.Header().Get("Content-Range") != "bytes=1-2" || rec.Header().Get("ETag") != `"7"` || !bytes.Equal(rec.Body.Bytes(), want) {
 		t.Errorf("%d %v, %d bytes", rec.Code, rec.Header(), rec.Body.Len())
+	}
+}
+
+// TestASocketThatWasReplacedIsNotUsed: a connection kept warm to the socket
+// the core named before serves no new request once the core names another, or
+// none; nor does one that was in use as the word came, and which goes on to
+// its end. For the drive and for the sites, whose transport is the same.
+func TestASocketThatWasReplacedIsNotUsed(t *testing.T) {
+	for name, tr := range map[string]*socketTransport{"the drive's": driveTransport, "the sites'": siteTransport} {
+		t.Run(name, func(t *testing.T) {
+			t.Cleanup(func() { tr.set("") })
+			hold, held := make(chan struct{}), make(chan struct{}, 1)
+			serve := func(says string) string {
+				sock := filepath.Join(t.TempDir(), "a.sock")
+				l, err := net.Listen("unix", sock)
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/slow" {
+						held <- struct{}{}
+						<-hold
+					}
+					_, _ = io.WriteString(w, says)
+				})}
+				go func() { _ = srv.Serve(l) }()
+				t.Cleanup(func() { _ = srv.Close() })
+				return sock
+			}
+			ask := func(path string) (string, error) {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				r, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://any.local"+path, nil)
+				if err != nil {
+					return "", err
+				}
+				res, err := tr.RoundTrip(r)
+				if err != nil {
+					return "", err
+				}
+				defer res.Body.Close()
+				b, err := io.ReadAll(res.Body)
+				if r.URL.Host != "any.local" {
+					t.Error("the caller's request was changed")
+				}
+				return string(b), err
+			}
+			is := func(what, want string) {
+				t.Helper()
+				if got, err := ask("/"); got != want || err != nil {
+					t.Errorf("%s: %q, %v; want %q", what, got, err, want)
+				}
+			}
+			first, second := serve("first"), serve("second")
+			tr.set(first)
+			is("the first", "first") // and its connection stays, warm
+			tr.set(filepath.Join(t.TempDir(), "nobody.sock"))
+			if got, err := ask("/"); err == nil {
+				t.Errorf("a socket nobody is at answered %q", got)
+			}
+			tr.set(first)
+			is("the first again", "first")
+			tr.set("")
+			if got, err := ask("/"); !errors.Is(err, tr.none) {
+				t.Errorf("with no socket: %q, %v", got, err)
+			}
+
+			tr.set(first)
+			slow := make(chan string, 1)
+			go func() { got, err := ask("/slow"); slow <- fmt.Sprint(got, err) }()
+			select {
+			case <-held:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the slow request never came")
+			}
+			tr.set(second)
+			is("the second", "second")
+			close(hold)
+			if got := <-slow; got != "first<nil>" {
+				t.Errorf("the one under way: %q", got)
+			}
+			for range 5 { // its connection is idle now, and the first's
+				is("after the first was let go", "second")
+			}
+		})
 	}
 }
