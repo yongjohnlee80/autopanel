@@ -135,11 +135,56 @@ func dkimFromZone(zone []Record, domain string, selectors []string) []Record {
 	}
 	var out []Record
 	for _, r := range zone {
-		if r.Type == "TXT" && want[r.Name] {
+		if want[r.Name] && kind(r) == dkimKind { // a TXT there that is no DKIM key is no key's record
 			out = append(out, r)
 		}
 	}
 	return out
+}
+
+// dkimKind is a DKIM key's record, as keep tells records apart (kind).
+const dkimKind = "TXT v=dkim1"
+
+// noLongerPublished are the kinds of record (kind) this build no longer
+// publishes. A release that stops publishing one names it here, and a pass
+// withdraws what AutoPanel published of it. Empty: none has been dropped.
+var noLongerPublished = map[string]bool{}
+
+// wanted is what a pass keeps for owner: want, the DKIM records of the keys
+// named, and every record AutoPanel published for owner that this pass did
+// not give, kept as it was published (answered in kept). A pass withdraws
+// two things only: a DKIM record whose key a rotation that ended well (sure)
+// no longer names, and a record of a kind in noLongerPublished. A record the
+// pass did not give for any other reason (an export short of it, a read that
+// failed, a host that shares a domain's name) is no word that it is gone:
+// withdrawing a record is for a removal someone asked for. Records are
+// matched by name and kind, as keep matches them.
+func wanted(owner string, want, zone []Record, named []string, sure bool, owned []Owned) ([]Record, []Owned) {
+	want = append(want, dkimFromZone(zone, owner, named)...)
+	have := map[string]bool{}
+	for _, w := range want {
+		have[fqdn(w.Name)+" "+kind(w)] = true
+	}
+	isNamed := map[string]bool{}
+	for _, s := range named {
+		isNamed[fqdn(s+"._domainkey."+owner)] = true
+	}
+	var kept []Owned
+	for _, o := range owned {
+		name, k := fqdn(o.Name), kind(o.Record)
+		switch {
+		case have[name+" "+k]:
+			continue
+		case noLongerPublished[k]:
+			continue // withdrawn: a kind this build no longer publishes
+		case k == dkimKind && sure && !isNamed[name]:
+			continue // withdrawn: a key a rotation that ended well retired
+		}
+		want = append(want, o.Record)
+		have[name+" "+k] = true
+		kept = append(kept, o)
+	}
+	return want, kept
 }
 
 // hostRecords are the mail host's own: its address, and an SPF of its own

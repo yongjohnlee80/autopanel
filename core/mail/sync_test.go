@@ -1,0 +1,574 @@
+package mail
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/yongjohnlee80/autopanel/core/mail/provider"
+)
+
+// passFixture is mail set up and signed in, with two domains the mail server
+// holds and an empty zone at the DNS provider: what a pass of the loop is
+// given (Run).
+func passFixture(t *testing.T) (*Module, *fakeStore, *fakeDNS, State) {
+	t.Helper()
+	m, st, v, _, h, on := newTestModule(t)
+	h.definition = []byte("the mail stack")
+	on.Store(true)
+	state := State{Host: "mail.example.net", CreatedAt: 1, Bootstrapped: 1}
+	st.state = &state
+	st.domains = []string{"example.net", "example.org"}
+	v.m[sealedKey] = []byte(prod(m).Key)
+	for _, d := range st.domains {
+		if _, err := mem(m).AddDomain(context.Background(), d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	zone := newFakeDNS()
+	m.SetDNS(zone)
+	return m, st, zone, state
+}
+
+// underDomain is how many records the zone holds at a domain's name or
+// beneath it.
+func underDomain(d *fakeDNS, domain string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := 0
+	for _, r := range d.records {
+		if r.Name == domain || strings.HasSuffix(r.Name, "."+domain) {
+			n++
+		}
+	}
+	return n
+}
+
+// dropped takes a record out of the zone, as someone does at the provider: a
+// pass that keeps the domain's records publishes it again.
+func dropped(d *fakeDNS, typ, name string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	gone := false
+	for id, r := range d.records {
+		if r.Type == typ && r.Name == name {
+			delete(d.records, id)
+			gone = true
+		}
+	}
+	return gone
+}
+
+// keysAt are the selectors of the keys the mail server holds for a domain.
+func keysAt(t *testing.T, m *Module, domain string) []string {
+	t.Helper()
+	ctx := context.Background()
+	ds, err := mem(m).Domains(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks, err := mem(m).DKIMKeys(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, d := range ds {
+		for _, k := range ks {
+			if d.Name == domain && k.DomainID == d.ID {
+				out = append(out, k.Selector)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func saidOf(out Sync, prefix string) bool {
+	return slices.ContainsFunc(out.Errors, func(e string) bool { return strings.HasPrefix(e, prefix) })
+}
+
+// TestAPassWhoseRotationFailsLeavesTheDomainsKeysPublished: the rotation of a
+// domain's DKIM keys answers the selectors whose records the zone must hold,
+// and none when it stops on an error. A pass took that for "the domain has
+// no keys" and withdrew the record of every key the domain has, until a pass
+// whose rotation went through published them again: until then, mail the
+// domain sent could not be verified.
+//
+// The mail server does not answer for its keys. Then the store cannot name
+// the domain's keys either. Then the store cannot say what was published.
+// Each pass says what failed, and no key's record is withdrawn. The first
+// two still keep the domain's other records, as any pass does: a record
+// taken out of the zone meanwhile is published again.
+func TestAPassWhoseRotationFailsLeavesTheDomainsKeysPublished(t *testing.T) {
+	m, st, zone, state := passFixture(t)
+	ctx := context.Background()
+	first := m.syncAll(ctx, state)
+	sels := keysAt(t, m, "example.org")
+	if len(sels) == 0 {
+		t.Fatal("the first pass gave the domain no keys")
+	}
+	keysPublished := func(when string) {
+		t.Helper()
+		for _, sel := range sels {
+			if got := zone.has("TXT", sel+"._domainkey.example.org"); len(got) != 1 {
+				t.Fatalf("%s: the record of the key %s is published %d times, want once: mail signed with it cannot be verified", when, sel, len(got))
+			}
+		}
+	}
+	keysPublished("after the first pass")
+	all := underDomain(zone, "example.org")
+	if len(first.DKIM["example.org"]) != len(sels) {
+		t.Fatalf("the first pass answers %d keys of the domain, and the mail server holds %d", len(first.DKIM["example.org"]), len(sels))
+	}
+	mxBack := func(when string) {
+		t.Helper()
+		if got := zone.has("MX", "example.org"); len(got) != 1 {
+			t.Fatalf("%s: the domain's MX, taken out of the zone before the pass, is published %d times: the pass did not keep the domain's records", when, len(got))
+		}
+		if n := underDomain(zone, "example.org"); n != all {
+			t.Fatalf("%s: %d of the domain's records are published, of %d", when, n, all)
+		}
+	}
+
+	// The mail server does not answer for its keys; the store names them.
+	down := errors.New("the mail server does not answer for its keys")
+	mem(m).Fail = func(method string) error {
+		if method == "DKIMKeys" {
+			return down
+		}
+		return nil
+	}
+	if !dropped(zone, "MX", "example.org") {
+		t.Fatal("the domain has no MX in the zone")
+	}
+	out := m.syncAll(ctx, state)
+	if !saidOf(out, "example.org DKIM") {
+		t.Fatalf("the pass did not say the rotation failed: %v", out.Errors)
+	}
+	keysPublished("after a pass whose rotation failed")
+	mxBack("after a pass whose rotation failed")
+	if len(out.DKIM["example.org"]) != len(sels) || len(out.Records["example.org"]) == 0 {
+		t.Fatalf("a pass whose rotation failed answers %d keys and %d records of the domain", len(out.DKIM["example.org"]), len(out.Records["example.org"]))
+	}
+
+	// The store cannot name the domain's keys either.
+	st.mu.Lock()
+	st.dkimErr = errors.New("the store does not answer for the keys")
+	st.mu.Unlock()
+	if !dropped(zone, "MX", "example.org") {
+		t.Fatal("the domain has no MX in the zone")
+	}
+	out = m.syncAll(ctx, state)
+	if !saidOf(out, "example.org DKIM: ") || !saidOf(out, "example.org DKIM keys: ") {
+		t.Fatalf("the pass did not say that the rotation failed and that the keys could not be read: %v", out.Errors)
+	}
+	keysPublished("after a pass that could not read the domain's keys at all")
+	mxBack("after a pass that could not read the domain's keys at all")
+	if len(out.Records["example.org"]) == 0 {
+		t.Fatal("the pass answers no records for the domain, and it kept them")
+	}
+
+	// Nor what AutoPanel published: the domain is left alone, and the pass says so.
+	st.mu.Lock()
+	st.ownErr = errors.New("the store does not answer for the records")
+	st.mu.Unlock()
+	if !dropped(zone, "MX", "example.org") {
+		t.Fatal("the domain has no MX in the zone")
+	}
+	out = m.syncAll(ctx, state)
+	if !saidOf(out, "example.org DNS: ") {
+		t.Fatalf("the pass did not say that the domain's records were not kept: %v", out.Errors)
+	}
+	keysPublished("after a pass that could read nothing of the domain")
+	if n := underDomain(zone, "example.org"); n != all-1 {
+		t.Fatalf("a pass that could read nothing of the domain left %d of its records, want the %d it found", n, all-1)
+	}
+
+	// And once everything answers again, a pass finds the domain as it should be.
+	st.mu.Lock()
+	st.dkimErr, st.ownErr = nil, nil
+	st.mu.Unlock()
+	mem(m).Fail = nil
+	out = m.syncAll(ctx, state)
+	if saidOf(out, "example.org") {
+		t.Fatalf("a pass with everything answering: %v", out.Errors)
+	}
+	keysPublished("after a pass with everything answering")
+	mxBack("after a pass with everything answering")
+	if underDomain(zone, "example.net") == 0 {
+		t.Fatal("the other domain's records are gone")
+	}
+}
+
+// TestAZoneAnsweredShortWithdrawsNoKeyOnAFailedRotation: the mail server's
+// zone and its keys are two answers. With the keys' answer failing, a zone
+// that leaves one key's record out, with no error, said nothing of that key:
+// the pass took the store's selectors and still withdrew the record of the
+// one the zone did not list. A record AutoPanel published stays while the
+// rotation cannot run.
+func TestAZoneAnsweredShortWithdrawsNoKeyOnAFailedRotation(t *testing.T) {
+	m, _, zone, state := passFixture(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	sels := keysAt(t, m, "example.org")
+	if len(sels) < 2 {
+		t.Fatalf("the domain has %d keys, want a pair", len(sels))
+	}
+	short := sels[0] + "._domainkey.example.org"
+	mem(m).Fail = func(method string) error {
+		if method == "DKIMKeys" {
+			return errors.New("the mail server does not answer for its keys")
+		}
+		return nil
+	}
+	mem(m).Zone = without(short)
+	out := m.syncAll(ctx, state)
+	mem(m).Fail, mem(m).Zone = nil, nil
+	if !saidOf(out, "example.org DKIM") {
+		t.Fatalf("the pass did not say the rotation failed: %v", out.Errors)
+	}
+	for _, sel := range sels {
+		if got := zone.has("TXT", sel+"._domainkey.example.org"); len(got) != 1 {
+			t.Fatalf("the record of the key %s is published %d times after a pass whose rotation failed and whose zone left it out: want once", sel, len(got))
+		}
+	}
+}
+
+// without answers a zone with the records of that name left out.
+func without(name string) func([]provider.Record) []provider.Record {
+	return func(rs []provider.Record) []provider.Record {
+		var out []provider.Record
+		for _, r := range rs {
+			if r.Name != name {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+}
+
+// TestAKeyIsWithdrawnOnlyWhenARotationThatEndedWellNamesItNoMore: one rule,
+// in every pass, failed or not. In one pass whose rotation ends well, one
+// key is retired (the mail server and the store hold it no more) and another
+// is named by the rotation but left out of the zone the mail server answers.
+// The retired key's record is withdrawn. The other's is kept as it was
+// published, and the pass says so: a zone that leaves a key out is no word
+// that the key is gone.
+func TestAKeyIsWithdrawnOnlyWhenARotationThatEndedWellNamesItNoMore(t *testing.T) {
+	m, st, zone, state := passFixture(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	sels := keysAt(t, m, "example.org")
+	if len(sels) != 2 {
+		t.Fatalf("the domain has %d keys, want a pair", len(sels))
+	}
+	live, retired := sels[0], sels[1]
+	ks, err := mem(m).DKIMKeys(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range ks { // retired as a rotation that ended well retires a key: at the server, then its row
+		if k.Selector == retired {
+			if err := mem(m).RemoveDKIMKey(ctx, k.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := st.DeleteDKIM(ctx, "example.org", retired); err != nil {
+		t.Fatal(err)
+	}
+	mem(m).Zone = without(live + "._domainkey.example.org")
+	out := m.syncAll(ctx, state)
+	mem(m).Zone = nil
+	if saidOf(out, "example.org DKIM: the mail server") || !slices.ContainsFunc(out.Errors, func(e string) bool {
+		return strings.Contains(e, "example.org DKIM") && strings.Contains(e, live)
+	}) {
+		t.Fatalf("the pass did not say that the key %s's record was kept: %v", live, out.Errors)
+	}
+	if got := zone.has("TXT", live+"._domainkey.example.org"); len(got) != 1 {
+		t.Fatalf("the record of the key %s, named and left out of the zone, is published %d times: want once", live, len(got))
+	}
+	if got := zone.has("TXT", retired+"._domainkey.example.org"); len(got) != 0 {
+		t.Fatalf("the record of the retired key %s is published %d times: want it withdrawn", retired, len(got))
+	}
+}
+
+// TestATextRecordAtAKeysNameIsNoKeysRecord: the zone the mail server answers
+// may hold, at a key's name, a TXT that is no DKIM key (another program's
+// note). keep tells records apart by their kind, so that record could not
+// stand for the key's: on a pass whose rotation failed it let the key's own
+// record be withdrawn, and AutoPanel published the note as if it were its
+// own. The key's record is kept, alone.
+func TestATextRecordAtAKeysNameIsNoKeysRecord(t *testing.T) {
+	m, _, zone, state := passFixture(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	sels := keysAt(t, m, "example.org")
+	name := sels[0] + "._domainkey.example.org"
+	before := zone.has("TXT", name)
+	if len(before) != 1 {
+		t.Fatalf("the key's record is published %d times", len(before))
+	}
+	mem(m).Fail = func(method string) error {
+		if method == "DKIMKeys" {
+			return errors.New("the mail server does not answer for its keys")
+		}
+		return nil
+	}
+	mem(m).Zone = func(rs []provider.Record) []provider.Record {
+		out := make([]provider.Record, 0, len(rs))
+		for _, r := range rs {
+			if r.Name == name {
+				r.Value = "a note another program left here"
+			}
+			out = append(out, r)
+		}
+		return out
+	}
+	m.syncAll(ctx, state)
+	mem(m).Fail, mem(m).Zone = nil, nil
+	if got := zone.has("TXT", name); len(got) != 1 || got[0] != before[0] {
+		t.Fatalf("the zone holds %v at the key's name, want the key's record alone: the note is no key's, and AutoPanel does not publish it", got)
+	}
+}
+
+// TestAMailHostThatIsAMailDomainIsKeptAsOne: a mail host may be named as one
+// of mail's domains (example.org for both). The domain's records and the
+// host's are then one owner's. Kept in two calls, the host's wanted only the
+// host's address and SPF, and withdrew the domain's MX, DMARC and keys.
+func TestAMailHostThatIsAMailDomainIsKeptAsOne(t *testing.T) {
+	m, st, zone, _ := passFixture(t)
+	ctx := context.Background()
+	state := State{Host: "example.org", CreatedAt: 1, Bootstrapped: 1}
+	st.mu.Lock()
+	st.state = &state
+	st.mu.Unlock()
+	for range 2 { // and again: a second pass changes nothing
+		out := m.syncAll(ctx, state)
+		if saidOf(out, "example.org") {
+			t.Fatalf("the pass says of example.org: %v", out.Errors)
+		}
+	}
+	if got := zone.has("A", "example.org"); len(got) != 1 {
+		t.Fatalf("the host's address at example.org: %v", got)
+	}
+	if got := zone.has("MX", "example.org"); len(got) != 1 {
+		t.Fatalf("the domain's MX at example.org: %v: the host's keep withdrew it", got)
+	}
+	for _, sel := range keysAt(t, m, "example.org") {
+		if got := zone.has("TXT", sel+"._domainkey.example.org"); len(got) != 1 {
+			t.Fatalf("the key %s's record: %v", sel, got)
+		}
+	}
+	var spf int
+	for _, v := range zone.has("TXT", "example.org") {
+		if strings.HasPrefix(v, "v=spf1") {
+			spf++
+		}
+	}
+	if spf != 1 {
+		t.Fatalf("example.org has %d SPF records, want one", spf)
+	}
+}
+
+// TestAPassWithdrawsOnlyWhatItIsToldTo: one rule for every owner and every
+// record. A pass withdraws a DKIM record whose key a rotation that ended well
+// no longer names, and a record of a kind this build no longer publishes;
+// nothing else. A record the pass did not give for another reason is kept as
+// it was published, and the pass says so in a line of its own, which goes
+// when the reason does. Until now an export short of the domain's MX cost the
+// domain its MX, and with it its incoming mail.
+func TestAPassWithdrawsOnlyWhatItIsToldTo(t *testing.T) {
+	type cell struct {
+		name string
+		cut  func(m *Module, st *fakeStore, h *fakeHost) (undo func())
+		typ  string // the record that must stay
+		at   string
+		said string // the owner a line is said under
+	}
+	short := func(typ, name string) func(*Module, *fakeStore, *fakeHost) func() {
+		return func(m *Module, _ *fakeStore, _ *fakeHost) func() {
+			mem(m).Zone = func(rs []provider.Record) []provider.Record {
+				var out []provider.Record
+				for _, r := range rs {
+					if !(r.Type == typ && r.Name == name && (typ != "TXT" || strings.HasPrefix(r.Value, "v=spf1"))) {
+						out = append(out, r)
+					}
+				}
+				return out
+			}
+			return func() { mem(m).Zone = nil }
+		}
+	}
+	for _, c := range []cell{
+		{"an export short of the MX", short("MX", "example.org"), "MX", "example.org", "example.org DNS"},
+		{"an export short of the SPF", short("TXT", "example.org"), "TXT", "example.org", "example.org DNS"},
+		{"the host's address not read", func(_ *Module, _ *fakeStore, h *fakeHost) func() {
+			h.ipErr = errors.New("no address")
+			return func() { h.ipErr = nil }
+		}, "A", "mail.example.net", "mail.example.net DNS"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, st, zone, state := passFixture(t)
+			h := m.host.(*fakeHost)
+			ctx := context.Background()
+			m.syncAll(ctx, state)
+			before := zone.has(c.typ, c.at)
+			if len(before) == 0 {
+				t.Fatalf("no %s at %s after the first pass", c.typ, c.at)
+			}
+			undo := c.cut(m, st, h)
+			out := m.syncAll(ctx, state)
+			undo()
+			if got := zone.has(c.typ, c.at); !slices.Equal(got, before) {
+				t.Fatalf("%s at %s: %v after the pass, %v before: it was to be kept", c.typ, c.at, got, before)
+			}
+			if !slices.ContainsFunc(out.Errors, func(e string) bool {
+				return strings.HasPrefix(e, c.said) && strings.Contains(e, "kept as it was published")
+			}) {
+				t.Fatalf("the pass did not say the record was kept: %v", out.Errors)
+			}
+			// The reason gone, the line goes.
+			out = m.syncAll(ctx, state)
+			if slices.ContainsFunc(out.Errors, func(e string) bool { return strings.Contains(e, "kept as it was published") }) {
+				t.Fatalf("a pass with nothing short still says a record was kept: %v", out.Errors)
+			}
+		})
+	}
+
+	t.Run("a kind this build no longer publishes", func(t *testing.T) {
+		m, _, zone, state := passFixture(t)
+		ctx := context.Background()
+		m.syncAll(ctx, state)
+		if len(zone.has("MX", "example.org")) == 0 {
+			t.Fatal("no MX after the first pass")
+		}
+		noLongerPublished["MX"] = true
+		defer delete(noLongerPublished, "MX")
+		mem(m).Zone = without("example.org") // the export no longer lists the kind either
+		defer func() { mem(m).Zone = nil }()
+		m.syncAll(ctx, state)
+		if got := zone.has("MX", "example.org"); len(got) != 0 {
+			t.Fatalf("an MX of a kind this build no longer publishes is still published: %v", got)
+		}
+	})
+
+	t.Run("a merged SPF kept as it was, merged", func(t *testing.T) {
+		m, st, _, state := passFixture(t)
+		ctx := context.Background()
+		zone := newFakeDNS(Record{Name: "example.org", Type: "TXT", Value: "v=spf1 include:_spf.other.example ~all"})
+		m.SetDNS(zone)
+		m.syncAll(ctx, state)
+		if err := m.takeover(ctx, "example.org", state.Host, Record{Name: "example.org", Type: "TXT", Value: "v=spf1 a:" + state.Host + " -all"}); err != nil {
+			t.Fatal(err)
+		}
+		m.syncAll(ctx, state)
+		merged := zone.has("TXT", "example.org")
+		if len(merged) != 1 || !strings.Contains(merged[0], "include:_spf.other.example") {
+			t.Fatalf("the merged SPF: %v", merged)
+		}
+		undo := short("TXT", "example.org")(m, st, nil)
+		m.syncAll(ctx, state)
+		undo()
+		if got := zone.has("TXT", "example.org"); !slices.Equal(got, merged) {
+			t.Fatalf("the merged SPF after an export short of it: %v, want %v", got, merged)
+		}
+		owned, _ := st.Owned(ctx, "example.org")
+		for _, o := range owned {
+			if o.Type == "TXT" && o.Name == "example.org" && !o.Merged {
+				t.Fatal("the SPF is AutoPanel's own now: it was the owner's, merged")
+			}
+		}
+	})
+
+	t.Run("a kept record changed at the provider is treated as any other", func(t *testing.T) {
+		m, _, zone, state := passFixture(t)
+		ctx := context.Background()
+		m.syncAll(ctx, state)
+		if !dropped(zone, "MX", "example.org") {
+			t.Fatal("no MX to take away")
+		}
+		zone.mu.Lock()
+		zone.next++
+		zone.records["foreign-mx"] = Remote{ID: "foreign-mx", Record: Record{Name: "example.org", Type: "MX", Value: "10 mx.other.example"}}
+		zone.mu.Unlock()
+		undo := short("MX", "example.org")(m, nil, nil)
+		m.syncAll(ctx, state)
+		undo()
+		if got := zone.has("MX", "example.org"); !slices.Equal(got, []string{"10 mx.other.example"}) {
+			t.Fatalf("the MX at example.org: %v; want the foreign one alone, left as it is", got)
+		}
+	})
+
+	t.Run("the domains not read, with a host that is a domain", func(t *testing.T) {
+		m, st, zone, _ := passFixture(t)
+		ctx := context.Background()
+		state := State{Host: "example.org", CreatedAt: 1, Bootstrapped: 1}
+		st.mu.Lock()
+		st.state = &state
+		st.mu.Unlock()
+		m.syncAll(ctx, state)
+		mx, keys := zone.has("MX", "example.org"), keysAt(t, m, "example.org")
+		st.mu.Lock()
+		st.domsErr = errors.New("the store does not answer for the domains")
+		st.mu.Unlock()
+		out := m.syncAll(ctx, state)
+		if !saidOf(out, "the domains") {
+			t.Fatalf("the pass did not say the domains could not be read: %v", out.Errors)
+		}
+		if got := zone.has("MX", "example.org"); !slices.Equal(got, mx) {
+			t.Fatalf("the MX at the shared name: %v, want %v", got, mx)
+		}
+		for _, sel := range keys {
+			if len(zone.has("TXT", sel+"._domainkey.example.org")) != 1 {
+				t.Fatalf("the key %s's record is gone", sel)
+			}
+		}
+	})
+}
+
+// TestARotationThatStopsHalfWayWithdrawsNothing: a rotation can stop after it
+// has made one key of a pair and written its row. The pass then wants the
+// record of the key the store names, and publishes it, as the pass after
+// would have: nothing the domain had is withdrawn for it.
+func TestARotationThatStopsHalfWayWithdrawsNothing(t *testing.T) {
+	m, _, zone, state := passFixture(t)
+	ctx := context.Background()
+	added := 0
+	refused := errors.New("the mail server would not take the key")
+	mem(m).Fail = func(method string) error {
+		if method != "AddDKIMKey" {
+			return nil
+		}
+		if added++; added == 2 { // the second key of the first domain's pair
+			return refused
+		}
+		return nil
+	}
+	out := m.syncAll(ctx, state)
+	mem(m).Fail = nil
+	var half string
+	for _, d := range []string{"example.net", "example.org"} {
+		if saidOf(out, d+" DKIM") {
+			half = d
+		}
+	}
+	if half == "" {
+		t.Fatalf("no domain's rotation is said to have failed: %v", out.Errors)
+	}
+	sels := keysAt(t, m, half)
+	if len(sels) != 1 {
+		t.Fatalf("the mail server holds %d keys of %s, want the one made before the rotation stopped", len(sels), half)
+	}
+	if got := zone.has("TXT", sels[0]+"._domainkey."+half); len(got) != 1 {
+		t.Fatalf("the record of the one key the store names is published %d times, want once", len(got))
+	}
+	if len(zone.has("MX", half)) != 1 {
+		t.Fatalf("the pass whose rotation stopped half way did not keep %s's other records", half)
+	}
+	if len(out.DKIM[half]) != 1 {
+		t.Fatalf("the pass answers %d keys of %s, want the one row", len(out.DKIM[half]), half)
+	}
+}
