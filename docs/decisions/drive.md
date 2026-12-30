@@ -240,6 +240,9 @@ the file can have taken another name, or been renamed, replaced or removed since
 - **A ticket whose time or whose session is over is `not_kept`:** a claim is refused by the same looks,
   and neither comes back. A sender whose lease is over is ended by the question, as the pass would
   end it, so that a commit that comes later is refused.
+- **`drive.upload.cancel` ends an upload that no sender has claimed.** A member who stops one may have its
+  last bytes on their way still: only the core can say that they will not be taken. The place and the
+  room it held are free at once, and not after its ticket's 15 minutes.
 - **No row is "no such file", never "not kept".** A row goes a while after its content is dead.
 - **Of the file it tells only what the member may read now.** That their upload was kept is theirs to
   know; its name, its place and whether it is in the trash are not, once a share is gone.

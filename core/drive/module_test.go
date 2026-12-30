@@ -222,8 +222,8 @@ func TestTheDrivesContracts(t *testing.T) {
 			t.Errorf("%s: personal %v", v.Verb, v.Personal)
 		}
 	}
-	if seen != 23 {
-		t.Fatalf("%d verbs, want 23", seen)
+	if seen != 24 {
+		t.Fatalf("%d verbs, want 24", seen)
 	}
 	codes, names := map[int64]bool{}, map[string]bool{}
 	for _, e := range m.Errors() {
@@ -318,6 +318,9 @@ func TestAnUploadIsAskedForByAVerb(t *testing.T) {
 		}
 		if o, err := call[drive.Outcome](t, m, "ann", "drive.upload.get", params{"ticket": got.Ticket}); err != nil || o != (drive.Outcome{State: drive.OutcomeKept, Now: drive.NowFile, ID: f.ID, Name: "a.txt"}) {
 			t.Errorf("drive.upload.get: %+v, %v", o, err)
+		}
+		if o, err := call[drive.Outcome](t, m, "ann", "drive.upload.cancel", params{"ticket": got.Ticket}); err != nil || o.State != drive.OutcomeKept {
+			t.Errorf("drive.upload.cancel: %+v, %v", o, err)
 		}
 		f = r.put("bob", 0, "versions", 1) // ann has as many uploads begun as she may
 		r.save("bob", f.ID, 2)
