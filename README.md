@@ -445,6 +445,10 @@ first becomes that agent.
   - **An upgrade that fails leaves what was there.** The agent and the unit before are kept
     until the new agent is seen running. If it does not start, they are put back and the agent
     that ran is started again: the agent is often the one way in to its machine.
+  - **Over a connection that runs through this agent's own tunnel,** your terminal goes away
+    when the agent restarts. The script goes on without it, and leaves what it did in the
+    journal: `journalctl -t autopanel-agent-install`. If the agent that ran could not be started
+    again, that line says so, with the command to start it.
   - A unit you changed to read another file, or to run as another user, is not upgraded by the
     script, whether the agent runs or not: it says so before it changes anything, and you
     install the new agent by hand. A drop-in that changes neither is kept, and the agent is
