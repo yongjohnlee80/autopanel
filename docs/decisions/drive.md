@@ -229,7 +229,15 @@ bucket, leaves a thing as it is for the next sweep.
 - **One that fails holds up no other.** The sweep goes on, says how many failed and the first reason,
   and is tried again after a minute, then two, and so on up to the hour. A sweep takes half an hour at
   most, and the next goes on where it stopped.
-- **What is not the drive's is left alone.** A content's object is 52 random letters and digits, and
+- **The bucket keeps no old versions.** One that does hides a removed object and still holds, and
+  bills, its bytes, while it answers that there is no such object. It says so in its answer to the
+  delete, so each delete is checked: the try refuses such a bucket, and a sweep that meets one stops
+  there, writes why in the log and lets no row go, also when versions were turned on after the bucket
+  was set. Turning them off again is not enough: such a bucket still hides what it removes. A bucket
+  that keeps old bytes in another way and does not say so is not noticed.
+  The way out of one that was set already is to give it up (`drive.bucket.leave`).
+- **What is not the drive's is left alone.** A content's object is 52 random letters and digits, the
+  last an `a` or a `q`, and
   the sweep aborts uploads of that form only. It also aborts one that a try of the bucket left behind,
   once it is an hour old by the bucket's clock; with no time, or one that can't be, it stays and the
   log says so.
@@ -364,7 +372,8 @@ the vault. The core keeps them and gives them to the drive's process; the core r
 
 - **`drive.bucket.set` keeps a bucket only after it was tried:** one small object written,
   measured, read and removed there, under a name no content can have. A try that fails leaves what
-  was set before.
+  was set before. A bucket that keeps old versions of its objects fails it, and keeps the 64 bytes
+  the try wrote.
 - **The drive can't be turned on with no bucket.**
 - **The endpoint is `https`.** Contents are encrypted either way, but a request that is read on its
   way could be sent again. `http` is taken only for a literal loopback address (`127.0.0.1`,

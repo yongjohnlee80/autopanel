@@ -187,7 +187,8 @@ func TestASweepRemovesWhatIsDead(t *testing.T) {
 	p.until("the upload that is sent", func() bool { return len(p.uploads()) == 1 }, func() string { return p.logs.String() })
 	sending := p.uploads()[0]
 
-	nobodys := strings.Repeat("a2", 26)
+	nobodys := strings.Repeat("2a", 26)
+	strange := nobodys[:51] + "z" // 32 bytes never end so
 	old, young, odd := "try-"+rand.Text(), "try-"+rand.Text(), "try-"+rand.Text()
 	p.bucket.Clock(func() time.Time { return time.Now().Add(-2 * time.Hour) })
 	p.begun(old)
@@ -199,6 +200,7 @@ func TestASweepRemovesWhatIsDead(t *testing.T) {
 	p.begun(gone)
 	p.begun(gone) // an object can have several
 	p.begun(nobodys)
+	p.begun(strange)
 	for _, o := range []string{nobodys, "notes.txt"} {
 		if err := p.bucket.Put(ctx, o, []byte("x")); err != nil {
 			t.Fatal(err)
@@ -206,7 +208,7 @@ func TestASweepRemovesWhatIsDead(t *testing.T) {
 	}
 	p.sweep(true)
 
-	want := []string{sending, young, odd, "backup.tar"}
+	want := []string{sending, young, odd, strange, "backup.tar"}
 	got := p.uploads()
 	slices.Sort(want)
 	slices.Sort(got)

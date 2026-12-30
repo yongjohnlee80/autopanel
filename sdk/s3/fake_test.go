@@ -43,6 +43,11 @@ type fakeBucket struct {
 	uploads map[string]*fakeUpload // by id
 	seq     int
 	seen    []seenRequest
+
+	// versions: "" for a bucket that never kept any, "Enabled", or
+	// "Suspended", as the protocol says of each. Garage has only the first.
+	versions string
+	old      map[string][][]byte // the versions under a delete marker
 }
 
 type fakeUpload struct {
@@ -174,7 +179,22 @@ func (f *fakeBucket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("ETag", etag(body))
 		w.WriteHeader(http.StatusOK)
 	case r.Method == http.MethodDelete:
+		if o, ok := f.objects[key]; ok && f.versions == "Enabled" {
+			if f.old == nil {
+				f.old = map[string][][]byte{}
+			}
+			f.old[key] = append(f.old[key], o)
+		}
 		delete(f.objects, key)
+		switch f.versions {
+		case "Enabled":
+			f.seq++
+			w.Header().Set("X-Amz-Delete-Marker", "true")
+			w.Header().Set("X-Amz-Version-Id", fmt.Sprintf("v%d", f.seq))
+		case "Suspended":
+			w.Header().Set("X-Amz-Delete-Marker", "true")
+			w.Header().Set("X-Amz-Version-Id", "null")
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodHead || r.Method == http.MethodGet:
 		f.get(w, r, key)
