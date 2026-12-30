@@ -3,10 +3,10 @@
 Each member has a drive: folders and files, shared with other members by name. This page grows
 with the feature. So far the store and the rules exist (folders, shares, quotas, the trash, and
 the life of an upload from the moment it is asked for), and so do the format a content's bytes
-are encrypted in, the storage that keeps them, and the process that moves them. **No browser
-reaches it yet:** the gate has no route to that process. **Nothing sweeps the bucket yet:** what an
-upload that failed could not remove by itself stays there. Until both are here the drive is not for
-use on a host. It is off until an administrator turns it on.
+are encrypted in, the storage that keeps them, the process that moves them, and the gate's route to
+it. **Nothing sweeps the bucket yet:** what an upload that failed could not remove by itself stays
+there. Until that is here the drive is not for use on a host. It is off until an administrator turns
+it on.
 
 ## The structure is the store's; a file's bytes are never in it
 
@@ -383,6 +383,10 @@ a stop the host did not take is asked for again until it is done, always of the 
 **Decided:** an upload is a `PUT` of its ticket. One sender claims it, reads the body a part at a
 time, seals it and sends it, and keeps the content's lease while something moves.
 
+- **The gate passes `/v1/drive/` on the application's host to the process's socket,** which the core
+  names. It looks at the address, at the kind of the credential and at the rate, as for the API, and
+  reads nothing of the body. A transfer takes one of the gate's 96 places and holds no more there
+  than any other request, whatever the file's size ([The gate's limits](limits.md)).
 - **The lease is renewed every 30 seconds** while a byte came or a call to the bucket is out, and
   each call has a time of its own: 5 minutes for a part, 10 for a finish, 30 seconds for a length.
   A sender takes its lease to be over 10 seconds early, counted from when it sent the renewal, and

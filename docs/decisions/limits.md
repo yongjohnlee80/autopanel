@@ -25,6 +25,8 @@ file and the constants together, so a limit cannot be raised without the memory 
 - **Each thing is counted by what holds it:** a socket's buffers by sockets, whether in use or not;
   a proxied request by requests; and an allowance for sockets closed and not yet freed. The heap
   figures are measured on a test host and rounded up.
+- **A transfer of the drive's is a proxied request like any other:** it takes one of the 96 places,
+  and the gate holds its buffers and never the file. The drive adds four idle connections to the sum.
 - **A connection waiting to be accepted is not the gate's:** until it is accepted, the kernel holds
   it in the host's memory, outside the gate's limit. The queue's length bounds how many there are.
 - `MemoryHigh` is below `MemoryMax`: the kernel reclaims and slows the gate before it would end it.

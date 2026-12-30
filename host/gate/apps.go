@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -129,6 +130,47 @@ func siteDocs(trusted func() Trusted) http.Handler {
 	})
 }
 
+// drivePrefix is where the application's host serves the bytes of the
+// members' files.
+const drivePrefix = "/v1/drive/"
+
+// serveDrive passes an upload or a download to the drive's process, which
+// asks the core whether the session may have it. The gate has looked at the
+// address, the credentials' kind and the rate, as for every path of the API;
+// it reads nothing of the body, and the answer's headers are the process's.
+func (a *apiServer) serveDrive(w http.ResponseWriter, r *http.Request, id string) {
+	if a.drive == nil {
+		apiError(w, http.StatusNotFound, 0, "app.not_found", "not found")
+		return
+	}
+	h := w.Header()
+	for _, k := range []string{"Cache-Control", "X-Content-Type-Options", "Referrer-Policy", "Content-Security-Policy"} {
+		h.Del(k) // the process sets its own
+	}
+	r = r.Clone(r.Context())
+	r.Header.Set("X-Request-Id", id) // as the gate reads it, and answers it
+	a.drive.ServeHTTP(w, r)
+}
+
+// driveFiles passes a request to the drive's process, at the socket the core
+// named: its URL's host is never resolved.
+func driveFiles(trusted func() Trusted) http.Handler {
+	up := &url.URL{Scheme: "http", Host: "drive.local"}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forward(up, driveTransport, driveDown, trusted()).ServeHTTP(w, r)
+	})
+}
+
+// driveDown answers when the drive's process does not: the drive is off, or
+// it stopped in the middle. Nothing more is said.
+func driveDown(w http.ResponseWriter, _ *http.Request, _ error) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Retry-After", "5")
+	apiError(w, http.StatusServiceUnavailable, 0, "drive.unavailable", "the drive can't answer now; try again")
+}
+
 func (h appHost) admits(ip netip.Addr) bool {
 	return h.open || allowed(h.allow, ip)
 }
@@ -177,6 +219,10 @@ func (a *apiServer) serveApp(w http.ResponseWriter, r *http.Request, app appHost
 	if wait, ok := a.rate.take(rateKey(client)); !ok {
 		h.Set("Retry-After", strconv.Itoa(wait))
 		apiError(w, http.StatusTooManyRequests, 0, "api.rate", "too many requests; wait and try again")
+		return
+	}
+	if app.kind == HostApp && strings.HasPrefix(path, drivePrefix) {
+		a.serveDrive(w, r, id)
 		return
 	}
 	ask := SessionAsk{Host: app.kind, Authority: r.Host, Session: cookie, CSRF: r.Header.Get("X-AP-CSRF"), Origin: r.Header.Get("Origin"),

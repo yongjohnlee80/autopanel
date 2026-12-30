@@ -108,6 +108,12 @@ func NewProxy(route core.Route, trusted Trusted, dial TunnelDial) (http.Handler,
 		}
 		onError = tunnelDown
 	}
+	return forward(up, transport, onError, trusted), nil
+}
+
+// forward proxies to up through transport, with the client's address as the
+// gate says it.
+func forward(up *url.URL, transport http.RoundTripper, onError func(http.ResponseWriter, *http.Request, error), trusted Trusted) http.Handler {
 	return &httputil.ReverseProxy{Transport: transport, ErrorHandler: onError, BufferPool: proxyBuffers, Rewrite: func(pr *httputil.ProxyRequest) {
 		pr.SetURL(up)
 		pr.Out.Host = pr.In.Host // the upstream sees the name the client asked for
@@ -121,7 +127,7 @@ func NewProxy(route core.Route, trusted Trusted, dial TunnelDial) (http.Handler,
 			pr.Out.Header.Set("X-Forwarded-For", ip.String())
 			pr.Out.Header.Set(cfConnectingIP, ip.String())
 		}
-	}}, nil
+	}}
 }
 
 // siteSocket is the serving process's socket, as the core said at the
@@ -130,6 +136,15 @@ var siteSocket atomic.Pointer[string]
 
 // SetSiteSocket is where a site's route is served from.
 func SetSiteSocket(path string) { siteSocket.Store(&path) }
+
+// driveSocket is the drive's process's socket, as the core said
+// (Hello.DriveSocket).
+var driveSocket atomic.Pointer[string]
+
+// SetDriveSocket is where the drive's paths are served from.
+func SetDriveSocket(path string) { driveSocket.Store(&path) }
+
+var errNoDrive = errors.New("gate: this host has no drive")
 
 var errNoSite = errors.New("gate: this host serves no site")
 
