@@ -27,8 +27,8 @@ type Store interface {
 	TicketOwner(ctx context.Context, ticket []byte) (int64, error)
 	// Due are the contents an expiry is owed to: pending ones begun before
 	// begun, and sending ones whose lease ended before lease or that were
-	// begun before oldest. At most limit, the oldest first.
-	Due(ctx context.Context, begun, lease, oldest int64, limit int) ([]int64, error)
+	// begun before oldest: by ID after the one given, at most limit.
+	Due(ctx context.Context, begun, lease, oldest, after int64, limit int) ([]int64, error)
 	// Trashed are the nodes put in the trash themselves at or before before,
 	// and Replaced the kept contents replaced at or before it: by ID after
 	// the one given, at most limit.
