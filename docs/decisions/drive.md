@@ -224,8 +224,8 @@ folder it was in, or purged.
   same sum, and no byte moves in the bucket.
 - **One whose 30 days are over is not there any more,** also when the pass has not come to it yet.
 - **A file keeps a hundred at most.** At the save that is one too many the oldest is dead, in the same
-  transaction. A client that saves every few seconds, or saves empty files, would otherwise fill the
-  table without touching the quota.
+  transaction and with no entry in the audit log. A client that saves every few seconds, or saves empty
+  files, would otherwise fill the table without touching the quota, and the log with what no member did.
 
 **In the code:** `core/drive/previous.go`, `core/drive/previous_test.go`.
 
