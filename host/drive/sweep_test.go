@@ -141,7 +141,15 @@ func TestASweepCutShortGoesOn(t *testing.T) {
 type hiding struct {
 	storage.Store
 	on      bool
+	noList  bool // the list of uploads fails
 	removed int
+}
+
+func (h *hiding) Unfinished(ctx context.Context, after string) ([]storage.Unfinished, string, error) {
+	if h.noList {
+		return nil, "", errors.New("SlowDown")
+	}
+	return h.Store.Unfinished(ctx, after)
 }
 
 func (h *hiding) Remove(ctx context.Context, object string) error {
@@ -169,13 +177,13 @@ func TestABucketThatKeepsOldVersions(t *testing.T) {
 		}
 	}
 	s := NewServer(core, func(Settings) (storage.Store, error) { return b, nil }, DefaultTimes(), DefaultCounts(), discard())
-	for range 2 {
+	for _, b.noList = range []bool{false, false, true} { // also said when something failed before it
 		b.removed = 0
 		if err := s.Sweep(t.Context()); !errors.Is(err, storage.ErrKeepsOld) || b.removed != 1 || len(core.gone) != 0 {
 			t.Errorf("a sweep: %v, %d removals, gone %v; want ErrKeepsOld, 1 and none", err, b.removed, core.gone)
 		}
 	}
-	b.on = false
+	b.on, b.noList = false, false
 	if err := s.Sweep(t.Context()); err != nil || !slices.Equal(core.gone, []int64{1, 2}) {
 		t.Errorf("a bucket that keeps none: %v, gone %v", err, core.gone)
 	}

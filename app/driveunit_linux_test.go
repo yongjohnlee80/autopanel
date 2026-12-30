@@ -1,6 +1,9 @@
 package app
 
 import (
+	"context"
+	"errors"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -64,6 +67,42 @@ func TestTheDrivesUnit(t *testing.T) {
 			if !strings.Contains(string(s), want) {
 				t.Errorf("%s lacks %q", f, want)
 			}
+		}
+	}
+}
+
+// TestACoreThatIsNotRootKeepsNoUnit: it runs no process of the drive's, so
+// there is none to stop or to follow, and giving up on a bucket is not held up
+// by a systemctl it may not use.
+func TestACoreThatIsNotRootKeepsNoUnit(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("runs as root: it would stop this host's own unit")
+	}
+	k := keepDriveUnit(func(context.Context) (bool, error) {
+		t.Error("it looked whether the process is to run")
+		return true, nil
+	}, slog.New(slog.DiscardHandler))
+	k.follow(t.Context())
+	k.turned(t.Context())
+	release, err := k.halt(t.Context())
+	if err != nil {
+		t.Fatalf("the stop: %v", err)
+	}
+	release()
+}
+
+// TestARequestThatIsGoneAsksNothingOfTheHost: with its context over, neither
+// the job nor the stop runs the host's tool, and neither is taken for done.
+func TestARequestThatIsGoneAsksNothingOfTheHost(t *testing.T) {
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	for what, ask := range map[string]func() error{
+		"a start": func() error { return driveUnitJob(gone, true) },
+		"a stop":  func() error { return driveUnitJob(gone, false) },
+		"a halt":  func() error { return haltDriveUnit(gone) },
+	} {
+		if err := ask(); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: %v, want the context's end", what, err)
 		}
 	}
 }

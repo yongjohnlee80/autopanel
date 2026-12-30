@@ -275,6 +275,12 @@ func TestNoVerbShowsTheSecret(t *testing.T) {
 	got, err := call[map[string]any](t, m, "adm", "drive.bucket.get", nil)
 	r.must(err)
 	for _, a := range []map[string]any{set, got} {
+		if owed, said := a["owed"]; said { // the reading alone says what it is owed
+			delete(a, "owed")
+			if _, said := set["owed"]; owed != 0.0 || said {
+				t.Errorf("owed: %v", owed)
+			}
+		}
 		if len(a) != 5 || a["bucket"] != "files" || a["key_id"] != "id" || a["endpoint"] != "https://s3.example.com" || strings.Contains(fmt.Sprint(a), "S3cr3t") {
 			t.Errorf("answered %v", a)
 		}
