@@ -381,7 +381,9 @@ func TestTheAuthSocketAnswersOneBoundedQuestion(t *testing.T) {
 	}}
 	go func() { _ = ServeAuth(l, waiter) }()
 	t.Cleanup(func() { _ = l.Close() })
-	ctx := context.Background()
+	// Ended with the test, however it ends: the askers below ask until then.
+	ctx, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
 	if ans, err := askCore(ctx, sock, coresite.ReadAsk{Path: "/x"}); err != nil || ans.Status != coresite.ReadMissing {
 		t.Fatalf("a question: %+v, %v", ans, err)
 	}
@@ -406,8 +408,8 @@ func TestTheAuthSocketAnswersOneBoundedQuestion(t *testing.T) {
 			// Told the core is busy, it asks again: a place taken by a question
 			// already answered is free in a moment.
 			for {
-				if _, err := askCore(ctx, sock, coresite.ReadAsk{Path: "/wait"}); err != ErrAuthDown {
-					return
+				if _, err := askCore(ctx, sock, coresite.ReadAsk{Path: "/wait"}); err != ErrAuthDown || ctx.Err() != nil {
+					return // answered; or the test is over, and a socket that is gone says "down" for ever
 				}
 				time.Sleep(5 * time.Millisecond)
 			}
