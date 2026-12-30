@@ -108,7 +108,8 @@ WebSocket) the limit is ten minutes, as for a forwarded TCP connection.
 **Decided:** over HTTP/1.1 a route's proxy serves its requests in full duplex: the gate goes on
 reading the request's body while it writes the answer (`ResponseController.EnableFullDuplex`).
 HTTP/2 needs nothing: both at once is how it works. It is the proxy's alone: an answer of the
-gate's own, such as the 404 for a host no route names, is served as the server serves any.
+gate's own, such as the 404 for a host no route names, is served as the server serves any. Every
+proxy of the gate's is made in one place (`forward`): a route's, a site's and the drive's.
 
 **Why:** left to itself, Go's server closes a request's body as the answer begins, after reading
 what is left of it, up to 256 KiB, itself. The gate copies that body to the upstream in a
@@ -141,7 +142,24 @@ body and never sends it must not hold a connection by that, with its request's p
   answer's last bytes have. Nothing of the gate's leaves a body to be read then; the deadline is
   for the handler that one day would.
 
-**In the code:** `host/gate/bounds.go` (`duplex`, `proxied`), `host/gate/gate.go` (`NewProxy`);
+**Known and left: an upstream's early answer leaves with the client's next bytes.** An upstream
+that answers before it has read the request's body (the drive refusing an upload it has no room
+for) has its answer held in the gate until the copy of the body upstream next moves: the proxy
+returns, and the answer is sent, only once that copy has let go of the body.
+
+- A client that goes on sending has the answer with its next bytes, whole, and the connection is
+  ended half a second later: measured at 10 KiB a second, 0.8 MiB a second and 12 MiB a second,
+  the answer came 101 ms, 21 ms and 5 ms after the request, which is each sender's next write.
+- **A client that has stopped sending gets no answer.** It is ended at the request's limit, as
+  any request that stops moving is, with a reset and not the upstream's words.
+- The same on the code before this decision's second half, and with full duplex off: it is how
+  the proxy and the server meet, not this change.
+- Telling the proxy to flush each write at once (`FlushInterval: -1`) sends the answer at once
+  to both, seen in the same measurement. It is not done here: it changes how every route's
+  answer is written, and is a decision of its own.
+
+**In the code:** `host/gate/bounds.go` (`duplex`, `proxied`), `host/gate/gate.go` (`forward`);
+`TestAnUploadTheDriveRefusesIsNotWaitedFor`,
 `TestAnAnswerBegunBeforeItsRequestWasReadToItsEndArrivesWhole`,
 `TestAClientAndAnUpstreamThatWaitForEachOtherAreEnded`,
 `TestARequestsBodyIsNotReadAfterItsAnswerWithNoLimit`.

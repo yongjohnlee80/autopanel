@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -210,6 +211,76 @@ func uploadsThrough(t *testing.T, stall time.Duration, h2 bool) func(io.Reader, 
 		}
 		b, err := io.ReadAll(res.Body)
 		return res.StatusCode, string(b), err
+	}
+}
+
+// TestAnUploadTheDriveRefusesIsNotWaitedFor: the drive's process refuses many
+// uploads before it reads a byte of them (no session, no room, a name it will
+// not take). Over HTTP/1.1 the sender is then still sending, or has stopped
+// with the file half sent. The drive's route is a proxy as a route's is
+// (forward), so it reads and answers at once.
+//
+//   - A sender that goes on sending has the refusal whole, long before its
+//     file is sent, and is not made to send the rest.
+//   - Whether it goes on or has stopped, the gate does not wait for the rest
+//     of the upload: the connection is ended and its place given back.
+//
+// A sender that has stopped is ended at the request's limit without the
+// refusal: the answer leaves with what the gate next reads of the upload
+// (docs/decisions/limits.md, "Known and left").
+func TestAnUploadTheDriveRefusesIsNotWaitedFor(t *testing.T) {
+	const stall = 400 * time.Millisecond
+	const said = "the drive has no room for this file"
+	driveAt(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(said)))
+		w.WriteHeader(http.StatusInsufficientStorage)
+		_, _ = io.WriteString(w, said) // and not one byte of the upload read
+	})
+	ln, err := listenBounded(context.Background(), "127.0.0.1:0", 16, 16, noTrust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newInFlight(8, 8)
+	srv := &http.Server{ConnContext: connContext, Handler: proxied(f, noTrust, stall, time.Minute, driveFiles(noTrust))}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	const file = 64 << 20
+	for name, goesOn := range map[string]bool{"a sender that goes on sending": true, "a sender that has stopped": false} {
+		t.Run(name, func(t *testing.T) {
+			conn, err := net.Dial("tcp", ln.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			var sent atomic.Int64
+			go func() { // the file named, a little of it, and then a little more every so often, or nothing
+				piece := strings.Repeat("u", 1<<10)
+				n, err := io.WriteString(conn, "PUT /v1/drive/upload/x HTTP/1.1\r\nHost: app.test\r\nContent-Length: "+strconv.Itoa(file)+"\r\n\r\n"+piece)
+				sent.Add(int64(n))
+				for goesOn && err == nil {
+					time.Sleep(50 * time.Millisecond)
+					n, err = io.WriteString(conn, piece)
+					sent.Add(int64(n))
+				}
+			}()
+			start := time.Now()
+			_ = conn.SetReadDeadline(start.Add(5 * time.Second))
+			got, err := io.ReadAll(conn) // until the gate ends the connection
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				t.Fatalf("the connection was still open %s after the drive refused: the gate waits for the rest of the upload. It had answered %q", time.Since(start).Round(time.Millisecond), got)
+			}
+			if goesOn {
+				if !strings.HasPrefix(string(got), "HTTP/1.1 507 ") || !strings.HasSuffix(string(got), said) {
+					t.Fatalf("the drive's refusal did not reach the sender whole: %q (%v)", got, err)
+				}
+				if n := sent.Load(); n > 1<<20 {
+					t.Fatalf("the sender sent %d KiB of a file that was refused before its first byte was read", n>>10)
+				}
+			}
+			until(t, "the upload kept its place", func() bool { return f.now() == 0 })
+		})
 	}
 }
 
