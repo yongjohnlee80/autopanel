@@ -3959,6 +3959,26 @@
         <source>%1 (the mail server no longer has this mailbox: end the join)</source>
         <translation>%1（邮件服务器已没有此邮箱：请结束关联）</translation>
     </message>
+    <message id="autopanel.value.mail.joinOnly">
+        <source>join only</source>
+        <translation>仅关联</translation>
+    </message>
+    <message id="autopanel.value.mail.joined">
+        <source>joined to a user</source>
+        <translation>已关联到用户</translation>
+    </message>
+    <message id="autopanel.value.mail.joinUnchecked">
+        <source>%1 (the mailbox could not be read from the mail server: the join can be ended all the same)</source>
+        <translation>%1（无法从邮件服务器读取此邮箱：仍可结束关联）</translation>
+    </message>
+    <message id="autopanel.value.mail.serverDown">
+        <source>mail server down</source>
+        <translation>邮件服务器无响应</translation>
+    </message>
+    <message id="autopanel.notice.mail.joinOnly">
+        <source>This row is a join with no mailbox beside it: only User… applies, to end the join</source>
+        <translation>此行是没有邮箱的关联：只能使用“用户…”来结束关联</translation>
+    </message>
     <message id="autopanel.title.prompt.mailUser">
         <source>Mailbox's user</source>
         <translation>邮箱的用户</translation>

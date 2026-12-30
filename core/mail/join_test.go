@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 )
 
 // joinable is mail set up, with two mailboxes and two users to join them to.
@@ -28,15 +29,17 @@ func joinable(t *testing.T) (*Module, *fakeStore) {
 	return m, st
 }
 
-// TestAJoinIsOneMailboxAUserAndTheListSaysWhose: an administrator joins a
-// user to a mail account. The list of accounts then says whose each mailbox
-// is. A user has one mailbox and a mailbox one user; a join names a user and
-// an account that are there, and never the mail server's own administrator.
-func TestAJoinIsOneMailboxAUserAndTheListSaysWhose(t *testing.T) {
+// TestAJoinIsOneMailboxAUserAndTheJoinsSayWhose: an administrator joins a
+// user to a mail account. The list of accounts then says that the mailbox is
+// joined, and the list of joins says whose it is: the accounts are every
+// role's that reads mail, and a user's name is not. A user has one mailbox
+// and a mailbox one user; a join names a user and an account that are there,
+// and never the mail server's own administrator.
+func TestAJoinIsOneMailboxAUserAndTheJoinsSayWhose(t *testing.T) {
 	m, st := joinable(t)
 	ctx := context.Background()
 	got, err := m.join(ctx, JoinAsk{Address: "Ana@Example.net ", User: " mia"})
-	if err != nil || got != (JoinView{Address: "ana@example.net", User: "mia", State: BoxJoined}) {
+	if err != nil || got != (JoinView{Address: "ana@example.net", User: "mia", State: BoxJoined, Checked: true}) {
 		t.Fatalf("the join: %+v, %v", got, err)
 	}
 	if len(st.boxes) != 1 || st.boxes[0].UserID != 7 || st.boxes[0].State != BoxJoined || st.boxes[0].Gen != 2 || st.boxes[0].WayID != "" {
@@ -47,20 +50,12 @@ func TestAJoinIsOneMailboxAUserAndTheListSaysWhose(t *testing.T) {
 		t.Fatalf("the list: %+v, %v", list, err)
 	}
 	for _, a := range list {
-		switch a.Address {
-		case "ana@example.net":
-			if a.User != "mia" || a.Join != BoxJoined || a.Gone {
-				t.Errorf("the joined mailbox is listed as %q, %q, gone %v", a.User, a.Join, a.Gone)
-			}
-		default:
-			if a.User != "" || a.Join != "" || a.Gone {
-				t.Errorf("%s is listed as %q, %q, gone %v; it is there, and joined to nobody", a.Address, a.User, a.Join, a.Gone)
-			}
+		if want := map[string]string{"ana@example.net": BoxJoined, "ben@example.net": ""}[a.Address]; a.Join != want {
+			t.Errorf("%s is listed with join %q; want %q", a.Address, a.Join, want)
 		}
 	}
-	// A list of one domain does not show a join of another as gone.
-	if list, err := m.accountList(ctx, DomainAsk{Domain: "example.org"}); err != nil || len(list) != 0 {
-		t.Errorf("a list of a domain with no accounts: %+v, %v", list, err)
+	if js, err := m.joins(ctx, struct{}{}); err != nil || len(js) != 1 || js[0] != (JoinView{Address: "ana@example.net", User: "mia", State: BoxJoined, Checked: true}) {
+		t.Fatalf("the joins: %+v, %v; want mia's of ana's mailbox, seen at the mail server", js, err)
 	}
 	mem(m).AddAdmin("admin", domainIDOf(t, m, "example.net"))
 	for what, c := range map[string]struct {
@@ -110,8 +105,8 @@ func TestAJoinedMailboxIsNotRemovedAndNeitherIsMail(t *testing.T) {
 	if len(st.boxes) != 0 {
 		t.Fatalf("after the end: %+v", st.boxes)
 	}
-	if list, _ := m.accountList(ctx, DomainAsk{}); len(list) != 1 || list[0].Address != "ana@example.net" || list[0].User != "" {
-		t.Fatalf("after the end the account is listed as %+v; want it there, and nobody's", list)
+	if list, _ := m.accountList(ctx, DomainAsk{}); len(list) != 1 || list[0].Address != "ana@example.net" || list[0].Join != "" {
+		t.Fatalf("after the end the account is listed as %+v; want it there, and joined to nobody", list)
 	}
 	if _, err := m.unjoin(ctx, UnjoinAsk{Address: "ana@example.net"}); !errors.Is(err, ErrNoBox) {
 		t.Fatalf("ending a join that is not there: %v; want ErrNoBox", err)
@@ -121,49 +116,92 @@ func TestAJoinedMailboxIsNotRemovedAndNeitherIsMail(t *testing.T) {
 	}
 }
 
-// TestAJoinIsEndedWhateverBecameOfItsAccount: ending a join asks the mail
-// server nothing. A join whose account is gone there, and one left half
-// ended, are ended all the same.
+// down makes every call to the stand-in mail server fail, and answers how
+// many calls it had been asked by then.
+func down(m *Module) int {
+	mem(m).Fail = func(string) error { return errors.New("the mail server does not answer") }
+	return len(mem(m).Calls())
+}
+
+// TestTheJoinsAreListedWhateverTheMailServerDoes: a join stops its user's
+// removal and mail's, so it is found in AutoPanel's own record: with its
+// account gone from the mail server, with the account at another address,
+// and with the mail server not answering at all.
+func TestTheJoinsAreListedWhateverTheMailServerDoes(t *testing.T) {
+	m, st := joinable(t)
+	ctx := context.Background()
+	if _, err := m.join(ctx, JoinAsk{Address: "ana@example.net", User: "mia"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.join(ctx, JoinAsk{Address: "ben@example.net", User: "noa"}); err != nil {
+		t.Fatal(err)
+	}
+	// ana's account is removed behind AutoPanel's back, and ben's row says it
+	// was joined at another address than its account has now.
+	if err := mem(m).RemoveAccount(ctx, st.boxes[0].Account); err != nil {
+		t.Fatal(err)
+	}
+	st.mu.Lock()
+	st.boxes[1].Address = "was-ben@example.net"
+	st.mu.Unlock()
+	js, err := m.joins(ctx, struct{}{})
+	if err != nil || len(js) != 2 {
+		t.Fatalf("the joins: %+v, %v", js, err)
+	}
+	if js[0] != (JoinView{Address: "ana@example.net", User: "mia", State: BoxJoined, Gone: true, Checked: true}) {
+		t.Errorf("the join of an account that is gone: %+v; want it marked gone", js[0])
+	}
+	if js[1] != (JoinView{Address: "was-ben@example.net", User: "noa", State: BoxBroken, Now: "ben@example.net", Checked: true}) {
+		t.Errorf("the join of an account at another address now: %+v; want that address, and broken", js[1])
+	}
+	list, err := m.accountList(ctx, DomainAsk{})
+	if err != nil || len(list) != 1 || list[0].Address != "ben@example.net" || list[0].Join != BoxBroken {
+		t.Errorf("the accounts: %+v, %v; want ben's alone, its join said broken", list, err)
+	}
+	if _, err := m.remove(ctx, RemoveAsk{}); !errors.Is(err, ErrHasJoins) {
+		t.Fatalf("removing mail while a join of an account that is gone is left: %v; want ErrHasJoins", err)
+	}
+
+	// The mail server down: the joins are still listed, as not checked, and
+	// each is ended by its user's name with nothing asked of the server.
+	asked := down(m)
+	js, err = m.joins(ctx, struct{}{})
+	if err != nil || len(js) != 2 || js[0].User != "mia" || js[1].User != "noa" || js[0].Checked || js[0].Gone || js[1].Now != "" || js[1].State != BoxJoined {
+		t.Fatalf("the joins with the mail server down: %+v, %v; want both, as the record has them, not checked", js, err)
+	}
+	asked = len(mem(m).Calls())
+	for _, user := range []string{"mia", "noa"} {
+		if _, err := m.unjoin(ctx, UnjoinAsk{User: user}); err != nil {
+			t.Fatalf("ending %s's join with the mail server down: %v", user, err)
+		}
+	}
+	if len(st.boxes) != 0 {
+		t.Fatalf("after both ends: %+v", st.boxes)
+	}
+	if n := len(mem(m).Calls()); n != asked {
+		t.Errorf("an end by its user's name asked the mail server %d times: %v", n-asked, mem(m).Calls()[asked:])
+	}
+	if _, err := m.unjoin(ctx, UnjoinAsk{}); !errors.Is(err, ErrNoBox) {
+		t.Errorf("an end that names nothing: %v; want ErrNoBox", err)
+	}
+}
+
+// TestAJoinIsEndedWhateverBecameOfItsAccount: ending a join needs nothing of
+// the mail server. A join whose account is gone there, one left half ended,
+// and one asked for by its address while the server does not answer, are
+// ended all the same.
 func TestAJoinIsEndedWhateverBecameOfItsAccount(t *testing.T) {
 	m, st := joinable(t)
 	ctx := context.Background()
 	if _, err := m.join(ctx, JoinAsk{Address: "ana@example.net", User: "mia"}); err != nil {
 		t.Fatal(err)
 	}
-	// The account removed behind AutoPanel's back. Its join is still listed,
-	// as gone: it stops its user's removal and mail's, and the list is where an
-	// administrator finds which join that is.
+	// The account removed behind AutoPanel's back.
 	if err := mem(m).RemoveAccount(ctx, st.boxes[0].Account); err != nil {
 		t.Fatal(err)
 	}
-	gone := func(domain string) []AccountView {
-		t.Helper()
-		list, err := m.accountList(ctx, DomainAsk{Domain: domain})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var out []AccountView
-		for _, a := range list {
-			if a.Gone {
-				out = append(out, a)
-			}
-		}
-		return out
-	}
-	if got := gone(""); len(got) != 1 || got[0].Address != "ana@example.net" || got[0].User != "mia" || got[0].Join != BoxJoined {
-		t.Fatalf("the join of an account that is gone is listed as %+v; want ana's, mia's, gone", got)
-	}
-	if got := gone("example.org"); len(got) != 0 {
-		t.Fatalf("a list of another domain has %+v", got)
-	}
-	if _, err := m.remove(ctx, RemoveAsk{}); !errors.Is(err, ErrHasJoins) {
-		t.Fatalf("removing mail while a join of an account that is gone is left: %v; want ErrHasJoins", err)
-	}
 	if _, err := m.unjoin(ctx, UnjoinAsk{Address: "ana@example.net"}); err != nil || len(st.boxes) != 0 {
 		t.Fatalf("ending a join whose account is gone: %v, %+v", err, st.boxes)
-	}
-	if got := gone(""); len(got) != 0 {
-		t.Fatalf("after its end the join is still listed: %+v", got)
 	}
 	// One left at "ending": asking again ends it.
 	if _, err := m.join(ctx, JoinAsk{Address: "ben@example.net", User: "noa"}); err != nil {
@@ -174,6 +212,15 @@ func TestAJoinIsEndedWhateverBecameOfItsAccount(t *testing.T) {
 	st.mu.Unlock()
 	if _, err := m.unjoin(ctx, UnjoinAsk{Address: "ben@example.net"}); err != nil || len(st.boxes) != 0 {
 		t.Fatalf("ending a join left half ended: %v, %+v", err, st.boxes)
+	}
+	// By its address, with the mail server not answering: the one join made
+	// at that address is the one meant.
+	if _, err := m.join(ctx, JoinAsk{Address: "ben@example.net", User: "noa"}); err != nil {
+		t.Fatal(err)
+	}
+	down(m)
+	if _, err := m.unjoin(ctx, UnjoinAsk{Address: "ben@example.net"}); err != nil || len(st.boxes) != 0 {
+		t.Fatalf("ending a join by its address with the mail server down: %v, %+v", err, st.boxes)
 	}
 }
 
@@ -210,19 +257,22 @@ func TestAnEndNamesItsJoinExactly(t *testing.T) {
 	if got := whose(); len(got) != 2 {
 		t.Fatalf("the joins: %v; want mia's of the account that is gone and noa's of the one there now", got)
 	}
-	list, err := m.accountList(ctx, DomainAsk{})
+	js, err := m.joins(ctx, struct{}{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var rows []string
-	for _, a := range list {
-		if a.Address == "ana@example.net" {
-			rows = append(rows, a.User+" gone="+strconv.FormatBool(a.Gone))
+	for _, j := range js {
+		if j.Address == "ana@example.net" {
+			rows = append(rows, j.User+" gone="+strconv.FormatBool(j.Gone))
 		}
 	}
 	slices.Sort(rows)
 	if !slices.Equal(rows, []string{"mia gone=true", "noa gone=false"}) {
-		t.Fatalf("the list's rows at that address: %v", rows)
+		t.Fatalf("the joins made at that address: %v", rows)
+	}
+	if list, _ := m.accountList(ctx, DomainAsk{}); len(list) != 2 {
+		t.Fatalf("the accounts: %+v; want the two the mail server has, and no row for the one that is gone", list)
 	}
 
 	// Another user's name ends nothing.
@@ -278,5 +328,51 @@ func TestAnEndNamesItsJoinExactly(t *testing.T) {
 	}
 	if _, err := m.unjoin(ctx, UnjoinAsk{Address: "cyd@example.net"}); err != nil || len(st.boxes) != 0 {
 		t.Fatalf("the one join left at the address, by the address alone: %v, %+v", err, st.boxes)
+	}
+}
+
+// TestAJoinAndARemovalAreOneAtATime: a join, an account's removal and mail's
+// removal are one at a time. With a join held between its look at the account
+// and its row, a removal of that account and a removal of mail both wait, and
+// then find the join: neither goes through under it.
+func TestAJoinAndARemovalAreOneAtATime(t *testing.T) {
+	m, st := joinable(t)
+	ctx := context.Background()
+	inside, release := make(chan struct{}), make(chan struct{})
+	st.onUserID = func() { close(inside); <-release } // the join has seen the account, and has written no row
+	joined, account, whole := make(chan error, 1), make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := m.join(ctx, JoinAsk{Address: "ana@example.net", User: "mia"})
+		joined <- err
+	}()
+	<-inside
+	st.onUserID = nil
+	go func() {
+		_, err := m.accountRemove(ctx, AccountAsk{Address: "ana@example.net"})
+		account <- err
+	}()
+	go func() {
+		_, err := m.remove(ctx, RemoveAsk{})
+		whole <- err
+	}()
+	select {
+	case err := <-account:
+		t.Fatalf("the account's removal went through while it was being joined: %v", err)
+	case err := <-whole:
+		t.Fatalf("mail's removal went through while a mailbox was being joined: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	if err := <-joined; err != nil {
+		t.Fatalf("the join: %v", err)
+	}
+	if err := <-account; !errors.Is(err, ErrAccountJoined) {
+		t.Errorf("the account's removal, after the join: %v; want ErrAccountJoined", err)
+	}
+	if err := <-whole; !errors.Is(err, ErrHasJoins) {
+		t.Errorf("mail's removal, after the join: %v; want ErrHasJoins", err)
+	}
+	if len(st.boxes) != 1 {
+		t.Fatalf("the joins: %+v", st.boxes)
 	}
 }

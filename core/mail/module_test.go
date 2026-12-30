@@ -29,9 +29,15 @@ type fakeStore struct {
 	dkim    map[string]map[string]DKIMRow
 	users   map[string]int64 // the users a join may name, by name
 	boxes   []Box
+	// onUserID, when set, is called as UserID is asked, before it answers: a
+	// test holds a join there, between its look at the account and its row.
+	onUserID func()
 }
 
 func (f *fakeStore) UserID(_ context.Context, name string) (int64, bool, error) {
+	if hold := f.onUserID; hold != nil {
+		hold()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	id, ok := f.users[name]

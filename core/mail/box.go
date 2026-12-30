@@ -9,8 +9,9 @@ import "errors"
 // One row is a join (mail_box, migration 000014): at most one mailbox a user
 // and one user a mailbox. The store and the mail server cannot commit
 // together, so a join is journaled: its row says how far each step got, and
-// asking again finishes it. Every write of a row names the generation it
-// read, and a write that finds another changes nothing.
+// an end left half made is finished by asking for it again. Every write of a
+// row names the generation it read, and a write that finds another changes
+// nothing.
 //
 // Decision: docs/decisions/mail.md#a-members-mailbox-is-a-join
 

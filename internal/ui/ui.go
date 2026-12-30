@@ -318,8 +318,12 @@ type Client interface {
 	MailSetForward(ctx context.Context, address string, to []string, keep bool) (mail.AccountView, error)
 	// MailJoin joins a user of AutoPanel to a mail account, and MailUnjoin
 	// ends that user's join of it: an administrator's, as the daemon decides.
+	// MailJoins lists the joins with their users, from the daemon's own
+	// record: it answers with the mail server down, and is refused to a role
+	// that may not read users' names.
 	MailJoin(ctx context.Context, address, user string) (mail.JoinView, error)
 	MailUnjoin(ctx context.Context, address, user string) error
+	MailJoins(ctx context.Context) ([]mail.JoinView, error)
 
 	// The Sites menu. Each is a verb of the daemon's (site.*). Listing the
 	// sites and reading or changing one is an administrator's; a site's

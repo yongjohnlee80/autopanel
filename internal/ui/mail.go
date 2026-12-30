@@ -49,6 +49,16 @@ type mailPanes struct {
 	appAt                int
 	dnsList              []dnsRow
 	dnsAt                int
+
+	// The joins, as far as this role may read them. joinOf is a listed
+	// account's join, by the account's address. joinOnly are the joins with
+	// no account to show beside: the mail server no longer lists the mailbox,
+	// or could not be asked. Their rows come after the accounts', so no row of
+	// theirs is ever an index into accountList: an action on an account cannot
+	// reach one, and act on whatever account has that address now.
+	joinOf       map[string]mail.JoinView
+	joinOnly     []mail.JoinView
+	accountsDown bool // the accounts could not be read: the mail server does not answer
 }
 
 func newMailPanes() mailPanes {
@@ -108,8 +118,10 @@ func (h *host) loadMail() {
 		st       mail.Status
 		recs     mail.RecordsAnswer
 		accounts []mail.AccountView
+		joins    []mail.JoinView
 		recErr   error
 		accErr   error
+		joinErr  error
 	)
 	want := h.mail.recordsOf
 	h.background(func(ctx context.Context) error {
@@ -128,6 +140,9 @@ func (h *host) loadMail() {
 		}
 		if st.Bootstrapped > 0 {
 			accounts, accErr = h.client.MailAccounts(ctx, "")
+			// Asked whatever the accounts answered: the joins are the daemon's
+			// own record, and are how a join is found with the mail server down.
+			joins, joinErr = h.client.MailJoins(ctx)
 		}
 		return nil
 	}, func(err error) {
@@ -149,11 +164,71 @@ func (h *host) loadMail() {
 		if accErr == nil {
 			h.mail.accountList = accounts
 		}
+		h.mail.accountsDown = accErr != nil
+		if joinErr != nil {
+			joins = nil // not this role's to read: a joined mailbox is shown as joined, with no name
+		}
+		if h.mail.accountsDown && len(joins) > 0 {
+			// An older list of accounts beside the joins would pair them by
+			// guess. The joins alone are shown, and the title says why.
+			h.mail.accountList = nil
+		}
+		h.mail.joinOf, h.mail.joinOnly = pairJoins(h.mail.accountList, joins, h.mail.accountsDown)
 		h.renderMail()
-		if accErr == nil && len(accounts) > 0 {
+		// Also when the selected row is no account: its app passwords' pane
+		// is then emptied, and nothing is asked.
+		if (accErr == nil && len(accounts) > 0) || h.mail.accountAt >= len(h.mail.accountList) {
 			h.loadAppPasswords()
 		}
 	})
+}
+
+// pairJoins puts each join beside its account, or by itself. A join is its
+// account's only when the daemon saw that account at the mail server: by the
+// address it has now. One whose mailbox is gone, one the daemon could not
+// check, and every join when the accounts could not be read, stand alone.
+func pairJoins(accounts []mail.AccountView, joins []mail.JoinView, down bool) (map[string]mail.JoinView, []mail.JoinView) {
+	live := map[string]bool{}
+	for _, a := range accounts {
+		live[a.Address] = true
+	}
+	of, only := map[string]mail.JoinView{}, []mail.JoinView(nil)
+	for _, j := range joins {
+		at := j.Address
+		if j.Now != "" {
+			at = j.Now
+		}
+		if !down && j.Checked && !j.Gone && live[at] {
+			of[at] = j
+		} else {
+			only = append(only, j)
+		}
+	}
+	return of, only
+}
+
+// joinOnlyAt is the join at a row past the accounts', if row is one.
+func (h *host) joinOnlyAt(row int) (mail.JoinView, bool) {
+	i := row - len(h.mail.accountList)
+	if i < 0 || i >= len(h.mail.joinOnly) {
+		return mail.JoinView{}, false
+	}
+	return h.mail.joinOnly[i], true
+}
+
+// noAccountAt says so, and answers true, when row is no account of the mail
+// server's: no row at all, or a row that is only a join. Nothing but User…
+// applies to such a row.
+func (h *host) noAccountAt(row int) bool {
+	if row >= 0 && row < len(h.mail.accountList) {
+		return false
+	}
+	if _, ok := h.joinOnlyAt(row); ok {
+		h.say(h.tr("autopanel.notice.mail.joinOnly"))
+	} else {
+		h.say(h.tr("autopanel.notice.mail.none"))
+	}
+	return true
 }
 
 // renderMail puts the mail panels' rows, titles and details on screen.
@@ -181,6 +256,11 @@ func (h *host) renderMail() {
 		}
 		arows = append(arows, tuidecl.Row{"key": a.Address, "address": a.Address, "quota": sizeText(a.Quota), "used": sizeText(a.Used), "state": state})
 	}
+	for _, j := range m.joinOnly {
+		// A user has one join, so the user's name makes the row's key: two
+		// such rows, or one and an account, may have the same address.
+		arows = append(arows, tuidecl.Row{"key": "join " + j.User, "address": j.Address, "quota": "", "used": "", "state": h.tr("autopanel.value.mail.joinOnly")})
+	}
 	m.accounts.Reset(arows)
 	m.server.Reset(h.mailServerRows())
 	_ = h.p.Set("App.mailCanOpenPorts", len(h.mailBlockedPorts()) > 0)
@@ -195,7 +275,7 @@ func (h *host) renderMail() {
 		"App.mailDomainsTitle":  h.trf("autopanel.title.list.count", h.tr("autopanel.title.list.mailDomains"), len(m.status.Domains), at),
 		"App.mailRecordsTitle":  recTitle,
 		"App.mailRecordDetail":  h.mailRecordDetail(),
-		"App.mailAccountsTitle": h.trf("autopanel.title.list.count", h.tr("autopanel.title.list.mailAccounts"), len(m.accountList), at),
+		"App.mailAccountsTitle": h.mailAccountsTitle(at),
 		"App.mailAccountDetail": h.mailAccountDetail(),
 		"App.mailToggleText":    h.mailToggleText(),
 		"App.mailServerTitle":   h.tr("autopanel.title.panel.mailServer") + " · " + at,
@@ -243,8 +323,23 @@ func (h *host) mailRecordDetail() string {
 	return b.String()
 }
 
+// mailAccountsTitle is the accounts' title. When the accounts could not be
+// read it says so first, where a narrow title still shows it, in place of a
+// count: the rows are then the joins alone, or the accounts as last read.
+func (h *host) mailAccountsTitle(at string) string {
+	if h.mail.accountsDown {
+		return h.tr("autopanel.title.list.mailAccounts") + " · " + h.tr("autopanel.value.mail.serverDown") + " · " + at
+	}
+	return h.trf("autopanel.title.list.count", h.tr("autopanel.title.list.mailAccounts"), len(h.mail.accountList), at)
+}
+
 func (h *host) mailAccountDetail() string {
 	m := &h.mail
+	if j, ok := h.joinOnlyAt(m.accountAt); ok {
+		return facts(h,
+			[2]string{"autopanel.label.mail.address", j.Address},
+			[2]string{"autopanel.label.mail.user", joinOnlyText(h, j)})
+	}
 	if m.accountAt < 0 || m.accountAt >= len(m.accountList) {
 		return ""
 	}
@@ -261,19 +356,29 @@ func (h *host) mailAccountDetail() string {
 }
 
 // userText is whose mailbox an account is: the joined user's name, with a
-// word more when the mail server no longer lists the account, or the join is
-// in any state but joined: such a join opens nothing and is an
-// administrator's to end.
+// word more when the join is in any state but joined, since such a join opens
+// nothing and is an administrator's to end. A role that may not read users'
+// names is told that the mailbox is joined, and no more.
 func userText(h *host, a mail.AccountView) string {
+	j, named := h.mail.joinOf[a.Address]
 	switch {
-	case a.User == "":
+	case a.Join == "":
 		return orDash("")
-	case a.Gone:
-		return h.trf("autopanel.value.mail.joinGone", a.User)
+	case !named:
+		return h.tr("autopanel.value.mail.joined")
 	case a.Join != mail.BoxJoined:
-		return h.trf("autopanel.value.mail.joinNotWhole", a.User)
+		return h.trf("autopanel.value.mail.joinNotWhole", j.User)
 	}
-	return a.User
+	return j.User
+}
+
+// joinOnlyText is whose a join with no account beside it is, and why it
+// stands alone.
+func joinOnlyText(h *host, j mail.JoinView) string {
+	if !j.Checked || !j.Gone {
+		return h.trf("autopanel.value.mail.joinUnchecked", j.User)
+	}
+	return h.trf("autopanel.value.mail.joinGone", j.User)
 }
 
 // mailServerRows are Mail › Server's facts, a row each (a problem a row of
@@ -756,8 +861,7 @@ func accountState(h *host, disabled bool) string {
 // mailToggleAccount disables the selected account, after asking, or enables
 // it again.
 func (h *host) mailToggleAccount(row int) error {
-	if row < 0 || row >= len(h.mail.accountList) {
-		h.say(h.tr("autopanel.notice.mail.none"))
+	if h.noAccountAt(row) {
 		return nil
 	}
 	a := h.mail.accountList[row]
@@ -785,8 +889,7 @@ func (h *host) mailToggleAccount(row int) error {
 // mailAccountAliases edits the selected account's aliases as one line of
 // addresses; an empty line removes them all.
 func (h *host) mailAccountAliases(row int) error {
-	if row < 0 || row >= len(h.mail.accountList) {
-		h.say(h.tr("autopanel.notice.mail.none"))
+	if h.noAccountAt(row) {
 		return nil
 	}
 	a := h.mail.accountList[row]
@@ -839,8 +942,7 @@ func forwardText(h *host, a mail.AccountView) string {
 // kept unless the account already forwards without one: Keep copy changes
 // that, and asks first.
 func (h *host) mailAccountForward(row int) error {
-	if row < 0 || row >= len(h.mail.accountList) {
-		h.say(h.tr("autopanel.notice.mail.none"))
+	if h.noAccountAt(row) {
 		return nil
 	}
 	a := h.mail.accountList[row]
@@ -885,16 +987,23 @@ func (h *host) mailAccountForward(row int) error {
 // that is one user's is not given to another in one answer: its join is ended
 // first, so that each answer is one change and none is left half made.
 func (h *host) mailAccountUser(row int) error {
-	if row < 0 || row >= len(h.mail.accountList) {
+	// Of an account: its join, when this role may read whose it is. Of a row
+	// that is only a join: that join, which is never whole.
+	var addr, was string
+	whole := false
+	if j, ok := h.joinOnlyAt(row); ok {
+		addr, was = j.Address, j.User
+	} else if row >= 0 && row < len(h.mail.accountList) {
+		a := h.mail.accountList[row]
+		addr, was, whole = a.Address, h.mail.joinOf[a.Address].User, a.Join == mail.BoxJoined
+	} else {
 		h.say(h.tr("autopanel.notice.mail.none"))
 		return nil
 	}
-	a := h.mail.accountList[row]
-	addr, was := a.Address, a.User
 	return h.prompt("autopanel.title.prompt.mailUser", "autopanel.label.prompt.mailUser", was, func(text string) error {
 		user := strings.TrimSpace(text)
 		switch {
-		case user == was && a.Join == mail.BoxJoined, user == "" && was == "":
+		case user == was && whole, user == "" && was == "":
 			h.promptDone() // as it is
 			return nil
 		case user != "" && was != "":
@@ -937,8 +1046,7 @@ func (h *host) mailAccountUser(row int) error {
 // off, after asking (mail that cannot be sent on then goes back to its
 // sender), or on again.
 func (h *host) mailForwardKeep(row int) error {
-	if row < 0 || row >= len(h.mail.accountList) {
-		h.say(h.tr("autopanel.notice.mail.none"))
+	if h.noAccountAt(row) {
 		return nil
 	}
 	a := h.mail.accountList[row]
@@ -968,8 +1076,7 @@ func (h *host) mailForwardKeep(row int) error {
 }
 
 func (h *host) mailRemoveAccount(row int) error {
-	if row < 0 || row >= len(h.mail.accountList) {
-		h.say(h.tr("autopanel.notice.mail.none"))
+	if h.noAccountAt(row) {
 		return nil
 	}
 	addr := h.mail.accountList[row].Address

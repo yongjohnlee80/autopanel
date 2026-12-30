@@ -3959,6 +3959,26 @@
         <source>%1 (the mail server no longer has this mailbox: end the join)</source>
         <translation>%1 (메일 서버에 이 메일함이 더 이상 없습니다. 연결을 끝내세요)</translation>
     </message>
+    <message id="autopanel.value.mail.joinOnly">
+        <source>join only</source>
+        <translation>연결만 남음</translation>
+    </message>
+    <message id="autopanel.value.mail.joined">
+        <source>joined to a user</source>
+        <translation>사용자에게 연결됨</translation>
+    </message>
+    <message id="autopanel.value.mail.joinUnchecked">
+        <source>%1 (the mailbox could not be read from the mail server: the join can be ended all the same)</source>
+        <translation>%1 (메일 서버에서 메일함을 읽을 수 없습니다. 연결은 그대로 끝낼 수 있습니다)</translation>
+    </message>
+    <message id="autopanel.value.mail.serverDown">
+        <source>mail server down</source>
+        <translation>메일 서버 응답 없음</translation>
+    </message>
+    <message id="autopanel.notice.mail.joinOnly">
+        <source>This row is a join with no mailbox beside it: only User… applies, to end the join</source>
+        <translation>이 행은 메일함이 없는 연결입니다. 사용자…만 쓸 수 있으며, 연결을 끝냅니다</translation>
+    </message>
     <message id="autopanel.title.prompt.mailUser">
         <source>Mailbox's user</source>
         <translation>메일함의 사용자</translation>
