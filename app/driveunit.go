@@ -63,20 +63,20 @@ func driveUnitJob(ctx context.Context, on bool) error {
 	return err
 }
 
-// keepDriveUnit runs the drive's process while the drive is on, and stops it
-// while it is off, until ctx ends; it answers what to call after the switch
-// was turned. Nothing is kept by a core that is not root, or on a host that
-// lacks the unit.
-func keepDriveUnit(ctx context.Context, sw coredrive.Switch, log *slog.Logger) (turned func(context.Context)) {
+// keepDriveUnit runs the drive's process while it is wanted, and stops it
+// while it is not, from follow on until ctx ends. turned is what to call when
+// that may have changed. Nothing is kept by a core that is not root, or on a
+// host that lacks the unit.
+func keepDriveUnit(ctx context.Context, wanted func(context.Context) (bool, error), log *slog.Logger) (turned func(context.Context), follow func()) {
+	none := func(context.Context) {}
 	if os.Getuid() != 0 {
-		return func(context.Context) {}
+		return none, func() {}
 	}
 	if _, err := os.Stat(filepath.Join("/etc/systemd/system", driveUnit)); err != nil {
-		return func(context.Context) {}
+		return none, func() {}
 	}
-	k := newKeeper(sw.On, driveUnitJob, log)
-	go k.run(ctx)
-	return k.turned
+	k := newKeeper(wanted, driveUnitJob, log)
+	return k.turned, func() { go k.run(ctx) }
 }
 
 // driveProbe is the drive's Prober: the drive's own program, in a transient

@@ -418,10 +418,12 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	buckets := coredrive.NewBuckets(driveVault{st: st, vault: vault}, st.Drives(), driveProbe{log}, driveSwitch{st})
 	driveMod.SetBuckets(buckets)
 	// Its process asks on a socket of its own.
-	if err := serveDriveCore(ctx, driveCore{drive: drives, sw: driveSwitch{st}, keep: buckets, api: apiMod, log: log}, log); err != nil {
+	driveTurned, followDrive := keepDriveUnit(ctx, func(ctx context.Context) (bool, error) { return driveWanted(ctx, driveSwitch{st}, drives) }, log)
+	if err := serveDriveCore(ctx, driveCore{drive: drives, sw: driveSwitch{st}, keep: buckets, api: apiMod, log: log, turned: driveTurned}, log); err != nil {
 		return fmt.Errorf("the drive's socket: %w", err)
 	}
-	driveMod.SetTurned(keepDriveUnit(ctx, driveSwitch{st}, log)) // after its socket is there to be asked
+	driveMod.SetTurned(driveTurned)
+	followDrive() // after its socket is there to be asked
 	mods := []module.Module{am, gm, fm, tm, &certsModule{sw: sw}, sys, firewallModule{fwm}, servicesModule{svcs}, mailMod, apiMod, siteMod, driveMod}
 	if err := apiMod.serve(mods...); err != nil {
 		return err
@@ -474,7 +476,9 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	if builds != nil {
 		run("site builds", func(ctx context.Context) error { builds.Run(ctx); return nil })
 	}
-	run("drive pass", func(ctx context.Context) error { return tidyDrives(ctx, drives, driveTidyEvery, log) })
+	run("drive pass", func(ctx context.Context) error {
+		return tidyDrives(ctx, tidied{drives, driveTurned}, driveTidyEvery, log)
+	})
 	if os.Getuid() == 0 { // mail runs a stack and loads a kernel rule: root's work
 		run("mail", mailMod.Run)
 	}
