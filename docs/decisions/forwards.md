@@ -215,6 +215,19 @@ services already published through it, and nothing else on that network.
     restarted and the kept files beside it.
   - **When the agent that ran cannot be started again, the script says that it is not running,**
     and gives the command to start it, on the terminal and in the journal.
+  - **The journal is given only sentences the script wrote itself.** What it says on the
+    terminal may quote the unit's command line or the agent's own words, which are the
+    administrator's to see. The journal's line, and the process list a logger's argument is in,
+    get neither: a fixed sentence for each way the run can stop, with what to do next. Found in
+    review: the first version passed the terminal's message on whole.
+  - **A unit file changed on disk that systemd has not read yet stops the script before
+    anything is changed.** systemd still answers the unit as it was, so every question above
+    would be answered of the old one, and the file would be written over with its
+    administrator's change in it lost. Found in review. The script says to run
+    `systemctl daemon-reload` and come again.
+  - The questions are asked as systemd has understood them since version 230
+    (`systemctl show -p … --value`), so a host of an older release line is not refused for the
+    asking.
   - **A unit set up to read another file or to run as another user is refused before anything
     is changed, whether it runs or not.** The script asks systemd for the unit's user and
     command as they are in effect, drop-ins and all, and stops when either is not the stock one,

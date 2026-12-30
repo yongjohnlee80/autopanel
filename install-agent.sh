@@ -78,7 +78,17 @@ START=1
 # goes on all the same, and leaves what it did in the journal.
 say()  { printf '%s\n' "$*" 2>/dev/null || true; }
 info() { printf '  %s\n' "$*" 2>/dev/null || true; }
-die()  { printf 'error: %s\n' "$*" >&2 2>/dev/null || true; noted "stopped: $*"; exit 1; }
+# die stops the run with a message for the terminal. The journal gets WHY: a
+# sentence this script wrote itself, with nothing in it that came from the
+# machine. A unit's command line or the agent's own words may hold what a
+# journal, and the process list a logger's argument is in, should not.
+WHY=""
+NOTES=0 # the journal is written to only once the script has begun on the machine
+die()  {
+  printf 'error: %s\n' "$*" >&2 2>/dev/null || true
+  [ "$NOTES" -eq 0 ] || noted "stopped: ${WHY:-the reason was said on the terminal it was run from}"
+  exit 1
+}
 # noted leaves a line in the journal: journalctl -t autopanel-agent-install
 noted() { if command -v logger >/dev/null 2>&1; then logger -t autopanel-agent-install -- "$*" 2>/dev/null || true; fi; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required $2"; }
@@ -150,6 +160,9 @@ UNIT_SRC=$HERE/autopanel-agent.service
 # 1. Before anything is changed: the agent beside this script runs here.
 VERSION=$("$BINARY" version 2>/dev/null) || die "the autopanel-agent beside this script does not run on this machine ($(uname -m)): is the tarball for another architecture?"
 [ -n "$VERSION" ] || die "the autopanel-agent beside this script reports no version"
+# The version as the journal is given it: the letters a version has, and no more.
+VERSION_NOTED=$(printf '%s' "$VERSION" | tr -cd 'A-Za-z0-9.+_-' | cut -c1-40)
+NOTES=1
 
 # Run a command as the agent's user. The key and the file must be that user's:
 # made by root, the agent could not read its own key.
@@ -181,13 +194,14 @@ systemctl cat "$SVC" >/dev/null 2>&1 && HAD_UNIT=1
 ENABLEMENT=$(systemctl is-enabled "$SVC" 2>/dev/null || true)
 case "$ENABLEMENT" in
   masked|masked-runtime)
+    WHY="the unit is masked: nothing was changed"
     die "the agent's unit is masked, which only an administrator does: it is not touched. Nothing was changed. To upgrade: systemctl unmask $SVC, then run this again" ;;
 esac
 WAS_ENABLED=0
 case "$ENABLEMENT" in enabled|enabled-runtime) WAS_ENABLED=1 ;; esac
 WAS_ACTIVE=0
 systemctl is-active --quiet "$SVC" 2>/dev/null && WAS_ACTIVE=1
-DROPINS=$(systemctl show -P DropInPaths "$SVC" 2>/dev/null || true)
+DROPINS=$(systemctl show -p DropInPaths --value "$SVC" 2>/dev/null || true)
 ENROLLED_NOW=0
 
 # A unit its administrator changed to run as another user, or to read another
@@ -197,9 +211,18 @@ ENROLLED_NOW=0
 # it is in effect, drop-ins and all; and before anything is changed, whether
 # the agent runs or not.
 if [ "$HAD_UNIT" -eq 1 ]; then
-  OLD_USER=$(systemctl show -P User "$SVC" 2>/dev/null || true)
-  OLD_START=$(systemctl show -P ExecStart "$SVC" 2>/dev/null | sed -n 's/.*argv\[\]=\(.*\) ; ignore_errors=.*/\1/p')
+  # A unit file changed on disk that systemd has not read yet is its
+  # administrator's work in progress: systemd still answers the unit as it
+  # was, so the questions below would be answered of the old one, and the
+  # file would be written over with the change in it lost.
+  if [ "$(systemctl show -p NeedDaemonReload --value "$SVC" 2>/dev/null || true)" = yes ]; then
+    WHY="the unit was changed on disk and systemd has not read it: nothing was changed. Run systemctl daemon-reload, then the installer again"
+    die "the agent's unit was changed on disk and systemd has not read it yet. Nothing was changed. Run systemctl daemon-reload (and restart the agent for the change to take effect), then run this again"
+  fi
+  OLD_USER=$(systemctl show -p User --value "$SVC" 2>/dev/null || true)
+  OLD_START=$(systemctl show -p ExecStart --value "$SVC" 2>/dev/null | sed -n 's/.*argv\[\]=\(.*\) ; ignore_errors=.*/\1/p')
   if [ "$OLD_USER" != "$SVC_USER" ] || [ "$OLD_START" != "$BIN run" ]; then
+    WHY="the unit was set up otherwise than this script sets one up (another user, or another command): nothing was changed. To upgrade by hand: install the new autopanel-agent as $BIN, then systemctl restart $SVC"
     die "this machine's agent was set up otherwise than this script sets one up: it runs as '${OLD_USER:-root}', by '${OLD_START:-a command that could not be read}'${DROPINS:+, with $DROPINS}. Replacing its unit would lose that. Nothing was changed. To upgrade it by hand: install -m 0755 $BINARY $BIN, then systemctl restart $SVC"
   fi
 fi
@@ -272,12 +295,12 @@ trap 'exit 130' INT TERM
 # running reports whether the agent is still up a moment after it was started:
 # one that starts and ends at once is not a start.
 running() {
-  started=$(systemctl show -P MainPID "$SVC" 2>/dev/null || true)
+  started=$(systemctl show -p MainPID --value "$SVC" 2>/dev/null || true)
   sleep 2
   systemctl is-active --quiet "$SVC" 2>/dev/null || return 1
   # The same process: one that ended and was started again by systemd reads
   # "active" too.
-  [ -n "$started" ] && [ "$started" != 0 ] && [ "$(systemctl show -P MainPID "$SVC" 2>/dev/null || true)" = "$started" ]
+  [ -n "$started" ] && [ "$started" != 0 ] && [ "$(systemctl show -p MainPID --value "$SVC" 2>/dev/null || true)" = "$started" ]
 }
 
 # On a first install, an agent that does not start is not left to be started
@@ -285,6 +308,7 @@ running() {
 not_started() {
   systemctl stop "$SVC" >/dev/null 2>&1 || true
   [ "$WAS_ENABLED" -eq 1 ] || systemctl disable "$SVC" >/dev/null 2>&1 || true
+  WHY="the agent did not start, and is left stopped: journalctl -u $SVC"
   die "the agent did not start, and is left stopped: journalctl -u $SVC"
 }
 
@@ -329,12 +353,15 @@ agent_check
 case "$CHECKED" in
   0) ENROLLED=1 ;;
   3) ENROLLED=0 ;;
-  *) die "the agent cannot run with what is in $CONF_DIR. Nothing was started or restarted. It says: $SAID" ;;
+  *)
+    WHY="the agent cannot run with what is in $CONF_DIR: nothing was started or restarted. It says why when asked: sudo -u $SVC_USER autopanel-agent check"
+    die "the agent cannot run with what is in $CONF_DIR. Nothing was started or restarted. It says: $SAID" ;;
 esac
 # An agent that runs has a key. One that runs while the agent, asked as the
 # unit beside this script would ask it, finds none, was set up to read another
 # file or to run as another user: this script would leave it unable to start.
 if [ "$WAS_ACTIVE" -eq 1 ] && [ "$ENROLLED" -eq 0 ]; then
+  WHY="the agent runs, and asked as the new unit would ask it, it finds no key in $CONF_DIR: its unit was set up otherwise. This script cannot upgrade it"
   die "the agent runs here, and asked as the new unit would ask it, it finds no key in $CONF_DIR: its unit was changed to use another file or another user (${DROPINS:-no drop-in is listed; the unit itself was edited}). This script cannot upgrade it. Install $BINARY and compare the unit by hand"
 fi
 
@@ -349,11 +376,15 @@ elif [ -n "$SERVER" ]; then
   say "Enrolling with $SERVER. Paste the token the panel showed (Routes > Tunnels, Add):"
   if ! as_agent "$BIN" enroll "$SERVER"; then
     say ""
+    WHY="the enrolment did not finish: this machine is not enrolled"
     die "the enrolment did not finish, and this machine is not enrolled. A token works once: if it was refused, add the agent in the panel again for a new one. Then run this again"
   fi
   ENROLLED_NOW=1
   agent_check
-  [ "$CHECKED" -eq 0 ] || die "enrolled, and the agent cannot run with what is in $CONF_DIR. It was not started. It says: $SAID"
+  if [ "$CHECKED" -ne 0 ]; then
+    WHY="enrolled, and the agent cannot run with what is in $CONF_DIR: it was not started. It says why when asked: sudo -u $SVC_USER autopanel-agent check"
+    die "enrolled, and the agent cannot run with what is in $CONF_DIR. It was not started. It says: $SAID"
+  fi
   ENROLLED=1
 else
   info "not enrolled: run this again with your server's name, or"
@@ -367,12 +398,15 @@ fi
 if [ "$ENROLLED" -eq 0 ]; then
   info "left off: it has no key until it is enrolled. Once it is: systemctl enable --now $SVC"
 else
+  WHY="the key's fingerprint could not be read: nothing was started or restarted"
   FINGERPRINT=$(as_agent "$BIN" fingerprint) || die "the key's fingerprint could not be read. Nothing was started or restarted"
+  WHY=""
   if [ "$HAD_UNIT" -eq 1 ] && [ "$ENROLLED_NOW" -eq 0 ]; then
     # An upgrade: the agent is left as the administrator had it.
     if [ "$WAS_ACTIVE" -eq 1 ] && [ "$START" -eq 1 ]; then
       TOUCHED=1
       if ! { systemctl restart "$SVC" && running; }; then
+        WHY="the new agent did not start"
         die "the new agent did not start"
       fi
       info "restarted"
@@ -385,7 +419,9 @@ else
     fi
   else
     # A first install, or a machine enrolled just now.
+    WHY="the unit could not be enabled"
     ENABLED=$(systemctl enable "$SVC" 2>&1) || die "could not enable $SVC: $ENABLED"
+    WHY=""
     if [ "$START" -eq 0 ]; then
       info "enabled, and not started (--no-start)"
     else
@@ -399,9 +435,9 @@ else
 fi
 DONE=1
 if [ "$HAD_UNIT" -eq 1 ]; then
-  noted "the agent is $VERSION now; it $(systemctl is-active "$SVC" 2>/dev/null || true), $(systemctl is-enabled "$SVC" 2>/dev/null || true)"
+  noted "the agent is $VERSION_NOTED now; it $(systemctl is-active "$SVC" 2>/dev/null || true), $(systemctl is-enabled "$SVC" 2>/dev/null || true)"
 else
-  noted "the agent $VERSION was installed; it $(systemctl is-active "$SVC" 2>/dev/null || true), $(systemctl is-enabled "$SVC" 2>/dev/null || true)"
+  noted "the agent $VERSION_NOTED was installed; it $(systemctl is-active "$SVC" 2>/dev/null || true), $(systemctl is-enabled "$SVC" 2>/dev/null || true)"
 fi
 
 say ""
