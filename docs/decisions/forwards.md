@@ -206,6 +206,15 @@ services already published through it, and nothing else on that network.
     Found in review: the way back started the old agent only when the unit was not active, so a
     try of the new agent that came up in between was taken for the old one, and ran on with the
     old files beside it. An agent the script never restarted is left running as it is.
+  - **The script does not need its terminal.** An administrator upgrades over a connection
+    that may run through this very tunnel, and loses it when the agent restarts. A hangup or a
+    reader that stops reading does not end the run; an interrupt ends it through the way back,
+    which itself is not interrupted between its stop and its start. What the run did is a line
+    in the journal (`journalctl -t autopanel-agent-install`). Before, a closed pipe ended the
+    script at its second line, and a hangup left the new binary installed, the agent not
+    restarted and the kept files beside it.
+  - **When the agent that ran cannot be started again, the script says that it is not running,**
+    and gives the command to start it, on the terminal and in the journal.
   - **A unit set up to read another file or to run as another user is refused before anything
     is changed, whether it runs or not.** The script asks systemd for the unit's user and
     command as they are in effect, drop-ins and all, and stops when either is not the stock one,

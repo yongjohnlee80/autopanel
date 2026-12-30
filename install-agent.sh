@@ -47,6 +47,10 @@
 # A unit set up to run as another user, or to read another file, is not
 # replaced: the script stops before it changes anything, and says so.
 #
+# Run over a connection that goes through this agent's own tunnel, the script
+# loses its terminal when the agent restarts. It goes on, and what it did is
+# in the journal: journalctl -t autopanel-agent-install
+#
 # It never changes a key or a file that is there. The agent's file,
 # /etc/autopanel-agent/agent.yaml, is the only list of what can be reached
 # through the tunnel: the enrolment starts it with no target, and you add them.
@@ -69,9 +73,14 @@ HERE=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 SERVER=""
 START=1
 
-say()  { printf '%s\n' "$*"; }
-info() { printf '  %s\n' "$*"; }
-die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+# What is said is said to a terminal that may be gone: run through the agent's
+# own tunnel, this script loses its connection when the agent restarts. It
+# goes on all the same, and leaves what it did in the journal.
+say()  { printf '%s\n' "$*" 2>/dev/null || true; }
+info() { printf '  %s\n' "$*" 2>/dev/null || true; }
+die()  { printf 'error: %s\n' "$*" >&2 2>/dev/null || true; noted "stopped: $*"; exit 1; }
+# noted leaves a line in the journal: journalctl -t autopanel-agent-install
+noted() { if command -v logger >/dev/null 2>&1; then logger -t autopanel-agent-install -- "$*" 2>/dev/null || true; fi; }
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 is required $2"; }
 
 usage() {
@@ -208,6 +217,9 @@ PUT_BACK=""
 TOUCHED=0
 put_back() {
   [ -n "$KEPT_BIN" ] || [ -n "$KEPT_UNIT" ] || [ "$MADE_UNIT" -eq 1 ] || return 0
+  # Begun, the way back is not stopped halfway: between its stop and its
+  # start the machine has no agent.
+  trap '' INT TERM
   # The new agent, and the try systemd would make of it in a few seconds, are
   # ended first: a unit that reads "active" a moment later would otherwise be
   # taken for the agent that ran, while it is the new one on the old files.
@@ -230,7 +242,7 @@ put_back() {
     if systemctl start "$SVC" >/dev/null 2>&1 && running; then
       PUT_BACK="$PUT_BACK The agent that ran is running again."
     else
-      PUT_BACK="$PUT_BACK THE AGENT THAT RAN DID NOT START AGAIN: journalctl -u $SVC"
+      PUT_BACK="$PUT_BACK THE AGENT THAT RAN IS NOT RUNNING NOW: it did not stay up on what was put back. To start it: systemctl start $SVC. Why it did not: journalctl -u $SVC"
     fi
   fi
 }
@@ -243,11 +255,19 @@ on_exit() {
   fi
   if [ "$HAD_UNIT" -eq 1 ]; then
     put_back
-    [ -z "$PUT_BACK" ] || printf '%s\n' "$PUT_BACK" >&2
+    if [ -n "$PUT_BACK" ]; then
+      printf '%s\n' "$PUT_BACK" >&2 2>/dev/null || true
+      noted "$PUT_BACK"
+    fi
   fi
   exit "$status"
 }
 trap on_exit EXIT
+# A terminal that goes away does not end the run, nor does a reader that
+# stops reading: the agent's restart may be what took them. An interrupt
+# ends it through the way back above.
+trap '' HUP PIPE
+trap 'exit 130' INT TERM
 
 # running reports whether the agent is still up a moment after it was started:
 # one that starts and ends at once is not a start.
@@ -378,6 +398,11 @@ else
   fi
 fi
 DONE=1
+if [ "$HAD_UNIT" -eq 1 ]; then
+  noted "the agent is $VERSION now; it $(systemctl is-active "$SVC" 2>/dev/null || true), $(systemctl is-enabled "$SVC" 2>/dev/null || true)"
+else
+  noted "the agent $VERSION was installed; it $(systemctl is-active "$SVC" 2>/dev/null || true), $(systemctl is-enabled "$SVC" 2>/dev/null || true)"
+fi
 
 say ""
 if [ "$ENROLLED" -eq 1 ]; then
