@@ -175,7 +175,16 @@ func TestTheOldestGoesBeyondTheHundred(t *testing.T) {
 		if q := r.figures("ann"); r.state(all[0]) != drive.Kept || q.Used != 7+50 {
 			t.Fatalf("a hundred: the oldest is %q, used %d", r.state(all[0]), q.Used)
 		}
+		entries := func() int {
+			log, err := r.st.AuditLog(r.ctx, "drive.", 1000)
+			r.must(err)
+			return len(log)
+		}
+		before := entries()
 		all = append(all, r.save("ann", f.ID, 0))
+		if n := entries(); n != before {
+			t.Errorf("%d entries of the audit log more: no member did this", n-before)
+		}
 		if q := r.figures("ann"); r.state(all[0]) != drive.Dead || r.state(all[1]) != drive.Kept || q.Used != 50 {
 			t.Errorf("one more: the oldest is %q, the next %q, used %d", r.state(all[0]), r.state(all[1]), q.Used)
 		}

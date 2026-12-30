@@ -126,7 +126,9 @@ func (d *Drive) RestorePrevious(ctx context.Context, who, id, content int64) (ou
 }
 
 // trimmed makes dead what a file holds beyond its hundred, the oldest first,
-// and gives its bytes back. It runs in the transaction that replaced one.
+// and gives its bytes back. It runs in the transaction that replaced one, and
+// writes nothing in the audit log: it is no act of a member's, and a client that
+// saves every few seconds would fill the log with it.
 func (d *Drive) trimmed(tx Tx, node int64) {
 	over := tx.PreviousOver(node, d.limits.Previous)
 	if len(over) == 0 {
@@ -137,5 +139,7 @@ func (d *Drive) trimmed(tx Tx, node int64) {
 		freed += c.Size
 		tx.SetContent(died(c, d.at()))
 	}
-	d.purged(tx, node, freed, 0, "old contents beyond "+strconv.Itoa(d.limits.Previous))
+	q := tx.Quota()
+	q.Used -= freed
+	tx.SetQuota(q)
 }
