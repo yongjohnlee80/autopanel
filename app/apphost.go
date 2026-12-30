@@ -176,6 +176,9 @@ func (m *apiModule) appSet(ctx context.Context, p AppSettings) (AppSettings, err
 	m.app = next
 	m.mu.Unlock()
 	m.changed() // after the commit only
+	if m.hosted != nil {
+		m.hosted(ctx)
+	}
 	return copyApps(next), nil
 }
 

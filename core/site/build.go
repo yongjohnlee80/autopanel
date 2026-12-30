@@ -414,6 +414,13 @@ func HeldBase(host string, sd SnapDoc) string {
 // documents: /s/<site host>/<address>/.
 const AppPrefix = "/s/"
 
+// AppFilesPrefix is where the gate asks the serving process for a file of the
+// browser applications: this, the kind of application host, then the path as
+// the browser asked for it. No site has such an address (a hidden name is
+// never served), and a browser cannot ask for it: the gate writes the prefix
+// itself, before whatever path it was sent.
+const AppFilesPrefix = "/.autopanel-apps/"
+
 // writeDoc writes one document's source and files into the job's input, and
 // answers its entry in the build's index.
 func (b *Builds) writeDoc(ctx context.Context, job Job, sd SnapDoc, page string) (InputDoc, error) {

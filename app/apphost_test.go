@@ -248,7 +248,17 @@ func TestTheAppHostsAreSetOnlyWhereTheyCanBeServed(t *testing.T) {
 	if f.bumps != bumps || f.m.forApps() != nil {
 		t.Fatal("a refused setting changed something")
 	}
+	hosted := -1 // the hosts that were on as the serving process was looked at
+	f.m.hosted = func(context.Context) { hosted = len(f.m.appHosts()) }
+	defer func() {
+		if hosted != 0 {
+			t.Errorf("after the hosts were turned off, the serving process was looked at with %d of them on", hosted)
+		}
+	}()
 	got, err := f.m.appSet(ctx, AppSettings{Host: " Web.Example.com", AdminHost: "admin.example.com", AdminAllow: []string{"198.51.100.7/24"}})
+	if hosted != 2 {
+		t.Errorf("after the hosts were set, the serving process was looked at with %d of them on, want 2", hosted)
+	}
 	if err != nil || got.Host != webHost || got.AdminHost != adminHost || got.AdminAllow[0] != "198.51.100.0/24" || len(got.Allow) != 0 {
 		t.Fatalf("a good setting: %+v, %v", got, err)
 	}

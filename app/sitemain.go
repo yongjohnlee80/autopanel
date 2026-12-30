@@ -12,8 +12,8 @@ import (
 	hostsite "github.com/yongjohnlee80/autopanel/host/site"
 )
 
-// Site is the serving process (autopanel --site): it reads the live pages,
-// read-only, and answers the gate on a unix socket. It holds no secret and
+// Site is the serving process (autopanel --site): it reads the live pages and
+// the browser applications' files, read-only, and answers the gate on a unix socket. It holds no secret and
 // decides nothing but which file a request names; its unit confines it to
 // that directory and that socket.
 func Site(log *slog.Logger) error {
@@ -32,6 +32,8 @@ func Site(log *slog.Logger) error {
 	if err := os.Chmod(sock, 0o660); err != nil {
 		return err
 	}
-	log.Info("autopanel site serving", "dir", SiteDir(), "socket", sock)
-	return hostsite.NewServer(SiteDir(), SiteAuthSocket()).Serve(l)
+	log.Info("autopanel site serving", "dir", SiteDir(), "apps", AppsDir(), "socket", sock)
+	srv := hostsite.NewServer(SiteDir(), SiteAuthSocket())
+	srv.Apps = AppsDir()
+	return srv.Serve(l)
 }

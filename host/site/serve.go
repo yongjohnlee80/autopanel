@@ -97,6 +97,9 @@ const inertPolicy = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img
 // decides nothing but which file a request names. It holds no secret.
 type Server struct {
 	Dir string // Files.Dir
+	// Apps is where the release put the browser applications' files, a
+	// directory for each kind of application host (apps.go); "": none.
+	Apps string
 	// Auth is the socket the core answers on for held documents (auth.go);
 	// "": none is served, and what the public pages do not hold is missing.
 	Auth string
@@ -191,6 +194,12 @@ func (s Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// a build passes. Not a missing page, so nothing caches it as one.
 			h.Set("Retry-After", "30")
 			s.refuse(w, http.StatusServiceUnavailable)
+			return
+		}
+		if !content && strings.HasPrefix(r.URL.Path, coresite.AppFilesPrefix) {
+			// No site of this name, and a path only the gate writes: a file of
+			// the applications, for one of their hosts.
+			s.serveApps(w, r)
 			return
 		}
 		if !content && strings.HasPrefix(r.URL.Path, coresite.AppPrefix) {
