@@ -99,6 +99,7 @@ func Run(ctx context.Context, dial Dialer, log *slog.Logger) error {
 		}
 	}
 	SetSiteSocket(hello.SiteSocket) // a site's route is served there, whatever a route says
+	SetDriveSocket(hello.DriveSocket)
 	trusted, err := parseTrusted(hello.Trusted)
 	if err != nil {
 		return err
@@ -151,6 +152,8 @@ func Run(ctx context.Context, dial Dialer, log *slog.Logger) error {
 	// A member's read of a site's document, on the app host: a proxied
 	// request like any site's, under the same cap and the same clock.
 	g.api.site = proxied(g.inFlight, trustedNow, requestStall, upgradedStall, siteDocs(trustedNow))
+	// A member's files' bytes, both ways: the same cap and clock again.
+	g.api.drive = proxied(g.inFlight, trustedNow, requestStall, upgradedStall, driveFiles(trustedNow))
 	https := &http.Server{
 		Handler: g.tunnels.or(counted(&g.https, g.api.or(routes))), // no routes: every request is the gate's
 		TLSConfig: &tls.Config{
@@ -296,7 +299,8 @@ func (g *process) follow(ctx context.Context) error {
 				g.trustedNow.Store(&t)
 			}
 			SetSiteSocket(h.SiteSocket) // a core restarted with another setting: its word now
-			g.rev = 0                   // whatever the core holds now, take it
+			SetDriveSocket(h.DriveSocket)
+			g.rev = 0 // whatever the core holds now, take it
 			lost = false
 			g.log.Info("gate: the core is back", "core", h.Version)
 		}

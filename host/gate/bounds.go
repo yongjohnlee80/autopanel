@@ -59,6 +59,7 @@ const (
 	upstreamHeaderBytes = 64 << 10 // an upstream's answer's headers
 	upstreamIdleConns   = 32       // idle connections kept to upstreams, and 4 to one
 	siteIdleConns       = 8        // idle connections kept to the sites' serving process
+	driveIdleConns      = 4        // and to the drive's
 
 	h2Streams      = 16        // streams a connection may have open
 	h2StreamWindow = 128 << 10 // unread upload held of one stream
@@ -94,7 +95,10 @@ const (
 	costSocket   = 2 * (acceptRecvBuffer + acceptSendBuffer)
 	costConnHeap = 96 << 10
 	// A proxied request, beside its connection: its upstream socket, and
-	// what it holds on the heap (its copy buffers, its unread upload).
+	// what it holds on the heap (its copy buffers, its unread upload). A
+	// transfer of the drive's is one of these, whatever the file's size: it
+	// takes one of the same places, so the drive adds only its idle
+	// connections to the sum.
 	costUpstream    = 2 * (upstreamRecvBuffer + upstreamSendBuffer)
 	costProxiedHeap = 512 << 10
 	// A wide grant, live or cooling: its connection's larger buffers.
@@ -131,7 +135,7 @@ const (
 
 // worstKernelBytes is what the kernel may hold for the gate's sockets.
 func worstKernelBytes() int {
-	return (httpsConns+plainConns)*costSocket + (proxyInFlight+upstreamIdleConns+siteIdleConns)*costUpstream + wideGrants*costWide +
+	return (httpsConns+plainConns)*costSocket + (proxyInFlight+upstreamIdleConns+siteIdleConns+driveIdleConns)*costUpstream + wideGrants*costWide +
 		tunnelStreamsTotal*(costTunnelStream-costTunnelHeap) + forwardedConns*costForwarded +
 		udpPairings*costPairing + udpForwards*costUDPPublic +
 		costRetiring
@@ -656,25 +660,35 @@ func newUpstreamTransport() *http.Transport {
 // buffers, the same small bufio buffers, a dial timeout, and an idle pool of
 // its own that the ledger counts. A site's request is a proxied request, so
 // the in-flight cap holds it too.
-var siteTransport = newSiteTransport()
+var siteTransport = newSocketTransport(&siteSocket, errNoSite, siteIdleConns, 90*time.Second, 30*time.Second)
 
-func newSiteTransport() *http.Transport {
+// driveTransport dials the drive's process in the same way. Its answer has no
+// time of its own: an upload is answered once the bucket has made the file,
+// which may take minutes, and the request's clock (requestStall) ends one
+// that waits too long. An idle connection is given up well before the process
+// would close it (a minute): an upload sent on a connection that is just
+// being closed can't be sent again, for its body is gone.
+var driveTransport = newSocketTransport(&driveSocket, errNoDrive, driveIdleConns, 30*time.Second, 0)
+
+// newSocketTransport dials the socket whose path at holds, and fails with
+// none while it holds no path.
+func newSocketTransport(at *atomic.Pointer[string], none error, idle int, idleFor, answer time.Duration) *http.Transport {
 	d := &net.Dialer{Timeout: 5 * time.Second, Control: socketBuffers(upstreamRecvBuffer, upstreamSendBuffer)}
 	return &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			p := siteSocket.Load()
+			p := at.Load()
 			if p == nil || *p == "" {
-				return nil, errNoSite
+				return nil, none
 			}
 			return d.DialContext(ctx, "unix", *p)
 		},
 		ExpectContinueTimeout:  time.Second,
-		ResponseHeaderTimeout:  30 * time.Second,
+		ResponseHeaderTimeout:  answer,
 		MaxResponseHeaderBytes: upstreamHeaderBytes,
-		MaxIdleConns:           siteIdleConns,
-		MaxIdleConnsPerHost:    siteIdleConns,
-		IdleConnTimeout:        90 * time.Second,
+		MaxIdleConns:           idle,
+		MaxIdleConnsPerHost:    idle,
+		IdleConnTimeout:        idleFor,
 		WriteBufferSize:        4 << 10,
 		ReadBufferSize:         4 << 10,
 		ForceAttemptHTTP2:      false,
