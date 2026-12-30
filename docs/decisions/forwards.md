@@ -268,6 +268,11 @@ header setting: asked for there, it is refused, with where to ask instead.
   is. A server that has been broken into reaches no more targets than the file lists, as before,
   and can lie to those that take the header about where a connection came from. A target that
   lets clients in by their address should not take it.
+- **A service that reads the header believes whoever sends one.** So its port that takes the
+  header must be reachable by the agent alone: bound to loopback when the agent runs on the same
+  machine, or let through that machine's firewall from the agent's address only. Reachable by
+  others, it is told any address they like. This is the PROXY protocol's own rule for whoever
+  receives it, and nothing AutoPanel can hold a target to.
 - **A stream that names no client is not carried to such a target:** a route's request names
   none, and neither does a server older than the agent. The target would take that stream's
   first bytes for its header, so the agent refuses, and a route to it answers `502`.

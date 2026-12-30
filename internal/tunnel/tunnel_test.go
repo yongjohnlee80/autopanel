@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"io"
 	"math/rand"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"runtime"
 	"strings"
@@ -607,6 +610,44 @@ func TestAPeerIsTwoAddressesOrNothing(t *testing.T) {
 		if p, err := parsePeer(bad); err == nil {
 			t.Errorf("%q was read as %+v", bad, p)
 		}
+	}
+}
+
+// TestAStreamWhosePeerCannotBeReadIsRefusedAndDialsNothing: a peer that is
+// not two addresses, or that is said twice, is a bad request, and the target
+// is not dialled for it. One that is well said is carried on.
+func TestAStreamWhosePeerCannotBeReadIsRefusedAndDialsNothing(t *testing.T) {
+	dials := 0
+	dial := func(context.Context, string) (net.Conn, error) {
+		dials++
+		return nil, errors.New("no target in this test")
+	}
+	ask := func(peers ...string) int {
+		r := httptest.NewRequest(http.MethodPost, "/"+base64.RawURLEncoding.EncodeToString([]byte("echo")), nil)
+		for _, p := range peers {
+			r.Header.Add(peerHeader, p)
+		}
+		w := httptest.NewRecorder()
+		serveStream(w, r, dial)
+		return w.Code
+	}
+	good := "203.0.113.9:41000 198.51.100.1:25"
+	for what, peers := range map[string][]string{
+		"one address":       {"203.0.113.9:41000"},
+		"no ports":          {"203.0.113.9 198.51.100.1"},
+		"words":             {"client server"},
+		"said twice":        {good, good},
+		"said twice, apart": {good, "192.0.2.1:1 198.51.100.1:25"},
+	} {
+		if code := ask(peers...); code != http.StatusBadRequest {
+			t.Errorf("a peer that is %s: %d; want 400", what, code)
+		}
+	}
+	if dials != 0 {
+		t.Fatalf("the target was dialled %d times for peers that could not be read", dials)
+	}
+	if code := ask(good); code != http.StatusForbidden || dials != 1 { // this test's target refuses: the dial is what is counted
+		t.Fatalf("a peer well said: %d, %d dials; want the target dialled once", code, dials)
 	}
 }
 
