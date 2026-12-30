@@ -2,7 +2,7 @@
   // The drive's page: its lists, and what is done to one entry at a time. After
   // every change the list is read again: the page shows what the core answered,
   // never what it expects.
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { fileAt, Folder, folderAt, may, where } from './folder.js';
   import words from './words/index.js';
   import Ask from './Ask.svelte';
@@ -29,9 +29,9 @@
       undo = null;
       told = failed = '';
       if (to) folder.open(to);
-      figures();
     });
   });
+  onMount(figures);
 
   const title = $derived.by(() => {
     if (!at) return t('no_such');
@@ -42,6 +42,8 @@
 
   const about = (entry) => [entry.kind === 'folder' ? t('folder') : size(entry.size), date(entry.trashed || entry.changed), ...(entry.owner ? [t('of', { name: entry.owner })] : [])].join(' · ');
 
+  // Asked for once, and after what changes them: the gate counts a person's
+  // requests, and a click is to cost one.
   async function figures() {
     try {
       quota = await call('drive.quota', {});
@@ -50,7 +52,7 @@
     }
   }
 
-  /** Makes a change, then reads the list and the figures again. A refusal is
+  /** Makes a change, then reads the list again. A refusal is
    *  thrown to the question that asked, or said over the list. */
   async function change(verb, param, words, thrown = false) {
     failed = '';
@@ -62,7 +64,7 @@
       return false;
     }
     told = words;
-    await Promise.all([folder.again(), figures()]);
+    await Promise.all([folder.again(), ...(verb === 'drive.node.purge' ? [figures()] : [])]);
     return true;
   }
 
