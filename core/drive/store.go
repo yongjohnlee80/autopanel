@@ -110,6 +110,12 @@ type Reads interface {
 
 	Content(id int64) (Content, bool)
 	ContentByTicket(ticket []byte) (Content, bool)
+	// Previous are the kept contents of a file that were replaced after a time,
+	// the latest first (by when, then by ID), after the one given by both (0:
+	// from the first), at most limit. PreviousOver are those beyond the latest
+	// keep of them.
+	Previous(node, since, kept, id int64, limit int) []Content
+	PreviousOver(node int64, keep int) []Content
 	// Uploads are the uploads asked for and not yet whole or dead: member's,
 	// and everyone's.
 	Uploads(member int64) (mine, all int)
