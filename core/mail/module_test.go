@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,7 @@ type fakeStore struct {
 	dkim    map[string]map[string]DKIMRow
 	users   map[string]int64 // the users a join may name, by name
 	boxes   []Box
+	boxSeq  int // the next join's id: never given twice, as the store's are not
 	// onUserID, when set, is called as UserID is asked, before it answers: a
 	// test holds a join there, between its look at the account and its row.
 	onUserID func()
@@ -50,7 +52,7 @@ func (f *fakeStore) Boxes(context.Context) ([]Box, error) {
 	return append([]Box{}, f.boxes...), nil
 }
 
-func (f *fakeStore) BoxJoin(_ context.Context, b Box) error {
+func (f *fakeStore) BoxJoin(_ context.Context, b Box) (Box, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	known := false
@@ -60,23 +62,24 @@ func (f *fakeStore) BoxJoin(_ context.Context, b Box) error {
 		}
 	}
 	if !known {
-		return ErrNoSuchUser
+		return Box{}, ErrNoSuchUser
 	}
 	for _, have := range f.boxes {
 		if have.UserID == b.UserID || have.Account == b.Account {
-			return ErrBoxTaken
+			return Box{}, ErrBoxTaken
 		}
 	}
-	b.Gen, b.WayID, b.WayMade = 1, "", 0
+	f.boxSeq++
+	b.ID, b.Gen, b.WayID, b.WayMade = "box-"+strconv.Itoa(f.boxSeq), 1, "", 0
 	f.boxes = append(f.boxes, b)
-	return nil
+	return b, nil
 }
 
 func (f *fakeStore) BoxStep(_ context.Context, was Box, state, wayID string, wayMade int64) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i, have := range f.boxes {
-		if have.UserID == was.UserID && have.Account == was.Account && have.Gen == was.Gen {
+		if have.ID == was.ID && have.UserID == was.UserID && have.Account == was.Account && have.Gen == was.Gen {
 			f.boxes[i].State, f.boxes[i].WayID, f.boxes[i].WayMade, f.boxes[i].Gen = state, wayID, wayMade, have.Gen+1
 			return true, nil
 		}
@@ -88,7 +91,7 @@ func (f *fakeStore) BoxEnd(_ context.Context, was Box) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for i, have := range f.boxes {
-		if have.UserID == was.UserID && have.Account == was.Account && have.Gen == was.Gen {
+		if have.ID == was.ID && have.UserID == was.UserID && have.Account == was.Account && have.Gen == was.Gen {
 			f.boxes = append(f.boxes[:i], f.boxes[i+1:]...)
 			return true, nil
 		}

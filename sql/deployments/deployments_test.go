@@ -599,9 +599,10 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	}
 }
 
-// checkMailBox checks what 000014 makes the store itself keep of a join: one
-// mailbox a user and one user a mailbox, no join for a user that is not
-// there, and a user who has one is not removed until it is ended.
+// checkMailBox checks what 000014 makes the store itself keep of a join: an
+// id of its own that no other join has, one mailbox a user and one user a
+// mailbox, no join for a user that is not there, and a user who has one is not
+// removed until it is ended.
 func checkMailBox(t *testing.T, ctx context.Context, db dao.DataConn) {
 	t.Helper()
 	exec := func(q string) error {
@@ -616,12 +617,14 @@ func checkMailBox(t *testing.T, ctx context.Context, db dao.DataConn) {
 	}
 	user := func(name string) string { return "(SELECT id FROM app_user WHERE name = '" + name + "')" }
 	join := func(who, account string) string {
-		return "INSERT INTO mail_box(user_id, account, address, state, joined_at, joined_by) VALUES (" + who + ", '" + account + "', '" + account + "@example.com', 'joining', 0, 'admin')"
+		return "INSERT INTO mail_box(id, user_id, account, address, state, joined_at, joined_by) VALUES ('id-" + account + "', " + who + ", '" + account + "', '" + account + "@example.com', 'joining', 0, 'admin')"
 	}
 	must("INSERT INTO app_user(name, created_at) VALUES ('mia', 0)")
 	must("INSERT INTO app_user(name, created_at) VALUES ('noa', 0)")
 	must(join(user("mia"), "b"))
 	for what, q := range map[string]string{
+		"a join with another's id":      "INSERT INTO mail_box(id, user_id, account, address, state, joined_at, joined_by) VALUES ('id-b', " + user("noa") + ", 'e', 'e@example.com', 'joining', 0, 'root')",
+		"a join with no id":             "INSERT INTO mail_box(user_id, account, address, state, joined_at, joined_by) VALUES (" + user("noa") + ", 'f', 'f@example.com', 'joining', 0, 'root')",
 		"a second mailbox for one user": join(user("mia"), "c"),
 		"a second user for one mailbox": join(user("noa"), "b"),
 		"a join for no user":            join("999999", "d"),

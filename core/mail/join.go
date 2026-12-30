@@ -25,9 +25,10 @@ var (
 	ErrAccountJoined = errors.New("mail: the account is joined to a user")
 	// ErrHasJoins: mail still has a mailbox joined to a user.
 	ErrHasJoins = errors.New("mail: a mailbox is still joined to a user")
-	// ErrBoxWhich: more than one join was made at the address, and the ask
-	// does not say whose is meant.
-	ErrBoxWhich = errors.New("mail: more than one join was made at that address")
+	// ErrBoxWhich: the address alone does not say which join is meant: more
+	// than one was made at it, or the mail server did not answer which
+	// account is there now.
+	ErrBoxWhich = errors.New("mail: the address alone does not say which join is meant")
 )
 
 // JoinAsk is mail.account.join's param.
@@ -36,12 +37,15 @@ type JoinAsk struct {
 	User    string `json:"user"`
 }
 
-// JoinView is a join, as its verbs answer it. Address is the address the join
-// was made at. Checked: the mail server answered for this view; then Gone
-// says it lists no such mailbox (it was removed there, or is its
-// administrator's now), and Now is the account's address when it is no longer
-// that one. Without Checked neither is known.
+// JoinView is a join, as its verbs answer it. ID is the join's own name, which
+// no other join has or will have: an end that names it ends that join or
+// nothing. Address is the address the join was made at. Checked: the mail
+// server answered for this view; then Gone says it lists no such mailbox (it
+// was removed there, or is its administrator's now), and Now is the
+// account's address when it is no longer that one. Without Checked neither
+// is known.
 type JoinView struct {
+	ID      string `json:"id"`
 	Address string `json:"address"`
 	User    string `json:"user"`
 	State   string `json:"state"`
@@ -79,7 +83,7 @@ func (m *Module) joins(ctx context.Context, _ struct{}) ([]JoinView, error) {
 	}
 	out := make([]JoinView, 0, len(boxes))
 	for _, b := range boxes {
-		v := JoinView{Address: b.Address, User: b.UserName, State: b.State, Checked: checked}
+		v := JoinView{ID: b.ID, Address: b.Address, User: b.UserName, State: b.State, Checked: checked}
 		if checked {
 			i := slices.IndexFunc(accounts, func(a provider.Account) bool { return a.ID == b.Account && !a.Admin })
 			if i < 0 {
@@ -117,8 +121,8 @@ func (m *Module) join(ctx context.Context, p JoinAsk) (JoinView, error) {
 	if !found {
 		return JoinView{}, ErrNoSuchUser
 	}
-	b := Box{UserID: id, Account: a.ID, Address: a.Address, State: BoxJoining, Gen: 1, JoinedAt: m.now().Unix(), JoinedBy: audit.Actor(ctx)}
-	if err := m.store.BoxJoin(ctx, b); err != nil {
+	b, err := m.store.BoxJoin(ctx, Box{UserID: id, Account: a.ID, Address: a.Address, State: BoxJoining, JoinedAt: m.now().Unix(), JoinedBy: audit.Actor(ctx)})
+	if err != nil {
 		return JoinView{}, err
 	}
 	// What a join needs at the mail server is made here, once there is any.
@@ -129,13 +133,15 @@ func (m *Module) join(ctx context.Context, p JoinAsk) (JoinView, error) {
 	if !moved {
 		return JoinView{}, ErrNoBox // ended by another hand between the two writes: nothing is left to finish
 	}
-	return JoinView{Address: a.Address, User: user, State: BoxJoined, Checked: true}, nil
+	return JoinView{ID: b.ID, Address: a.Address, User: user, State: BoxJoined, Checked: true}, nil
 }
 
-// UnjoinAsk is mail.account.unjoin's param: the join's user, its address, or
-// both. A user has one join, so the user alone names it.
+// UnjoinAsk is mail.account.unjoin's param: the join's id, its user, its
+// address, or any of them together. The id names one join and no other, ever;
+// a user has one join at a time, so the user names it too.
 type UnjoinAsk struct {
-	Address string `json:"address"`
+	ID      string `json:"id,omitempty"`
+	Address string `json:"address,omitempty"`
 	User    string `json:"user,omitempty"`
 }
 
@@ -149,11 +155,11 @@ func (m *Module) unjoin(ctx context.Context, p UnjoinAsk) (struct{}, error) {
 	}
 	m.boxMu.Lock()
 	defer m.boxMu.Unlock()
-	address, user := strings.ToLower(strings.TrimSpace(p.Address)), strings.TrimSpace(p.User)
-	if address == "" && user == "" {
+	id, address, user := strings.TrimSpace(p.ID), strings.ToLower(strings.TrimSpace(p.Address)), strings.TrimSpace(p.User)
+	if id == "" && address == "" && user == "" {
 		return struct{}{}, ErrNoBox
 	}
-	b, err := m.pick(ctx, address, user)
+	b, err := m.pick(ctx, id, address, user)
 	if err != nil {
 		return struct{}{}, err
 	}
@@ -181,34 +187,55 @@ func (m *Module) unjoin(ctx context.Context, p UnjoinAsk) (struct{}, error) {
 // pick is the join an end names. An address alone does not always name one:
 // an account removed at the mail server and made again at the same address
 // is another account, and each may have been joined in its time; and an
-// account may have been given another address there since it was joined. A
-// user has one join, so the user's name with the address names it exactly.
+// account may have been given another address there since it was joined.
 //
-//   - With a user: that user's join. When an address is given too, it must
-//     be that join's: made at it, or its account is the one the mail server
-//     has there now. The user alone asks the mail server nothing.
-//   - With an address alone: the join of the account the mail server has
-//     there now; with none, the one join that was made at that address. Two
-//     such joins are not chosen between: the user is asked for.
-func (m *Module) pick(ctx context.Context, address, user string) (Box, error) {
+//   - With an id: that join, and no other. A user given with it must be its
+//     user. An end that names a join read a moment ago ends that join or
+//     nothing: one ended and made again since has another id.
+//   - With a user: that user's join. An address given too must be that
+//     join's: made at it, or its account is the one the mail server has there
+//     now. The user alone asks the mail server nothing.
+//   - With an address alone, the mail server must answer: the join meant is
+//     that of the account it has there now; with none joined there, the one
+//     join that was made at that address. When it does not answer, what it
+//     would have said is not guessed, and the user is asked for: the same
+//     address would otherwise name one join with the server up and another
+//     with it down. Two joins made at one address are not chosen between
+//     either.
+func (m *Module) pick(ctx context.Context, id, address, user string) (Box, error) {
 	boxes, err := m.store.Boxes(ctx)
 	if err != nil {
 		return Box{}, err
+	}
+	if id != "" {
+		for _, b := range boxes {
+			if b.ID == id && (user == "" || b.UserName == user) {
+				return b, nil
+			}
+		}
+		return Box{}, ErrNoBox
 	}
 	if user != "" {
 		for _, b := range boxes {
 			if b.UserName != user {
 				continue
 			}
-			if address == "" || b.Address == address || m.nowAt(ctx, address) == b.Account {
+			if address == "" || b.Address == address {
+				return b, nil
+			}
+			if now, known := m.nowAt(ctx, address); known && now == b.Account {
 				return b, nil
 			}
 		}
 		return Box{}, ErrNoBox
 	}
-	if id := m.nowAt(ctx, address); id != "" {
+	now, known := m.nowAt(ctx, address)
+	if !known {
+		return Box{}, ErrBoxWhich
+	}
+	if now != "" {
 		for _, b := range boxes {
-			if b.Account == id {
+			if b.Account == now {
 				return b, nil
 			}
 		}
@@ -228,24 +255,27 @@ func (m *Module) pick(ctx context.Context, address, user string) (Box, error) {
 	return Box{}, ErrBoxWhich
 }
 
-// nowAt is the mail server's id of the mailbox now at address: "" when it
-// has none there, when the address is of no mail domain, and when the server
-// cannot be asked. It is asked only to tell joins apart, and an end goes on
-// without its answer.
-func (m *Module) nowAt(ctx context.Context, address string) string {
-	c, err := m.ready(ctx)
-	if err != nil {
-		return ""
-	}
+// nowAt is the mail server's id of the mailbox now at address, and whether
+// the server said: "" and known when it has no mailbox there (or the address
+// is of no mail domain), and not known when it could not be asked or did not
+// answer. The two are never taken for each other.
+func (m *Module) nowAt(ctx context.Context, address string) (id string, known bool) {
 	local, domain, err := m.address(ctx, address)
 	if err != nil {
-		return ""
+		return "", errors.Is(err, ErrBadAddress) // no mail domain's address: no mailbox there, and no need to ask
+	}
+	c, err := m.ready(ctx)
+	if err != nil {
+		return "", false
 	}
 	a, _, err := m.find(ctx, c, local, domain)
-	if err != nil {
-		return ""
+	switch {
+	case err == nil:
+		return a.ID, true
+	case errors.Is(err, ErrNoAccount), errors.Is(err, ErrAdminAccount), errors.Is(err, ErrBadAddress):
+		return "", true // the server answered: no mailbox of a member's is there
 	}
-	return a.ID
+	return "", false
 }
 
 // joinOf is the join of the account with that id at the mail server, if it

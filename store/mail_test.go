@@ -41,13 +41,14 @@ func TestAJoinIsOneUsersAndOneMailboxs(t *testing.T) {
 			}
 
 			join := func(user int64, account string) error {
-				return ms.BoxJoin(ctx, mail.Box{UserID: user, Account: account, Address: account + "@example.com", State: mail.BoxJoining, JoinedAt: 10, JoinedBy: "root"})
+				_, err := ms.BoxJoin(ctx, mail.Box{UserID: user, Account: account, Address: account + "@example.com", State: mail.BoxJoining, JoinedAt: 10, JoinedBy: "root"})
+				return err
 			}
 			if err := join(ana.ID, "b"); err != nil {
 				t.Fatal(err)
 			}
 			first := only()
-			if first.UserID != ana.ID || first.UserName != "ana" || first.Account != "b" || first.Address != "b@example.com" || first.State != mail.BoxJoining ||
+			if len(first.ID) != 32 || first.UserID != ana.ID || first.UserName != "ana" || first.Account != "b" || first.Address != "b@example.com" || first.State != mail.BoxJoining ||
 				first.Gen != 1 || first.WayID != "" || first.WayMade != 0 || first.JoinedAt != 10 || first.JoinedBy != "root" {
 				t.Fatalf("the row as written: %+v", first)
 			}
@@ -103,6 +104,37 @@ func TestAJoinIsOneUsersAndOneMailboxs(t *testing.T) {
 			if bs, err := ms.Boxes(ctx); err != nil || len(bs) != 0 {
 				t.Fatalf("after the end: %+v, %v", bs, err)
 			}
+
+			// The same user joined to the same account again is another join.
+			// It begins at the first generation again and reaches the second
+			// as the one before did, so only its id tells them apart: what
+			// was read of the join before changes nothing of this one.
+			if err := join(ana.ID, "b"); err != nil {
+				t.Fatal(err)
+			}
+			again := only()
+			if again.ID == first.ID || again.Gen != 1 {
+				t.Fatalf("the join made again: id %q (the one before: %q), generation %d", again.ID, first.ID, again.Gen)
+			}
+			if ok, err := ms.BoxStep(ctx, first, mail.BoxBroken, "", 0); err != nil || ok {
+				t.Fatalf("a step that names the join before, at this one's generation: %v, %v; want it to change nothing", ok, err)
+			}
+			if ok, err := ms.BoxStep(ctx, again, mail.BoxJoined, "w2", 200); err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+			if ok, err := ms.BoxStep(ctx, second, mail.BoxBroken, "", 0); err != nil || ok {
+				t.Fatalf("a step that names the join before, at this one's second generation: %v, %v; want it to change nothing", ok, err)
+			}
+			if ok, err := ms.BoxEnd(ctx, second); err != nil || ok {
+				t.Fatalf("an end that names the join before, at this one's second generation: %v, %v; want it to change nothing", ok, err)
+			}
+			now := only()
+			if now.ID != again.ID || now.State != mail.BoxJoined || now.WayID != "w2" || now.Gen != 2 {
+				t.Fatalf("the join made again, after writes that named the one before: %+v", now)
+			}
+			if ok, err := ms.BoxEnd(ctx, now); err != nil || !ok {
+				t.Fatalf("the end of the join made again: %v, %v", ok, err)
+			}
 			if err := s.Users().RemoveUser(ctx, ana.ID); err != nil {
 				t.Fatalf("removing the user once the join is ended: %v", err)
 			}
@@ -153,12 +185,13 @@ func TestAJoinAndARemovalOfItsUserAtOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = held.Rollback() }()
-			if _, err := held.ExecContext(ctx, "INSERT INTO mail_box(user_id, account, address, state, joined_at, joined_by) VALUES ($1, $2, 'x@example.com', 'joined', 0, 'the test')", other.ID, account); err != nil {
+			if _, err := held.ExecContext(ctx, "INSERT INTO mail_box(id, user_id, account, address, state, joined_at, joined_by) VALUES ($3, $1, $2, 'x@example.com', 'joined', 0, 'the test')", other.ID, account, "held-"+account); err != nil {
 				t.Fatal(err)
 			}
 			joined, removed := make(chan error, 1), make(chan error, 1)
 			go func() {
-				joined <- ms.BoxJoin(ctx, mail.Box{UserID: u.ID, Account: account, Address: "ana@example.com", State: mail.BoxJoining, JoinedAt: 1, JoinedBy: "root"})
+				_, err := ms.BoxJoin(ctx, mail.Box{UserID: u.ID, Account: account, Address: "ana@example.com", State: mail.BoxJoining, JoinedAt: 1, JoinedBy: "root"})
+				joined <- err
 			}()
 			waitsForALock(t, s, "INSERT INTO mail_box")
 			go func() { removed <- s.Users().RemoveUser(ctx, u.ID) }()
@@ -199,7 +232,8 @@ func TestAJoinAndARemovalOfItsUserAtOnce(t *testing.T) {
 			go func() { removed <- s.Users().RemoveUser(ctx, u.ID) }()
 			waitsForALock(t, s, "DELETE FROM secret")
 			go func() {
-				joined <- ms.BoxJoin(ctx, mail.Box{UserID: u.ID, Account: account + "-2", Address: "ben@example.com", State: mail.BoxJoining, JoinedAt: 1, JoinedBy: "root"})
+				_, err := ms.BoxJoin(ctx, mail.Box{UserID: u.ID, Account: account + "-2", Address: "ben@example.com", State: mail.BoxJoining, JoinedAt: 1, JoinedBy: "root"})
+				joined <- err
 			}()
 			waitsForALock(t, s, "SELECT 1 FROM app_user WHERE id = $1 FOR SHARE")
 			if err := held2.Rollback(); err != nil {

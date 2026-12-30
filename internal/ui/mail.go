@@ -51,9 +51,11 @@ type mailPanes struct {
 	dnsAt                int
 
 	// The joins, as far as this role may read them. joinOf is a listed
-	// account's join, by the account's address. joinOnly are the joins with
-	// no account to show beside: the mail server no longer lists the mailbox,
-	// or could not be asked. Their rows come after the accounts', so no row of
+	// account's join, by the join's own id: the id the daemon put on the
+	// account's row and on the join, never an address, which two reads a
+	// moment apart may find at different accounts. joinOnly are the joins no
+	// listed account names: the mail server no longer lists the mailbox, or
+	// could not be asked. Their rows come after the accounts', so no row of
 	// theirs is ever an index into accountList: an action on an account cannot
 	// reach one, and act on whatever account has that address now.
 	joinOf       map[string]mail.JoinView
@@ -183,23 +185,26 @@ func (h *host) loadMail() {
 	})
 }
 
-// pairJoins puts each join beside its account, or by itself. A join is its
-// account's only when the daemon saw that account at the mail server: by the
-// address it has now. One whose mailbox is gone, one the daemon could not
-// check, and every join when the accounts could not be read, stand alone.
+// pairJoins puts each join beside its account, or by itself. A join is an
+// account's only when that account's own row names it, by the join's id: the
+// daemon put the id there from one look at the mail server. The accounts and
+// the joins are two reads, and an address may be another account's between
+// them, so nothing is paired by address. A join no listed account names
+// stands alone: its mailbox is gone, or the two reads disagree, or the
+// accounts could not be read at all.
 func pairJoins(accounts []mail.AccountView, joins []mail.JoinView, down bool) (map[string]mail.JoinView, []mail.JoinView) {
-	live := map[string]bool{}
-	for _, a := range accounts {
-		live[a.Address] = true
+	named := map[string]bool{}
+	if !down {
+		for _, a := range accounts {
+			if a.JoinID != "" {
+				named[a.JoinID] = true
+			}
+		}
 	}
 	of, only := map[string]mail.JoinView{}, []mail.JoinView(nil)
 	for _, j := range joins {
-		at := j.Address
-		if j.Now != "" {
-			at = j.Now
-		}
-		if !down && j.Checked && !j.Gone && live[at] {
-			of[at] = j
+		if named[j.ID] {
+			of[j.ID] = j
 		} else {
 			only = append(only, j)
 		}
@@ -360,7 +365,7 @@ func (h *host) mailAccountDetail() string {
 // nothing and is an administrator's to end. A role that may not read users'
 // names is told that the mailbox is joined, and no more.
 func userText(h *host, a mail.AccountView) string {
-	j, named := h.mail.joinOf[a.Address]
+	j, named := h.mail.joinOf[a.JoinID]
 	switch {
 	case a.Join == "":
 		return orDash("")
@@ -988,14 +993,16 @@ func (h *host) mailAccountForward(row int) error {
 // first, so that each answer is one change and none is left half made.
 func (h *host) mailAccountUser(row int) error {
 	// Of an account: its join, when this role may read whose it is. Of a row
-	// that is only a join: that join, which is never whole.
-	var addr, was string
+	// that is only a join: that join, which is never whole. The join's id is
+	// kept from what was read, and is what an end names.
+	var addr, was, id string
 	whole := false
 	if j, ok := h.joinOnlyAt(row); ok {
-		addr, was = j.Address, j.User
+		addr, was, id = j.Address, j.User, j.ID
 	} else if row >= 0 && row < len(h.mail.accountList) {
 		a := h.mail.accountList[row]
-		addr, was, whole = a.Address, h.mail.joinOf[a.Address].User, a.Join == mail.BoxJoined
+		j := h.mail.joinOf[a.JoinID]
+		addr, was, id, whole = a.Address, j.User, j.ID, a.Join == mail.BoxJoined
 	} else {
 		h.say(h.tr("autopanel.notice.mail.none"))
 		return nil
@@ -1018,9 +1025,9 @@ func (h *host) mailAccountUser(row int) error {
 		h.busy = true
 		h.background(func(ctx context.Context) error {
 			if user == "" {
-				// The user's name with the address: two joins may have been
-				// made at one address, and the selected row is one of them.
-				return h.client.MailUnjoin(ctx, addr, was)
+				// The join that was on screen, by its id, and its user: one
+				// ended and made again since has another id, and is not ended.
+				return h.client.MailUnjoin(ctx, id, was)
 			}
 			_, err := h.client.MailJoin(ctx, addr, user)
 			return err

@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"strconv"
 
@@ -247,7 +249,7 @@ func (ms mailStore) UserID(ctx context.Context, name string) (int64, bool, error
 	return id, true, errors.Join(rows.Scan(&id), rows.Err())
 }
 
-const boxColumns = "b.user_id, u.name, b.account, b.address, b.state, b.gen, b.way_id, b.way_made, b.joined_at, b.joined_by"
+const boxColumns = "b.id, b.user_id, u.name, b.account, b.address, b.state, b.gen, b.way_id, b.way_made, b.joined_at, b.joined_by"
 
 // Boxes are the joins of users to mailboxes, by address.
 func (ms mailStore) Boxes(ctx context.Context) ([]mail.Box, error) {
@@ -259,7 +261,7 @@ func (ms mailStore) Boxes(ctx context.Context) ([]mail.Box, error) {
 	out := []mail.Box{}
 	for rows.Next() {
 		var b mail.Box
-		if err := rows.Scan(&b.UserID, &b.UserName, &b.Account, &b.Address, &b.State, &b.Gen, &b.WayID, &b.WayMade, &b.JoinedAt, &b.JoinedBy); err != nil {
+		if err := rows.Scan(&b.ID, &b.UserID, &b.UserName, &b.Account, &b.Address, &b.State, &b.Gen, &b.WayID, &b.WayMade, &b.JoinedAt, &b.JoinedBy); err != nil {
 			return nil, err
 		}
 		out = append(out, b)
@@ -267,21 +269,37 @@ func (ms mailStore) Boxes(ctx context.Context) ([]mail.Box, error) {
 	return out, rows.Err()
 }
 
-// BoxJoin writes a join's row at its first generation. The user's row is
-// held until the row is written (holdUser): a removal of the user then either
-// sees the join and is refused, or has committed and the join finds no user.
-// Without the hold the removal could pass its own look, meet the new row at
-// its delete, and fail on the table's own refusal.
-func (ms mailStore) BoxJoin(ctx context.Context, b mail.Box) error {
-	return ms.s.tx(ctx, func(tx dao.TxConn) error {
+// boxID makes a join's id: 128 random bits. It is the store that names a
+// join, so that no caller can give one a name another had.
+func boxID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+// BoxJoin writes a join's row at its first generation, under an id made
+// here, and answers the row as written. The user's row is held until the row
+// is written (holdUser): a removal of the user then either sees the join and
+// is refused, or has committed and the join finds no user. Without the hold
+// the removal could pass its own look, meet the new row at its delete, and
+// fail on the table's own refusal.
+func (ms mailStore) BoxJoin(ctx context.Context, b mail.Box) (mail.Box, error) {
+	id, err := boxID()
+	if err != nil {
+		return mail.Box{}, err
+	}
+	b.ID, b.Gen, b.WayID, b.WayMade = id, 1, "", 0
+	err = ms.s.tx(ctx, func(tx dao.TxConn) error {
 		if err := ms.s.holdUser(ctx, tx, b.UserID); err != nil {
 			if errors.Is(err, auth.ErrNoUser) {
 				return mail.ErrNoSuchUser
 			}
 			return err
 		}
-		res, err := tx.ExecContext(ctx, ms.s.q(`INSERT INTO mail_box(user_id, account, address, state, joined_at, joined_by)
-VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`), b.UserID, b.Account, b.Address, b.State, b.JoinedAt, b.JoinedBy)
+		res, err := tx.ExecContext(ctx, ms.s.q(`INSERT INTO mail_box(id, user_id, account, address, state, joined_at, joined_by)
+VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`), b.ID, b.UserID, b.Account, b.Address, b.State, b.JoinedAt, b.JoinedBy)
 		if err != nil {
 			return err
 		}
@@ -292,16 +310,22 @@ VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`), b.UserID, b.Account, b.Addre
 		}
 		return ms.audit(ctx, tx, "mail.box."+b.State, "user "+strconv.FormatInt(b.UserID, 10)+" mailbox "+b.Address)
 	})
+	if err != nil {
+		return mail.Box{}, err
+	}
+	return b, nil
 }
 
 // BoxStep moves the row was names to state, with that app password, and adds
 // one to its generation. It changes the row only when it is still the one
-// that was read: the same user, account and generation.
+// that was read: the same join, by its id, with its user and account, at the
+// same generation. The generation alone would not tell a join from the next
+// one of the same user and account, which begins at 1 again.
 func (ms mailStore) BoxStep(ctx context.Context, was mail.Box, state, wayID string, wayMade int64) (bool, error) {
 	moved := false
 	err := ms.s.tx(ctx, func(tx dao.TxConn) error {
 		res, err := tx.ExecContext(ctx, ms.s.q(`UPDATE mail_box SET state = ?, way_id = ?, way_made = ?, gen = gen + 1
-WHERE user_id = ? AND account = ? AND gen = ?`), state, wayID, wayMade, was.UserID, was.Account, was.Gen)
+WHERE id = ? AND user_id = ? AND account = ? AND gen = ?`), state, wayID, wayMade, was.ID, was.UserID, was.Account, was.Gen)
 		if err != nil {
 			return err
 		}
@@ -319,7 +343,7 @@ WHERE user_id = ? AND account = ? AND gen = ?`), state, wayID, wayMade, was.User
 func (ms mailStore) BoxEnd(ctx context.Context, was mail.Box) (bool, error) {
 	ended := false
 	err := ms.s.tx(ctx, func(tx dao.TxConn) error {
-		res, err := tx.ExecContext(ctx, ms.s.q("DELETE FROM mail_box WHERE user_id = ? AND account = ? AND gen = ?"), was.UserID, was.Account, was.Gen)
+		res, err := tx.ExecContext(ctx, ms.s.q("DELETE FROM mail_box WHERE id = ? AND user_id = ? AND account = ? AND gen = ?"), was.ID, was.UserID, was.Account, was.Gen)
 		if err != nil {
 			return err
 		}
