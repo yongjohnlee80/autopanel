@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/yongjohnlee80/autopanel/core/drive/storage"
 )
 
 // late is a core that accepts a renewal when the test lets it: every one that
@@ -134,5 +136,63 @@ func TestTheLeasesTimerLooksAgain(t *testing.T) {
 	soon(t, "the upload's end", u.ctx.Done())
 	if !errors.Is(context.Cause(u.ctx), errLease) {
 		t.Errorf("it ended by %v", context.Cause(u.ctx))
+	}
+}
+
+// TestACallCarriesItsLease: each request a call to the bucket makes is looked
+// at by Reach as it leaves (While), so the context of the call must say when
+// the lease ended after the call had begun.
+func TestACallCarriesItsLease(t *testing.T) {
+	u := leasedSender(nil, time.Minute)
+	err := u.call(time.Minute, func(ctx context.Context) error {
+		if err := still(ctx); err != nil {
+			t.Errorf("a lease that stands: %v", err)
+		}
+		u.lapse()
+		return still(ctx)
+	})
+	if !errors.Is(err, errLease) {
+		t.Errorf("the lease ended during the call, and a request of it would leave: %v", err)
+	}
+}
+
+// ending is a core that answers an upload's end as it is told.
+type ending struct {
+	Asker
+	st  Status
+	err error
+}
+
+func (e *ending) Abort(context.Context, AttemptAsk) (Status, error) { return e.st, e.err }
+
+// removals is a bucket that says what was removed.
+type removals struct {
+	storage.Store
+	objects []string
+}
+
+func (r *removals) Remove(_ context.Context, object string) error {
+	r.objects = append(r.objects, object)
+	return nil
+}
+
+// TestAFailedUploadsObjectWaitsForTheCoresWord: it is removed when the core
+// says that the content is dead, and left when it says anything else or
+// nothing, for it may be a file's.
+func TestAFailedUploadsObjectWaitsForTheCoresWord(t *testing.T) {
+	for name, c := range map[string]struct {
+		st   Status
+		err  error
+		gone bool
+	}{"dead": {st: OK, gone: true}, "stopped": {st: Stopped}, "can't answer": {st: Unavailable}, "no answer": {err: ErrCoreDown}} {
+		bucket := &removals{}
+		u := leasedSender(&ending{st: c.st, err: c.err}, time.Minute)
+		u.s.base = context.Background()
+		u.v = &vault{store: bucket}
+		u.c.Object = "o"
+		u.s.giveUp(u, nil)
+		if gone := len(bucket.objects) == 1 && bucket.objects[0] == "o"; gone != c.gone || len(bucket.objects) > 1 {
+			t.Errorf("%s: removed %q", name, bucket.objects)
+		}
 	}
 }
