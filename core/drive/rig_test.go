@@ -116,6 +116,9 @@ func (r *rig) drives() drive.Store    { return r.st.Drives() }
 func (r *rig) must(err error)         { r.t.Helper(); r.is(err, nil) }
 func (r *rig) cookie(n string) string { return "cookie of " + n }
 
+// must2 is must for a call that answers something too.
+func (r *rig) must2(_ any, err error) { r.t.Helper(); r.is(err, nil) }
+
 // is fails the test unless err is want (nil: no error).
 func (r *rig) is(err, want error) {
 	r.t.Helper()

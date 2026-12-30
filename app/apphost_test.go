@@ -564,7 +564,7 @@ func TestTheSessionVerbsAreExactlyThese(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "auth.passphrase.change auth.session.end auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.whoami" +
-		" drive.folder.add drive.get drive.list drive.node.move drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.quota.set drive.remove drive.set drive.share.list drive.share.set drive.usage"
+		" drive.folder.add drive.get drive.list drive.node.move drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.quota.set drive.remove drive.set drive.share.list drive.share.set drive.upload.begin drive.usage"
 	// The drive's administration is the admin host's: an app host's session
 	// never reaches it, whatever its role.
 	adminOnly := "drive.get drive.quota.set drive.remove drive.set drive.usage"
