@@ -232,11 +232,14 @@ func (s *Server) sweepUploads(ctx context.Context, v *vault, failed *troubles) (
 		}
 		var names []string
 		for _, u := range page {
-			if isContent(u.Object) && !listed[u.Object] {
+			if isContent(u.Object) {
 				listed[u.Object] = true
 				names = append(names, u.Object)
 			}
 		}
+		// Once a page, and again on the next: an object's uploads can go on there.
+		slices.Sort(names)
+		names = slices.Compact(names)
 		unsent := map[string]bool{}
 		for some := range slices.Chunk(names, namesAsked) {
 			got, st, err := s.core.Unsent(ctx, some)
