@@ -148,8 +148,10 @@ trusts. It is never written into the code: another network backend (pasta) forwa
 **So the mail stack runs Stalwart alone:** a second service in it would share that network, and
 could send Stalwart a forged PROXY header container to container, past the gate and the loopback
 rule. Its review refuses a second service (`mail-one-service`), and the bootstrap trusts the subnet
-only when Podman lists Stalwart's container alone on it. Webmail, when it comes, is a stack of its
-own.
+only when Podman lists Stalwart's container alone on it. Webmail does not join that stack either:
+it is to be a page of AutoPanel's own, served by a process of AutoPanel's that reaches the mail
+server as the core does (decided, not built; a member's mailbox is a join, below, is its first
+part).
 
 **Sealed under the master key:** mail's settings, Stalwart's administrator and the core's API key,
 in the store's secret table, as the Cloudflare token is. With the vault locked, set-up and the
@@ -410,11 +412,59 @@ way out to port 25, which the provider may block. The hourly pass reads both and
 **In the code:** `core/mail/sync.go` (`syncReachability`, `Findings`), `host/mail/host.go`
 (`ReverseNames`, `SMTPOut`), `host/gate/stream.go` (`probe`), `app/checks.go`.
 
+## A member's mailbox is a join
+
+**Decided:** `mail.account.join` (`mail.admin`) joins one user of AutoPanel to one mail account,
+and `mail.account.unjoin` ends the join. One mailbox a user, and one user a mailbox. For now a
+join says whose a mailbox is and nothing more: the mail page that will open it for that user, and
+the app password a join will make for that page, are later steps.
+
+- **A join is a row** (`mail_box`): the user's id, the mail server's id of the account, the address
+  it had when it was joined, the row's state and its generation. The user is held by id, not by
+  name: a user made again under an old name is another user.
+- **The store and the mail server cannot commit together, so a join is journaled.** Its row says how
+  far it got: `joining`, `joined`, `ending`, and `broken` for a join whose account is no longer the
+  one that was joined. Every write of a row names the user, the account and the generation it read,
+  and one that finds another row changes nothing. A join left half ended is ended by asking again.
+- **Three removals wait for a join to be ended first:** a joined user's (`auth.has_mailbox`), a
+  joined account's (`mail.account_joined`) and mail's own, while any join exists, whatever its
+  state (`mail.has_joins`). Ending a join will have work to do at the mail server, and none of
+  the three is left to finish it. Mail's removal asks the store and not the mail server, so a
+  join whose account is already gone there stops it too.
+- **A join and a removal of its user at the same moment end in words an administrator can act
+  on,** on both stores. The join holds the user's row until its own is written, and a removal
+  takes that row before it reads what the user owns. So the removal waits and is refused as a
+  joined user's removal is, or the join waits and finds no user. Were the row taken only at the
+  removal's delete, the removal would pass its look before the join committed, and end on the
+  database's own refusal.
+- **A join, its end, an account's removal and mail's removal are one at a time** in the core, so an
+  account is not removed while it is being joined.
+- **Ending a join needs nothing of the mail server:** a join whose account is gone there, or has
+  another address now, is ended all the same, and the account and its mail are not touched by it.
+- **An end names its join by the user as well as the address** (`mail.account.unjoin {address,
+  user?}`). An address does not always name one join: an account removed at the mail server and
+  made again at the same address is another account, and each may have been joined in its time.
+  A user has one join, so the user's name with the address is exact, and the panel always sends
+  both. With the address alone, the join meant is that of the account the mail server has there
+  now; with none, the one join that was made at that address; and two such joins are not chosen
+  between (`mail.box_which`).
+- `mail.account.list` says whose each mailbox is: `user`, and `join`, the row's state. **A join
+  whose account the mail server no longer lists is a row of the list too, marked `gone`.** It
+  stops its user's removal and mail's, and the list is where an administrator finds which join
+  that is, and ends it.
+
+**In the code:** `core/mail/box.go`, `core/mail/join.go`, `store/mail.go` (`BoxJoin`, `BoxStep`,
+`BoxEnd`), `store/users.go` (`RemoveUser`, `takeUser`, `ownsNothing`), migration 000014, Mail ›
+Accounts › **User…** in the panel; `TestAJoinIsOneUsersAndOneMailboxs`,
+`TestAJoinAndARemovalOfItsUserAtOnce`, `TestAJoinedMailboxIsNotRemovedAndNeitherIsMail`,
+`TestAnEndNamesItsJoinExactly`.
+
 ## Removing mail
 
 **Decided:** `mail.remove` (`mail.admin`) takes mail down, each step one that asking again
-finishes. The accounts are checked while the server still runs: a removal is refused while mail
-has accounts, and once its stack is gone the check was passed. Then, in order:
+finishes. It is refused while a mailbox is joined to a user (above). The accounts are checked
+while the server still runs: a removal is refused while mail has accounts, and once its stack is
+gone the check was passed. Then, in order:
 
 1. the gate's mail streams go off;
 2. mail's firewall rules are closed, each through the lockout guard;
