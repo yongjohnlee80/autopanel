@@ -48,8 +48,10 @@ func (f *fakeStore) BoxJoin(_ context.Context, b Box) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	known := false
-	for _, id := range f.users {
-		known = known || id == b.UserID
+	for name, id := range f.users {
+		if id == b.UserID {
+			known, b.UserName = true, name
+		}
 	}
 	if !known {
 		return ErrNoSuchUser

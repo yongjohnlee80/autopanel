@@ -66,6 +66,7 @@ func TestEveryVerbHasADecision(t *testing.T) {
 		"mail.apppassword.list": {"mail", false, true}, "mail.apppassword.add": {"mail", true, false},
 		"mail.apppassword.keep": {"mail", true, false}, "mail.apppassword.revoke": {"mail", true, false},
 		"mail.account.quota": {"mail", true, false}, "mail.account.remove": {"mail", true, false}, "mail.account.set": {"mail", true, false},
+		"mail.account.join": {"mail.admin", true, false}, "mail.account.unjoin": {"mail.admin", true, false},
 
 		"site.add": {"site.admin", true, false}, "site.list": {"site.admin", false, true}, "site.remove": {"site.admin", true, false},
 		"site.set": {"site.admin", true, false}, "site.get": {"site.admin", false, true}, "site.status": {"site", false, true},
@@ -135,6 +136,8 @@ func TestWhatEachRoleReaches(t *testing.T) {
 		{auth.RoleMail, "mail.account.add", true}, {auth.RoleMail, "mail.setup", false}, {auth.RoleMail, "services.list", false},
 		{auth.RoleMail, "gate.route.list", true}, {auth.RoleOperator, "services.logs", true}, {auth.RoleOperator, "certs.cloudflare.set", false},
 		{auth.RoleOperator, "sys.gate.stop", false}, {auth.RoleOperator, "auth.user.add", false}, {auth.RoleOperator, "mail.setup", true},
+		// Whose a mailbox is, is an administrator's and an operator's to say: never the mail role's.
+		{auth.RoleOperator, "mail.account.join", true}, {auth.RoleMail, "mail.account.join", false}, {auth.RoleMail, "mail.account.unjoin", false}, {auth.RoleViewer, "mail.account.join", false},
 		{auth.RoleAdmin, "auth.user.add", true}, {auth.RoleAdmin, "sys.gate.stop", true},
 		{auth.RoleViewer, "auth.passphrase.change", true}, {auth.RoleViewer, "auth.user.list", false},
 		// The drive: every role has one, and changes its own; only an

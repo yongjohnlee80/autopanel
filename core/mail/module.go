@@ -265,6 +265,7 @@ type Module struct {
 	mu       sync.Mutex
 	progress Progress
 	setupMu  sync.Mutex // one bootstrap at a time
+	boxMu    sync.Mutex // one join, end of a join, removal of an account or removal of mail at a time (join.go)
 
 	// pending is a setup answered and reviewed but not applied: held here
 	// alone, so a setup left at its review leaves nothing behind (no row, no
@@ -342,6 +343,12 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrDomainExists, Code: -32137, Name: "mail.domain_exists", Message: "the domain receives mail already"},
 		{Err: ErrNoDomain, Code: -32138, Name: "mail.no_domain", Message: "the domain does not receive mail"},
 		{Err: ErrDomainHasAccounts, Code: -32139, Name: "mail.domain_has_accounts", Message: "the domain has accounts, or aliases of accounts: remove them first"},
+		{Err: ErrBoxTaken, Code: -32230, Name: "mail.box_taken", Message: "that user has a mailbox already, or that mailbox is joined to another user: one mailbox a user, and one user a mailbox"},
+		{Err: ErrNoBox, Code: -32231, Name: "mail.no_box", Message: "that mail account is joined to no user"},
+		{Err: ErrAccountJoined, Code: -32232, Name: "mail.account_joined", Message: "that mail account is joined to a user: end the join first (mail.account.unjoin)"},
+		{Err: ErrHasJoins, Code: -32233, Name: "mail.has_joins", Message: "a mailbox is still joined to a user: end every join first (mail.account.unjoin)"},
+		{Err: ErrNoSuchUser, Code: -32234, Name: "mail.no_user", Message: "no user of that name"},
+		{Err: ErrBoxWhich, Code: -32235, Name: "mail.box_which", Message: "more than one join was made at that address: say whose is meant (user)"},
 		{Err: ErrNotMailPort, Code: -32215, Name: "mail.not_mail_port", Message: "a port to open is not one of mail's (25, 465, 587, 993)"},
 		{Err: ErrNotOurs, Code: -32216, Name: "mail.not_ours", Message: "the mail stack's definition is not AutoPanel's: Mail cannot go on from it"},
 		{Err: ErrHasAccounts, Code: -32217, Name: "mail.has_accounts", Message: "mail still has accounts: remove them first"},
@@ -393,8 +400,8 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(module.Contract{Verb: "mail.domain.list", Discloses: module.Plain, Since: 6, Result: "[{name}]", Doc: "The domains that receive mail."}, m.domainList),
 		module.Handle(change("mail.domain.add", "{name}", "Has a registry domain receive mail."), m.domainAdd),
 		module.Handle(change("mail.domain.remove", "{name}", "Stops a domain receiving mail; refused while it has accounts."), m.domainRemove),
-		module.Handle(module.Contract{Verb: "mail.account.list", Discloses: module.Plain, Since: 6, Param: "{domain?}", Result: "[{address, quota, used, aliases, disabled, forward?: {to, keep}, forward_other?, forward_max}]",
-			Doc: "The mail accounts, of one domain or of all."}, m.accountList),
+		module.Handle(module.Contract{Verb: "mail.account.list", Discloses: module.Plain, Since: 6, Param: "{domain?}", Result: "[{address, quota, used, aliases, disabled, forward?: {to, keep}, forward_other?, forward_max, user, join?, gone?}]",
+			Doc: "The mail accounts, of one domain or of all, each with the user it is joined to. A join whose account the mail server no longer lists is a row too, marked gone: it is there to be ended."}, m.accountList),
 		module.Handle(change("mail.account.add", "{address, quota?}", "Makes a mail account. Its own password is generated and told to no one: mail apps sign in with its app passwords."), m.accountAdd),
 		module.Handle(change("mail.account.lock", "{address}", "Replaces an account's own password, typed under an older AutoPanel, with one no one knows: from then on only its app passwords sign in."), m.accountLock),
 		module.Handle(module.Contract{Verb: "mail.queue", Since: 12, Result: "{waiting, more, failing, oldest_at, sample: [{from, to, others, since, attempts, next_at, why}], read_at}",
@@ -411,7 +418,17 @@ func (m *Module) Verbs() []module.Verb {
 			c.Since = 11
 			return c
 		}(), m.accountSet),
-		module.Handle(change("mail.account.remove", "{address}", "Deletes a mail account and its mail."), m.accountRemove),
+		module.Handle(change("mail.account.remove", "{address}", "Deletes a mail account and its mail. Refused while the account is joined to a user: end the join first."), m.accountRemove),
+		module.Handle(func() module.Contract {
+			c := adminChange("mail.account.join", "{address, user}", "Joins a user of AutoPanel to a mail account: the mailbox is that user's, and nobody else's, in the mail page. One mailbox a user, and one user a mailbox.")
+			c.Since, c.Result = 14, "{address, user, state}"
+			return c
+		}(), m.join),
+		module.Handle(func() module.Contract {
+			c := adminChange("mail.account.unjoin", "{address, user?}", "Ends the join of a mail account to its user. The account and its mail stay. The user names the join exactly, and is needed only where an address does not: two joins made at one address, an account that is gone and one made again there.")
+			c.Since = 14
+			return c
+		}(), m.unjoin),
 		module.Handle(module.Contract{Verb: "mail.records", Discloses: module.Plain, Since: 6, Param: "{domain}", Result: "{at, records: [{name, type, value, found, state, why, error?}], dkim: [{selector, step, since}]}",
 			Doc: "The records a mail domain (or the mail host) needs, and each one's state as the last pass found it: ok, publishing, different (a record AutoPanel did not write holds its place), manual (no DNS token), failed."}, m.records),
 		module.Handle(change("mail.records.takeover", "{domain, name, type}",
@@ -1225,6 +1242,13 @@ type AccountView struct {
 	Forward      *ForwardView `json:"forward,omitempty"`
 	ForwardOther bool         `json:"forward_other,omitempty"`
 	ForwardMax   int          `json:"forward_max"`
+	// User is the user of AutoPanel the mailbox is joined to, "" for none,
+	// and Join the join's state. Gone: the mail server lists no such mailbox
+	// (it was removed there, or is its administrator's now) and this row is
+	// what is left of its join, listed so that it can be ended.
+	User string `json:"user"`
+	Join string `json:"join,omitempty"`
+	Gone bool   `json:"gone,omitempty"`
 }
 
 // ForwardView is where an account's mail is sent on to: Keep, a copy stays
@@ -1346,6 +1370,14 @@ func (m *Module) accountList(ctx context.Context, p DomainAsk) ([]AccountView, e
 	if err != nil {
 		return nil, err
 	}
+	boxes, err := m.store.Boxes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	joined, listed := map[string]Box{}, map[string]bool{}
+	for _, b := range boxes {
+		joined[b.Account] = b
+	}
 	out := []AccountView{}
 	for _, a := range accounts {
 		if a.Admin { // Stalwart's administrator is AutoPanel's means of managing it, not a mailbox
@@ -1355,6 +1387,10 @@ func (m *Module) accountList(ctx context.Context, p DomainAsk) ([]AccountView, e
 			continue
 		}
 		v := AccountView{Address: a.Address, Quota: a.Quota, Used: a.Used, Aliases: []string{}, Disabled: a.Disabled}
+		if b, ok := joined[a.ID]; ok {
+			v.User, v.Join = b.UserName, b.State
+		}
+		listed[a.ID] = true
 		for _, al := range a.Aliases {
 			v.Aliases = append(v.Aliases, al.Local+"@"+names[al.DomainID])
 		}
@@ -1369,7 +1405,30 @@ func (m *Module) accountList(ctx context.Context, p DomainAsk) ([]AccountView, e
 		}
 		out = append(out, v)
 	}
+	// A join whose account the mail server no longer lists is listed too, as
+	// what is left of it. It stops its user's removal and mail's, and it is an
+	// administrator's to end: nothing else would show them which join that is.
+	for _, b := range boxes {
+		_, domain, _ := strings.Cut(b.Address, "@")
+		if listed[b.Account] || (p.Domain != "" && domain != strings.ToLower(p.Domain)) {
+			continue
+		}
+		if a, there := accountByID(accounts, b.Account); there && !a.Admin {
+			continue // there, and of a domain this list was not asked for
+		}
+		out = append(out, AccountView{Address: b.Address, Aliases: []string{}, User: b.UserName, Join: b.State, Gone: true})
+	}
 	return out, nil
+}
+
+// accountByID is the account with that id among those the mail server listed.
+func accountByID(accounts []provider.Account, id string) (provider.Account, bool) {
+	for _, a := range accounts {
+		if a.ID == id {
+			return a, true
+		}
+	}
+	return provider.Account{}, false
 }
 
 // find is the account at an address, with Stalwart's id for its domain.
@@ -1591,9 +1650,18 @@ func (m *Module) accountRemove(ctx context.Context, p AccountAsk) (struct{}, err
 	if err != nil {
 		return struct{}{}, err
 	}
+	// Under the join's lock: an account is not removed while it is being
+	// joined, and a joined one is not removed at all. Its join is ended first.
+	m.boxMu.Lock()
+	defer m.boxMu.Unlock()
 	a, _, err := m.find(ctx, c, local, domain)
 	if err != nil {
 		return struct{}{}, err
+	}
+	if _, joined, err := m.joinOf(ctx, a.ID); err != nil {
+		return struct{}{}, err
+	} else if joined {
+		return struct{}{}, ErrAccountJoined
 	}
 	return struct{}{}, serverErr(c.RemoveAccount(ctx, a.ID))
 }
@@ -1722,6 +1790,17 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (struct{}, error) {
 		return struct{}{}, err
 	case !ok:
 		return struct{}{}, ErrNotSetUp
+	}
+	// A join, whatever its state, is ended first: removing mail drops mail's
+	// rows, and a join's row and the secret sealed for it would be left
+	// behind. It is asked of the store and not of the mail server, so a join
+	// whose account is already gone there stops the removal too.
+	m.boxMu.Lock()
+	defer m.boxMu.Unlock()
+	if boxes, err := m.store.Boxes(ctx); err != nil {
+		return struct{}{}, err
+	} else if len(boxes) > 0 {
+		return struct{}{}, ErrHasJoins
 	}
 	_, _, upErr := m.stacks.Up(ctx, Stack)
 	present := !errors.Is(upErr, services.ErrNotFound)
