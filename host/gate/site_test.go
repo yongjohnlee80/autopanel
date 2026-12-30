@@ -133,7 +133,7 @@ func TestASitesConnectionIsBoundedAsAnUpstreams(t *testing.T) {
 	}()
 	SetSiteSocket(sock)
 	t.Cleanup(func() { SetSiteSocket("") })
-	c, err := siteTransport.DialContext(context.Background(), "tcp", socketHost(sock)+":80")
+	c, err := siteTransport.DialContext(context.Background(), "tcp", siteTransport.host+":80")
 	if err != nil {
 		t.Fatal(err)
 	}
