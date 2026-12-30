@@ -202,3 +202,65 @@ func TestGivingUpIsNoBrowsersAct(t *testing.T) {
 		}
 	}
 }
+
+// failing is a store of which one question fails, or whose dead have changed
+// by the time their rows are to go.
+type failing struct {
+	drive.Store
+	living, count, forget error
+	fewer                 int64
+}
+
+func (f *failing) Living(ctx context.Context) (bool, error) {
+	if f.living != nil {
+		return false, f.living
+	}
+	return f.Store.Living(ctx)
+}
+
+func (f *failing) DeadCount(ctx context.Context) (int64, error) {
+	if f.count != nil {
+		return 0, f.count
+	}
+	n, err := f.Store.DeadCount(ctx)
+	return n + f.fewer, err
+}
+
+func (f *failing) ForgetDead(ctx context.Context, count int64, action, subject, detail string) (int64, bool, error) {
+	if f.forget != nil {
+		return 0, false, f.forget
+	}
+	return f.Store.ForgetDead(ctx, count, action, subject, detail)
+}
+
+// TestGivingUpOnWhatCanNotBeReadIsRefused: a question that fails is never
+// taken for the answer that lets the rows go, and says what it was; and the
+// transaction's own count holds when both looks were told another.
+func TestGivingUpOnWhatCanNotBeReadIsRefused(t *testing.T) {
+	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+		c := r.sent("ann", drive.Upload{Name: "a", Size: 1})
+		r.must(r.d.Abort(r.ctx, c.Content, c.Attempt))
+		down := errors.New("the store is down")
+		sw, st, secrets := &lever{}, &failing{Store: r.drives()}, &box{m: map[string][]byte{}}
+		b := drive.NewBuckets(secrets, st, &prober{}, sw)
+		if _, _, err := b.Kept(r.ctx); !errors.Is(err, drive.ErrNoBucket) {
+			t.Errorf("kept, with none set: %v", err)
+		}
+		r.must2(b.Set(r.ctx, aBucket(), "s"))
+		ask := drive.Leaving{Endpoint: aBucket().Endpoint, Region: aBucket().Region, Name: aBucket().Name, Owed: 1}
+		for name, at := range map[string]*error{"the switch": &sw.err, "what lives": &st.living, "the count": &st.count, "the transaction": &st.forget} {
+			*at = down
+			if err := b.Leave(r.ctx, ask, nil); !errors.Is(err, down) {
+				t.Errorf("%s: %v, want what failed", name, err)
+			}
+			*at = nil
+		}
+		st.fewer, ask.Owed = 1, 2
+		r.is(b.Leave(r.ctx, ask, nil), drive.ErrNotAsKept)
+		st.fewer, ask.Owed = 0, 1
+		if n, err := r.drives().DeadCount(r.ctx); err != nil || n != 1 {
+			t.Fatalf("refused each time: %d rows are left, %v; want 1", n, err)
+		}
+		r.must(b.Leave(r.ctx, ask, nil)) // the control
+	})
+}

@@ -99,7 +99,8 @@ func TestTheProcessFollowsTheSwitch(t *testing.T) {
 func TestNothingStartsWhileTheProcessIsHeld(t *testing.T) {
 	f := &following{}
 	read, goOn := make(chan struct{}), make(chan struct{})
-	var once sync.Once
+	var once, went sync.Once
+	letGo := func() { went.Do(func() { close(goOn) }) }
 	k := newKeeper(func(ctx context.Context) (bool, error) {
 		on, err := f.want(ctx)
 		once.Do(func() { close(read); <-goOn }) // the first look stops between the two
@@ -122,7 +123,7 @@ func TestNothingStartsWhileTheProcessIsHeld(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { k.run(ctx); close(done) }()
-	defer func() { stop(); <-done }()
+	defer func() { letGo(); stop(); <-done }() // also when the test fails before it lets go
 	<-read
 
 	short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
@@ -130,7 +131,7 @@ func TestNothingStartsWhileTheProcessIsHeld(t *testing.T) {
 	if _, err := k.halt(short); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("held while a start is on its way: %v", err)
 	}
-	close(goOn)
+	letGo()
 	if _, err := k.halt(ctx); !errors.Is(err, stops) {
 		t.Fatalf("a unit that does not stop: %v", err)
 	}
@@ -157,5 +158,32 @@ func TestNothingStartsWhileTheProcessIsHeld(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatal("not followed after the release")
 		}
+	}
+}
+
+// TestAKeeperHeldAsItsLifeEnds asks for nothing, and ends.
+func TestAKeeperHeldAsItsLifeEnds(t *testing.T) {
+	f := &following{on: true}
+	k := newKeeper(f.want, f.apply, slog.New(slog.DiscardHandler))
+	release, err := k.hold(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	k.follow(ctx)
+	go func() { k.run(ctx); close(done) }()
+	time.Sleep(10 * time.Millisecond)
+	stop()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("it did not end")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.asked != 0 {
+		t.Errorf("asked %d times while it was held", f.asked)
 	}
 }

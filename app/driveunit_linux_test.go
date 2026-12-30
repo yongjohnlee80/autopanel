@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"slices"
@@ -88,4 +89,20 @@ func TestACoreThatIsNotRootKeepsNoUnit(t *testing.T) {
 		t.Fatalf("the stop: %v", err)
 	}
 	release()
+}
+
+// TestARequestThatIsGoneAsksNothingOfTheHost: with its context over, neither
+// the job nor the stop runs the host's tool, and neither is taken for done.
+func TestARequestThatIsGoneAsksNothingOfTheHost(t *testing.T) {
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	for what, ask := range map[string]func() error{
+		"a start": func() error { return driveUnitJob(gone, true) },
+		"a stop":  func() error { return driveUnitJob(gone, false) },
+		"a halt":  func() error { return haltDriveUnit(gone) },
+	} {
+		if err := ask(); !errors.Is(err, context.Canceled) {
+			t.Errorf("%s: %v, want the context's end", what, err)
+		}
+	}
 }
