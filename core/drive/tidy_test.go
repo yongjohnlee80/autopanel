@@ -1,0 +1,246 @@
+package drive_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/yongjohnlee80/autopanel/core/drive"
+)
+
+const month = 30 * 24 * time.Hour
+
+func (r *rig) tidies(want drive.Tidied) {
+	r.t.Helper()
+	if got, err := r.d.Tidy(r.ctx); err != nil || got != want {
+		r.t.Fatalf("the pass ended %+v, %v; want %+v", got, err, want)
+	}
+}
+
+// over is the rig's drive over another store, by the same clock.
+func (r *rig) over(s drive.Store) *drive.Drive {
+	d := drive.New(s, r.limits(), live)
+	d.SetNow(func() time.Time { return time.Unix(r.now(), 0) })
+	return d
+}
+
+// contentOf is the content a file has now.
+func (r *rig) contentOf(file int64) int64 {
+	r.t.Helper()
+	n, ok := r.node(file)
+	if !ok || n.Content == 0 {
+		r.t.Fatalf("file %d has no content", file)
+	}
+	return n.Content
+}
+
+// TestTheTrashIsEmptiedAfterItsDays: a node goes 30 days after it was put
+// there and not a second sooner, with what is under it, whatever its files
+// were replaced by; its bytes are given back once, its contents are dead and
+// keyless, and what was not in the trash stays.
+func TestTheTrashIsEmptiedAfterItsDays(t *testing.T) {
+	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+		ann := r.who("ann")
+		folder := r.mkdir("ann", 0, "old")
+		in := r.put("ann", folder, "in", 100)
+		deep := r.put("ann", r.mkdir("ann", folder, "deeper"), "deep", 20)
+		stays := r.put("ann", 0, "stays", 7)
+		later := r.put("ann", 0, "later", 3)
+		inContent, deepContent := r.contentOf(in.ID), r.contentOf(deep.ID)
+		r.must(r.d.Trash(r.ctx, ann, folder))
+		r.pass(time.Hour)
+		r.must(r.d.Trash(r.ctx, ann, later.ID))
+
+		r.pass(month - time.Hour - time.Second)
+		r.tidies(drive.Tidied{})
+		r.holds("ann", 130, 0) // the control: it is all there, and counted
+		r.pass(time.Second)
+		r.tidies(drive.Tidied{Trashed: 1})
+		r.holds("ann", 10, 0)
+		for _, id := range []int64{inContent, deepContent} {
+			if c, ok := r.content(id); !ok || c.State != drive.Dead || len(c.Key) != 0 || c.Owner != 0 || c.Died != r.now() {
+				t.Errorf("a content of the trash: %+v, %v", c, ok)
+			}
+		}
+		if _, ok := r.node(folder); ok {
+			t.Error("the folder is still there")
+		}
+		if _, ok := r.node(stays.ID); !ok {
+			t.Error("a file that was not in the trash went")
+		}
+		r.tidies(drive.Tidied{})
+		r.pass(time.Hour)
+		r.tidies(drive.Tidied{Trashed: 1})
+		r.holds("ann", 7, 0)
+	})
+}
+
+// TestAnOldContentIsKeptItsDays: a replaced file's old contents go one by
+// one, each 30 days after it was replaced; the file and its content stay.
+func TestAnOldContentIsKeptItsDays(t *testing.T) {
+	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+		f := r.put("ann", 0, "f", 100)
+		first := r.contentOf(f.ID)
+		replace := func(size int64) int64 {
+			c := r.sent("ann", drive.Upload{File: f.ID, Size: size})
+			r.must2(r.commit(c))
+			return c.Content
+		}
+		second := replace(20)
+		r.pass(time.Hour)
+		third := replace(3)
+		r.pass(month - time.Hour - time.Second)
+		r.tidies(drive.Tidied{})
+		r.holds("ann", 123, 0)
+		r.pass(time.Second)
+		r.tidies(drive.Tidied{Replaced: 1})
+		r.holds("ann", 23, 0)
+		if a, b, c := r.state(first), r.state(second), r.state(third); a != drive.Dead || b != drive.Kept || c != drive.Whole {
+			t.Errorf("the three contents are %s, %s and %s", a, b, c)
+		}
+		r.pass(time.Hour)
+		r.tidies(drive.Tidied{Replaced: 1})
+		r.holds("ann", 3, 0)
+		if n, ok := r.node(f.ID); !ok || n.Content != third {
+			t.Errorf("the file: %+v, %v", n, ok)
+		}
+	})
+}
+
+// TestAPassTakesEveryPage: more than a page of each kind, and an upload whose
+// time is over beside them.
+func TestAPassTakesEveryPage(t *testing.T) {
+	limits := drive.DefaultLimits()
+	each(t, limits, func(t *testing.T, r *rig) {
+		ann := r.who("ann")
+		const n = 230
+		for range n {
+			id := r.mkdir("ann", 0, "d")
+			r.must(r.d.Trash(r.ctx, ann, id))
+		}
+		r.pass(month)
+		r.must2(r.begin("ann", drive.Upload{Name: "up", Size: 5}))
+		r.pass(16 * time.Minute)
+		r.tidies(drive.Tidied{Uploads: 1, Trashed: n})
+		r.holds("ann", 0, 0)
+	})
+}
+
+// tidyThen is a store where something happens between a list of what is past
+// its days and the first change, and where one drive can't be held.
+type tidyThen struct {
+	drive.Store
+	then  func()
+	fails int64
+}
+
+func (s *tidyThen) after(ids []int64, err error) ([]int64, error) {
+	if s.then != nil && len(ids) > 0 {
+		s.then()
+		s.then = nil
+	}
+	return ids, err
+}
+
+func (s *tidyThen) Trashed(ctx context.Context, before, after int64, limit int) ([]int64, error) {
+	return s.after(s.Store.Trashed(ctx, before, after, limit))
+}
+
+func (s *tidyThen) Replaced(ctx context.Context, before, after int64, limit int) ([]int64, error) {
+	return s.after(s.Store.Replaced(ctx, before, after, limit))
+}
+
+var errHeld = errors.New("the drive can't be held")
+
+func (s *tidyThen) Change(ctx context.Context, owner, allowed int64, fn func(tx drive.Tx) error) error {
+	if owner == s.fails {
+		return errHeld
+	}
+	return s.Store.Change(ctx, owner, allowed, fn)
+}
+
+// TestAPassReadsAgainWhatItEnds: what was restored, put in the trash anew, or
+// purged after the list was made is left as it is.
+func TestAPassReadsAgainWhatItEnds(t *testing.T) {
+	for how, c := range map[string]struct {
+		then func(r *rig, ann, id int64)
+		want drive.Tidied
+		used int64
+	}{
+		"nothing":  {func(*rig, int64, int64) {}, drive.Tidied{Trashed: 1}, 0}, // the control: its days were over
+		"restored": {func(r *rig, ann, id int64) { r.must2(r.d.Restore(r.ctx, ann, id)) }, drive.Tidied{}, 10},
+		"trashed anew": {func(r *rig, ann, id int64) {
+			r.must2(r.d.Restore(r.ctx, ann, id))
+			r.must(r.d.Trash(r.ctx, ann, id))
+		}, drive.Tidied{}, 10},
+		"purged": {func(r *rig, ann, id int64) { r.must(r.d.Purge(r.ctx, ann, id, false)) }, drive.Tidied{}, 0},
+	} {
+		t.Run(how, func(t *testing.T) {
+			each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+				ann, f := r.who("ann"), r.put("ann", 0, "f", 10)
+				r.must(r.d.Trash(r.ctx, ann, f.ID))
+				r.pass(month)
+				d := r.over(&tidyThen{Store: r.drives(), then: func() { c.then(r, ann, f.ID) }})
+				if got, err := d.Tidy(r.ctx); err != nil || got != c.want {
+					t.Errorf("it ended %+v, %v; want %+v", got, err, c.want)
+				}
+				r.holds("ann", c.used, 0)
+			})
+		})
+	}
+	t.Run("an old content purged", func(t *testing.T) {
+		each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+			ann, f := r.who("ann"), r.put("ann", 0, "f", 10)
+			r.must2(r.commit(r.sent("ann", drive.Upload{File: f.ID, Size: 4})))
+			r.pass(month)
+			d := r.over(&tidyThen{Store: r.drives(), then: func() { r.must(r.d.Purge(r.ctx, ann, 0, true)) }})
+			if got, err := d.Tidy(r.ctx); err != nil || got != (drive.Tidied{}) {
+				t.Errorf("it ended %+v, %v", got, err)
+			}
+			r.holds("ann", 4, 0)
+		})
+	})
+}
+
+// TestADriveThatFailsKeepsBackNoOther: the pass says so, ends the others',
+// and the next one ends it.
+func TestADriveThatFailsKeepsBackNoOther(t *testing.T) {
+	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+		for _, who := range []string{"ann", "bob", "cat"} {
+			r.must(r.d.Trash(r.ctx, r.who(who), r.put(who, 0, "f", 10).ID))
+		}
+		r.pass(month)
+		d := r.over(&tidyThen{Store: r.drives(), fails: r.who("ann")})
+		if got, err := d.Tidy(r.ctx); !errors.Is(err, errHeld) || got.Trashed != 2 {
+			t.Errorf("it ended %+v, %v", got, err)
+		}
+		r.holds("ann", 10, 0)
+		r.holds("cat", 0, 0)
+		r.tidies(drive.Tidied{Trashed: 1})
+		r.holds("ann", 0, 0)
+	})
+}
+
+// TestFiguresThatAreAstrayAreFound: none on drives in every state, and the
+// one whose row was changed under it.
+func TestFiguresThatAreAstrayAreFound(t *testing.T) {
+	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+		r.put("ann", 0, "f", 10)
+		r.sent("bob", drive.Upload{Name: "g", Size: 5})
+		r.must2(r.begin("cat", drive.Upload{Name: "h", Size: 5}))
+		if names, err := r.d.Astray(r.ctx); err != nil || len(names) != 0 {
+			t.Fatalf("astray: %v, %v", names, err)
+		}
+		r.must(r.drives().Change(r.ctx, r.who("bob"), 0, func(tx drive.Tx) error {
+			q := tx.Quota()
+			q.Reserved++
+			tx.SetQuota(q)
+			return nil
+		}))
+		if names, err := r.d.Astray(r.ctx); err != nil || !slices.Equal(names, []string{"bob"}) {
+			t.Errorf("astray: %v, %v", names, err)
+		}
+	})
+}

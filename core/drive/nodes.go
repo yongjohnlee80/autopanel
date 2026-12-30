@@ -322,12 +322,18 @@ func (d *Drive) Purge(ctx context.Context, who, id int64, old bool) error {
 		case !at.InTrash():
 			return ErrNotTrashed
 		}
-		nodes := tx.Under(id)
-		freed := tx.Deaden(id, false, d.at())
-		tx.RemoveNode(id)
-		d.purged(tx, id, freed, nodes, at.node().Kind)
+		d.remove(tx, at.node(), at.node().Kind)
 		return nil
 	})
+}
+
+// remove takes a node out of the store with what is under it: its files'
+// contents become dead, and their bytes are given back.
+func (d *Drive) remove(tx Tx, n Node, what string) {
+	nodes := tx.Under(n.ID)
+	freed := tx.Deaden(n.ID, false, d.at())
+	tx.RemoveNode(n.ID)
+	d.purged(tx, n.ID, freed, nodes, what)
 }
 
 // purged gives back what a purge freed, and records it: the node's number,
