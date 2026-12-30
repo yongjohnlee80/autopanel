@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io/fs"
 	"os"
 	"path"
@@ -471,6 +472,13 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 		t.Fatal(err)
 	}
 	checkDrive(t, ctx, db)
+	checkMailBox(t, ctx, db)
+	if name, err := deployments.Runner().Revert(ctx, db, 14); err != nil {
+		t.Fatalf("reverting 000014 = %q, %v", name, err)
+	}
+	if err := exec("SELECT user_id FROM mail_box"); err == nil {
+		t.Fatal("the mail_box table outlived its revert")
+	}
 	if name, err := deployments.Runner().Revert(ctx, db, 13); err != nil {
 		t.Fatalf("reverting 000013 = %q, %v", name, err)
 	}
@@ -589,6 +597,60 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 			t.Errorf("the store accepted %s", what)
 		}
 	}
+}
+
+// checkMailBox checks what 000014 makes the store itself keep of a join: one
+// mailbox a user and one user a mailbox, no join for a user that is not
+// there, and a user who has one is not removed until it is ended.
+func checkMailBox(t *testing.T, ctx context.Context, db dao.DataConn) {
+	t.Helper()
+	exec := func(q string) error {
+		_, err := db.ExecContext(ctx, q)
+		return err
+	}
+	must := func(q string) {
+		t.Helper()
+		if err := exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	user := func(name string) string { return "(SELECT id FROM app_user WHERE name = '" + name + "')" }
+	join := func(who, account string) string {
+		return "INSERT INTO mail_box(user_id, account, address, state, joined_at, joined_by) VALUES (" + who + ", '" + account + "', '" + account + "@example.com', 'joining', 0, 'admin')"
+	}
+	must("INSERT INTO app_user(name, created_at) VALUES ('mia', 0)")
+	must("INSERT INTO app_user(name, created_at) VALUES ('noa', 0)")
+	must(join(user("mia"), "b"))
+	for what, q := range map[string]string{
+		"a second mailbox for one user": join(user("mia"), "c"),
+		"a second user for one mailbox": join(user("noa"), "b"),
+		"a join for no user":            join("999999", "d"),
+		"the removal of a joined user":  "DELETE FROM app_user WHERE name = 'mia'",
+	} {
+		if err := exec(q); err == nil {
+			t.Errorf("the store accepted %s", what)
+		}
+	}
+	// A row begins at its first generation, with no app password.
+	rows, err := db.QueryContext(ctx, "SELECT gen, way_id, way_made FROM mail_box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gen, made int64
+	var way string
+	n := 0
+	for rows.Next() {
+		n++
+		if err := rows.Scan(&gen, &way, &made); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil || n != 1 || gen != 1 || way != "" || made != 0 {
+		t.Fatalf("%d rows; the one: generation %d, app password %q made at %d; %v", n, gen, way, made, err)
+	}
+	// The join ended, its user is removed as any.
+	must("DELETE FROM mail_box WHERE account = 'b'")
+	must("DELETE FROM app_user WHERE name IN ('mia', 'noa')")
 }
 
 // checkDrive checks what 000013 makes the store itself keep of the drive:
