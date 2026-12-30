@@ -18,7 +18,7 @@
   const list = $derived((seen, { at: folder.at, path: folder.path, nodes: folder.nodes, next: folder.next, state: folder.state, error: folder.error }));
   const at = $derived(where(path));
   let quota = $state(null);
-  let ask = $state(null); // the question that is open: {act, entry}
+  let ask = $state.raw(null); // the question that is open: {act, entry, folder, done, close}
   let told = $state(''); // what was done, for a person who can't see it
   let failed = $state('');
   let undo = $state(null); // the entry that was put in the trash last
@@ -26,6 +26,7 @@
   $effect(() => {
     const to = at;
     untrack(() => {
+      ask = null; // it was about the list that was left
       undo = null;
       told = failed = '';
       if (to) folder.open(to);
@@ -85,12 +86,24 @@
     await change('drive.node.restore', { id: entry.id }, t('restored', { name: entry.name }));
   }
 
-  const questions = {
-    add: (name) => change('drive.folder.add', { folder: at.folder || undefined, name }, t('added', { name }), true),
-    rename: (name) => change('drive.node.rename', { id: ask.entry.id, name }, t('renamed', { name }), true),
-    purge: () => change('drive.node.purge', { id: ask.entry.id }, t('purged', { name: ask.entry.name }), true),
-    move: (to) => change('drive.node.move', { id: ask.entry.id, to: to || undefined }, t('moved', { name: ask.entry.name }), true),
+  // What a question does. It keeps the folder and the entry it was asked about:
+  // the address can change under it, by the browser's back button too.
+  const does = {
+    add: (q, name) => change('drive.folder.add', { folder: q.folder || undefined, name }, t('added', { name }), true),
+    rename: (q, name) => change('drive.node.rename', { id: q.entry.id, name }, t('renamed', { name }), true),
+    purge: (q) => change('drive.node.purge', { id: q.entry.id }, t('purged', { name: q.entry.name }), true),
+    move: (q, to) => change('drive.node.move', { id: q.entry.id, to: to || undefined }, t('moved', { name: q.entry.name }), true),
   };
+
+  /** Opens a question about the list that is shown, or about one entry of it. */
+  function question(act, entry) {
+    const q = { act, entry, folder: at.folder };
+    q.done = (given) => does[act](q, given);
+    q.close = () => {
+      if (ask === q) ask = null; // an answer that comes late closes no other question
+    };
+    ask = q;
+  }
 
   // The next page is read as its end comes into view.
   function end(node) {
@@ -118,7 +131,7 @@
   <div class="top">
     <h1><bdi>{title}</bdi></h1>
     {#if at && at.of === '' && list.state !== 'failed'}
-      <button class="quiet" onclick={() => (ask = { act: 'add' })}>{t('new_folder')}</button>
+      <button class="quiet" onclick={() => question('add')}>{t('new_folder')}</button>
     {/if}
   </div>
   {#if quota}
@@ -155,11 +168,11 @@
               </span>
             </span>
             <span class="acts">
-              {#if may(entry, at).rename}<button class="quiet" aria-label={t('rename_it', { name: entry.name })} onclick={() => (ask = { act: 'rename', entry })}>{t('rename')}</button>{/if}
-              {#if may(entry, at).move}<button class="quiet" aria-label={t('move_it', { name: entry.name })} onclick={() => (ask = { act: 'move', entry })}>{t('move')}</button>{/if}
+              {#if may(entry, at).rename}<button class="quiet" aria-label={t('rename_it', { name: entry.name })} onclick={() => question('rename', entry)}>{t('rename')}</button>{/if}
+              {#if may(entry, at).move}<button class="quiet" aria-label={t('move_it', { name: entry.name })} onclick={() => question('move', entry)}>{t('move')}</button>{/if}
               {#if may(entry, at).trash}<button class="quiet" aria-label={t('remove_it', { name: entry.name })} onclick={() => trash(entry)}>{t('remove')}</button>{/if}
               {#if may(entry, at).restore}<button class="quiet" aria-label={t('restore_it', { name: entry.name })} onclick={() => putBack(entry)}>{t('restore')}</button>{/if}
-              {#if may(entry, at).purge}<button class="quiet" aria-label={t('purge_it', { name: entry.name })} onclick={() => (ask = { act: 'purge', entry })}>{t('purge')}</button>{/if}
+              {#if may(entry, at).purge}<button class="quiet" aria-label={t('purge_it', { name: entry.name })} onclick={() => question('purge', entry)}>{t('purge')}</button>{/if}
             </span>
           </li>
         {/each}
@@ -175,7 +188,7 @@
 </main>
 
 {#if ask?.act === 'move'}
-  <MoveTo {session} speech={own} {call} entry={ask.entry} from={list.path} done={questions.move} close={() => (ask = null)} />
+  <MoveTo {session} speech={own} {call} entry={ask.entry} from={list.path} done={ask.done} close={ask.close} />
 {:else if ask}
-  <Ask {session} speech={own} act={ask.act} name={ask.entry?.name ?? ''} done={questions[ask.act]} close={() => (ask = null)} />
+  <Ask {session} speech={own} act={ask.act} name={ask.entry?.name ?? ''} done={ask.done} close={ask.close} />
 {/if}
