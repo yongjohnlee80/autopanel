@@ -401,8 +401,8 @@ type listedThen struct {
 	then func()
 }
 
-func (s listedThen) Due(ctx context.Context, begun, lease, oldest int64, limit int) ([]int64, error) {
-	ids, err := s.Store.Due(ctx, begun, lease, oldest, limit)
+func (s listedThen) Due(ctx context.Context, begun, lease, oldest, after int64, limit int) ([]int64, error) {
+	ids, err := s.Store.Due(ctx, begun, lease, oldest, after, limit)
 	s.then()
 	return ids, err
 }

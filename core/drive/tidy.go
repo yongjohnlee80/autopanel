@@ -26,7 +26,12 @@ func (d *Drive) Tidy(ctx context.Context) (out Tidied, err error) {
 	out.Uploads, err = d.Expire(ctx)
 	before := d.at() - int64(d.limits.Held.Seconds())
 	var failed error
-	out.Trashed, failed = d.eachPast(ctx, before, d.store.Trashed, d.store.NodeOwner, func(tx Tx, id int64) bool {
+	past := func(list func(ctx context.Context, before, after int64, limit int) ([]int64, error)) lister {
+		return func(ctx context.Context, after int64, limit int) ([]int64, error) {
+			return list(ctx, before, after, limit)
+		}
+	}
+	out.Trashed, failed = d.eachDue(ctx, past(d.store.Trashed), d.store.NodeOwner, func(tx Tx, id int64) bool {
 		n, ok := tx.Node(id)
 		if !ok || n.Trashed == 0 || n.Trashed > before {
 			return false
@@ -35,7 +40,7 @@ func (d *Drive) Tidy(ctx context.Context) (out Tidied, err error) {
 		return true
 	})
 	err = errors.Join(err, failed)
-	out.Replaced, failed = d.eachPast(ctx, before, d.store.Replaced, d.store.ContentOwner, func(tx Tx, id int64) bool {
+	out.Replaced, failed = d.eachDue(ctx, past(d.store.Replaced), d.store.ContentOwner, func(tx Tx, id int64) bool {
 		c, ok := tx.Content(id)
 		if !ok || c.State != Kept || c.Kept > before {
 			return false
@@ -48,16 +53,20 @@ func (d *Drive) Tidy(ctx context.Context) (out Tidied, err error) {
 	return out, errors.Join(err, failed)
 }
 
-// eachPast ends what list lists, a page at a time, each in the drive that
-// ownerOf names. It answers how many end said it ended.
-func (d *Drive) eachPast(ctx context.Context, before int64,
-	list func(ctx context.Context, before, after int64, limit int) ([]int64, error),
+// lister is a list of what is due, by ID after the one given, at most limit.
+type lister func(ctx context.Context, after int64, limit int) ([]int64, error)
+
+// eachDue ends what list lists, a page at a time, each in a transaction that
+// holds the drive ownerOf names. It answers how many were ended: end said so,
+// and the transaction was kept. One that fails is passed over, so it is met
+// once a pass, and its error is answered beside the others'.
+func (d *Drive) eachDue(ctx context.Context, list lister,
 	ownerOf func(ctx context.Context, id int64) (int64, error),
 	end func(tx Tx, id int64) bool) (ended int, failed error) {
 	const page = 100
 	after := int64(0)
 	for {
-		ids, err := list(ctx, before, after, page)
+		ids, err := list(ctx, after, page)
 		if err != nil {
 			return ended, errors.Join(failed, err)
 		}

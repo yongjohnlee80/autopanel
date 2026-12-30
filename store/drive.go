@@ -141,10 +141,10 @@ func (d drives) TicketOwner(ctx context.Context, ticket []byte) (int64, error) {
 	return d.first(ctx, "SELECT COALESCE(owner_id, 0) FROM drive_content WHERE ticket = ?", ticket)
 }
 
-func (d drives) Due(ctx context.Context, begun, lease, oldest int64, limit int) ([]int64, error) {
+func (d drives) Due(ctx context.Context, begun, lease, oldest, after int64, limit int) ([]int64, error) {
 	return d.ids(ctx, `SELECT id FROM drive_content
-WHERE (state = 'pending' AND begun_at < ?) OR (state = 'sending' AND (lease_until < ? OR begun_at < ?))
-ORDER BY id LIMIT ?`, begun, lease, oldest, limit)
+WHERE ((state = 'pending' AND begun_at < ?) OR (state = 'sending' AND (lease_until < ? OR begun_at < ?))) AND id > ?
+ORDER BY id LIMIT ?`, begun, lease, oldest, after, limit)
 }
 
 func (d drives) Trashed(ctx context.Context, before, after int64, limit int) ([]int64, error) {

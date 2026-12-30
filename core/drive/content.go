@@ -384,39 +384,20 @@ func (d *Drive) target(tx Tx, c Content) (file Node, parent int64, name string, 
 // Expire makes dead every upload that was not claimed in its ticket's time,
 // whose sender's lease ran out, or that is older than an upload may be: each
 // in a transaction of its own, which gives its reservation back once. It
-// answers how many it ended.
+// answers how many it ended. One that fails is left for the next time, and
+// keeps back none of the others.
 func (d *Drive) Expire(ctx context.Context) (ended int, err error) {
-	const page = 100
-	for {
-		now := d.at()
-		ids, err := d.store.Due(ctx, now-int64(d.limits.Ticket.Seconds()), now, now-int64(d.limits.Upload.Seconds()), page)
-		if err != nil {
-			return ended, err
+	now := d.at()
+	return d.eachDue(ctx, func(ctx context.Context, after int64, limit int) ([]int64, error) {
+		return d.store.Due(ctx, now-int64(d.limits.Ticket.Seconds()), now, now-int64(d.limits.Upload.Seconds()), after, limit)
+	}, d.store.ContentOwner, func(tx Tx, id int64) bool {
+		c, ok := tx.Content(id)
+		if !ok || !d.due(c, now) {
+			return false
 		}
-		before := ended
-		for _, id := range ids {
-			owner, err := d.store.ContentOwner(ctx, id)
-			if err != nil {
-				return ended, err
-			}
-			if owner == 0 {
-				continue
-			}
-			err = d.store.Change(ctx, owner, d.limits.Quota, func(tx Tx) error {
-				if c, ok := tx.Content(id); ok && d.due(c, now) {
-					d.giveBack(tx, c)
-					ended++
-				}
-				return nil
-			})
-			if err != nil {
-				return ended, err
-			}
-		}
-		if len(ids) < page || ended == before {
-			return ended, nil
-		}
-	}
+		d.giveBack(tx, c)
+		return true
+	})
 }
 
 // due reports whether an expiry is owed to c at now. The lease's time is

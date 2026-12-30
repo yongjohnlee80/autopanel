@@ -136,6 +136,8 @@ type tidyThen struct {
 	then  func()
 	owned func() // the same, once the drive an old content is in was found
 	fails int64
+	// undone is a drive whose changes are made and not kept.
+	undone int64
 }
 
 func (s *tidyThen) ContentOwner(ctx context.Context, id int64) (int64, error) {
@@ -169,7 +171,16 @@ func (s *tidyThen) Change(ctx context.Context, owner, allowed int64, fn func(tx 
 	if owner == s.fails {
 		return errHeld
 	}
-	return s.Store.Change(ctx, owner, allowed, fn)
+	err := s.Store.Change(ctx, owner, allowed, func(tx drive.Tx) error {
+		if err := fn(tx); err != nil {
+			return err
+		}
+		if owner == s.undone {
+			return errHeld // decided, and then not kept
+		}
+		return nil
+	})
+	return err
 }
 
 // TestAPassReadsAgainWhatItEnds: what was restored, put in the trash anew, or
@@ -221,23 +232,49 @@ func TestAPassReadsAgainWhatItEnds(t *testing.T) {
 	}
 }
 
-// TestADriveThatFailsKeepsBackNoOther: the pass says so, ends the others',
-// and the next one ends it.
+// TestADriveThatFailsKeepsBackNoOther: of each of the three kinds, the oldest
+// is in a drive that can't be held, or whose change is not kept. The pass says
+// so, counts only what was ended, ends the others', and the next one ends it.
 func TestADriveThatFailsKeepsBackNoOther(t *testing.T) {
-	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
-		for _, who := range []string{"ann", "bob", "cat"} {
-			r.must(r.d.Trash(r.ctx, r.who(who), r.put(who, 0, "f", 10).ID))
+	who := []string{"ann", "bob", "cat"}
+	for kind, c := range map[string]struct {
+		make func(r *rig, name string)
+		of   func(n int) drive.Tidied
+		left drive.Quota // what each drive holds before
+		then drive.Quota // and after
+	}{
+		"overdue uploads": {func(r *rig, name string) { r.must2(r.begin(name, drive.Upload{Name: "u", Size: 10})) },
+			func(n int) drive.Tidied { return drive.Tidied{Uploads: n} }, drive.Quota{Reserved: 10}, drive.Quota{}},
+		"the trash": {func(r *rig, name string) { r.must(r.d.Trash(r.ctx, r.who(name), r.put(name, 0, "f", 10).ID)) },
+			func(n int) drive.Tidied { return drive.Tidied{Trashed: n} }, drive.Quota{Used: 10}, drive.Quota{}},
+		"old contents": {func(r *rig, name string) {
+			r.must2(r.commit(r.sent(name, drive.Upload{File: r.put(name, 0, "f", 10).ID, Size: 1})))
+		}, func(n int) drive.Tidied { return drive.Tidied{Replaced: n} }, drive.Quota{Used: 11}, drive.Quota{Used: 1}},
+	} {
+		for how, broken := range map[string]func(s *tidyThen, ann int64){
+			"not held": func(s *tidyThen, ann int64) { s.fails = ann },
+			"not kept": func(s *tidyThen, ann int64) { s.undone = ann },
+		} {
+			t.Run(kind+", "+how, func(t *testing.T) {
+				each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+					for _, name := range who {
+						c.make(r, name)
+					}
+					r.pass(month)
+					s := &tidyThen{Store: r.drives()}
+					broken(s, r.who("ann"))
+					if got, err := r.over(s).Tidy(r.ctx); !errors.Is(err, errHeld) || got != c.of(2) {
+						t.Errorf("it ended %+v, %v; want %+v", got, err, c.of(2))
+					}
+					r.holds("ann", c.left.Used, c.left.Reserved)
+					r.holds("bob", c.then.Used, c.then.Reserved)
+					r.holds("cat", c.then.Used, c.then.Reserved)
+					r.tidies(c.of(1))
+					r.holds("ann", c.then.Used, c.then.Reserved)
+				})
+			})
 		}
-		r.pass(month)
-		d := r.over(&tidyThen{Store: r.drives(), fails: r.who("ann")})
-		if got, err := d.Tidy(r.ctx); !errors.Is(err, errHeld) || got.Trashed != 2 {
-			t.Errorf("it ended %+v, %v", got, err)
-		}
-		r.holds("ann", 10, 0)
-		r.holds("cat", 0, 0)
-		r.tidies(drive.Tidied{Trashed: 1})
-		r.holds("ann", 0, 0)
-	})
+	}
 }
 
 // TestFiguresThatAreAstrayAreFound: none on drives in every state, and the
@@ -259,5 +296,27 @@ func TestFiguresThatAreAstrayAreFound(t *testing.T) {
 		if names, err := r.d.Astray(r.ctx); err != nil || !slices.Equal(names, []string{"bob"}) {
 			t.Errorf("astray: %v, %v", names, err)
 		}
+	})
+}
+
+// TestAPageThatFailsWholeIsPassedOver: more overdue uploads than a page holds,
+// all in a drive that can't be held, before the one of another drive.
+func TestAPageThatFailsWholeIsPassedOver(t *testing.T) {
+	limits := drive.DefaultLimits()
+	limits.UploadsMember, limits.UploadsAll = 200, 400
+	each(t, limits, func(t *testing.T, r *rig) {
+		for range 120 {
+			r.must2(r.begin("ann", drive.Upload{Name: "u", Size: 1}))
+		}
+		r.must2(r.begin("bob", drive.Upload{Name: "u", Size: 1}))
+		r.pass(time.Hour)
+		ctx, cancel := context.WithTimeout(r.ctx, 30*time.Second) // one that begins again never ends
+		defer cancel()
+		got, err := r.over(&tidyThen{Store: r.drives(), fails: r.who("ann")}).Expire(ctx)
+		if got != 1 || !errors.Is(err, errHeld) || ctx.Err() != nil {
+			t.Errorf("it ended %d, %v", got, ctx.Err())
+		}
+		r.holds("bob", 0, 0)
+		r.holds("ann", 0, 120)
 	})
 }
