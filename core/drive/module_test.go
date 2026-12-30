@@ -215,8 +215,8 @@ func TestTheDrivesContracts(t *testing.T) {
 			t.Errorf("%s: personal %v", v.Verb, v.Personal)
 		}
 	}
-	if seen != 15 {
-		t.Fatalf("%d verbs, want 15", seen)
+	if seen != 16 {
+		t.Fatalf("%d verbs, want 16", seen)
 	}
 	codes, names := map[int64]bool{}, map[string]bool{}
 	for _, e := range m.Errors() {
@@ -276,6 +276,41 @@ func TestARefusalSaysItsFigure(t *testing.T) {
 		_, err = r.begin("ann", drive.Upload{Folder: at, Name: "x", Size: 1})
 		if got := detail(err); got != "0 bytes are free; the trash holds 0 bytes and replaced files' old contents 0" {
 			t.Errorf("a full drive: %q", got)
+		}
+	})
+}
+
+// TestAnUploadIsAskedForByAVerb: the ticket it answers is the one its sender
+// claims, in the session that asked; a console, which has no session, gets
+// none; and a size that is not said is no size.
+func TestAnUploadIsAskedForByAVerb(t *testing.T) {
+	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+		ann := r.who("ann")
+		m := drive.NewModule(r.d, callers{"ann": {ID: ann, Session: r.session("ann")}, "console": {ID: ann}}, &lever{on: true})
+		got, err := call[drive.Ticket](t, m, "ann", "drive.upload.begin", params{"name": "a.txt", "size": 0})
+		r.must(err)
+		c, err := r.d.Claim(r.ctx, got.Ticket, ann, r.session("ann"))
+		r.must(err)
+		f, err := r.commit(c)
+		r.must(err)
+		if f.Name != "a.txt" || f.Size != 0 {
+			t.Fatalf("the upload became %+v", f)
+		}
+		if _, err := call[drive.Ticket](t, m, "ann", "drive.upload.begin", params{"name": "a.txt", "size": 1}); !errors.Is(err, drive.ErrNameTaken) {
+			t.Errorf("a name that is taken: %v", err)
+		}
+		for _, p := range []params{{"name": "a.txt", "size": 1, "replace": true}, {"file": f.ID, "size": 1}} {
+			if got, err := call[drive.Ticket](t, m, "ann", "drive.upload.begin", p); err != nil || got.Ticket == "" {
+				t.Errorf("%v: %q, %v", p, got.Ticket, err)
+			}
+		}
+		for _, p := range []params{{"name": "b"}, {"name": "b", "size": -1}, {"file": f.ID, "name": "b", "size": 1}, {"file": f.ID, "folder": 1, "size": 1}, {"file": f.ID, "replace": true, "size": 1}} {
+			if _, err := call[drive.Ticket](t, m, "ann", "drive.upload.begin", p); !errors.Is(err, module.ErrInvalidParams) {
+				t.Errorf("%v: %v", p, err)
+			}
+		}
+		if _, err := call[drive.Ticket](t, m, "console", "drive.upload.begin", params{"name": "c", "size": 1}); !errors.Is(err, drive.ErrNotMember) {
+			t.Errorf("a console with no session: %v", err)
 		}
 	})
 }

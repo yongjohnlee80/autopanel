@@ -78,8 +78,8 @@ func TestEveryVerbHasADecision(t *testing.T) {
 		"drive.list": {"drive", false, false}, "drive.folder.add": {"drive", true, false}, "drive.node.rename": {"drive", true, false},
 		"drive.node.move": {"drive", true, false}, "drive.node.trash": {"drive", true, false}, "drive.node.restore": {"drive", true, false},
 		"drive.node.purge": {"drive", true, false}, "drive.share.set": {"drive", true, false}, "drive.share.list": {"drive", false, false},
-		"drive.quota": {"drive", false, false},
-		"drive.get":   {"drive.admin", false, true}, "drive.set": {"drive.admin", true, false}, "drive.usage": {"drive.admin", false, true},
+		"drive.quota": {"drive", false, false}, "drive.upload.begin": {"drive", true, false},
+		"drive.get": {"drive.admin", false, true}, "drive.set": {"drive.admin", true, false}, "drive.usage": {"drive.admin", false, true},
 		"drive.quota.set": {"drive.admin", true, false}, "drive.remove": {"drive.admin", true, false},
 	}
 	seen := map[string]bool{}

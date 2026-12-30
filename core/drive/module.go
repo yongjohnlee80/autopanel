@@ -109,6 +109,9 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(mine(module.Contract{Verb: "drive.quota", Result: "{allowed, used, reserved, trash, kept, nodes}",
 			Doc: "Your drive's figures, in bytes: what it may hold, what it holds, what uploads under way have reserved, and what you could purge: the trash, and the old contents of replaced files."}), m.quota),
 
+		module.Handle(mine(module.Contract{Verb: "drive.upload.begin", Mutates: true, Param: "{folder?, name, replace?, size} or {file, size}", Result: "{ticket}",
+			Doc: "Asks to upload a file of exactly size bytes into a folder you may change (none: the root of your drive), or a new content for the file you may change. replace: true puts it in the place of a file of that name. The ticket is good once, in this session, for 15 minutes: PUT the bytes to /v1/drive/upload/<ticket>."}), m.uploadBegin),
+
 		module.Handle(admin(module.Contract{Verb: "drive.get", Discloses: module.Plain, Result: "{on}",
 			Doc: "Whether the drive is on, on this host."}), m.get),
 		module.Handle(admin(module.Contract{Verb: "drive.set", Mutates: true, Privileged: true, Param: "{on}", Result: "{on}",
@@ -252,6 +255,34 @@ func (m *Module) quota(ctx context.Context, _ struct{}) (Usage, error) {
 		return Usage{}, err
 	}
 	return m.drive.QuotaOf(ctx, who.ID)
+}
+
+// UploadAsk is drive.upload.begin's param: a folder and a name, or the file
+// whose content is replaced.
+type UploadAsk struct {
+	Folder  int64  `json:"folder"`
+	Name    string `json:"name"`
+	Replace bool   `json:"replace"`
+	File    int64  `json:"file"`
+	Size    *int64 `json:"size"`
+}
+
+// Ticket is drive.upload.begin's answer.
+type Ticket struct {
+	Ticket string `json:"ticket"`
+}
+
+func (m *Module) uploadBegin(ctx context.Context, p UploadAsk) (Ticket, error) {
+	who, err := m.member(ctx)
+	if err != nil {
+		return Ticket{}, err
+	}
+	// The size is said, not left out: a file of no bytes is asked for with 0.
+	if p.Size == nil || *p.Size < 0 || p.File != 0 && (p.Folder != 0 || p.Name != "" || p.Replace) {
+		return Ticket{}, module.ErrInvalidParams
+	}
+	t, err := m.drive.Begin(ctx, who.ID, who.Session, Upload{Folder: p.Folder, Name: p.Name, Replace: p.Replace, File: p.File, Size: *p.Size})
+	return Ticket{Ticket: t}, err
 }
 
 // State is drive.get's answer, and drive.set's param and answer.
