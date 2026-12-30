@@ -352,4 +352,71 @@ test('more files than a tab holds are refused with their number', () => {
   core.places = 0;
   assert.equal(q.add(Array.from({ length: 510 }, (_, i) => file(`f${i}`)), 0), 10);
   assert.equal(q.add([file('one more')], 0), 0); // two of the 500 are on their way
+  assert.equal(q.add([file('x'), file('y'), file('z')], 0), 2); // one place is left
+});
+
+test('one that is stopped while it waits to be sent again is asked about: its first bytes may have arrived', async () => {
+  const { core, q, pass } = rig();
+  core.cut = (w) => (w === 'PUT' ? 'before' : undefined);
+  q.add([file('a')], 0);
+  await pass(1);
+  assert.deepEqual([states(q), q.files[0].ticket], ['waiting', 't1']);
+  core.commit('t1');
+  q.stop(q.files[0]);
+  await pass(1);
+  assert.deepEqual([states(q), core.count('PUT')], ['done', 1]);
+});
+
+test('one that is stopped as the host\'s limit is met is not sent after it', async () => {
+  const { core, q, pass } = rig();
+  core.cut = (w) => {
+    if (w !== 'PUT') return undefined;
+    q.files[0].stopped = true; // the member's word and the host's cross
+    return refusal(429, 'api.rate', 2);
+  };
+  q.add([file('a')], 0);
+  await pass(60);
+  assert.deepEqual([states(q), core.count('PUT')], ['stopped', 1]);
+});
+
+test('after a hold the one that has a ticket goes before those that came earlier', async () => {
+  const { core, q, pass } = rig();
+  core.names.add('a');
+  let one = true;
+  core.cut = (w) => (w === 'PUT' && one ? ((one = false), refusal(429, 'api.rate', 10)) : undefined);
+  q.add([file('a'), file('b')], 0);
+  await pass(1);
+  assert.equal(states(q), 'asking,waiting');
+  q.answer(q.files[0], 'both');
+  const asked = core.asked.length;
+  await pass(12);
+  assert.deepEqual(core.asked.slice(asked, asked + 2).map((a) => a[0]), ['PUT', 'drive.upload.begin']);
+  assert.equal(states(q), 'done,done');
+});
+
+test('a session that ended before anything was begun asks for nothing until the person is back', async () => {
+  const { core, q, pass } = rig();
+  let ended = true;
+  core.cut = () => (ended ? refusal(401, 'app.unauthorized') : undefined);
+  q.add([file('a')], 0);
+  await pass(300);
+  assert.deepEqual([states(q), core.asked.length], ['waiting', 1]);
+  ended = false;
+  q.back();
+  await pass(1);
+  assert.equal(states(q), 'done');
+});
+
+test('no place in the host\'s process: that ticket is spent, and another is asked for without a question', async () => {
+  const { core, q, pass } = rig();
+  let one = true;
+  core.cut = (w, p) => {
+    if (w !== 'PUT' || !one) return undefined;
+    one = false;
+    core.rows.get(p).state = 'not_kept';
+    return refusal(503, 'drive.busy', 5);
+  };
+  q.add([file('a')], 0);
+  await pass(10);
+  assert.deepEqual([states(q), core.count('drive.upload.begin'), core.count('drive.upload.get'), core.count('PUT')], ['done', 2, 0, 2]);
 });
