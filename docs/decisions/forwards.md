@@ -210,9 +210,20 @@ the agent refuses at once. An agent of any version answers it, since refusing a 
 have is what it does. `gate.tunnel.agent.list` answers the last one as `rtt_us`, in
 microseconds, and the panel shows it beside the tunnel.
 
-- **What is timed** is from the request's last byte leaving to the answer's first byte arriving,
-  as the standard library reports the two. Time the request waited before it was sent is not in
-  the figure.
+- **What is timed** is from the request being handed to the connection, its turn to write come,
+  to the answer's first byte arriving, as the standard library reports the two. Time the request
+  waited for its turn, behind another stream's bytes, is not in the figure; the time the
+  connection took to take the request is.
+- **The start is taken before the write, not after it.** The first design took the standard
+  library's "request written", which the goroutine that wrote notes once it runs again. On the
+  same host or a near one the answer can be in by then: the start was later than the answer,
+  the ping had no time to give, and the panel showed no round trip for 15 seconds. A test
+  failed that way about once in 150 runs on a machine of two processors. A start taken there
+  is also late by however long that goroutine waited, so a short round trip read shorter than
+  it was. Asking again at once does not mend it: the next request meets the same scheduler
+  (tried: three in a row were answered that way). The last header field written is noted with
+  the connection's writer held and the write is what follows it, so it is never later than the
+  answer.
 - **A ping holds one of the 64 places while it is out,** so the tunnel never carries one
   request more than it has places, and a ping waits for none. With no place free, or another
   ping out, it is skipped.

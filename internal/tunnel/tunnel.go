@@ -291,8 +291,14 @@ func NewClient(ctx context.Context, conn net.Conn, maxStreams int) (*Client, err
 // connection's own keep-alive pings are HTTP/2's, which does not say how long
 // one took.
 //
-// What is timed is from the request's last byte leaving to the answer's first
-// byte arriving. Time the request spent waiting to be sent is not in it.
+// What is timed is from the request being handed to the connection, its turn
+// to write come, to the answer's first byte arriving. Time the request waited
+// for its turn is not in it; the time the connection took to take it is.
+//
+// The start is taken before the write and not after it. The standard library
+// says when a request was written from the goroutine that wrote it, which may
+// not run again until the answer is already in: a time taken there is late by
+// however long that goroutine waited, and can be later than the answer.
 //
 // A ping holds one of the tunnel's places while it is out, so it is never one
 // request more than the connection carries, and waits for none: with no place
@@ -334,10 +340,12 @@ func (c *Client) Ping(ctx context.Context) (time.Duration, error) {
 
 	// Each is the time since begun, in nanoseconds, and 0 until it happens.
 	begun := time.Now()
-	var sent, heard atomic.Int64
+	var handed, heard atomic.Int64
 	since := func() int64 { return max(1, int64(time.Since(begun))) }
 	trace := &httptrace.ClientTrace{
-		WroteRequest:         func(httptrace.WroteRequestInfo) { sent.CompareAndSwap(0, since()) },
+		// A request's fields are encoded with the connection's writer held, and
+		// the write is what follows the last of them: the last one counts.
+		WroteHeaderField:     func(string, []string) { handed.Store(since()) },
 		GotFirstResponseByte: func() { heard.CompareAndSwap(0, since()) },
 	}
 	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(pctx, trace), http.MethodPost, "http://agent/", http.NoBody)
@@ -355,7 +363,7 @@ func (c *Client) Ping(ctx context.Context) (time.Duration, error) {
 		return 0, err
 	}
 	_ = res.Body.Close()
-	s, h := sent.Load(), heard.Load()
+	s, h := handed.Load(), heard.Load()
 	switch {
 	case taken():
 		return 0, ErrBusy // a stream took its place while it was out: not a measurement to keep
