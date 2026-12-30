@@ -64,6 +64,7 @@ export class Folder {
   #changed;
   #wait;
   #turn = 0; // an answer that comes after another list was asked for is dropped
+  #end = []; // the last name of the last page read, folded: the next page begins after it, whatever became of its row
 
   constructor(call, changed = () => {}, wait = seconds) {
     this.#call = call;
@@ -98,7 +99,7 @@ export class Folder {
     const at = nodes.findIndex((n) => before(name, folded(n.name)));
     this.nodes = nodes;
     if (at >= 0) nodes.splice(at, 0, entry);
-    else if (!this.next) nodes.push(entry); // otherwise it is on a page still to be read
+    else if (!this.next || !before(this.#end, name)) nodes.push(entry); // otherwise it is on a page still to be read
   }
 
   /** The next page, when there is one and none is being read. */
@@ -129,6 +130,7 @@ export class Folder {
     try {
       let nodes = [];
       let path;
+      let end;
       let next = after;
       do {
         const page = await this.#page(turn, next);
@@ -138,8 +140,10 @@ export class Folder {
         const known = new Set(nodes.map((n) => n.id));
         nodes = nodes.concat(page.nodes.filter((n) => !known.has(n.id)));
         path = page.path;
+        end = folded(page.nodes.at(-1)?.name ?? '');
         next = page.next ?? '';
       } while (next && nodes.length < upTo);
+      this.#end = end;
       Object.assign(this, { nodes, path, next, state: 'read' });
     } catch (e) {
       if (turn !== this.#turn) return;

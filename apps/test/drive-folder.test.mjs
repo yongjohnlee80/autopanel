@@ -195,3 +195,33 @@ test('a long list whose next page failed goes on from there', async () => {
   await s.f.again();
   assert.deepEqual([s.f.state, s.asked, s.f.nodes.length], ['read', 1, 1300]);
 });
+
+test('at the end of what was read, a row stays when it changes, and one that goes further waits for its page', async () => {
+  const to1100 = async () => {
+    const s = await long(6);
+    const call = { pages: 0 };
+    const f = new Folder(async (verb, p) => {
+      call.pages++;
+      const from = Number(p.after ?? 0);
+      return { path: [], nodes: s.f.nodes.slice(from, from + 220), next: from + 220 < 1200 ? String(from + 220) : '' };
+    });
+    await f.open(where('/drive'));
+    while (f.nodes.length < 1100) await f.more();
+    assert.deepEqual([f.next, f.nodes.at(-1).name], ['1100', 'n1100']);
+    return f;
+  };
+  const last = (f) => f.nodes.slice(-2).map((n) => n.name);
+  let f = await to1100(); // an earlier version is brought back: the same name
+  await f.again({ put: [entry(1100, { name: 'n1100', size: 5 })] });
+  assert.deepEqual([last(f), f.nodes.at(-1).size, f.nodes.length], [['n1099', 'n1100'], 5, 1100]);
+  f = await to1100(); // a name before the page's end, though no row is after it
+  await f.again({ put: [entry(1100, { name: 'n1099 b' })] });
+  assert.deepEqual([last(f), f.nodes.length], [['n1099', 'n1099 b'], 1100]);
+  f = await to1100(); // a name after it
+  await f.again({ put: [entry(1100, { name: 'n1150 b' })] });
+  assert.deepEqual([last(f), f.nodes.length], [['n1098', 'n1099'], 1099]);
+  f = await to1100(); // the last row goes, and then one that belongs just there comes
+  await f.again({ drop: 1100 });
+  await f.again({ put: [entry(7000, { name: 'n1099 c' })] });
+  assert.deepEqual(last(f), ['n1099', 'n1099 c']);
+});
