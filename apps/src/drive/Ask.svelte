@@ -3,9 +3,13 @@
   // or whether to remove something for good.
   import { onMount, untrack } from 'svelte';
 
-  let { session, speech, act, name, done, close } = $props();
+  let { session, speech, question } = $props();
+  // Its own question, taken once: a property is read anew each time, and the page
+  // may have another question by then, or none.
+  const { act, entry, done, close } = untrack(() => question);
+  const name = entry?.name ?? '';
   const { t, say } = $derived(speech);
-  let given = $state(untrack(() => name));
+  let given = $state(name);
   let busy = $state(false);
   let failed = $state('');
 
@@ -16,12 +20,11 @@
   async function submit(e) {
     e.preventDefault();
     if (busy) return;
-    const shut = close; // now: by the time of the answer it can be another question's
     busy = true;
     failed = '';
     try {
       await done(given);
-      shut();
+      close();
     } catch (err) {
       failed = say(err);
       busy = false;

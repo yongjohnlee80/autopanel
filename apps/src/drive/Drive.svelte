@@ -187,8 +187,12 @@
   {/if}
 </main>
 
-{#if ask?.act === 'move'}
-  <MoveTo {session} speech={own} {call} entry={ask.entry} from={list.path} done={ask.done} close={ask.close} />
-{:else if ask}
-  <Ask {session} speech={own} act={ask.act} name={ask.entry?.name ?? ''} done={ask.done} close={ask.close} />
+{#if ask}
+  {#key ask}
+    {#if ask.act === 'move'}
+      <MoveTo {session} speech={own} {call} question={ask} from={list.path} />
+    {:else}
+      <Ask {session} speech={own} question={ask} />
+    {/if}
+  {/key}
 {/if}

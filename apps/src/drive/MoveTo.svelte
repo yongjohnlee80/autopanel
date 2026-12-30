@@ -4,7 +4,10 @@
   import { onMount, untrack } from 'svelte';
   import { Folder } from './folder.js';
 
-  let { session, speech, call, entry, from, done, close } = $props();
+  let { session, speech, call, question, from } = $props();
+  // Its own question, taken once: a property is read anew each time, and the page
+  // may have another question by then, or none.
+  const { entry, done, close } = untrack(() => question);
   const { t, say } = $derived(speech);
   let seen = $state(0);
   const folder = new Folder((verb, param) => call(verb, param), () => seen++);
@@ -26,12 +29,11 @@
 
   async function here() {
     if (busy) return;
-    const shut = close; // now: by the time of the answer it can be another question's
     busy = true;
     failed = '';
     try {
       await done(folder.at.folder);
-      shut();
+      close();
     } catch (e) {
       failed = say(e);
       busy = false;
