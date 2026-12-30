@@ -374,10 +374,11 @@ a stop the host did not take is asked for again until it is done, always of the 
   name the bucket.
 - **Its unit** (`deploy/autopanel-drive.service`) gives it a user of its own, no capability, nothing
   of the core's files, no core dump, and a bound on its memory. Its socket is the gate's group's.
-- **192 MiB holds the most it does at once.** With 4 uploads and 8 downloads of 256 MiB through the
-  gate, a bucket that cut 12 connections in the middle of a part and held 12 more for 15 seconds, and
-  browsers that read slowly, the unit's memory peaked at 158 MiB. The kernel never held it back, and
-  every file came out whole. Idle, it uses about 26 MiB.
+- **Its bound of 192 MiB held with every place taken.** In a trial on an installed build, 4 uploads
+  and 8 downloads of 256 MiB were under way together for a minute. The bucket cut 24 parts in the
+  middle, each of which was sent again and taken, and held 12 more for 15 seconds; the browsers read
+  slowly, and two read nothing for 30 seconds. The highest memory seen was 161 MiB. The kernel never
+  held the process back, and all 4 uploads and 8 downloads were whole. Idle, it used 26 MiB.
 - **Encrypting is not the limit on arm64 either:** one core of CI's arm64 runner seals and opens about
   3.1 GB a second, some 25 times what a line of 1 Gbit/s carries.
 
