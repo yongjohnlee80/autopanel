@@ -94,6 +94,40 @@ func (d *Drive) eachDue(ctx context.Context, list lister,
 	}
 }
 
+// Owed are the dead contents whose objects and parts are owed a delete, by ID
+// after the one given: a page of them, and whether there may be more.
+func (d *Drive) Owed(ctx context.Context, after int64) (page []DeadContent, more bool, err error) {
+	const most = 100
+	page, err = d.store.Dead(ctx, d.at()-int64(d.limits.Grace.Seconds()), after, most)
+	return page, len(page) == most, err
+}
+
+// Unsent are those of the names, each of an unfinished upload the bucket has,
+// that no content being sent owns: nobody will finish them. The names were
+// listed before they are asked for, so an upload begun since is not among them.
+func (d *Drive) Unsent(ctx context.Context, objects []string) ([]string, error) {
+	return d.without(ctx, objects, func(state string) bool { return state == Sending })
+}
+
+// Unknown are those of the names, each of an object the bucket has, that no
+// content has, in any state.
+func (d *Drive) Unknown(ctx context.Context, objects []string) ([]string, error) {
+	return d.without(ctx, objects, func(state string) bool { return state != "" })
+}
+
+func (d *Drive) without(ctx context.Context, objects []string, holds func(state string) bool) (out []string, err error) {
+	states, err := d.store.StatesOf(ctx, objects)
+	if err != nil {
+		return nil, err // never "none of them": a sweep would take that for leave
+	}
+	for _, o := range objects {
+		if !holds(states[o]) {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
 // Astray are the members whose drive's figures are not what its rows add up
 // to. There are none unless something is wrong.
 func (d *Drive) Astray(ctx context.Context) (names []string, err error) {

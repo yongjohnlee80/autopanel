@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/yongjohnlee80/golib/dao"
@@ -167,6 +168,48 @@ func (d drives) ids(ctx context.Context, stmt string, args ...any) (ids []int64,
 		ids = append(ids, id)
 	}
 	return ids, errors.Join(err, rows.Err(), rows.Close())
+}
+
+func (d drives) Dead(ctx context.Context, before, after int64, limit int) (out []drive.DeadContent, err error) {
+	rows, err := d.s.conn.QueryContext(ctx, d.s.q("SELECT id, object, died_at, lease_until FROM drive_content WHERE state = 'dead' AND id > ? ORDER BY id LIMIT ?"), after, limit)
+	if err != nil {
+		return nil, err
+	}
+	for err == nil && rows.Next() {
+		var c drive.DeadContent
+		var lease int64
+		err = rows.Scan(&c.ID, &c.Object, &c.Died, &lease)
+		c.Over = c.Died <= before && lease <= before // as Gone decides it
+		out = append(out, c)
+	}
+	return out, errors.Join(err, rows.Err(), rows.Close())
+}
+
+// statesAtOnce is how many names one statement asks for: under what either
+// engine takes as parameters.
+const statesAtOnce = 200
+
+func (d drives) StatesOf(ctx context.Context, objects []string) (map[string]string, error) {
+	out := make(map[string]string, len(objects))
+	for some := range slices.Chunk(objects, statesAtOnce) {
+		args := make([]any, len(some))
+		for i, o := range some {
+			args[i] = o
+		}
+		rows, err := d.s.conn.QueryContext(ctx, d.s.q("SELECT object, state FROM drive_content WHERE object IN (?"+strings.Repeat(", ?", len(some)-1)+")"), args...)
+		if err != nil {
+			return nil, err
+		}
+		for err == nil && rows.Next() {
+			var object, state string
+			err = rows.Scan(&object, &state)
+			out[object] = state
+		}
+		if err := errors.Join(err, rows.Err(), rows.Close()); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // Gone deletes a dead content's row when it died, and its lease ended, at or

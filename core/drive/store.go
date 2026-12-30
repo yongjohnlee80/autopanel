@@ -38,6 +38,13 @@ type Store interface {
 	// before before. It answers what it found: its state ("" for no row),
 	// and whether the row went.
 	Gone(ctx context.Context, id, before int64) (state string, gone bool, err error)
+	// Dead are the contents that are dead, by ID after the one given, at most
+	// limit; over says which died, and whose lease ended, at or before
+	// before. Every one has a row until Gone.
+	Dead(ctx context.Context, before, after int64, limit int) ([]DeadContent, error)
+	// StatesOf are the states of the contents that own these objects' names.
+	// A name no content has is not among them.
+	StatesOf(ctx context.Context, objects []string) (map[string]string, error)
 	// AnyContent reports whether any content has a row, in any state: a dead
 	// one is still owed a delete in the bucket.
 	AnyContent(ctx context.Context) (bool, error)
