@@ -131,8 +131,9 @@ func From(ctx context.Context) (Peer, bool) {
 //
 // When ctx ends, the agent is stopping: it takes no new stream, and lets the
 // ones in flight finish for Drain. Serve returns when the last has ended, or
-// when Drain is over and what is left has been closed. Nothing of Serve runs
-// once it has returned.
+// when Drain is over and what is left has been closed. The function that does
+// this stopping has ended by then. A stream that the end of Drain cut may
+// still be letting go of its target: that is each stream's own.
 func Serve(ctx context.Context, conn net.Conn, dial Dialer, maxStreams int) error {
 	srv := &http.Server{
 		Handler:   http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveStream(w, r, dial) }),
