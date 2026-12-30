@@ -117,6 +117,106 @@ func TestARemovedDomainsRecordsAreWithdrawnByALaterPass(t *testing.T) {
 	}
 }
 
+// TestOneRecordTheProviderKeepsDoesNotKeepTheOthersPublished: a removed
+// domain's records are withdrawn one by one, and one the provider will not
+// delete does not stop the rest. They go at once, the removal's pass says
+// which it could not delete, and the store names that one alone until it
+// goes too.
+func TestOneRecordTheProviderKeepsDoesNotKeepTheOthersPublished(t *testing.T) {
+	m, st, zone, state := twoDomains(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	if n := zone.published("example.org"); n < 3 {
+		t.Fatalf("the first pass published %d records of the domain; this needs three or more", n)
+	}
+	const stuck = "_dmarc.example.org"
+	if got := zone.has("TXT", stuck); len(got) != 1 {
+		t.Fatalf("the record the provider is to keep: %v; want the domain's one DMARC record", got)
+	}
+	zone.failsFor(stuck, errors.New("the provider refuses this record"))
+	if _, err := m.domainRemove(ctx, Name{Name: "example.org"}); err != nil {
+		t.Fatalf("a removal while the provider keeps one record: %v; want the domain removed", err)
+	}
+	left := func() []string {
+		t.Helper()
+		owned, err := st.Owned(ctx, "example.org")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, o := range owned {
+			names = append(names, o.Type+" "+o.Name)
+		}
+		return names
+	}
+	if n := zone.published("example.org"); n != 1 {
+		t.Fatalf("%d records of the removed domain are published after its removal; want the one the provider kept", n)
+	}
+	if got := left(); len(got) != 1 || got[0] != "TXT "+stuck {
+		t.Fatalf("the store names %v; want the one record that was not deleted", got)
+	}
+	out := m.syncAll(ctx, state)
+	if !slices.ContainsFunc(out.Errors, func(e string) bool { return strings.Contains(e, "TXT "+stuck) }) {
+		t.Errorf("a pass that could not delete it does not name it: %v", out.Errors)
+	}
+
+	zone.fails(nil)
+	m.syncAll(ctx, state)
+	if n := zone.published("example.org"); n != 0 {
+		t.Fatalf("%d records of the removed domain are published once the provider deletes again", n)
+	}
+	if got := left(); len(got) != 0 {
+		t.Fatalf("the store still names %v", got)
+	}
+	if zone.published("example.net") == 0 {
+		t.Error("the domain that stays lost its records")
+	}
+}
+
+// TestALockedVaultIsNotSaidToBeNoToken: with the vault locked the DNS client
+// cannot read its token, and answers as it does with none. Removing mail then
+// says that the vault is locked, not that there is no token and that the
+// records may be left: a token may be sealed, and unlocking is all it takes.
+// The case is a removal asked again after its first try took the stack down,
+// since with the stack up a locked vault is met sooner, at the mail server.
+func TestALockedVaultIsNotSaidToBeNoToken(t *testing.T) {
+	m, st, zone, state, _, _ := twoDomainsUp(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	published := zone.published("example.org") + zone.published("example.net")
+	zone.fails(errors.New("the DNS provider is down"))
+	if _, err := m.remove(ctx, RemoveAsk{}); err == nil {
+		t.Fatal("removing mail while the provider fails: want it refused part of the way, its records still named")
+	}
+	zone.fails(nil)
+
+	v := m.vault.(*fakeVault)
+	lock := func(locked bool) {
+		v.mu.Lock()
+		v.locked = locked
+		v.mu.Unlock()
+		zone.noToken(locked) // what the DNS client answers while it cannot read its token
+	}
+	lock(true)
+	if _, err := m.remove(ctx, RemoveAsk{}); !errors.Is(err, ErrLocked) {
+		t.Fatalf("removing mail with the vault locked: %v; want ErrLocked", err)
+	}
+	if _, ok, _ := st.State(ctx); !ok {
+		t.Fatal("mail's record was dropped with the vault locked")
+	}
+	if n := zone.published("example.org") + zone.published("example.net"); n != published {
+		t.Fatalf("%d records are published after the refusal; want the %d there were", n, published)
+	}
+
+	lock(false)
+	if _, err := m.remove(ctx, RemoveAsk{}); err != nil {
+		t.Fatalf("removing mail once the vault is unlocked: %v", err)
+	}
+	if n := zone.published("example.org") + zone.published("example.net"); n != 0 {
+		t.Fatalf("%d records are published after mail is removed", n)
+	}
+}
+
 // TestAPassThatCannotReadTheDomainsWithdrawsNothing: a domain is taken for
 // removed only when the store answered which domains are mail's. A pass that
 // could not read them must not take every domain's records for a removed
@@ -146,6 +246,11 @@ func TestAPassThatCannotReadTheDomainsWithdrawsNothing(t *testing.T) {
 // mail server and its rows in the store with it, so the domain added again
 // gets a new pair, each row a key the server holds. A row left behind would
 // stand for a key that is gone, and the domain would never sign.
+//
+// The mail server here is the stand-in, which drops a removed domain's keys
+// because the provider's contract says a server does. That Stalwart's client
+// does is shown where that code is: its own test and the conformance suite.
+// What this test holds is the module's part, the rows and the pair made anew.
 func TestADomainAddedAgainStartsItsKeysAfresh(t *testing.T) {
 	m, st, _, state := twoDomains(t)
 	ctx := context.Background()

@@ -223,6 +223,9 @@ left, it would be a stranger's later, when the name is someone else's.
   refused while one cannot be withdrawn: it drops the store's rows, and a record dropped
   unwithdrawn would stay published with nothing left that names it. That holds with no DNS token
   as well ([Removing mail](#removing-mail)).
+- **One record the provider will not delete does not keep the others published.** Each of a
+  removed domain's records is tried, at its removal and at every pass after. The store goes on
+  naming the ones that were not deleted, and the pass names them in what it reports.
 - **A record is AutoPanel's until it is withdrawn, whatever was done to it since.** It is deleted
   by the id the DNS provider gave it. Someone who changes such a record in place, in the time
   between a removal and its withdrawal, has changed a record that will be deleted. To keep a
@@ -243,6 +246,14 @@ or off.
   ([Removing mail](#removing-mail)).
 - With no DNS token, nothing is withdrawn and no pass says so. The store keeps naming the records
   AutoPanel wrote, and a pass withdraws them once a token is set.
+- A record made in a zone that has since left the token's reach, while the token still reaches a
+  zone above it, is taken for withdrawn. The zone is looked up by name each time, and the nearest
+  one the token reaches is asked: it answers that it has no such record, which is also what a
+  record already gone answers. It takes one zone nested in another in the same account.
+- A pass is not kept out of a removal of mail. One that reaches the mail host's records after the
+  removal withdrew them, and before mail's rows are dropped, publishes them again; the drop then
+  forgets them, and they stay published with nothing that names them. The window is the
+  removal's last steps, and a pass runs once an hour.
 - The SDK looks for accounts, groups and aliases. Were a domain held at the mail server by
   something else, its keys would be removed and the domain then refused, with the server's words:
   it would stay, and sign nothing until the next pass gives it a pair afresh (below). No such
@@ -535,6 +546,10 @@ finishes it:
 - With records to withdraw and **no DNS token**, it is refused before anything is taken down
   (`mail.records_published`): mail keeps running while a token is found. The same answer comes
   from the withdrawal itself, should the token go between the two.
+- With **the vault locked**, it is refused with `mail.locked`, and not as having no token: the
+  DNS client cannot read its token then and answers as it does with none, but a token may be
+  sealed, and unlocking is all it takes. Saying "no token" there would send an administrator to
+  `leave_records`, which leaves every record.
 - A DNS provider that fails is met at the withdrawal, after the stack is gone. Asking again once
   it answers finishes the removal.
 

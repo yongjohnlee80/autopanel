@@ -102,6 +102,7 @@ type fakeDNS struct {
 	creates   int
 	deleteErr error  // what Delete answers, when set: the provider failing
 	failAt    string // when set, Delete fails only for records at this domain's name or beneath it
+	failName  string // when set, Delete fails only for the records of exactly this name
 
 	// A barrier: the first Zone asked for holdAt waits for release, after
 	// closing held. A test stops a pass there, between two of its steps.
@@ -188,7 +189,14 @@ func (d *fakeDNS) Update(_ context.Context, _ string, id string, r Record) error
 func (d *fakeDNS) Delete(_ context.Context, _ string, id string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if r := d.records[id]; d.deleteErr != nil && (d.failAt == "" || r.Name == d.failAt || strings.HasSuffix(r.Name, "."+d.failAt)) {
+	r := d.records[id]
+	switch {
+	case d.deleteErr == nil:
+	case d.failName != "":
+		if r.Name == d.failName {
+			return d.deleteErr
+		}
+	case d.failAt == "" || r.Name == d.failAt || strings.HasSuffix(r.Name, "."+d.failAt):
 		return d.deleteErr
 	}
 	delete(d.records, id)
@@ -199,14 +207,21 @@ func (d *fakeDNS) Delete(_ context.Context, _ string, id string) error {
 func (d *fakeDNS) fails(err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.deleteErr, d.failAt = err, ""
+	d.deleteErr, d.failAt, d.failName = err, "", ""
+}
+
+// failsFor makes Delete answer err for the records of one name alone.
+func (d *fakeDNS) failsFor(name string, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.deleteErr, d.failAt, d.failName = err, "", name
 }
 
 // failsAt makes Delete answer err for one domain's records alone.
 func (d *fakeDNS) failsAt(domain string, err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.deleteErr, d.failAt = err, domain
+	d.deleteErr, d.failAt, d.failName = err, domain, ""
 }
 
 // noToken takes the token away, or gives it back.

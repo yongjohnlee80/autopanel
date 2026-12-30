@@ -1816,8 +1816,10 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (Removed, error) {
 	if !p.LeaveRecords {
 		if owners, err := m.published(ctx); err != nil {
 			return Removed{}, err
-		} else if len(owners) > 0 && m.tokenless(ctx, owners[0]) {
-			return Removed{}, ErrRecordsPublished
+		} else if len(owners) > 0 {
+			if err := m.cannotWithdraw(ctx, owners[0]); err != nil {
+				return Removed{}, err
+			}
 		}
 	}
 	m.streams(false)
@@ -1861,8 +1863,11 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (Removed, error) {
 		}
 		switch _, err := m.keep(ctx, owner, nil); {
 		case err == nil:
-		case errors.Is(err, ErrNoDNS):
-			return Removed{}, ErrRecordsPublished // the token went since the check above
+		case errors.Is(err, ErrNoDNS): // the token went, or the vault was locked, since the check above
+			if err := m.cannotWithdraw(ctx, owner); err != nil {
+				return Removed{}, err
+			}
+			return Removed{}, ErrRecordsPublished
 		default:
 			return Removed{}, err
 		}

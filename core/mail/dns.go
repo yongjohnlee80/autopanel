@@ -264,6 +264,11 @@ func (m *Module) keep(ctx context.Context, owner string, want []Record) ([]Recor
 		}
 	}
 	// Owned records no longer wanted (a retired DKIM key, a removed domain).
+	// One the provider will not delete does not keep the others published:
+	// each is tried, the store goes on naming what was not deleted, and that
+	// one is asked again at the next pass.
+	var kept []string
+	var why error
 	for _, o := range ownedBy {
 		if o.Merged {
 			// AutoPanel added to someone else's record: it gives the record back
@@ -274,11 +279,18 @@ func (m *Module) keep(ctx context.Context, owner string, want []Record) ([]Recor
 			continue
 		}
 		if err := m.dns.Delete(ctx, zone, o.RemoteID); err != nil && !notFound(err) {
-			return views, fmt.Errorf("deleting %s %s: %w", o.Type, o.Name, err)
+			if kept = append(kept, o.Type+" "+o.Name); why == nil {
+				why = err
+			}
+			continue
 		}
 		if err := m.store.DeleteOwned(ctx, owner, o.Name, o.Type); err != nil {
 			return views, err
 		}
+	}
+	if why != nil {
+		slices.Sort(kept)
+		return views, fmt.Errorf("deleting %s: %w", strings.Join(kept, ", "), why)
 	}
 	return views, nil
 }
@@ -303,6 +315,20 @@ func (m *Module) published(ctx context.Context) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// cannotWithdraw answers why name's records cannot be withdrawn, where that
+// is known before the provider is asked: the vault is locked, or there is no
+// DNS token. A locked vault is not a missing token: one may be sealed in it,
+// and the DNS client answers "no token" for either. Nil when neither.
+func (m *Module) cannotWithdraw(ctx context.Context, name string) error {
+	if _, err := m.vault.Get(ctx, sealedConfig); errors.Is(err, ErrLocked) {
+		return ErrLocked
+	}
+	if m.tokenless(ctx, name) {
+		return ErrRecordsPublished
+	}
+	return nil
 }
 
 // tokenless reports whether there is no DNS token to reach name's zone with.
