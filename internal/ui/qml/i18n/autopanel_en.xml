@@ -3927,6 +3927,26 @@
         <source>%1 (the mail server no longer has this mailbox: end the join)</source>
         <translation>%1 (the mail server no longer has this mailbox: end the join)</translation>
     </message>
+    <message id="autopanel.value.mail.joinOnly">
+        <source>join only</source>
+        <translation>join only</translation>
+    </message>
+    <message id="autopanel.value.mail.joined">
+        <source>joined to a user</source>
+        <translation>joined to a user</translation>
+    </message>
+    <message id="autopanel.value.mail.joinUnchecked">
+        <source>%1 (the mailbox could not be read from the mail server: the join can be ended all the same)</source>
+        <translation>%1 (the mailbox could not be read from the mail server: the join can be ended all the same)</translation>
+    </message>
+    <message id="autopanel.value.mail.serverDown">
+        <source>mail server down</source>
+        <translation>mail server down</translation>
+    </message>
+    <message id="autopanel.notice.mail.joinOnly">
+        <source>This row is a join with no mailbox beside it: only User… applies, to end the join</source>
+        <translation>This row is a join with no mailbox beside it: only User… applies, to end the join</translation>
+    </message>
     <message id="autopanel.title.prompt.mailUser">
         <source>Mailbox's user</source>
         <translation>Mailbox's user</translation>

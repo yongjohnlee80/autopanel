@@ -472,6 +472,11 @@ func (u uiClient) MailJoin(ctx context.Context, address, user string) (mail.Join
 	return v, u.call(ctx, "mail.account.join", mail.JoinAsk{Address: address, User: user}, &v)
 }
 
+func (u uiClient) MailJoins(ctx context.Context) ([]mail.JoinView, error) {
+	js := []mail.JoinView{}
+	return js, u.call(ctx, "mail.account.joins", nil, &js)
+}
+
 func (u uiClient) MailUnjoin(ctx context.Context, address, user string) error {
 	return u.call(ctx, "mail.account.unjoin", mail.UnjoinAsk{Address: address, User: user}, nil)
 }

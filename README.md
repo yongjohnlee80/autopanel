@@ -648,8 +648,11 @@ first.
 to that user, or an empty line to end the join. One mailbox a user, and one user a mailbox; to
 give a mailbox to another user, end its join first. A joined mailbox, a user who has one, and mail
 itself are not removed until the join is ended. A mailbox removed in the mail server itself
-while it was joined stays in the list, with its user, until its join is ended. For now the join
-only records whose the mailbox is: nothing reads or sends mail through it yet.
+while it was joined leaves its join as a row of its own, marked **join only**, after the
+mailboxes; so do all joins while the mail server does not answer. Only **User…** applies to such
+a row, to end the join. For now the join only records whose the mailbox is: nothing reads or
+sends mail through it yet. Whose a mailbox is, is shown to administrators and operators; the
+mail role sees that it is joined.
 
 **Aliases…** (`i`) gives a mailbox more addresses, **Forward…** (`w`) sends its mail on to an
 address outside mail's domains, and **Disable** (`d`) stops its sign-ins until it is enabled again.

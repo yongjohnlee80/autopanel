@@ -3927,6 +3927,26 @@
         <source>%1 (the mail server no longer has this mailbox: end the join)</source>
         <translation>%1 (o servidor de e-mail não tem mais esta caixa: encerre a união)</translation>
     </message>
+    <message id="autopanel.value.mail.joinOnly">
+        <source>join only</source>
+        <translation>só a união</translation>
+    </message>
+    <message id="autopanel.value.mail.joined">
+        <source>joined to a user</source>
+        <translation>unida a um usuário</translation>
+    </message>
+    <message id="autopanel.value.mail.joinUnchecked">
+        <source>%1 (the mailbox could not be read from the mail server: the join can be ended all the same)</source>
+        <translation>%1 (não foi possível ler a caixa no servidor de e-mail: a união pode ser encerrada mesmo assim)</translation>
+    </message>
+    <message id="autopanel.value.mail.serverDown">
+        <source>mail server down</source>
+        <translation>servidor de e-mail fora do ar</translation>
+    </message>
+    <message id="autopanel.notice.mail.joinOnly">
+        <source>This row is a join with no mailbox beside it: only User… applies, to end the join</source>
+        <translation>Esta linha é uma união sem caixa: só Usuário… se aplica, para encerrar a união</translation>
+    </message>
     <message id="autopanel.title.prompt.mailUser">
         <source>Mailbox's user</source>
         <translation>Usuário da caixa</translation>

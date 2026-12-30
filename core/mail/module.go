@@ -346,7 +346,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrBoxTaken, Code: -32230, Name: "mail.box_taken", Message: "that user has a mailbox already, or that mailbox is joined to another user: one mailbox a user, and one user a mailbox"},
 		{Err: ErrNoBox, Code: -32231, Name: "mail.no_box", Message: "that mail account is joined to no user"},
 		{Err: ErrAccountJoined, Code: -32232, Name: "mail.account_joined", Message: "that mail account is joined to a user: end the join first (mail.account.unjoin)"},
-		{Err: ErrHasJoins, Code: -32233, Name: "mail.has_joins", Message: "a mailbox is still joined to a user: end every join first (mail.account.unjoin)"},
+		{Err: ErrHasJoins, Code: -32233, Name: "mail.has_joins", Message: "a mailbox is still joined to a user: end every join first (mail.account.joins lists them, mail.account.unjoin ends one)"},
 		{Err: ErrNoSuchUser, Code: -32234, Name: "mail.no_user", Message: "no user of that name"},
 		{Err: ErrBoxWhich, Code: -32235, Name: "mail.box_which", Message: "more than one join was made at that address: say whose is meant (user)"},
 		{Err: ErrNotMailPort, Code: -32215, Name: "mail.not_mail_port", Message: "a port to open is not one of mail's (25, 465, 587, 993)"},
@@ -400,8 +400,8 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(module.Contract{Verb: "mail.domain.list", Discloses: module.Plain, Since: 6, Result: "[{name}]", Doc: "The domains that receive mail."}, m.domainList),
 		module.Handle(change("mail.domain.add", "{name}", "Has a registry domain receive mail."), m.domainAdd),
 		module.Handle(change("mail.domain.remove", "{name}", "Stops a domain receiving mail; refused while it has accounts."), m.domainRemove),
-		module.Handle(module.Contract{Verb: "mail.account.list", Discloses: module.Plain, Since: 6, Param: "{domain?}", Result: "[{address, quota, used, aliases, disabled, forward?: {to, keep}, forward_other?, forward_max, user, join?, gone?}]",
-			Doc: "The mail accounts, of one domain or of all, each with the user it is joined to. A join whose account the mail server no longer lists is a row too, marked gone: it is there to be ended."}, m.accountList),
+		module.Handle(module.Contract{Verb: "mail.account.list", Discloses: module.Plain, Since: 6, Param: "{domain?}", Result: "[{address, quota, used, aliases, disabled, forward?: {to, keep}, forward_other?, forward_max, join?}]",
+			Doc: "The mail accounts, of one domain or of all. join is the state of an account's join to a user, when it has one; whose it is, mail.account.joins says."}, m.accountList),
 		module.Handle(change("mail.account.add", "{address, quota?}", "Makes a mail account. Its own password is generated and told to no one: mail apps sign in with its app passwords."), m.accountAdd),
 		module.Handle(change("mail.account.lock", "{address}", "Replaces an account's own password, typed under an older AutoPanel, with one no one knows: from then on only its app passwords sign in."), m.accountLock),
 		module.Handle(module.Contract{Verb: "mail.queue", Since: 12, Result: "{waiting, more, failing, oldest_at, sample: [{from, to, others, since, attempts, next_at, why}], read_at}",
@@ -425,10 +425,12 @@ func (m *Module) Verbs() []module.Verb {
 			return c
 		}(), m.join),
 		module.Handle(func() module.Contract {
-			c := adminChange("mail.account.unjoin", "{address, user?}", "Ends the join of a mail account to its user. The account and its mail stay. The user names the join exactly, and is needed only where an address does not: two joins made at one address, an account that is gone and one made again there.")
+			c := adminChange("mail.account.unjoin", "{address?, user?}", "Ends a join of a mail account to a user. The account and its mail stay. The user's name alone names the join, and needs nothing of the mail server; with an address as well it must be that join's. An address alone names the join of the account now there, or the one join made at it.")
 			c.Since = 14
 			return c
 		}(), m.unjoin),
+		module.Handle(module.Contract{Verb: "mail.account.joins", Area: "mail.admin", Since: 14, Result: "[{address, user, state, now?, gone?, checked}]",
+			Doc: "The joins of users to mail accounts, from AutoPanel's own record: each with its user, the address it was made at and its state. When the mail server answers (checked), a join whose account it no longer lists is marked gone, and one whose account has another address has that address (now). It answers with the mail server down, so a join can always be found and ended."}, m.joins),
 		module.Handle(module.Contract{Verb: "mail.records", Discloses: module.Plain, Since: 6, Param: "{domain}", Result: "{at, records: [{name, type, value, found, state, why, error?}], dkim: [{selector, step, since}]}",
 			Doc: "The records a mail domain (or the mail host) needs, and each one's state as the last pass found it: ok, publishing, different (a record AutoPanel did not write holds its place), manual (no DNS token), failed."}, m.records),
 		module.Handle(change("mail.records.takeover", "{domain, name, type}",
@@ -1242,13 +1244,10 @@ type AccountView struct {
 	Forward      *ForwardView `json:"forward,omitempty"`
 	ForwardOther bool         `json:"forward_other,omitempty"`
 	ForwardMax   int          `json:"forward_max"`
-	// User is the user of AutoPanel the mailbox is joined to, "" for none,
-	// and Join the join's state. Gone: the mail server lists no such mailbox
-	// (it was removed there, or is its administrator's now) and this row is
-	// what is left of its join, listed so that it can be ended.
-	User string `json:"user"`
+	// Join is the state of the mailbox's join to a user of AutoPanel, "" when
+	// it has none. Whose it is, is not said here: this list is every role's
+	// that reads mail, and a user's name is not (mail.account.joins).
 	Join string `json:"join,omitempty"`
-	Gone bool   `json:"gone,omitempty"`
 }
 
 // ForwardView is where an account's mail is sent on to: Keep, a copy stays
@@ -1374,7 +1373,7 @@ func (m *Module) accountList(ctx context.Context, p DomainAsk) ([]AccountView, e
 	if err != nil {
 		return nil, err
 	}
-	joined, listed := map[string]Box{}, map[string]bool{}
+	joined := map[string]Box{}
 	for _, b := range boxes {
 		joined[b.Account] = b
 	}
@@ -1388,9 +1387,8 @@ func (m *Module) accountList(ctx context.Context, p DomainAsk) ([]AccountView, e
 		}
 		v := AccountView{Address: a.Address, Quota: a.Quota, Used: a.Used, Aliases: []string{}, Disabled: a.Disabled}
 		if b, ok := joined[a.ID]; ok {
-			v.User, v.Join = b.UserName, b.State
+			v.Join = stateOf(b, a.Address)
 		}
-		listed[a.ID] = true
 		for _, al := range a.Aliases {
 			v.Aliases = append(v.Aliases, al.Local+"@"+names[al.DomainID])
 		}
@@ -1405,30 +1403,7 @@ func (m *Module) accountList(ctx context.Context, p DomainAsk) ([]AccountView, e
 		}
 		out = append(out, v)
 	}
-	// A join whose account the mail server no longer lists is listed too, as
-	// what is left of it. It stops its user's removal and mail's, and it is an
-	// administrator's to end: nothing else would show them which join that is.
-	for _, b := range boxes {
-		_, domain, _ := strings.Cut(b.Address, "@")
-		if listed[b.Account] || (p.Domain != "" && domain != strings.ToLower(p.Domain)) {
-			continue
-		}
-		if a, there := accountByID(accounts, b.Account); there && !a.Admin {
-			continue // there, and of a domain this list was not asked for
-		}
-		out = append(out, AccountView{Address: b.Address, Aliases: []string{}, User: b.UserName, Join: b.State, Gone: true})
-	}
 	return out, nil
-}
-
-// accountByID is the account with that id among those the mail server listed.
-func accountByID(accounts []provider.Account, id string) (provider.Account, bool) {
-	for _, a := range accounts {
-		if a.ID == id {
-			return a, true
-		}
-	}
-	return provider.Account{}, false
 }
 
 // find is the account at an address, with Stalwart's id for its domain.

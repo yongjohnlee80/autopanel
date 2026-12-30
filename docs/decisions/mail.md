@@ -423,14 +423,35 @@ the app password a join will make for that page, are later steps.
   it had when it was joined, the row's state and its generation. The user is held by id, not by
   name: a user made again under an old name is another user.
 - **The store and the mail server cannot commit together, so a join is journaled.** Its row says how
-  far it got: `joining`, `joined`, `ending`, and `broken` for a join whose account is no longer the
-  one that was joined. Every write of a row names the user, the account and the generation it read,
-  and one that finds another row changes nothing. A join left half ended is ended by asking again.
+  far it got: `joining`, `joined`, `ending`, and `broken`. Every write of a row names the user, the
+  account and the generation it read, and one that finds another row changes nothing. An end left
+  half made is finished by asking for it again.
+- **`broken` is said in this step, and not yet written.** A join whose account has another address
+  now than the one it was joined at is not the mailbox that was joined: the lists say `broken` of
+  it, and it opens nothing. The pass that checks each join, and writes what it finds, comes with
+  the app password.
 - **Three removals wait for a join to be ended first:** a joined user's (`auth.has_mailbox`), a
   joined account's (`mail.account_joined`) and mail's own, while any join exists, whatever its
   state (`mail.has_joins`). Ending a join will have work to do at the mail server, and none of
   the three is left to finish it. Mail's removal asks the store and not the mail server, so a
   join whose account is already gone there stops it too.
+- **Who reads what.** `mail.account.list` is every role's that reads mail, and says of each account
+  only that it is joined (`join`, the state). Whose it is, is `mail.account.joins`
+  (`mail.admin`): a user's name is not the mail role's to read, nor a viewer's.
+- **The joins are listed from AutoPanel's own record,** so they are found with the mail server
+  down. A join stops its user's removal and mail's, and before this step neither depended on the
+  mail server: it must not be the mail server that says which join is in the way. When the server
+  answers (`checked`), a join whose account it no longer lists is marked `gone`, and one whose
+  account has another address has that address (`now`).
+- **An end names its join by the user** (`mail.account.unjoin {address?, user?}`). A user has one
+  join, so the user's name alone names it, and asks the mail server nothing. An address does not
+  always name one: an account removed at the mail server and made again at the same address is
+  another account, and each may have been joined in its time. With an address as well, it must be
+  that join's. With the address alone, the join meant is that of the account the mail server has
+  there now; with none, the one join that was made at that address; and two such joins are not
+  chosen between (`mail.box_which`).
+- **Ending a join needs nothing of the mail server:** a join whose account is gone there, or has
+  another address now, is ended all the same, and the account and its mail are not touched by it.
 - **A join and a removal of its user at the same moment end in words an administrator can act
   on,** on both stores. The join holds the user's row until its own is written, and a removal
   takes that row before it reads what the user owns. So the removal waits and is refused as a
@@ -438,26 +459,21 @@ the app password a join will make for that page, are later steps.
   removal's delete, the removal would pass its look before the join committed, and end on the
   database's own refusal.
 - **A join, its end, an account's removal and mail's removal are one at a time** in the core, so an
-  account is not removed while it is being joined.
-- **Ending a join needs nothing of the mail server:** a join whose account is gone there, or has
-  another address now, is ended all the same, and the account and its mail are not touched by it.
-- **An end names its join by the user as well as the address** (`mail.account.unjoin {address,
-  user?}`). An address does not always name one join: an account removed at the mail server and
-  made again at the same address is another account, and each may have been joined in its time.
-  A user has one join, so the user's name with the address is exact, and the panel always sends
-  both. With the address alone, the join meant is that of the account the mail server has there
-  now; with none, the one join that was made at that address; and two such joins are not chosen
-  between (`mail.box_which`).
-- `mail.account.list` says whose each mailbox is: `user`, and `join`, the row's state. **A join
-  whose account the mail server no longer lists is a row of the list too, marked `gone`.** It
-  stops its user's removal and mail's, and the list is where an administrator finds which join
-  that is, and ends it.
+  account is not removed while it is being joined. Mail's removal holds that turn from its look
+  for joins to the drop of its rows; a join asked for meanwhile waits for it, and then finds mail
+  not set up.
+- **In the panel a join with no mailbox beside it is a row of its own,** after the accounts: one
+  whose mailbox the mail server no longer lists, and every join when the accounts cannot be read.
+  Another mailbox may have been made at the same address since. Nothing but **User…** applies to
+  such a row: Remove, Disable and the rest would act on the mailbox that has the address now.
 
-**In the code:** `core/mail/box.go`, `core/mail/join.go`, `store/mail.go` (`BoxJoin`, `BoxStep`,
-`BoxEnd`), `store/users.go` (`RemoveUser`, `takeUser`, `ownsNothing`), migration 000014, Mail ›
-Accounts › **User…** in the panel; `TestAJoinIsOneUsersAndOneMailboxs`,
+**In the code:** `core/mail/box.go`, `core/mail/join.go` (`join`, `unjoin`, `pick`, `joins`),
+`store/mail.go` (`BoxJoin`, `BoxStep`, `BoxEnd`), `store/users.go` (`RemoveUser`, `takeUser`,
+`ownsNothing`), migration 000014, Mail › Accounts › **User…** in the panel
+(`internal/ui/mail.go`: `pairJoins`, `noAccountAt`); `TestAJoinIsOneUsersAndOneMailboxs`,
 `TestAJoinAndARemovalOfItsUserAtOnce`, `TestAJoinedMailboxIsNotRemovedAndNeitherIsMail`,
-`TestAnEndNamesItsJoinExactly`.
+`TestTheJoinsAreListedWhateverTheMailServerDoes`, `TestAnEndNamesItsJoinExactly`,
+`TestAJoinAndARemovalAreOneAtATime`, `TestAJoinWithNoMailboxIsARowOfItsOwn`.
 
 ## Removing mail
 
