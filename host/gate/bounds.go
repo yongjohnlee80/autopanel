@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -672,26 +674,41 @@ var siteTransport = newSocketTransport(errNoSite, siteIdleConns, 90*time.Second,
 var driveTransport = newSocketTransport(errNoDrive, driveIdleConns, 30*time.Second, 0)
 
 // socketTransport carries requests to the socket the core has named last. A
-// connection is kept under the path it was dialled at, so one to a socket the
-// core has since replaced, or taken away, is never used for a new request,
-// even one that was in use when the core's word came.
+// connection is kept under the word it was dialled on, so one made before the
+// core named another socket, or none, is never used for a new request: not
+// even when it was in use as the next word came, nor when a later word names
+// the same path again, for another process may be listening there by then.
 type socketTransport struct {
 	*http.Transport
-	at   atomic.Pointer[string] // the path; nil or "" while there is none
-	none error                  // what a request gets then
+	none error // what a request gets while there is no socket
+
+	mu   sync.Mutex
+	path string
+	host string // the word, as a URL's host: what connections are kept by
+	n    uint64 // how many words came that changed the path
 }
 
-// set takes the path the core names, and lets go of the idle connections to
-// another. A request under way goes on where it began.
+// set takes the path the core names, "" for none, and lets go of the idle
+// connections made before it. The same path said again changes nothing. A
+// request under way goes on where it began.
 func (t *socketTransport) set(path string) {
-	if old := t.at.Swap(&path); old != nil && *old != path {
+	t.mu.Lock()
+	changed := t.path != path
+	if changed {
+		t.n++
+		t.path, t.host = path, socketHost(path, t.n)
+	}
+	t.mu.Unlock()
+	if changed {
 		t.CloseIdleConnections()
 	}
 }
 
 func (t *socketTransport) RoundTrip(q *http.Request) (*http.Response, error) {
-	p := t.at.Load()
-	if p == nil || *p == "" {
+	t.mu.Lock()
+	path, host := t.path, t.host
+	t.mu.Unlock()
+	if path == "" {
 		if q.Body != nil {
 			_ = q.Body.Close()
 		}
@@ -699,14 +716,22 @@ func (t *socketTransport) RoundTrip(q *http.Request) (*http.Response, error) {
 	}
 	to := *q
 	u := *q.URL
-	u.Host = socketHost(*p)
+	u.Host = host
 	to.URL = &u
 	return t.Transport.RoundTrip(&to)
 }
 
-// socketHost is a socket's path as a URL's host, which is what the transport
-// keeps its connections by. It is never resolved.
-func socketHost(path string) string { return hex.EncodeToString([]byte(path)) }
+// socketHost is the n-th word, a socket's path, as a URL's host. It is never
+// resolved: socketPath reads the path from it.
+func socketHost(path string, n uint64) string {
+	return hex.EncodeToString([]byte(path)) + "." + strconv.FormatUint(n, 10)
+}
+
+func socketPath(host string) (string, error) {
+	word, _, _ := strings.Cut(host, ".")
+	path, err := hex.DecodeString(word)
+	return string(path), err
+}
 
 // newSocketTransport keeps at most idle connections in all, for idleFor, and
 // waits as long as answer for an answer's headers, or without a limit at 0.
@@ -719,11 +744,11 @@ func newSocketTransport(none error, idle int, idleFor, answer time.Duration) *so
 			if err != nil {
 				return nil, err
 			}
-			path, err := hex.DecodeString(host)
+			path, err := socketPath(host)
 			if err != nil {
 				return nil, err
 			}
-			return d.DialContext(ctx, "unix", string(path))
+			return d.DialContext(ctx, "unix", path)
 		},
 		ExpectContinueTimeout:  time.Second,
 		ResponseHeaderTimeout:  answer,
