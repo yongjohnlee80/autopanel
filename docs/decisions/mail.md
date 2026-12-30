@@ -228,20 +228,39 @@ left, it would be a stranger's later, when the name is someone else's.
 - **One record the provider will not delete does not keep the others published.** Each of a
   removed domain's records is tried, at its removal and at every pass after. The store goes on
   naming the ones that were not deleted, and the pass names them in what it reports.
-- **A pass publishes nothing for mail that is being forgotten.** A pass reads mail's state when it
+- **Nothing is written for mail that is being forgotten.** A pass reads mail's state when it
   begins and may take minutes; a removal of mail withdraws every record and then drops the rows
   that name them. A pass that reached an owner's records between the two published them again,
   and the drop forgot them: records left published with nothing that names them. So a removal
-  holds a lock from its reading of what is published to its drop, and a pass publishes an
-  owner's records under that lock's read side, after looking that mail is still set up. A pass
-  that is publishing is waited for, and what it published is withdrawn; one that comes after
-  finds mail gone. The lock is its own: adding a domain never waits for a pass. A takeover
-  (`mail.records.takeover`) is the other writer of records, and takes the same side of the lock:
-  it notes in the store that it added AutoPanel to an SPF record, and beside a removal that note
-  was written after the drop, for mail that is not set up. The removal of
-  one domain needs no such order: what a pass publishes for a domain removed meanwhile is named
-  in the store all the same, and a pass withdraws it, the same one when it comes to that step
-  after, or the next.
+  holds a lock from before it takes anything down to its drop, and three things take that
+  lock's read side and look that mail is still set up before they write:
+  - a pass, to publish an owner's records. It looks for the mail it began for: mail removed and
+    set up again since is another, and nothing is published for the one before;
+  - a takeover (`mail.records.takeover`), which adds AutoPanel to an SPF record and notes that
+    it did. Beside a removal that note was written after the drop;
+  - the adding of a domain, which waits for a pass that is withdrawing what the same domain's
+    removal left. A whole removal of mail could run in that wait, and the domain's row was then
+    written after the drop: a later setup that named the domain first failed on it.
+
+  One that is writing is waited for, before anything is taken down, and what it wrote is
+  withdrawn or dropped with the rest; one that comes after finds mail gone. A removal's wait is
+  for the DNS provider's answers to a call in flight: seconds, as a rule. The lock is its own,
+  apart from the one that orders a domain's coming back with the withdrawal of what its removal
+  left: a pass would hold that one through its publishing, and adding a domain would wait for
+  all of it.
+- **A row is forgotten only while it names the record that was withdrawn.** The removal of one
+  domain is not ordered with a pass's publishing, and need not be: what a pass publishes for a
+  domain removed meanwhile is named in the store all the same, mail goes on, and a pass
+  withdraws it, the same one when it comes to that step after, or the next. That holds because
+  of how a row is forgotten. A withdrawal reads an owner's rows, asks the provider to delete
+  each record, and forgets its row. A pass may publish in between: a record that was gone at
+  the provider is made again, and its new id written into the same row. Forgetting that row by
+  its name deleted the only thing that named the new record. So the store forgets a row only
+  while it still holds the id that was withdrawn (`DeleteOwned`).
+- **Mail set up again has its first pass at once.** The loop kept the time of its last pass
+  through a removal of mail, so mail set up again in the same run of the core published nothing
+  for up to an hour. It remembers which mail that pass was for, and another mail's first pass
+  does not wait for it.
 - **A record is withdrawn only while it still holds what AutoPanel published.** The withdrawal
   may come long after the removal: with no token it waits, for months if need be, until one is
   set. Meanwhile the domain may have gone to another mail provider by its records being edited
@@ -271,11 +290,16 @@ or off.
   zone above it, is taken for withdrawn. The zone is looked up by name each time, and the nearest
   one the token reaches is asked: it answers that it has no such record, which is also what a
   record already gone answers. It takes one zone nested in another in the same account.
-- A pass that is running while mail is removed is kept from writing DNS records, and from nothing
-  else. What it saw is kept as the last pass's, though the removal cleared that, until a pass of
-  a later setup replaces it; and a DKIM row it writes for a key the mail server took a moment
+- The wait of a removal of mail, for a pass, a takeover or the adding of a domain, cannot be
+  given up while it lasts. When whoever asked has gone by the time the other is through, the
+  removal ends there, with nothing taken down, and asking again does it. What it waits for is a
+  call to the DNS provider or the mail server in flight; the DNS provider's client gives a call
+  20 seconds.
+- A pass that is running while mail is removed is kept from publishing, and from nothing else.
+  What it saw is kept in memory as the last pass's, though the removal cleared that, until the
+  first pass of a later setup; and a DKIM row it writes for a key the mail server took a moment
   before, and after mail's rows were dropped, stays in the store. Neither leaves a record
-  published.
+  published. It still withdraws what a removed domain left, as the removal itself does.
 - The SDK looks for accounts, groups and aliases. Were a domain held at the mail server by
   something else, its keys would be removed and the domain then refused, with the server's words:
   it would stay, and sign nothing until the next pass gives it a pair afresh (below). No such
@@ -293,15 +317,22 @@ or off.
   - The same mends rows an older removal left behind, which a domain added again would
     otherwise never sign past.
 
-**In the code:** `core/mail/module.go` (`domainRemove`, `domainAdd`, `remove`), `core/mail/sync.go`
-(`withdrawRemoved`, `withdrawIfRemoved`), `store/mail.go` (`RemoveDomain`, `Owners`),
+**In the code:** `core/mail/module.go` (`domainRemove`, `domainAdd`, `remove`, `recordsTakeover`,
+`Run`), `core/mail/sync.go` (`withdrawRemoved`, `withdrawIfRemoved`, `keepIfOurs`),
+`store/mail.go` (`RemoveDomain`, `Owners`, `DeleteOwned`),
 `sdk/stalwart/server.go` (`RemoveDomain`), `sdk/stalwart/jmap.go` (`InDomain`); the conformance
 suite's `RemovingADomainTakesItsDKIMKeys`, `TestARemovedDomainsRecordsAreWithdrawnByALaterPass`,
 `TestAPassThatCannotReadTheDomainsWithdrawsNothing`,
 `TestADomainAddedAgainDuringAPassKeepsItsRecords`,
 `TestADomainIsNotAddedAgainWhileItsRecordsAreWithdrawn`,
 `TestRemovingMailWithdrawsWhatARemovedDomainLeft`,
-`TestRemovingMailIsRefusedWhileItHasNoTokenToWithdrawWith`, `TestAMailDomainGoesWithItsDKIMRows`.
+`TestRemovingMailIsRefusedWhileItHasNoTokenToWithdrawWith`, `TestAMailDomainGoesWithItsDKIMRows`,
+`TestAPassDoesNotPublishForMailThatIsRemoved`,
+`TestAPassThatPublishesForADomainRemovedMeanwhileIsUndone`,
+`TestATakeoverWritesNothingForMailThatIsRemoved`,
+`TestARowIsForgottenOnlyWhileItNamesTheRecordWithdrawn`,
+`TestADomainIsNotAddedToMailThatIsRemoved`, `TestAPassRunsAtOnceWhenMailIsSetUpAgain`,
+`TestARemovalGivenUpWhileItWaitsTakesNothingDown`.
 
 ## The mail host's certificate is AutoPanel's
 

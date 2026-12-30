@@ -303,7 +303,15 @@ func TestAMailDomainGoesWithItsDKIMRows(t *testing.T) {
 				t.Fatalf("removing it again: %v", err)
 			}
 
-			if err := ms.DeleteOwned(ctx, "example.org", "example.org", "MX"); err != nil {
+			// A row is forgotten only while it names the record that was
+			// withdrawn: one that names another by now is left.
+			if err := ms.DeleteOwned(ctx, "example.org", "example.org", "MX", "another-id"); err != nil {
+				t.Fatal(err)
+			}
+			if owners, err := ms.Owners(ctx); err != nil || !slices.Equal(owners, []string{"example.net", "example.org"}) {
+				t.Fatalf("the owners after forgetting a record the row does not name: %v, %v", owners, err)
+			}
+			if err := ms.DeleteOwned(ctx, "example.org", "example.org", "MX", "id-example.org"); err != nil {
 				t.Fatal(err)
 			}
 			if owners, err := ms.Owners(ctx); err != nil || !slices.Equal(owners, []string{"example.net"}) {

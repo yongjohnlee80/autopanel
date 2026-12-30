@@ -196,13 +196,15 @@ func (f *fakeStore) PutOwned(_ context.Context, owner string, o Owned) error {
 	f.owned[owner][o.Name+" "+o.Type] = o
 	return nil
 }
-func (f *fakeStore) DeleteOwned(_ context.Context, owner, name, typ string) error {
+func (f *fakeStore) DeleteOwned(_ context.Context, owner, name, typ, remoteID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.forgetErr != nil {
 		return f.forgetErr
 	}
-	delete(f.owned[owner], name+" "+typ)
+	if o, ok := f.owned[owner][name+" "+typ]; ok && o.RemoteID == remoteID { // as the store: only the row that names it
+		delete(f.owned[owner], name+" "+typ)
+	}
 	return nil
 }
 func (f *fakeStore) DKIM(_ context.Context, d string) ([]DKIMRow, error) {

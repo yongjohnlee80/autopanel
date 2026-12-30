@@ -275,6 +275,13 @@ func (m *Module) keep(ctx context.Context, owner string, want []Record) ([]Recor
 	// The withdrawal may come long after the removal, when a token is set
 	// again: deleting by the id alone would then delete a live record of a
 	// domain that is no longer mail's.
+	//
+	// And a row is forgotten only while it still names the record that was
+	// withdrawn (DeleteOwned). The rows were read before the provider was
+	// asked; a pass that publishes the same name meanwhile, in place of a
+	// record that was gone at the provider, writes its new record into that
+	// row. Forgetting the row by its name alone would leave that record
+	// published with nothing that names it.
 	inZone := map[string]Record{}
 	for _, r := range remote {
 		inZone[r.ID] = r.Record
@@ -286,7 +293,7 @@ func (m *Module) keep(ctx context.Context, owner string, want []Record) ([]Recor
 		if o.Merged {
 			// AutoPanel added to someone else's record: it gives the record back
 			// as it found it is beyond what it knows, so it leaves it.
-			if err := m.store.DeleteOwned(ctx, owner, o.Name, o.Type); err != nil {
+			if err := m.store.DeleteOwned(ctx, owner, o.Name, o.Type, o.RemoteID); err != nil {
 				return views, err
 			}
 			continue
@@ -301,7 +308,7 @@ func (m *Module) keep(ctx context.Context, owner string, want []Record) ([]Recor
 			}
 			continue
 		}
-		if err := m.store.DeleteOwned(ctx, owner, o.Name, o.Type); err != nil {
+		if err := m.store.DeleteOwned(ctx, owner, o.Name, o.Type, o.RemoteID); err != nil {
 			return views, err
 		}
 	}

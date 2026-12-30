@@ -261,29 +261,115 @@ func TestRemovingMailAnswersTheRecordsThatWereChangedSince(t *testing.T) {
 
 // TestAPassDoesNotPublishForMailThatIsRemoved: a pass reads what is mail's
 // when it begins, and a removal of mail withdraws every record and then
-// forgets them all. A pass that reached the mail host's records between the
-// two published them again, and the removal forgot them: records left
-// published with nothing that names them.
+// forgets them all. A pass that reached an owner's records between the two
+// published them again, and the removal forgot them: records left published
+// with nothing that names them.
 //
-// The pass is held as it publishes a record of the mail host's. A removal
-// asked then waits for the pass to be through with that owner, and withdraws
-// what it published. And a pass that begins after the removal, with the state
-// it read before, publishes nothing.
+// The pass is held as it publishes a record: one of the mail host's, and one
+// of a domain's, which are two calls in the pass. A removal asked then waits
+// for the pass to be through with that owner, and withdraws what it
+// published. And a pass that begins after the removal, with the state it read
+// before, publishes nothing: with mail gone, and with mail set up again
+// since, which is not the mail it began for.
 func TestAPassDoesNotPublishForMailThatIsRemoved(t *testing.T) {
-	m, st, zone, state, _, _ := twoDomainsUp(t)
+	for _, held := range []struct{ what, typ, name string }{
+		{"the mail host's address", "A", "mail.example.net"},
+		{"a domain's MX", "MX", "example.org"},
+	} {
+		t.Run(held.what, func(t *testing.T) {
+			m, st, zone, state, _, on := twoDomainsUp(t)
+			ctx := context.Background()
+			m.syncAll(ctx, state)
+			all := func() int {
+				return zone.published("example.net") + zone.published("example.org") // the mail host is under example.net
+			}
+			if all() == 0 {
+				t.Fatal("the first pass published nothing")
+			}
+			if !zone.forgets(held.typ, held.name) {
+				t.Fatalf("there is no %s record of %s for a pass to publish again", held.typ, held.name)
+			}
+
+			making, release := zone.holdsCreate()
+			defer release()
+			passed := make(chan Sync, 1)
+			go func() { passed <- m.syncAll(ctx, state) }()
+			select {
+			case <-making:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("the pass never came to publish %s again", held.what)
+			}
+			removed := make(chan error, 1)
+			go func() {
+				_, err := m.remove(ctx, RemoveAsk{})
+				removed <- err
+			}()
+			select {
+			case err := <-removed:
+				t.Fatalf("mail was removed while a pass was publishing %s (%v): the record it is making would outlive mail", held.what, err)
+			case <-time.After(300 * time.Millisecond):
+			}
+			if !on.Load() {
+				t.Fatal("the removal took mail's streams down while it waited for the pass: it is to wait before it takes anything down")
+			}
+			release()
+			select {
+			case <-passed:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the pass never ended")
+			}
+			select {
+			case err := <-removed:
+				if err != nil {
+					t.Fatalf("removing mail, once the pass was through: %v", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the removal never ended")
+			}
+			if _, ok, _ := st.State(ctx); ok {
+				t.Fatal("mail's record is left")
+			}
+			if n := all(); n != 0 {
+				t.Fatalf("%d records are published after mail was removed beside a pass", n)
+			}
+
+			// A pass that read the state before the removal and reaches the records after it.
+			m.syncAll(ctx, state)
+			if n := all(); n != 0 {
+				t.Fatalf("a pass after the removal published %d records for mail that is gone", n)
+			}
+
+			// And the same once mail is set up again: it is not the mail that pass began for.
+			again := State{Host: state.Host, CreatedAt: state.CreatedAt + 1, Bootstrapped: 1}
+			st.mu.Lock()
+			st.state, st.domains = &again, []string{"example.net", "example.org"}
+			st.mu.Unlock()
+			m.syncAll(ctx, state)
+			if n := all(); n != 0 {
+				t.Fatalf("a pass of the mail before published %d records under the mail set up since", n)
+			}
+			m.syncAll(ctx, again)
+			if all() == 0 {
+				t.Fatal("a pass of the mail set up since published nothing")
+			}
+		})
+	}
+}
+
+// TestARemovalGivenUpWhileItWaitsTakesNothingDown: a removal of mail waits for
+// a pass that is publishing, before it takes anything down, and that wait
+// cannot be given up. When whoever asked has gone by the time the pass is
+// through, the removal ends there: mail is as it was, and asking again
+// removes it.
+func TestARemovalGivenUpWhileItWaitsTakesNothingDown(t *testing.T) {
+	m, st, zone, state, _, on := twoDomainsUp(t)
 	ctx := context.Background()
 	m.syncAll(ctx, state)
-	all := func() int {
-		return zone.published("example.net") + zone.published("example.org") // the mail host is under example.net
-	}
-	if all() == 0 {
-		t.Fatal("the first pass published nothing")
-	}
 	if !zone.forgets("A", state.Host) {
 		t.Fatal("the mail host has no address record for a pass to publish again")
 	}
-
 	making, release := zone.holdsCreate()
+	defer release()
 	passed := make(chan Sync, 1)
 	go func() { passed <- m.syncAll(ctx, state) }()
 	select {
@@ -291,16 +377,19 @@ func TestAPassDoesNotPublishForMailThatIsRemoved(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the pass never came to publish the mail host's address again")
 	}
+	asked, gone := context.WithCancel(ctx)
+	defer gone()
 	removed := make(chan error, 1)
 	go func() {
-		_, err := m.remove(ctx, RemoveAsk{})
+		_, err := m.remove(asked, RemoveAsk{})
 		removed <- err
 	}()
 	select {
 	case err := <-removed:
-		t.Fatalf("mail was removed while a pass was publishing for its host (%v): the record it is making would outlive mail", err)
+		t.Fatalf("the removal did not wait for the pass (%v)", err)
 	case <-time.After(300 * time.Millisecond):
 	}
+	gone()
 	release()
 	select {
 	case <-passed:
@@ -309,23 +398,26 @@ func TestAPassDoesNotPublishForMailThatIsRemoved(t *testing.T) {
 	}
 	select {
 	case err := <-removed:
-		if err != nil {
-			t.Fatalf("removing mail, once the pass was through: %v", err)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("a removal whose asker went while it waited: %v, want %v", err, context.Canceled)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the removal never ended")
 	}
-	if _, ok, _ := st.State(ctx); ok {
-		t.Fatal("mail's record is left")
+	if _, ok, _ := st.State(ctx); !ok {
+		t.Fatal("mail was removed for someone who had gone")
 	}
-	if n := all(); n != 0 {
-		t.Fatalf("%d records are published after mail was removed beside a pass", n)
+	if !on.Load() {
+		t.Fatal("mail's streams were taken down by a removal that was given up")
 	}
-
-	// A pass that read the state before the removal and reaches the records after it.
-	m.syncAll(ctx, state)
-	if n := all(); n != 0 {
-		t.Fatalf("a pass after the removal published %d records for mail that is gone", n)
+	if len(zone.has("A", state.Host)) != 1 {
+		t.Fatal("the mail host's address is not published: the pass that was waited for made it")
+	}
+	if _, err := m.remove(ctx, RemoveAsk{}); err != nil {
+		t.Fatalf("asking again: %v", err)
+	}
+	if n := zone.published("example.net") + zone.published("example.org"); n != 0 {
+		t.Fatalf("%d records are published after mail was removed", n)
 	}
 }
 
@@ -336,7 +428,9 @@ func TestAPassDoesNotPublishForMailThatIsRemoved(t *testing.T) {
 // finds the records' owner no domain of mail's and withdraws them: the pass
 // that published them, when it comes to that step after, or the next. The
 // pass is held as it makes a record of the domain's, and the domain is
-// removed meanwhile.
+// removed meanwhile: here the whole removal runs before the record is made.
+// The other order, with the record made inside the removal's withdrawal, is
+// TestARowIsForgottenOnlyWhileItNamesTheRecordWithdrawn.
 func TestAPassThatPublishesForADomainRemovedMeanwhileIsUndone(t *testing.T) {
 	m, st, zone, state, _, _ := twoDomainsUp(t)
 	ctx := context.Background()
@@ -347,6 +441,7 @@ func TestAPassThatPublishesForADomainRemovedMeanwhileIsUndone(t *testing.T) {
 
 	before := zone.made()
 	making, release := zone.holdsCreate()
+	defer release()
 	passed := make(chan Sync, 1)
 	go func() { passed <- m.syncAll(ctx, state) }()
 	select {
@@ -354,8 +449,18 @@ func TestAPassThatPublishesForADomainRemovedMeanwhileIsUndone(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the pass never came to publish the domain's record again")
 	}
-	if _, err := m.domainRemove(ctx, Name{Name: "example.org"}); err != nil {
-		t.Fatalf("removing the domain while a pass publishes for it: %v", err)
+	gone := make(chan error, 1)
+	go func() {
+		_, err := m.domainRemove(ctx, Name{Name: "example.org"})
+		gone <- err
+	}()
+	select {
+	case err := <-gone:
+		if err != nil {
+			t.Fatalf("removing the domain while a pass publishes for it: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the domain's removal waited for the pass: it is not to")
 	}
 	if n := zone.published("example.org"); n != 0 {
 		t.Fatalf("the removal left %d of the domain's records published", n)
@@ -406,6 +511,7 @@ func TestATakeoverWritesNothingForMailThatIsRemoved(t *testing.T) {
 	ask := TakeoverAsk{Domain: "example.org", Name: "example.org", Type: "TXT"}
 
 	changing, release := zone.holdsUpdate()
+	defer release()
 	taken := make(chan error, 1)
 	go func() {
 		_, err := m.recordsTakeover(ctx, ask)
@@ -451,6 +557,208 @@ func TestATakeoverWritesNothingForMailThatIsRemoved(t *testing.T) {
 	if _, err := m.recordsTakeover(ctx, ask); !errors.Is(err, ErrNotSetUp) {
 		t.Fatalf("a takeover after mail was removed: %v, want %v", err, ErrNotSetUp)
 	}
+}
+
+// TestARowIsForgottenOnlyWhileItNamesTheRecordWithdrawn: a withdrawal reads
+// the rows that name an owner's records, then asks the provider to delete
+// each, then forgets its row. A pass may publish between the reading and the
+// forgetting: a record that was gone at the provider is made again, and its
+// new id written into the same row. The withdrawal then deleted the old id,
+// which was gone already, and forgot the row by its name: the new record
+// stayed published with nothing that names it, and no later pass or removal
+// of mail found it.
+//
+// A domain's removal is held at its first deletion, after it read the rows. A
+// pass that was held as it made the domain's MX again is let go, and writes
+// the new id into the row. The removal then goes on.
+func TestARowIsForgottenOnlyWhileItNamesTheRecordWithdrawn(t *testing.T) {
+	m, st, zone, state, _, _ := twoDomainsUp(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	if !zone.forgets("MX", "example.org") {
+		t.Fatal("the domain has no MX record for a pass to publish again")
+	}
+
+	making, letMake := zone.holdsCreate()
+	defer letMake()
+	passed := make(chan Sync, 1)
+	go func() { passed <- m.syncAll(ctx, state) }()
+	select {
+	case <-making:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pass never came to publish the domain's record again")
+	}
+	deleting, letDelete := zone.holdsDelete()
+	defer letDelete()
+	gone := make(chan error, 1)
+	go func() {
+		_, err := m.domainRemove(ctx, Name{Name: "example.org"})
+		gone <- err
+	}()
+	select {
+	case <-deleting:
+	case err := <-gone:
+		t.Fatalf("the domain's removal ended before it deleted a record (%v)", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the domain's removal never came to delete a record")
+	}
+	before := zone.made()
+	letMake()
+	select {
+	case <-passed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pass never ended")
+	}
+	if zone.made() == before {
+		t.Fatal("the pass made no record inside the removal's withdrawal: this test shows nothing")
+	}
+	letDelete()
+	select {
+	case err := <-gone:
+		if err != nil {
+			t.Fatalf("removing the domain: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the domain's removal never ended")
+	}
+	if ds, _ := st.Domains(ctx); slices.Contains(ds, "example.org") {
+		t.Fatal("the domain is still mail's")
+	}
+
+	m.syncAll(ctx, state)
+	if n := zone.published("example.org"); n != 0 {
+		t.Fatalf("%d records of the removed domain are published after the pass that followed: the row that named the one made meanwhile was forgotten", n)
+	}
+	if owners, _ := st.Owners(ctx); slices.Contains(owners, "example.org") {
+		t.Fatal("the store still names records of the removed domain")
+	}
+}
+
+// TestADomainIsNotAddedToMailThatIsRemoved: adding a domain waits for a pass
+// that is withdrawing what the same domain's removal left, and it had looked
+// whether mail is set up before that wait. A whole removal of mail could run
+// in it: the domain's row was then written after the drop, for mail that is
+// not set up, and a later setup that named that domain first failed on it.
+//
+// A pass is held as it deletes a record the domain's removal left. The domain
+// is added again, which waits for the pass, and mail is removed meanwhile.
+func TestADomainIsNotAddedToMailThatIsRemoved(t *testing.T) {
+	m, st, zone, state, _, _ := twoDomainsUp(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	zone.fails(errors.New("the DNS provider is down"))
+	if _, err := m.domainRemove(ctx, Name{Name: "example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	zone.fails(nil)
+	if zone.published("example.org") == 0 {
+		t.Fatal("the domain's removal left none of its records for a pass to withdraw")
+	}
+
+	deleting, release := zone.holdsDelete()
+	defer release()
+	passed := make(chan Sync, 1)
+	go func() { passed <- m.syncAll(ctx, state) }()
+	select {
+	case <-deleting:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pass never came to withdraw the removed domain's records")
+	}
+	added := make(chan error, 1)
+	go func() {
+		_, err := m.domainAdd(ctx, Name{Name: "example.org"})
+		added <- err
+	}()
+	select {
+	case err := <-added:
+		t.Fatalf("the domain was added while a pass was withdrawing its records (%v)", err)
+	case <-time.After(300 * time.Millisecond): // it waits for the pass by now
+	}
+	removed := make(chan error, 1)
+	go func() {
+		_, err := m.remove(ctx, RemoveAsk{})
+		removed <- err
+	}()
+	time.Sleep(300 * time.Millisecond) // the removal ends in this time when nothing holds it
+	release()
+	select {
+	case <-passed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pass never ended")
+	}
+	// The adding may have been in time, and its domain went with mail, or
+	// late, and it was refused: either is right. A row left behind is not.
+	select {
+	case err := <-added:
+		if err != nil && !errors.Is(err, ErrNotSetUp) {
+			t.Fatalf("adding the domain: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the adding never ended")
+	}
+	select {
+	case err := <-removed:
+		if err != nil {
+			t.Fatalf("removing mail: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the removal never ended")
+	}
+	if _, ok, _ := st.State(ctx); ok {
+		t.Fatal("mail's record is left")
+	}
+	if ds, _ := st.Domains(ctx); len(ds) != 0 {
+		t.Fatalf("mail is removed, and %v is a mail domain: its row was written after the drop", ds)
+	}
+}
+
+// TestAPassRunsAtOnceWhenMailIsSetUpAgain: the loop remembered when its last
+// pass ran, and kept that through a removal of mail. Mail set up again in the
+// same run of the core then had its first pass up to an hour later: nothing
+// published until then, and what the last pass of the mail before had seen
+// still shown as the last pass's.
+func TestAPassRunsAtOnceWhenMailIsSetUpAgain(t *testing.T) {
+	m, st, zone, state, _, _ := twoDomainsUp(t)
+	defer func(d time.Duration) { tick = d }(tick)
+	tick = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() {
+		_ = m.Run(ctx)
+		close(ended)
+	}()
+	defer func() {
+		cancel()
+		<-ended
+	}()
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal(what)
+			}
+		}
+	}
+	wait("the loop's first pass never published the mail host's address", func() bool { return len(zone.has("A", state.Host)) == 1 })
+	wait("the loop's first pass never ended", func() bool { return m.lastSync().At != 0 })
+	if _, err := m.remove(ctx, RemoveAsk{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := zone.published("example.net") + zone.published("example.org"); n != 0 {
+		t.Fatalf("%d records are published after mail was removed", n)
+	}
+
+	// Set up again, as mail.setup and its first sign-in leave it.
+	if err := m.vault.Put(ctx, sealedKey, []byte(prod(m).Key)); err != nil {
+		t.Fatal(err)
+	}
+	again := State{Host: state.Host, CreatedAt: state.CreatedAt + 1, Bootstrapped: 1}
+	st.mu.Lock()
+	st.state, st.domains = &again, []string{"example.net", "example.org"}
+	st.mu.Unlock()
+	wait("mail set up again had no pass: it would come an hour after the last one of the mail before", func() bool {
+		return len(zone.has("A", state.Host)) == 1
+	})
 }
 
 // TestALockedVaultIsNotSaidToBeNoToken: with the vault locked the DNS client

@@ -53,7 +53,11 @@ type Store interface {
 	Owners(ctx context.Context) ([]string, error)
 	Owned(ctx context.Context, owner string) ([]Owned, error)
 	PutOwned(ctx context.Context, owner string, o Owned) error
-	DeleteOwned(ctx context.Context, owner, name, typ string) error
+	// DeleteOwned forgets the record of that owner, name and type only while
+	// its row still names remoteID. A row that names another record by now
+	// (one published since the caller read the rows) is left: it is the only
+	// thing that names that record.
+	DeleteOwned(ctx context.Context, owner, name, typ, remoteID string) error
 	DKIM(ctx context.Context, domain string) ([]DKIMRow, error)
 	PutDKIM(ctx context.Context, domain string, r DKIMRow) error
 	DeleteDKIM(ctx context.Context, domain, selector string) error
@@ -281,12 +285,15 @@ type Module struct {
 	// domain is not mail's, read under this lock, and a domain is not made
 	// mail's again while a pass is withdrawing its records.
 	ownersMu sync.Mutex
-	// dropMu keeps a pass and a takeover from writing records while mail is
-	// being forgotten. A removal of mail holds it from its reading of what is
-	// published to its drop; a pass publishes an owner's records, and a
-	// takeover changes one, under its read side, after looking that mail is
-	// still set up. It is a lock of its own, and not ownersMu, so that adding
-	// a domain never waits for a pass.
+	// dropMu keeps anything from being written for mail that is being
+	// forgotten. A removal of mail holds it from before it takes anything
+	// down to its drop. Under its read side, each after looking that mail is
+	// still set up: a pass publishes an owner's records (keepIfOurs), a
+	// takeover changes one (recordsTakeover) and a domain is added
+	// (domainAdd). It is a lock of its own, and not ownersMu: a pass would
+	// then hold that one through its publishing, and adding a domain would
+	// wait for all of it, where it waits only for a pass's withdrawal of what
+	// the same domain's removal left.
 	dropMu sync.RWMutex
 
 	// pending is a setup answered and reviewed but not applied: held here
@@ -942,6 +949,7 @@ var loopbackEvery = time.Hour
 // local process, so it is checked before anything else of mail's.
 func (m *Module) Run(ctx context.Context) error {
 	lastLoopback, lastSync, kicked := time.Time{}, time.Time{}, false
+	var passed State // the mail the last pass was for
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	for {
@@ -965,10 +973,16 @@ func (m *Module) Run(ctx context.Context) error {
 			} else {
 				m.note("ready", m.progressError("ready"))
 				m.streams(true)
+				if st.Host != passed.Host || st.CreatedAt != passed.CreatedAt {
+					// The last pass was another mail's: mail removed and set up
+					// again in this run of the core has its first pass at once,
+					// not an hour after that one.
+					lastSync = time.Time{}
+				}
 				if (time.Since(lastSync) >= syncEvery || kicked) && !m.repairs.running.Load() {
 					if _, err := m.vault.Get(ctx, sealedKey); err == nil { // the pass needs the vault open
 						m.syncAll(ctx, st)
-						lastSync = time.Now()
+						lastSync, passed = time.Now(), st
 					}
 				}
 			}
@@ -1171,6 +1185,12 @@ func (m *Module) domainList(ctx context.Context, _ struct{}) ([]DomainView, erro
 }
 
 func (m *Module) domainAdd(ctx context.Context, p Name) (DomainView, error) {
+	// Not to mail that is being forgotten (remove). This waits for a pass
+	// below, and a whole removal could run in that wait: the domain's row
+	// was then written after the drop, for mail that is not set up, and a
+	// later setup that named the domain first failed on it.
+	m.dropMu.RLock()
+	defer m.dropMu.RUnlock()
 	c, err := m.ready(ctx)
 	if err != nil {
 		return DomainView{}, err
@@ -1865,7 +1885,7 @@ func (m *Module) withdrawOrLeave(ctx context.Context, owner string) ([]Record, e
 				continue
 			}
 		}
-		if err := m.store.DeleteOwned(ctx, owner, o.Name, o.Type); err != nil {
+		if err := m.store.DeleteOwned(ctx, owner, o.Name, o.Type, o.RemoteID); err != nil {
 			return nil, err
 		}
 	}
@@ -1930,6 +1950,19 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (Removed, error) {
 			}
 		}
 	}
+	// From here mail is being forgotten, and nothing else writes for it: a
+	// pass's publishing, a takeover and the adding of a domain each take this
+	// lock's read side and look that mail is still set up. One that is
+	// writing now is waited for here, before anything is taken down: what it
+	// wrote is in the store when the records are read below, and is
+	// withdrawn. One that comes after finds mail gone.
+	m.dropMu.Lock()
+	defer m.dropMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		// Whoever asked has gone while this waited. The wait itself cannot
+		// be given up, so it ends here, with nothing taken down.
+		return Removed{}, err
+	}
 	m.streams(false)
 	if m.firewall != nil {
 		if err := m.firewall.Close(ctx, corefw.OwnerMail, nil); err != nil {
@@ -1955,12 +1988,6 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (Removed, error) {
 	// before. Drop forgets them all, so none may be left published: it would
 	// be a stranger's later. A domain whose records were published by hand has
 	// none, and its zone is not asked for.
-	//
-	// No pass publishes between this reading and the drop (keepIfOurs): one
-	// that is publishing for an owner now is waited for, and what it
-	// published is in the reading; one that comes after finds mail gone.
-	m.dropMu.Lock()
-	defer m.dropMu.Unlock()
 	owners, err := m.published(ctx)
 	if err != nil {
 		return Removed{}, err

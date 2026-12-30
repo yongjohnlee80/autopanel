@@ -214,9 +214,16 @@ ON CONFLICT (domain, name, type) DO UPDATE SET value = excluded.value, remote_id
 	})
 }
 
-func (ms mailStore) DeleteOwned(ctx context.Context, owner, name, typ string) error {
+// DeleteOwned forgets a record AutoPanel published, only while its row still
+// names remoteID: a row that names another record by now is left, and
+// nothing is written to the audit log.
+func (ms mailStore) DeleteOwned(ctx context.Context, owner, name, typ, remoteID string) error {
 	return ms.s.tx(ctx, func(tx dao.TxConn) error {
-		if _, err := tx.ExecContext(ctx, ms.s.q("DELETE FROM mail_record WHERE domain = ? AND name = ? AND type = ?"), owner, name, typ); err != nil {
+		res, err := tx.ExecContext(ctx, ms.s.q("DELETE FROM mail_record WHERE domain = ? AND name = ? AND type = ? AND remote_id = ?"), owner, name, typ, remoteID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
 			return err
 		}
 		return ms.audit(ctx, tx, "mail.record.delete", typ+" "+name)

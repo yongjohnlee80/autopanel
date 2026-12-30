@@ -118,6 +118,10 @@ type fakeDNS struct {
 	// A third, the same for the next Update: a test stops a takeover there.
 	changing  chan struct{}
 	letChange chan struct{}
+	// And a fourth for the next Delete: a test stops a withdrawal there, after
+	// it read the rows and before it forgets any.
+	deleting  chan struct{}
+	letDelete chan struct{}
 
 	// No token: Zone answers ErrNoDNS, as the provider's client does with none
 	// sealed. tokenFor, when above 0, is how many Zones are answered first.
@@ -212,6 +216,14 @@ func (d *fakeDNS) Update(_ context.Context, _ string, id string, r Record) error
 }
 func (d *fakeDNS) Delete(_ context.Context, _ string, id string) error {
 	d.mu.Lock()
+	deleting, let := d.deleting, d.letDelete
+	d.deleting, d.letDelete = nil, nil
+	d.mu.Unlock()
+	if deleting != nil { // the barrier of holdsDelete: this one deletion waits, not yet made
+		close(deleting)
+		<-let
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
 	r := d.records[id]
 	switch {
@@ -229,12 +241,14 @@ func (d *fakeDNS) Delete(_ context.Context, _ string, id string) error {
 
 // holdsCreate arms the second barrier: the next record to be made waits. It
 // answers a channel closed once a Create is waiting, and what lets it go on.
+// Like the two after it, what lets it go on may be called twice: a test
+// defers it, so that a test that fails early leaves nothing waiting here.
 func (d *fakeDNS) holdsCreate() (making <-chan struct{}, release func()) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.making, d.letMake = make(chan struct{}), make(chan struct{})
 	let := d.letMake
-	return d.making, func() { close(let) }
+	return d.making, sync.OnceFunc(func() { close(let) })
 }
 
 // holdsUpdate arms the third barrier: the next record to be changed waits.
@@ -243,7 +257,16 @@ func (d *fakeDNS) holdsUpdate() (changing <-chan struct{}, release func()) {
 	defer d.mu.Unlock()
 	d.changing, d.letChange = make(chan struct{}), make(chan struct{})
 	let := d.letChange
-	return d.changing, func() { close(let) }
+	return d.changing, sync.OnceFunc(func() { close(let) })
+}
+
+// holdsDelete arms the fourth barrier: the next record to be deleted waits.
+func (d *fakeDNS) holdsDelete() (deleting <-chan struct{}, release func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.deleting, d.letDelete = make(chan struct{}), make(chan struct{})
+	let := d.letDelete
+	return d.deleting, sync.OnceFunc(func() { close(let) })
 }
 
 // made is how many records were made in the zone so far.
