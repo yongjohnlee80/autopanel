@@ -39,9 +39,13 @@
 #      disabled stays disabled. A masked unit is not touched at all.
 #
 # An upgrade that does not end well leaves what was there. The binary and the
-# unit before are kept until the new agent is seen running, and are put back,
-# and an agent that ran is started on them again, when anything fails: the
-# agent is often the one way in to its machine.
+# unit before are kept until the new agent is seen running, and are put back
+# when anything fails: what this run started is stopped first, and an agent
+# that ran is started on them again. The agent is often the one way in to its
+# machine.
+#
+# A unit set up to run as another user, or to read another file, is not
+# replaced: the script stops before it changes anything, and says so.
 #
 # It never changes a key or a file that is there. The agent's file,
 # /etc/autopanel-agent/agent.yaml, is the only list of what can be reached
@@ -177,6 +181,20 @@ systemctl is-active --quiet "$SVC" 2>/dev/null && WAS_ACTIVE=1
 DROPINS=$(systemctl show -P DropInPaths "$SVC" 2>/dev/null || true)
 ENROLLED_NOW=0
 
+# A unit its administrator changed to run as another user, or to read another
+# file, is not this script's to replace: the new unit would run the agent as
+# the stock user with the stock file, and the agent set up otherwise could not
+# start, now or at the next boot. Asked of systemd, which answers the unit as
+# it is in effect, drop-ins and all; and before anything is changed, whether
+# the agent runs or not.
+if [ "$HAD_UNIT" -eq 1 ]; then
+  OLD_USER=$(systemctl show -P User "$SVC" 2>/dev/null || true)
+  OLD_START=$(systemctl show -P ExecStart "$SVC" 2>/dev/null | sed -n 's/.*argv\[\]=\(.*\) ; ignore_errors=.*/\1/p')
+  if [ "$OLD_USER" != "$SVC_USER" ] || [ "$OLD_START" != "$BIN run" ]; then
+    die "this machine's agent was set up otherwise than this script sets one up: it runs as '${OLD_USER:-root}', by '${OLD_START:-a command that could not be read}'${DROPINS:+, with $DROPINS}. Replacing its unit would lose that. Nothing was changed. To upgrade it by hand: install -m 0755 $BINARY $BIN, then systemctl restart $SVC"
+  fi
+fi
+
 # What was installed before is kept until this run has ended well, and put
 # back when it has not: the binary, the unit, and an agent that ran, running.
 KEPT_BIN=""
@@ -184,8 +202,18 @@ KEPT_UNIT=""
 MADE_UNIT=0
 DONE=0
 PUT_BACK=""
+# TOUCHED: this run has asked systemd to start or restart the agent. From then
+# on, what runs is the new agent or systemd's next try of it, never the one
+# that ran before.
+TOUCHED=0
 put_back() {
   [ -n "$KEPT_BIN" ] || [ -n "$KEPT_UNIT" ] || [ "$MADE_UNIT" -eq 1 ] || return 0
+  # The new agent, and the try systemd would make of it in a few seconds, are
+  # ended first: a unit that reads "active" a moment later would otherwise be
+  # taken for the agent that ran, while it is the new one on the old files.
+  if [ "$TOUCHED" -eq 1 ]; then
+    systemctl stop "$SVC" >/dev/null 2>&1 || true
+  fi
   if [ -n "$KEPT_BIN" ]; then mv -f "$KEPT_BIN" "$BIN"; KEPT_BIN=""; fi
   if [ -n "$KEPT_UNIT" ]; then
     mv -f "$KEPT_UNIT" "$UNIT"; KEPT_UNIT=""
@@ -195,8 +223,11 @@ put_back() {
   MADE_UNIT=0
   systemctl daemon-reload >/dev/null 2>&1 || true
   PUT_BACK="The agent and the unit that were here before this run were put back."
-  if [ "$WAS_ACTIVE" -eq 1 ] && ! systemctl is-active --quiet "$SVC" 2>/dev/null; then
-    if systemctl start "$SVC" >/dev/null 2>&1; then
+  # An agent that ran and was never touched still runs what it started from.
+  # One this run restarted is started again on what was put back, and seen to
+  # stay up.
+  if [ "$WAS_ACTIVE" -eq 1 ] && [ "$TOUCHED" -eq 1 ]; then
+    if systemctl start "$SVC" >/dev/null 2>&1 && running; then
       PUT_BACK="$PUT_BACK The agent that ran is running again."
     else
       PUT_BACK="$PUT_BACK THE AGENT THAT RAN DID NOT START AGAIN: journalctl -u $SVC"
@@ -221,8 +252,12 @@ trap on_exit EXIT
 # running reports whether the agent is still up a moment after it was started:
 # one that starts and ends at once is not a start.
 running() {
+  started=$(systemctl show -P MainPID "$SVC" 2>/dev/null || true)
   sleep 2
-  systemctl is-active --quiet "$SVC" 2>/dev/null
+  systemctl is-active --quiet "$SVC" 2>/dev/null || return 1
+  # The same process: one that ended and was started again by systemd reads
+  # "active" too.
+  [ -n "$started" ] && [ "$started" != 0 ] && [ "$(systemctl show -P MainPID "$SVC" 2>/dev/null || true)" = "$started" ]
 }
 
 # On a first install, an agent that does not start is not left to be started
@@ -316,6 +351,7 @@ else
   if [ "$HAD_UNIT" -eq 1 ] && [ "$ENROLLED_NOW" -eq 0 ]; then
     # An upgrade: the agent is left as the administrator had it.
     if [ "$WAS_ACTIVE" -eq 1 ] && [ "$START" -eq 1 ]; then
+      TOUCHED=1
       if ! { systemctl restart "$SVC" && running; }; then
         die "the new agent did not start"
       fi
@@ -333,6 +369,7 @@ else
     if [ "$START" -eq 0 ]; then
       info "enabled, and not started (--no-start)"
     else
+      TOUCHED=1
       if ! { systemctl restart "$SVC" && running; }; then
         not_started
       fi
