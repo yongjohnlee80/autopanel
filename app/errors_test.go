@@ -24,16 +24,11 @@ func errorModules() []module.Module {
 // the next free number of their own gave one number two meanings.
 //
 // The same name under the same code in two tables is one error declared
-// twice, and is allowed. shared are the codes that name two errors today;
-// each is a clash that was found, not a rule: the list only shrinks.
+// twice, and is allowed. shared would be the codes that name two errors: it
+// held five, found when this test was written, which have each a number of
+// their own since. It is kept empty so that none is added.
 func TestNoErrorCodeNamesTwoErrors(t *testing.T) {
-	shared := map[int64][]string{
-		-32180: {"services.not_in_stack", "sys.bad_preference"},
-		-32181: {"services.not_text", "sys.unsupported"},
-		-32182: {"services.no_source", "sys.no_gate_control"},
-		-32183: {"services.incomplete", "sys.gate_control_failed"},
-		-32190: {"link.unknown_host", "services.no_definition"},
-	}
+	shared := map[int64][]string{}
 	names := map[int64]map[string]bool{}
 	codes := map[string]map[int64]bool{}
 	for _, m := range errorModules() {
