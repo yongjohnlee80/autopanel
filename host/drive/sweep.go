@@ -118,6 +118,7 @@ func (s *Server) Sweep(ctx context.Context) error {
 		return errNotNow
 	}
 	var failed troubles
+	asOf := page.AsOf // before the uploads are listed
 
 	// The uploads first: a finish that comes after its upload was aborted
 	// makes no object.
@@ -125,8 +126,9 @@ func (s *Server) Sweep(ctx context.Context) error {
 	removed, gone := 0, 0
 	for {
 		for _, c := range page.Contents {
-			// The bucket holds none of its parts when a whole list, made after
-			// its grace, has no upload of its name: not when one was just
+			// The bucket holds none of its parts when a whole list, begun after
+			// its grace (Over is as of the first question), has no upload of its
+			// name: not when one was just
 			// aborted, since a part on its way then can still be kept.
 			did, err := s.clear(ctx, v, c, c.Over && whole && !listed[c.Object])
 			if ctx.Err() != nil {
@@ -145,7 +147,7 @@ func (s *Server) Sweep(ctx context.Context) error {
 		if !page.More {
 			break
 		}
-		if page, st, err = s.core.Owed(ctx, OwedAsk{After: s.sweptTo}); err != nil || st != OK {
+		if page, st, err = s.core.Owed(ctx, OwedAsk{After: s.sweptTo, AsOf: asOf}); err != nil || st != OK {
 			failed.add("the core's list", cmpErr(err, st))
 			return failed.err()
 		}

@@ -338,7 +338,7 @@ func TestWhatTheBucketIsOwed(t *testing.T) {
 		sending := r.sent("ann", drive.Upload{Name: "sending", Size: 4})
 		owed := func() map[int64]bool {
 			t.Helper()
-			page, more, err := r.d.Owed(r.ctx, 0)
+			page, more, _, err := r.d.Owed(r.ctx, 0, 0)
 			if err != nil || more {
 				t.Fatalf("%v, more: %v", err, more)
 			}
@@ -396,16 +396,22 @@ func TestTheOwedComeByPages(t *testing.T) {
 		}
 		r.pass(time.Hour)
 		r.must2(r.d.Expire(r.ctx))
-		seen, after, pages := 0, int64(0), 0
+		// They died now, and the graces end while the pages are asked for: by the
+		// first page's moment none is over, on any page.
+		seen, after, pages, asOf := 0, int64(0), 0, int64(0)
 		for more := true; more; pages++ {
 			var page []drive.DeadContent
 			var err error
-			if page, more, err = r.d.Owed(r.ctx, after); err != nil {
+			if page, more, asOf, err = r.d.Owed(r.ctx, after, asOf); err != nil {
 				t.Fatal(err)
 			}
+			r.pass(2 * time.Hour)
 			for _, c := range page {
 				if c.ID <= after {
 					t.Fatalf("%d after %d", c.ID, after)
+				}
+				if c.Over {
+					t.Fatalf("page %d: %d is over, and was not when the first was asked for", pages, c.ID)
 				}
 				after = c.ID
 				seen++
@@ -413,6 +419,13 @@ func TestTheOwedComeByPages(t *testing.T) {
 		}
 		if seen != 230 || pages != 3 {
 			t.Errorf("%d in %d pages", seen, pages)
+		}
+		if page, _, _, err := r.d.Owed(r.ctx, 0, 0); err != nil || !page[0].Over {
+			t.Errorf("asked anew: %+v, %v", page[0], err)
+		}
+		r.at(time.Hour) // as they died
+		if page, _, _, err := r.d.Owed(r.ctx, 0, r.now()+int64((48*time.Hour).Seconds())); err != nil || page[0].Over {
+			t.Errorf("a moment to come ended a grace: %+v, %v", page[0], err)
 		}
 	})
 }

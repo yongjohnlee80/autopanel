@@ -74,6 +74,7 @@ type (
 	OwedAsk struct {
 		After int64 `json:"after"`
 		Begin bool  `json:"begin,omitempty"`
+		AsOf  int64 `json:"as_of,omitempty"` // the first answer's, for every later page
 	}
 	// NamesAsk is about objects' names, at most a hundred.
 	NamesAsk struct {
@@ -136,7 +137,7 @@ type Source struct {
 type Owing struct {
 	ID     int64  `json:"id"`
 	Object string `json:"object"`
-	Over   bool   `json:"over,omitempty"` // its grace is over
+	Over   bool   `json:"over,omitempty"` // its grace was over at the answer's AsOf
 }
 
 // Owed is a page of them.
@@ -144,6 +145,7 @@ type Owed struct {
 	Contents   []Owing `json:"contents"`
 	More       bool    `json:"more,omitempty"`
 	Generation int64   `json:"generation"` // the settings', as in Claimed
+	AsOf       int64   `json:"as_of"`      // by the core's clock
 }
 
 // Settings are the bucket and the drive's key. They are kept in memory and
