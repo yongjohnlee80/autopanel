@@ -312,6 +312,9 @@ drive, the admin application). They are static files the release installs in
 `/usr/local/share/autopanel/apps/`, root's and read-only, with a directory for each kind of
 application host: `app` and `admin`. Nothing is built on the host.
 
+- **A release's files are a directory of their own, and `apps` is a link to it.** The installer puts
+  the new ones beside the old, then turns the link in one step and removes the old. An upgrade that
+  is stopped anywhere leaves a whole release's pages served, and the next run clears the rest.
 - **The gate asks for them under a path of its own making,** `/.autopanel-apps/<kind>/<path>`,
   whatever path the browser sent. No browser can ask for that path, and no site has it, since a
   hidden name is never served. The gate has checked who may reach the host first.
