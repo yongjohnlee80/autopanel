@@ -108,6 +108,8 @@ leaves.
 | Ports | the sockets listening on the server |
 | Certificates | the certificate service in use, and the names it certifies |
 | Activity | the newest entries of the audit log |
+| Mail | hidden at first: whether mail is ready, what waits to leave, the DNS records not ok |
+| Newsletter | hidden at first: what the project says about AutoPanel. Samples for now; nothing is fetched |
 
 Drag a widget with Alt (Option) and the left mouse button to put it elsewhere or swap it with
 another; drag the border between two with Alt and the right button. The icons at the right of the
@@ -211,13 +213,15 @@ Docker is used.
    setting whose name says it is a secret.
 
 3. On the stack's folder, **Import…** asks the stack's name (the folder's own, unless you change it:
-   a lower-case letter, then letters, digits and hyphens) and **imports** it: AutoPanel copies the
-   definition (`compose.yaml`, `.env`, the `env_file`s and the read-only mounts, not the data) into
-   `/etc/autopanel/stacks/<name>/`, which only root can change, and remembers the folder it came
-   from. Then it shows a **review**: every file that defines the stack, each container it would run
-   (its image, user, ports, mounts and memory limit), and what AutoPanel refuses or warns of.
+   a lower-case letter, then letters, digits and hyphens) and shows a **review** of the folder:
+   every file that defines the stack (`compose.yaml`, `.env`, the `env_file`s and the read-only
+   mounts, not the data), each container it would run (its image, user, ports, mounts and memory
+   limit), and what AutoPanel refuses or warns of. **Nothing is copied yet:** close the review and
+   nothing was changed.
 
-4. Confirm. AutoPanel makes the stack's user (`ap-<name>`), copies the definition into that user's
+4. Confirm. AutoPanel **imports** the folder: it copies what you reviewed into
+   `/etc/autopanel/stacks/<name>/`, which only root can change, and remembers the folder it came
+   from. Then it makes the stack's user (`ap-<name>`), copies the definition into that user's
    directory (`/var/lib/autopanel-services/<name>`), pulls the images, writes the units and starts
    them. **Prepare only** does all of that but start them, so data can be put in place first.
 
@@ -241,7 +245,7 @@ row: a container's row on that service, a stack's row on the whole stack.
 | Restart | `e` | restart it |
 | Logs | `o` | its newest log lines |
 | Pull images | `u` | pull its images again, and restart what changed |
-| Update from source | `s` | copy the definition from its folder again, then review and apply it |
+| Update from source | `s` | review its folder as it is now; confirmed, it is copied over the definition and applied |
 | Remove… | `r` | remove the stack, after asking: keep its directory and data, as root's, or delete them |
 
 A stack whose definition changed is marked `*`; one whose source folder changed says so, and
@@ -251,9 +255,9 @@ The same from the command line:
 
 ```sh
 sudo autopanel --call services.browse '{"path":"/home/admin/services"}'          # a folder, for the browser
-sudo autopanel --call services.import '{"from":"/home/admin/services/site"}'    # copy the definition in
-sudo autopanel --call services.check '{"name":"site"}'            # the review; changes nothing
-sudo autopanel --call services.add '{"name":"site","accept":"<the review's sha256>"}'
+sudo autopanel --call services.import '{"from":"/home/admin/services/site"}'    # what an import would copy; writes nothing
+sudo autopanel --call services.source.check '{"name":"site","from":"/home/admin/services/site"}'   # the review of the folder; changes nothing
+sudo autopanel --call services.add '{"name":"site","from":"/home/admin/services/site","accept":"<the review's sha256>"}'   # copies it in, and starts it
 sudo autopanel --call services.list                               # each stack and its containers
 sudo autopanel --call services.logs '{"name":"site","service":"web"}'
 ```
@@ -265,7 +269,8 @@ reason.
 #### Changing a stack
 
 Edit the files in the stack's source folder, then **Update from source** (`s`) in the panel, or
-`services.reimport` then `services.check` and `services.apply`. A definition you keep in
+`services.source.check` and `services.apply` with `"source": true`. The folder is reviewed where it is,
+and copied over the stack's definition only when you confirm. A definition you keep in
 `/etc/autopanel/stacks/<name>/` by hand is edited there and applied with `p`. Nothing changes until
 you apply: an apply shows the review again, and then:
 
@@ -415,20 +420,62 @@ machine, such as `nas`. The panel shows an enrolment token once. It works once, 
 sudo autopanel --call gate.tunnel.agent.add '{"name":"nas"}'     # the same, from a shell
 ```
 
-**2. Enrol the machine.** Each release has an `autopanel-agent-<version>-linux-<arch>.tar.gz`
-with the agent and its systemd unit. On the machine, as root:
+**2. Install and enrol the machine.** Each release has an
+`autopanel-agent-<version>-linux-<arch>.tar.gz` with the agent, its systemd unit and an installer.
+On the machine, unpack the one for its architecture, and as root:
+
+```sh
+sudo ./install-agent.sh panel.example.com   # paste the token when it waits
+```
+
+`panel.example.com` is any name your server already has a certificate for (with its port, as
+`panel.example.com:8443`, when your server's HTTPS port is not 443). The installer makes
+the user `autopanel-agent`, installs the agent and its unit, makes `/etc/autopanel-agent` (the
+agent's alone), enrols, and starts the agent. It prints the key's fingerprint. **Compare it with
+the one the panel lists for the agent** before you route anything to it: whoever uses a token
+first becomes that agent.
+
+- The token is asked for by the agent itself, on the terminal. It is not an argument, so it stays
+  out of the shell's history.
+- **To upgrade,** unpack a newer release and run `sudo ./install-agent.sh` with no name: it
+  replaces the agent and its unit. It never changes the key or the file.
+  - **The agent is left as you had it.** One that ran is restarted on the new version. One you
+    had stopped stays stopped, and one you had disabled stays disabled. A masked unit is not
+    touched at all.
+  - **An upgrade that fails leaves what was there.** The agent and the unit before are kept
+    until the new agent is seen running. If it does not start, they are put back and the agent
+    that ran is started again: the agent is often the one way in to its machine.
+  - **Over a connection that runs through this agent's own tunnel,** your terminal goes away
+    when the agent restarts. The script goes on without it, and leaves what it did in the
+    journal: `journalctl -t autopanel-agent-install`. If the agent that ran could not be started
+    again, that line says so, with the command to start it.
+  - A unit you changed to read another file, or to run as another user, is not upgraded by the
+    script, whether the agent runs or not: it says so before it changes anything, and you
+    install the new agent by hand. A drop-in that changes neither is kept, and the agent is
+    upgraded.
+- Before it starts or restarts the agent, the installer asks the agent whether it could run
+  (`autopanel-agent check`). If the file or the key cannot be used, it stops and says why, and
+  an agent that was running is left as it was.
+- A token that is refused leaves the agent installed and not enrolled: add the agent in the panel
+  again for a new token, and run the installer again.
+
+<details>
+<summary>The same by hand</summary>
 
 ```sh
 install -m 0755 autopanel-agent /usr/local/bin/
 install -m 0644 autopanel-agent.service /etc/systemd/system/
 useradd --system --no-create-home --shell /usr/sbin/nologin autopanel-agent
 install -d -m 0700 -o autopanel-agent -g autopanel-agent /etc/autopanel-agent
-sudo -u autopanel-agent autopanel-agent enroll panel.example.com   # paste the token when it waits
+sudo -u autopanel-agent autopanel-agent enroll panel.example.com
+systemctl enable --now autopanel-agent
 ```
 
-`panel.example.com` is any name your server already has a certificate for. The agent prints its
-key's fingerprint. **Compare it with the one the panel lists for the agent** before you route
-anything to it: whoever uses a token first becomes that agent.
+To take it off a machine: `systemctl disable --now autopanel-agent`, remove
+`/usr/local/bin/autopanel-agent`, `/etc/systemd/system/autopanel-agent.service` and
+`/etc/autopanel-agent`, then `userdel autopanel-agent`. **Remove** the agent in the panel too.
+
+</details>
 
 **3. Say what can be reached.** The agent's own file, `/etc/autopanel-agent/agent.yaml`, is the
 only list:
@@ -438,10 +485,11 @@ server: panel.example.com
 targets:
   photos:  {to: "127.0.0.1:2283"}
   nas-ssh: {to: "10.0.0.5:22"}
+  mail-in: {to: "127.0.0.1:2525", proxy: true}   # only for a service that reads a PROXY header
 ```
 
 ```sh
-systemctl enable --now autopanel-agent
+systemctl restart autopanel-agent    # after each change of the file
 ```
 
 Nothing your server sends can add a target or change where one leads. If the server is ever
@@ -456,7 +504,13 @@ sudo autopanel --call gate.route.add '{"host":"photos.example.com","upstream":"t
 In the panel, give `tunnel://nas/photos` as a route's upstream, or add a port forward with the
 line `nas-ssh 2222 tunnel://nas/nas-ssh` to reach that machine's SSH on your server's port 2222.
 
-- A forward through a tunnel is one TCP port, and the service does not learn the client's address.
+- A forward through a tunnel is one TCP port. The service learns the client's address only if
+  its line in the agent's file says `proxy: true`: each connection to it then begins with a PROXY
+  protocol v2 header naming the client, as your server saw it. Say so only for a service that
+  reads that header, and not for one that lets clients in by their address: it is taking your
+  server's word. Keep that service's port reachable by the agent alone (bound to loopback, or
+  let through the firewall from the agent only): whoever else can reach it can send a header of
+  their own. A site's route cannot use such a target.
 - While the agent is away, a site through it answers `502` and a forward closes the connection.
 - A restart does not cut a request short: the agent, and the gate, each let what is in flight
   finish for five seconds before they close the tunnel.
@@ -632,9 +686,21 @@ one, so only app passwords sign in. Mailboxes made before v0.2.9 keep the passwo
 until **Lock password…** (`o`) replaces it the same way; set their devices up with app passwords
 first.
 
-**Not yet:** webmail (a stack of its own, later), forwarding mail to an outside address, and aliases
-from the panel; Stalwart's own web interface (through an SSH tunnel to its management port, as
-root) does them meanwhile.
+**User…** (`u`) says whose a mailbox is: type the name of a user of AutoPanel to join the mailbox
+to that user, or an empty line to end the join. One mailbox a user, and one user a mailbox; to
+give a mailbox to another user, end its join first. A joined mailbox, a user who has one, and mail
+itself are not removed until the join is ended. A mailbox removed in the mail server itself
+while it was joined leaves its join as a row of its own, marked **join only**, after the
+mailboxes; so do all joins while the mail server does not answer. Only **User…** applies to such
+a row, to end the join. For now the join only records whose the mailbox is: nothing reads or
+sends mail through it yet. Whose a mailbox is, is shown to administrators and operators; the
+mail role sees that it is joined.
+
+**Aliases…** (`i`) gives a mailbox more addresses, **Forward…** (`w`) sends its mail on to an
+address outside mail's domains, and **Disable** (`d`) stops its sign-ins until it is enabled again.
+
+**Not yet:** webmail. It is to be AutoPanel's own page, where a member reads and sends the mail of
+the mailbox joined to them; the join above is its first part.
 
 ### Users, two-factor and API tokens
 

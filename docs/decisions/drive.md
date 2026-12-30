@@ -210,6 +210,76 @@ folder it was in, or purged.
 **In the code:** `core/drive/nodes.go` (`Trash`, `Restore`, `Purge`), `core/drive/tidy.go`,
 `app/drivetidy.go`.
 
+## The sweep
+
+**Decided:** the drive's process removes from the bucket what the core says is dead, once an hour and
+at its start. Nothing is removed on any other word: no answer from the core, or a failure of the
+bucket, leaves a thing as it is for the next sweep.
+
+- **First the unfinished uploads, then the objects.** A finish that comes after its upload was
+  aborted makes no object. The core ends the uploads whose time is over before it answers a sweep's
+  first question, so a sender that is gone holds up nothing.
+- **An unfinished upload is aborted when no content being sent has its name.** The bucket's list is
+  read before the core is asked, so an upload begun meanwhile is not on it.
+- **A dead content's object is deleted at every sweep until its row goes,** also when it was deleted
+  before: a write the bucket had taken can land after the first delete.
+- **The row goes when three things are so:** its grace is over, the bucket's whole list of unfinished
+  uploads, begun after that, has none of its name, and the bucket itself answers that it has no such object. A sweep that
+  aborted an upload of that name leaves the row for the next one.
+- **One that fails holds up no other.** The sweep goes on, says how many failed and the first reason,
+  and is tried again after a minute, then two, and so on up to the hour. A sweep takes half an hour at
+  most, and the next goes on where it stopped.
+- **The bucket keeps no old versions.** One that does hides a removed object and still holds, and
+  bills, its bytes, while it answers that there is no such object. It says so in its answer to the
+  delete, so each delete is checked: the try refuses such a bucket, and a sweep that meets one stops
+  there, writes why in the log and lets no row go, also when versions were turned on after the bucket
+  was set. Turning them off again is not enough: such a bucket still hides what it removes. A bucket
+  that keeps old bytes in another way and does not say so is not noticed.
+  The way out of one that was set already is to give it up (`drive.bucket.leave`).
+- **What is not the drive's is left alone.** A content's object is 52 random letters and digits, the
+  last an `a` or a `q`, and
+  the sweep aborts uploads of that form only. It also aborts one that a try of the bucket left behind,
+  once it is an hour old by the bucket's clock; with no time, or one that can't be, it stays and the
+  log says so.
+- **One panel, one bucket.** A panel aborts another's uploads as nobody's. The case to watch for is a
+  host moved to a new machine while the old one still runs on a copy of the store: the old one aborts
+  the new one's uploads, and after 30 days empties a trash the new one may have restored from. So
+  turn the old host's drive off, or change the bucket's key, before the new host starts.
+- **Once a day, at its start, and at once under new settings, every object is listed.** Objects no content has are counted in the
+  log, up to ten of them by name, and never deleted: the row that would say why they are there is what
+  is missing.
+- **With the drive off, the process runs for as long as anything is dead.** The core answers a sweep's
+  questions, and refuses every claim, renewal, commit and read. When the last dead row is gone the
+  core stops the process. It looks again after each of its own hourly passes, which can leave a
+  content dead with the drive off. Without this another bucket could never be set, since that needs
+  the drive off and no content left.
+
+### What the sweep found
+
+**Decided:** the process tells the core what each sweep found, and the core holds it in memory, for
+the bucket it is about. No table: after a start, and for another bucket, it says that nothing was
+looked at yet, which is not "nothing found".
+
+- **Setting another bucket drops it all,** in the same step, so setting the first one again finds
+  nothing of before. A word from a sweep with older settings is refused.
+- **Three times are kept apart:** the last sweep, the last that did all of it, and the last whole list
+  of the bucket's objects. A list that failed or was cut short replaces nothing, and one the core did
+  not take is made again by the next sweep, not a day later.
+- **A failure is one word** (`keeps_old`, `bucket`, `core`, `time`). The bucket's own words are another
+  host's: they are in the drive's log alone. That the bucket keeps old versions is said whatever else
+  failed before it.
+- **`drive.sweep.get` answers it to an administrator,** with how many deletes are owed, how many of
+  those have waited for a day, and ten names at most of objects no content has.
+- **System › Host checks says what is wrong:** `drive-keeps-old`, an alert: nothing removed goes, and
+  the sweep has stopped. `drive-late`, an alert: contents dead for a day that are still owed a delete;
+  not said beside the first, which is why. `drive-unknown`, a notice: objects no content has.
+  `drive-figures`, an alert: how many drives' figures are not the sum of their contents. It names no
+  member, since a viewer's token reads Host checks; `drive.sweep.get` does, to an administrator. The second
+  and the last are read from the rows, so they hold after a start too.
+
+**In the code:** `core/drive/found.go`, `app/drivechecks.go`, `host/drive/sweep.go`, `core/drive/tidy.go` (`Owed`, `Unsent`, `Unknown`, `Owing`),
+`app/driveask.go` (`driveWanted`), `app/drivesweep_test.go`, `app/drivegarage_test.go`.
+
 ## How a content is encrypted
 
 **Decided:** a content's bytes are encrypted on the host, before they go anywhere, under a key of
@@ -325,7 +395,8 @@ the vault. The core keeps them and gives them to the drive's process; the core r
 
 - **`drive.bucket.set` keeps a bucket only after it was tried:** one small object written,
   measured, read and removed there, under a name no content can have. A try that fails leaves what
-  was set before.
+  was set before. A bucket that keeps old versions of its objects fails it, and keeps the 64 bytes
+  the try wrote.
 - **The drive can't be turned on with no bucket.**
 - **The endpoint is `https`.** Contents are encrypted either way, but a request that is read on its
   way could be sent again. `http` is taken only for a literal loopback address (`127.0.0.1`,
@@ -337,6 +408,15 @@ the vault. The core keeps them and gives them to the drive's process; the core r
   content left. The look for contents is made again after the new bucket was tried, and from
   that look until the new bucket is kept no upload can begin and the drive can't be turned on: both
   wait. The drive is turned off only once an upload being asked for has its row.
+- **A bucket that can't be reached any more can be given up on** (`drive.bucket.leave`), or no other
+  could ever be set. A new key for it comes first: that often is all it needs. An administrator names
+  the bucket whole (endpoint, region, name and way of addressing it) and how many deletes it is owed,
+  as `drive.bucket.get` tells them, on the host. The drive is off and no content is left but dead
+  ones, or the process is not touched. Then it is stopped, and nothing starts it until the rows are
+  gone: what the core had already read would otherwise start it again behind the stop. All is
+  compared again, and the rows go in one transaction with the audit log's entry. It says nothing of the bucket: the
+  objects, old versions of them and unfinished uploads stay there, may be billed, and nothing removes
+  them later.
 - **The drive's key is made once, at the first set, and no set replaces it.** It is kept before the
   settings that name it.
 - **The settings have a generation,** which rises at every set. The core says it with every claim,
@@ -350,11 +430,13 @@ the vault. The core keeps them and gives them to the drive's process; the core r
 
 **Decided:** the process that moves the bytes (`autopanel --drive`) decides no right and no
 content's fate. It asks the core on a socket only it reaches, and does what it is told. The core
-never sees a file's bytes. The core starts it while the drive is on, and stops it after; a start or
-a stop the host did not take is asked for again until it is done, always of the latest setting.
+never sees a file's bytes. The core starts it while the drive is on, or while it is off and the
+bucket is owed a delete, and stops it after; a start or a stop the host did not take is asked for
+again until it is done, always of the latest setting.
 
-- **It asks, and the core answers:** the settings, a claim, a renewal, a commit, an abort, a read.
-  One question and one answer a connection, each one bounded line. At most 16 are answered at once.
+- **It asks, and the core answers:** the settings, a claim, a renewal, a commit, an abort, a read,
+  and the sweep's. One question and one answer a connection, each one bounded line. At most 16 are
+  answered at once.
 - **The socket is one user's,** the process's own: the kernel says who is at the other end, and any
   other user is refused. It reaches no verb.
 - **It passes a browser's request as it came,** and parses no session. The core checks

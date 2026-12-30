@@ -468,10 +468,45 @@ func proxied(f *inFlight, trusted func() Trusted, stall, upgraded time.Duration,
 		// no credit could hold them for ever, with the place already given
 		// back. So they are flushed here, under the clock, and what remains
 		// after has a deadline of its own.
+		//
+		// The same holds for what the server still reads. Over HTTP/1.1 it
+		// looks for the end of a body the handler left unread, to keep the
+		// connection. For an answer of the gate's own that is done in the
+		// flush here, and a proxy has closed the body before it returned
+		// (duplex): both under the clock. Whatever is read after this has the
+		// deadline, so no body is waited for with the place given back.
 		if !p.hijacked() {
 			_ = p.rc.Flush()
-			_ = p.rc.SetWriteDeadline(time.Now().Add(time.Duration(refusalWriteFor.Load())))
+			last := time.Now().Add(time.Duration(refusalWriteFor.Load()))
+			_ = p.rc.SetWriteDeadline(last)
+			if p.http1 {
+				_ = p.rc.SetReadDeadline(last)
+			}
 		}
+	})
+}
+
+// duplex has a proxy's requests read and answered at the same time. A proxy
+// copies a request's body to its upstream while it writes the answer, and
+// over HTTP/1.1 the server has to be told. Left to itself it reads the rest
+// of the body and closes it as the answer begins. The copy of the body to the
+// upstream may not have learnt of its end yet: its next read then fails on a
+// closed body, the transport closes the upstream's connection for that, and
+// the answer is cut off where it was. (HTTP/2 always allows both at once, and
+// refuses to be asked.)
+//
+// It is for a proxy alone, which closes the body before it returns
+// (httputil.ReverseProxy does): what is left of the body is looked at there,
+// under the request's clock. An answer of the gate's own, such as the 404 for
+// a host no route names, reads no body and closes none. Told to read and
+// answer at once, the server would look for that body's end only after the
+// handler had returned, with the clock stopped and the place given back.
+func duplex(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor == 1 {
+			_ = http.NewResponseController(w).EnableFullDuplex()
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

@@ -31,10 +31,11 @@ dist: build-linux
 	cd bin && sha256sum $(notdir $(DIST)).tar.gz > $(notdir $(DIST)).tar.gz.sha256
 	@echo $(DIST).tar.gz
 
-# The tunnel agent's tarball: its binary and its unit, for the machine at the far end of a
-# tunnel, which may be of another architecture than the server.
+# The tunnel agent's tarball: its binary, its unit and its installer, for the machine at the
+# far end of a tunnel, which may be of another architecture than the server.
 dist-agent:
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(AGENT)/autopanel-agent ./cmd/autopanel-agent
+	install -m 0755 install-agent.sh $(AGENT)/
 	install -m 0644 deploy/autopanel-agent.service $(AGENT)/
 	tar -C bin -czf $(AGENT).tar.gz $(notdir $(AGENT))
 	cd bin && sha256sum $(notdir $(AGENT)).tar.gz > $(notdir $(AGENT)).tar.gz.sha256
@@ -62,7 +63,7 @@ test:
 	  $(GOIMAGE) go test -count=1 -race ./...
 
 shellcheck:
-	shellcheck -s sh install.sh uninstall.sh
+	shellcheck -s sh install.sh uninstall.sh install-agent.sh
 
 check: fmt-check vet shellcheck test
 

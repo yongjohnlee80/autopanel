@@ -37,6 +37,11 @@ type Host struct {
 	// runtime holds each user's runtime directory, by its number, and proc
 	// the host's processes: /run/user and /proc.
 	runtime, proc string
+	// stopAt, in a test, plays the core stopping in an adoption: Adopt returns
+	// after the step named ("recorded", "built", "aside"), leaving everything
+	// as it is then. Adopt undoes nothing itself, so that is what a core that
+	// stopped there leaves.
+	stopAt string
 }
 
 // New is the host whose stacks live under root and are defined under defs.

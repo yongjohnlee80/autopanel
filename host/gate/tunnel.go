@@ -404,9 +404,16 @@ func (ts *tunnels) stopAll() {
 	}
 }
 
-// dial opens a stream to an agent's target. The connection it answers counts
-// against the limits until it is closed.
+// dial opens a stream to an agent's target, for nobody in particular: a
+// route's request.
 func (ts *tunnels) dial(ctx context.Context, agent, target string) (net.Conn, error) {
+	return ts.dialFor(ctx, agent, target, tunnel.Peer{})
+}
+
+// dialFor opens a stream to an agent's target for a client's connection,
+// which the agent is told. The connection it answers counts against the
+// limits until it is closed.
+func (ts *tunnels) dialFor(ctx context.Context, agent, target string, from tunnel.Peer) (net.Conn, error) {
 	ts.mu.Lock()
 	l := ts.live[agent]
 	ts.mu.Unlock()
@@ -417,7 +424,7 @@ func (ts *tunnels) dial(ctx context.Context, agent, target string) (net.Conn, er
 		ts.open.Add(-1)
 		return nil, ErrTunnelFull
 	}
-	s, err := l.client.Open(ctx, target)
+	s, err := l.client.OpenFor(ctx, target, from)
 	if err != nil {
 		ts.open.Add(-1)
 		switch {

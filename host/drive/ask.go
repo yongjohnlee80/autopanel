@@ -68,6 +68,43 @@ type (
 		File    int64   `json:"file"`
 		Content int64   `json:"content,omitempty"`
 	}
+	// OwedAsk is for the dead contents, by ID after the one given. Begin is
+	// the first question of a sweep: the core ends what is over before it
+	// answers.
+	OwedAsk struct {
+		After int64 `json:"after"`
+		Begin bool  `json:"begin,omitempty"`
+		AsOf  int64 `json:"as_of,omitempty"` // the first answer's, for every later page
+	}
+	// Swept is what one sweep found: no question, and only its status is
+	// answered: OK when it was kept, Stopped when the settings are others now. Whole is that every dead content was looked at and nothing
+	// failed; Why the reason of what did, one of the words below.
+	Swept struct {
+		Generation int64    `json:"generation"` // the settings' it swept with
+		Whole      bool     `json:"whole,omitempty"`
+		Why        string   `json:"why,omitempty"`
+		Failed     int      `json:"failed,omitempty"`
+		Listing    *Listing `json:"listing,omitempty"` // of a whole list of the objects, when one was made
+	}
+	// Listing is what a list of every object found.
+	Listing struct {
+		Unknown int      `json:"unknown"` // objects no content has
+		Names   []string `json:"names"`   // some of them
+		Others  int      `json:"others"`  // objects that are not the drive's
+	}
+	// NamesAsk is about objects' names, at most a hundred.
+	NamesAsk struct {
+		Objects []string `json:"objects"`
+	}
+)
+
+// Why a sweep did not do all it was to do. The bucket's own words are for the
+// log.
+const (
+	WhyKeepsOld = "keeps_old"
+	WhyBucket   = "bucket"
+	WhyCore     = "core"
+	WhyTime     = "time"
 )
 
 // Status is how the core answered.
@@ -121,6 +158,21 @@ type Source struct {
 	Generation int64 `json:"generation"`
 }
 
+// Owing is a dead content, whose object and parts are owed a delete.
+type Owing struct {
+	ID     int64  `json:"id"`
+	Object string `json:"object"`
+	Over   bool   `json:"over,omitempty"` // its grace was over at the answer's AsOf
+}
+
+// Owed is a page of them.
+type Owed struct {
+	Contents   []Owing `json:"contents"`
+	More       bool    `json:"more,omitempty"`
+	Generation int64   `json:"generation"` // the settings', as in Claimed
+	AsOf       int64   `json:"as_of"`      // by the core's clock
+}
+
 // Settings are the bucket and the drive's key. They are kept in memory and
 // written nowhere.
 type Settings struct {
@@ -145,6 +197,15 @@ type Core interface {
 	Commit(ctx context.Context, q CommitAsk) (File, Status)
 	Abort(ctx context.Context, q AttemptAsk) Status
 	Read(ctx context.Context, q ReadAsk) (Source, Status)
+
+	// The sweep's. Owed are the dead; Gone says that the bucket holds nothing
+	// of one. Of the names given, Unsent are those no content being sent has,
+	// and Unknown those no content has at all.
+	Owed(ctx context.Context, q OwedAsk) (Owed, Status)
+	Gone(ctx context.Context, content int64) Status
+	Unsent(ctx context.Context, objects []string) ([]string, Status)
+	Unknown(ctx context.Context, objects []string) ([]string, Status)
+	Swept(ctx context.Context, q Swept) Status
 }
 
 // question is one line on the socket.
@@ -155,10 +216,16 @@ type question struct {
 	Commit   *CommitAsk  `json:"commit,omitempty"`
 	Abort    *AttemptAsk `json:"abort,omitempty"`
 	Read     *ReadAsk    `json:"read,omitempty"`
+	Owed     *OwedAsk    `json:"owed,omitempty"`
+	Gone     *int64      `json:"gone,omitempty"`
+	Unsent   *NamesAsk   `json:"unsent,omitempty"`
+	Unknown  *NamesAsk   `json:"unknown,omitempty"`
+	Swept    *Swept      `json:"swept,omitempty"`
 }
 
 func (q question) asked() (n int) {
-	for _, is := range []bool{q.Settings != nil, q.Claim != nil, q.Renew != nil, q.Commit != nil, q.Abort != nil, q.Read != nil} {
+	for _, is := range []bool{q.Settings != nil, q.Claim != nil, q.Renew != nil, q.Commit != nil, q.Abort != nil, q.Read != nil,
+		q.Owed != nil, q.Gone != nil, q.Unsent != nil, q.Unknown != nil, q.Swept != nil} {
 		if is {
 			n++
 		}
@@ -173,6 +240,8 @@ type answer struct {
 	Claim  *Claimed `json:"claim,omitempty"`
 	File   *File    `json:"file,omitempty"`
 	Read   *Source  `json:"read,omitempty"`
+	Owed   *Owed    `json:"owed,omitempty"`
+	Names  []string `json:"names,omitempty"` // of Unsent and Unknown; none is an answer
 
 	Settings   *Settings `json:"settings,omitempty"`
 	Generation int64     `json:"generation,omitempty"` // a renewal's
@@ -238,6 +307,19 @@ func answered(ctx context.Context, core Core, q question) (a answer) {
 		if s, a.Status = core.Read(ctx, *q.Read); a.Status == OK {
 			a.Read = &s
 		}
+	case q.Owed != nil:
+		var o Owed
+		if o, a.Status = core.Owed(ctx, *q.Owed); a.Status == OK {
+			a.Owed = &o
+		}
+	case q.Gone != nil:
+		a.Status = core.Gone(ctx, *q.Gone)
+	case q.Unsent != nil:
+		a.Names, a.Status = core.Unsent(ctx, q.Unsent.Objects)
+	case q.Unknown != nil:
+		a.Names, a.Status = core.Unknown(ctx, q.Unknown.Objects)
+	case q.Swept != nil:
+		a.Status = core.Swept(ctx, *q.Swept)
 	}
 	return a
 }
@@ -284,14 +366,13 @@ func (k Client) ask(ctx context.Context, q question) (a answer, err error) {
 	}
 	got, err := readLine(c)
 	if err != nil || json.Unmarshal(got, &a) != nil || a.Status == "" || a.Status == statusBusy ||
-		a.Status == OK && (q.Settings != nil && a.Settings == nil || q.Claim != nil && a.Claim == nil || q.Commit != nil && a.File == nil || q.Read != nil && a.Read == nil) {
+		a.Status == OK && (q.Settings != nil && a.Settings == nil || q.Claim != nil && a.Claim == nil || q.Commit != nil && a.File == nil || q.Read != nil && a.Read == nil || q.Owed != nil && a.Owed == nil) {
 		return answer{}, ErrCoreDown
 	}
 	return a, nil
 }
 
-// Settings, Claim, Renew, Commit, Abort and Read ask the core. An error is ErrCoreDown
-// and nothing else; a refusal is a status.
+// Settings and the rest ask the core. An error is ErrCoreDown and nothing else; a refusal is a status.
 func (k Client) Settings(ctx context.Context) (Settings, Status, error) {
 	a, err := k.ask(ctx, question{Settings: &struct{}{}})
 	if err != nil || a.Status != OK {
@@ -332,4 +413,32 @@ func (k Client) Read(ctx context.Context, q ReadAsk) (Source, Status, error) {
 		return Source{}, a.Status, err
 	}
 	return *a.Read, OK, nil
+}
+
+func (k Client) Owed(ctx context.Context, q OwedAsk) (Owed, Status, error) {
+	a, err := k.ask(ctx, question{Owed: &q})
+	if err != nil || a.Status != OK {
+		return Owed{}, a.Status, err
+	}
+	return *a.Owed, OK, nil
+}
+
+func (k Client) Gone(ctx context.Context, content int64) (Status, error) {
+	a, err := k.ask(ctx, question{Gone: &content})
+	return a.Status, err
+}
+
+func (k Client) Unsent(ctx context.Context, objects []string) ([]string, Status, error) {
+	a, err := k.ask(ctx, question{Unsent: &NamesAsk{objects}})
+	return a.Names, a.Status, err
+}
+
+func (k Client) Unknown(ctx context.Context, objects []string) ([]string, Status, error) {
+	a, err := k.ask(ctx, question{Unknown: &NamesAsk{objects}})
+	return a.Names, a.Status, err
+}
+
+func (k Client) Swept(ctx context.Context, q Swept) (Status, error) {
+	a, err := k.ask(ctx, question{Swept: &q})
+	return a.Status, err
 }

@@ -152,7 +152,7 @@ func engines(t *testing.T) map[string]*Store {
 			t.Fatal(err)
 		}
 		clear := func() {
-			for _, table := range []string{"drive_content", "drive_share", "drive_node", "drive_quota", "site_grant", "site_protect", "site_held", "site_built", "web_session", "site_resource", "site_doc_share", "site_doc", "site", "tunnel_agent", "forward", "firewall_rule", "route", "audit", "cert_blob", "store_lease", "secret", "keyslot", "app_user", "setting", "service", "mail_dkim", "mail_record", "mail_domain", "mail"} {
+			for _, table := range []string{"drive_content", "drive_share", "drive_node", "drive_quota", "site_grant", "site_protect", "site_held", "site_built", "web_session", "site_resource", "site_doc_share", "site_doc", "site", "tunnel_agent", "forward", "firewall_rule", "route", "audit", "cert_blob", "store_lease", "secret", "keyslot", "mail_box", "app_user", "setting", "service", "mail_dkim", "mail_record", "mail_domain", "mail"} {
 				_, _ = p.conn.ExecContext(ctx, "DELETE FROM "+table)
 			}
 		}
@@ -358,22 +358,85 @@ func TestAuditLogReadsNewestFirst(t *testing.T) {
 	}
 }
 
+// TestAnAcceptedPlanIsWrittenWholeOrNotAtAll: a stack's row, where its
+// definition was imported from and its plan are one transaction. When one of
+// them cannot be written, none is: a first import that fails leaves no source
+// recorded for a stack that has no row, and a plan for a stack that is gone
+// does not change its source's record.
+func TestAnAcceptedPlanIsWrittenWholeOrNotAtAll(t *testing.T) {
+	for engine, s := range engines(t) {
+		t.Run(engine, func(t *testing.T) {
+			ctx := context.Background()
+			sv := s.Services()
+			plan := services.Pending{Step: "user", Managed: []string{"compose.yaml"}}
+			first := services.Source{Path: "/srv/shop", ImportedAt: time.Unix(100, 0), SHA256: "aa"}
+			if err := sv.Accept(ctx, "shop", true, &first, plan); err != nil {
+				t.Fatal(err)
+			}
+			got, err := sv.Get(ctx, "shop")
+			src, has, serr := sv.Source(ctx, "shop")
+			if err != nil || got.Pending == nil || !reflect.DeepEqual(*got.Pending, plan) || serr != nil || !has || src != first {
+				t.Fatalf("an accepted import: row %+v (%v), source %+v %v (%v)", got, err, src, has, serr)
+			}
+
+			// A first import of a name that has a row: refused, and its
+			// source's record is not the one of the import that failed.
+			again := services.Source{Path: "/srv/elsewhere", ImportedAt: time.Unix(200, 0), SHA256: "bb"}
+			if err := sv.Accept(ctx, "shop", true, &again, services.Pending{Step: "pull"}); !errors.Is(err, services.ErrDuplicate) {
+				t.Fatalf("a first import of a stack that is there = %v; want ErrDuplicate", err)
+			}
+			got, _ = sv.Get(ctx, "shop")
+			if src, _, _ := sv.Source(ctx, "shop"); src != first || got.Pending == nil || got.Pending.Step != "user" {
+				t.Fatalf("after the refusal: source %+v, plan %+v; want both as they were", src, got.Pending)
+			}
+
+			// A plan for a stack that has no row: refused, and no source is
+			// recorded for it.
+			if err := sv.Accept(ctx, "blog", false, &again, plan); !errors.Is(err, services.ErrNotFound) {
+				t.Fatalf("a plan for a stack that is not there = %v; want ErrNotFound", err)
+			}
+			if _, has, err := sv.Source(ctx, "blog"); err != nil || has {
+				t.Fatalf("a source is recorded for a stack whose plan was refused (%v)", err)
+			}
+
+			// A source applied over a stack's definition replaces its record
+			// with the plan, in the same step.
+			next := services.Pending{Step: "user", Managed: []string{"compose.yaml", "web.conf"}}
+			if err := sv.Accept(ctx, "shop", false, &again, next); err != nil {
+				t.Fatal(err)
+			}
+			got, _ = sv.Get(ctx, "shop")
+			if src, _, _ := sv.Source(ctx, "shop"); src != again || got.Pending == nil || !reflect.DeepEqual(*got.Pending, next) {
+				t.Fatalf("after a source was applied: source %+v, plan %+v", src, got.Pending)
+			}
+			// And a plan with no source leaves the record alone.
+			if err := sv.Accept(ctx, "shop", false, nil, plan); err != nil {
+				t.Fatal(err)
+			}
+			if src, _, _ := sv.Source(ctx, "shop"); src != again {
+				t.Fatalf("a plan with no source changed the source's record: %+v", src)
+			}
+		})
+	}
+}
+
 func TestStacksAreKeptAsTheyWereApplied(t *testing.T) {
 	for engine, s := range engines(t) {
 		t.Run(engine, func(t *testing.T) {
 			ctx := context.Background()
 			sv := s.Services()
-			if err := sv.Add(ctx, "chat"); err != nil {
+			accepted := services.Pending{Step: "user"}
+			if err := sv.Accept(ctx, "chat", true, nil, accepted); err != nil {
 				t.Fatal(err)
 			}
-			if err := sv.Add(ctx, "chat"); !errors.Is(err, services.ErrDuplicate) {
+			if err := sv.Accept(ctx, "chat", true, nil, accepted); !errors.Is(err, services.ErrDuplicate) {
 				t.Fatalf("a second stack of the name = %v; want ErrDuplicate", err)
 			}
-			if err := sv.Add(ctx, "blog"); err != nil {
+			if err := sv.Accept(ctx, "blog", true, nil, accepted); err != nil {
 				t.Fatal(err)
 			}
 			got, err := sv.Get(ctx, "chat")
-			if err != nil || got.State != services.Deploying || got.Legacy || got.Pending != nil || len(got.Applied.Units) != 0 || !got.AppliedAt.IsZero() {
+			if err != nil || got.State != services.Deploying || got.Legacy || got.Pending == nil || got.Pending.Step != "user" || len(got.Applied.Units) != 0 || !got.AppliedAt.IsZero() {
 				t.Fatalf("a new stack = %+v, %v", got, err)
 			}
 

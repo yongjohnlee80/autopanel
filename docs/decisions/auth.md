@@ -18,7 +18,7 @@ whether its answer is **sensitive**.
 | certs | all | read | none | read | none |
 | services (stacks) | all | all | none | read | none |
 | mail (domains, accounts, records) | all | all | all | read | none |
-| mail.admin (setting mail up, repairing it) | all | all | none | none | none |
+| mail.admin (setting mail up, repairing it, saying whose a mailbox is) | all | all | none | none | none |
 | auth (users, tokens) | all | own account | own account | own account | own account |
 | drive (one's own folders and files, and what is shared with one) | all | all | all | all | all |
 | drive.admin (the bucket, turning the drive on, quotas, removing a drive) | all | none | none | none | none |

@@ -1891,6 +1891,22 @@
         <source>AutoPanel runs stacks under Podman; remove Docker once nothing needs it.</source>
         <translation>AutoPanel runs stacks under Podman; remove Docker once nothing needs it.</translation>
     </message>
+    <message id="autopanel.notice.check.driveFigures">
+        <source>What a drive is said to hold is not the sum of its files. No file is lost by it, but uploads may be refused too early or too late. This is a fault of AutoPanel's: please report it. drive.sweep.get names the members.</source>
+        <translation>What a drive is said to hold is not the sum of its files. No file is lost by it, but uploads may be refused too early or too late. This is a fault of AutoPanel's: please report it. drive.sweep.get names the members.</translation>
+    </message>
+    <message id="autopanel.notice.check.driveKeepsOld">
+        <source>AutoPanel has stopped cleaning the bucket. What was removed stays there and may be billed. Turning versions off again does not help. Move to a bucket that never kept versions; if only removed files are left, the old one can be given up on (drive.bucket.leave).</source>
+        <translation>AutoPanel has stopped cleaning the bucket. What was removed stays there and may be billed. Turning versions off again does not help. Move to a bucket that never kept versions; if only removed files are left, the old one can be given up on (drive.bucket.leave).</translation>
+    </message>
+    <message id="autopanel.notice.check.driveLate">
+        <source>AutoPanel tries again at least once an hour, and until then they may be billed. The drive's log says why (sudo journalctl -u autopanel-drive). Often the bucket's key has expired or may not delete: set a new one (drive.bucket.set).</source>
+        <translation>AutoPanel tries again at least once an hour, and until then they may be billed. The drive's log says why (sudo journalctl -u autopanel-drive). Often the bucket's key has expired or may not delete: set a new one (drive.bucket.set).</translation>
+    </message>
+    <message id="autopanel.notice.check.driveUnknown">
+        <source>AutoPanel leaves them alone. They may be from after a backup that was restored, or another AutoPanel's that uses the same bucket: each needs a bucket of its own. drive.sweep.get names some of them.</source>
+        <translation>AutoPanel leaves them alone. They may be from after a backup that was restored, or another AutoPanel's that uses the same bucket: each needs a bucket of its own. drive.sweep.get names some of them.</translation>
+    </message>
     <message id="autopanel.notice.check.firewallOff">
         <source>System → Firewall → Turn on shows what it would block before it does.</source>
         <translation>System → Firewall → Turn on shows what it would block before it does.</translation>
@@ -2096,8 +2112,8 @@
         <translation>%1 is not a stack's name: a lower-case letter, then letters, digits and hyphens, 29 characters at most.</translation>
     </message>
     <message id="autopanel.notice.import.done">
-        <source>%1 is imported: %2 files. Review it to add it.</source>
-        <translation>%1 is imported: %2 files. Review it to add it.</translation>
+        <source>%1 is read: %2 files. Nothing is copied yet. Review it to add it.</source>
+        <translation>%1 is read: %2 files. Nothing is copied yet. Review it to add it.</translation>
     </message>
     <message id="autopanel.notice.import.exists">
         <source>A stack named %1 exists. Choose another name.</source>
@@ -2332,8 +2348,8 @@
         <translation>%1 removed, with its directory</translation>
     </message>
     <message id="autopanel.notice.stacks.reimported">
-        <source>%1: its definition is copied again from its source. Review it to apply it.</source>
-        <translation>%1: its definition is copied again from its source. Review it to apply it.</translation>
+        <source>%1: its source is read again. Nothing is copied yet. Review it to apply it.</source>
+        <translation>%1: its source is read again. Nothing is copied yet. Review it to apply it.</translation>
     </message>
     <message id="autopanel.notice.stacks.removeDone">
         <source>%1 removed; its directory is kept</source>
@@ -3335,6 +3351,22 @@
         <source>Docker is installed or running</source>
         <translation>Docker is installed or running</translation>
     </message>
+    <message id="autopanel.value.check.driveFigures">
+        <source>Drives whose figures do not add up: %1</source>
+        <translation>Drives whose figures do not add up: %1</translation>
+    </message>
+    <message id="autopanel.value.check.driveKeepsOld">
+        <source>The drive's bucket keeps old versions: nothing removed from it is really gone</source>
+        <translation>The drive's bucket keeps old versions: nothing removed from it is really gone</translation>
+    </message>
+    <message id="autopanel.value.check.driveLate">
+        <source>Removed files still in the drive's bucket after a day: %1</source>
+        <translation>Removed files still in the drive's bucket after a day: %1</translation>
+    </message>
+    <message id="autopanel.value.check.driveUnknown">
+        <source>Objects in the drive's bucket that belong to no file: %1</source>
+        <translation>Objects in the drive's bucket that belong to no file: %1</translation>
+    </message>
     <message id="autopanel.value.check.firewallOff">
         <source>No firewall is on (%1)</source>
         <translation>No firewall is on (%1)</translation>
@@ -3907,6 +3939,66 @@
         <source>%1 no longer forwards</source>
         <translation>%1 no longer forwards</translation>
     </message>
+    <message id="autopanel.button.mail.user">
+        <source>User…</source>
+        <translation>&amp;User…</translation>
+    </message>
+    <message id="autopanel.tip.mail.accountUser">
+        <source>Join the selected mailbox to a user of AutoPanel, or end the join. One mailbox a user, and one user a mailbox</source>
+        <translation>Join the selected mailbox to a user of AutoPanel, or end the join. One mailbox a user, and one user a mailbox</translation>
+    </message>
+    <message id="autopanel.label.mail.user">
+        <source>User</source>
+        <translation>User</translation>
+    </message>
+    <message id="autopanel.value.mail.joinNotWhole">
+        <source>%1 (this join opens nothing: end it, then join again)</source>
+        <translation>%1 (this join opens nothing: end it, then join again)</translation>
+    </message>
+    <message id="autopanel.value.mail.joinGone">
+        <source>%1 (the mail server no longer has this mailbox: end the join)</source>
+        <translation>%1 (the mail server no longer has this mailbox: end the join)</translation>
+    </message>
+    <message id="autopanel.value.mail.joinOnly">
+        <source>join only</source>
+        <translation>join only</translation>
+    </message>
+    <message id="autopanel.value.mail.joined">
+        <source>joined to a user</source>
+        <translation>joined to a user</translation>
+    </message>
+    <message id="autopanel.value.mail.joinUnchecked">
+        <source>%1 (the mailbox could not be read from the mail server: the join can be ended all the same)</source>
+        <translation>%1 (the mailbox could not be read from the mail server: the join can be ended all the same)</translation>
+    </message>
+    <message id="autopanel.value.mail.serverDown">
+        <source>mail server down</source>
+        <translation>mail server down</translation>
+    </message>
+    <message id="autopanel.notice.mail.joinOnly">
+        <source>This row is a join with no mailbox beside it: only User… applies, to end the join</source>
+        <translation>This row is a join with no mailbox beside it: only User… applies, to end the join</translation>
+    </message>
+    <message id="autopanel.title.prompt.mailUser">
+        <source>Mailbox's user</source>
+        <translation>Mailbox's user</translation>
+    </message>
+    <message id="autopanel.label.prompt.mailUser">
+        <source>The user of AutoPanel this mailbox belongs to (a user's name; empty to end the join):</source>
+        <translation>The user of AutoPanel this mailbox belongs to (a user's name; empty to end the join):</translation>
+    </message>
+    <message id="autopanel.notice.mail.joined">
+        <source>%1 is now %2's mailbox</source>
+        <translation>%1 is now %2's mailbox</translation>
+    </message>
+    <message id="autopanel.notice.mail.unjoined">
+        <source>%1 is no longer joined to a user</source>
+        <translation>%1 is no longer joined to a user</translation>
+    </message>
+    <message id="autopanel.notice.mail.joinedOther">
+        <source>This mailbox is joined to %1: end that join first (an empty line), then join again</source>
+        <translation>This mailbox is joined to %1: end that join first (an empty line), then join again</translation>
+    </message>
     <message id="autopanel.notice.mail.forwardOther">
         <source>This account has a Sieve script of its own in the mail server: forwarding is set there, and AutoPanel does not change it</source>
         <translation>This account has a Sieve script of its own in the mail server: forwarding is set there, and AutoPanel does not change it</translation>
@@ -4410,6 +4502,30 @@
     <message id="autopanel.value.sites.waiting">
         <source>waiting</source>
         <translation>waiting</translation>
+    </message>
+    <message id="autopanel.title.widget.news">
+        <source>Newsletter</source>
+        <translation>Newsletter</translation>
+    </message>
+    <message id="autopanel.menu.view.news">
+        <source>Ne&amp;wsletter</source>
+        <translation>Ne&amp;wsletter</translation>
+    </message>
+    <message id="autopanel.note.news.samples">
+        <source>Samples: no news is read yet.</source>
+        <translation>Samples: no news is read yet.</translation>
+    </message>
+    <message id="autopanel.value.news.release">
+        <source>release</source>
+        <translation>release</translation>
+    </message>
+    <message id="autopanel.value.news.security">
+        <source>security</source>
+        <translation>security</translation>
+    </message>
+    <message id="autopanel.value.news.changelog">
+        <source>changes</source>
+        <translation>changes</translation>
     </message>
 </context>
 </TS>

@@ -112,7 +112,7 @@ func Run(ctx context.Context, dial Dialer, log *slog.Logger) error {
 	g.api = newAPIServer(l, log, func() Trusted { return *g.trustedNow.Load() }, g.up.Load)
 	g.certs.also = g.api.isHost // the API's host has a certificate, though no route names it
 	g.tunnels = newTunnels(l, log)
-	g.streams.tunnel = g.tunnels.dial
+	g.streams.tunnel = g.tunnels.dialFor
 	tunnelTLS := g.tunnels.tlsConfig(g.certs.get)
 	// The first table before the first request: a gate that listens with an
 	// empty table answers 404 for every site.

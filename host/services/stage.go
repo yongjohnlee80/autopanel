@@ -104,6 +104,22 @@ func (h *Host) Stage(_ context.Context, name string) (compose, env []byte, err e
 		return nil, nil, err
 	}
 	defer def.Close()
+	return h.stage(def, name)
+}
+
+// StageSource is Stage for a definition that is not in the stacks' directory:
+// the folder from, read where it is, into name's staged copy.
+func (h *Host) StageSource(_ context.Context, name, from string) (compose, env []byte, err error) {
+	def, err := sourceRoot(from)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer def.Close()
+	return h.stage(def, name)
+}
+
+// stage starts name's fresh staged copy with the compose.yaml and .env of def.
+func (h *Host) stage(def *os.Root, name string) (compose, env []byte, err error) {
 	stage, err := h.freshStage(name)
 	if err != nil {
 		return nil, nil, err
@@ -212,6 +228,22 @@ func (h *Host) StagePaths(_ context.Context, name string, paths []string) (files
 		}
 		defer def.Close()
 	}
+	return h.stagePaths(def, name, paths)
+}
+
+// StageSourcePaths is StagePaths for the folder from.
+func (h *Host) StageSourcePaths(_ context.Context, name, from string, paths []string) (files []services.Input, missing, links []string, err error) {
+	def, err := sourceRoot(from)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer def.Close()
+	return h.stagePaths(def, name, paths)
+}
+
+// stagePaths adds the files of def at paths to name's staged copy, and
+// answers every staged file.
+func (h *Host) stagePaths(def *os.Root, name string, paths []string) (files []services.Input, missing, links []string, err error) {
 	stage, err := os.OpenRoot(h.staging(name))
 	if err != nil {
 		return nil, nil, nil, err

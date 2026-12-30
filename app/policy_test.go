@@ -52,7 +52,8 @@ func TestEveryVerbHasADecision(t *testing.T) {
 
 		"services.available": {"services", false, true}, "services.check": {"services", false, true}, "services.list": {"services", false, true},
 		"services.browse": {"services", false, false}, "services.preview": {"services", false, false}, "services.logs": {"services", false, false},
-		"services.import": {"services", true, false}, "services.reimport": {"services", true, false}, "services.prepare": {"services", true, false},
+		"services.source.check": {"services", false, false},
+		"services.import":       {"services", true, false}, "services.reimport": {"services", true, false}, "services.prepare": {"services", true, false},
 		"services.add": {"services", true, false}, "services.apply": {"services", true, false}, "services.pull": {"services", true, false},
 		"services.start": {"services", true, false}, "services.stop": {"services", true, false}, "services.restart": {"services", true, false},
 		"services.remove": {"services", true, false},
@@ -65,6 +66,8 @@ func TestEveryVerbHasADecision(t *testing.T) {
 		"mail.apppassword.list": {"mail", false, true}, "mail.apppassword.add": {"mail", true, false},
 		"mail.apppassword.keep": {"mail", true, false}, "mail.apppassword.revoke": {"mail", true, false},
 		"mail.account.quota": {"mail", true, false}, "mail.account.remove": {"mail", true, false}, "mail.account.set": {"mail", true, false},
+		"mail.account.join": {"mail.admin", true, false}, "mail.account.unjoin": {"mail.admin", true, false},
+		"mail.account.joins": {"mail.admin", false, false}, // people's names: not the mail role's, nor a viewer's
 
 		"site.add": {"site.admin", true, false}, "site.list": {"site.admin", false, true}, "site.remove": {"site.admin", true, false},
 		"site.set": {"site.admin", true, false}, "site.get": {"site.admin", false, true}, "site.status": {"site", false, true},
@@ -80,7 +83,7 @@ func TestEveryVerbHasADecision(t *testing.T) {
 		"drive.node.purge": {"drive", true, false}, "drive.share.set": {"drive", true, false}, "drive.share.list": {"drive", false, false},
 		"drive.quota": {"drive", false, false}, "drive.upload.begin": {"drive", true, false},
 		"drive.get": {"drive.admin", false, true}, "drive.set": {"drive.admin", true, false}, "drive.usage": {"drive.admin", false, true},
-		"drive.bucket.get": {"drive.admin", false, true}, "drive.bucket.set": {"drive.admin", true, false},
+		"drive.bucket.get": {"drive.admin", false, true}, "drive.sweep.get": {"drive.admin", false, true}, "drive.bucket.set": {"drive.admin", true, false}, "drive.bucket.leave": {"drive.admin", true, false},
 		"drive.quota.set": {"drive.admin", true, false}, "drive.remove": {"drive.admin", true, false},
 	}
 	seen := map[string]bool{}
@@ -127,10 +130,17 @@ func TestWhatEachRoleReaches(t *testing.T) {
 		want bool
 	}{
 		{auth.RoleViewer, "services.list", true}, {auth.RoleViewer, "services.logs", false}, {auth.RoleViewer, "services.browse", false},
+		// A viewer reads a stack's own review, and has no folder of the host read for it.
+		{auth.RoleViewer, "services.check", true}, {auth.RoleViewer, "services.source.check", false}, {auth.RoleOperator, "services.source.check", true},
+		{auth.RoleMail, "services.source.check", false},
 		{auth.RoleViewer, "sys.logins", false}, {auth.RoleViewer, "sys.audit.list", false}, {auth.RoleViewer, "gate.route.add", false},
 		{auth.RoleMail, "mail.account.add", true}, {auth.RoleMail, "mail.setup", false}, {auth.RoleMail, "services.list", false},
 		{auth.RoleMail, "gate.route.list", true}, {auth.RoleOperator, "services.logs", true}, {auth.RoleOperator, "certs.cloudflare.set", false},
 		{auth.RoleOperator, "sys.gate.stop", false}, {auth.RoleOperator, "auth.user.add", false}, {auth.RoleOperator, "mail.setup", true},
+		// Whose a mailbox is, is an administrator's and an operator's to say: never the mail role's.
+		{auth.RoleOperator, "mail.account.join", true}, {auth.RoleMail, "mail.account.join", false}, {auth.RoleMail, "mail.account.unjoin", false}, {auth.RoleViewer, "mail.account.join", false},
+		{auth.RoleOperator, "mail.account.joins", true}, {auth.RoleMail, "mail.account.joins", false}, {auth.RoleViewer, "mail.account.joins", false},
+		{auth.RoleMail, "mail.account.list", true}, {auth.RoleViewer, "mail.account.list", true},
 		{auth.RoleAdmin, "auth.user.add", true}, {auth.RoleAdmin, "sys.gate.stop", true},
 		{auth.RoleViewer, "auth.passphrase.change", true}, {auth.RoleViewer, "auth.user.list", false},
 		// The drive: every role has one, and changes its own; only an

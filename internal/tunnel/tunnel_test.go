@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"io"
 	"math/rand"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
 	"runtime"
 	"strings"
 	"sync"
@@ -545,6 +549,108 @@ func TestServeReturnsOnlyOnceItsStoppingIsDone(t *testing.T) {
 	}
 }
 
+// TestAStreamOpenedForAClientNamesItToTheAgent: the gate opens a stream for a
+// client's connection, and the agent's dialer is told whose it is. A stream
+// opened for nobody, or with one end only, names nobody.
+func TestAStreamOpenedForAClientNamesItToTheAgent(t *testing.T) {
+	type told struct {
+		from Peer
+		ok   bool
+	}
+	seen := make(chan told, 8)
+	inner := targets{"echo": echo}.dial(t)
+	c, _ := tunnelOf(t, 4, func(ctx context.Context, name string) (net.Conn, error) {
+		from, ok := From(ctx)
+		seen <- told{from, ok}
+		return inner(ctx, name)
+	})
+	ctx := context.Background()
+	for what, from := range map[string]Peer{
+		"over IPv4": {Client: netip.MustParseAddrPort("203.0.113.9:41000"), Server: netip.MustParseAddrPort("198.51.100.1:2222")},
+		"over IPv6": {Client: netip.MustParseAddrPort("[2001:db8::9]:41000"), Server: netip.MustParseAddrPort("[2001:db8::1]:2222")},
+	} {
+		s, err := c.OpenFor(ctx, "echo", from)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		echoes(t, s, "up")
+		_ = s.Close()
+		if got := <-seen; !got.ok || got.from != from {
+			t.Errorf("%s: the agent was told %+v (%v); want %+v", what, got.from, got.ok, from)
+		}
+	}
+	for what, open := range map[string]func() (net.Conn, error){
+		"for nobody": func() (net.Conn, error) { return c.Open(ctx, "echo") },
+		"with one end only": func() (net.Conn, error) {
+			return c.OpenFor(ctx, "echo", Peer{Client: netip.MustParseAddrPort("203.0.113.9:41000")})
+		},
+	} {
+		s, err := open()
+		if err != nil {
+			t.Fatalf("a stream %s: %v", what, err)
+		}
+		echoes(t, s, "up")
+		_ = s.Close()
+		if got := <-seen; got.ok {
+			t.Errorf("a stream %s named %+v to the agent", what, got.from)
+		}
+	}
+}
+
+// TestAPeerIsTwoAddressesOrNothing: what the agent reads of the gate's word.
+func TestAPeerIsTwoAddressesOrNothing(t *testing.T) {
+	if p, err := parsePeer(""); err != nil || p.Known() {
+		t.Errorf("no header = %+v, %v; want nobody", p, err)
+	}
+	want := Peer{Client: netip.MustParseAddrPort("203.0.113.9:41000"), Server: netip.MustParseAddrPort("[2001:db8::1]:25")}
+	if p, err := parsePeer(want.String()); err != nil || p != want {
+		t.Errorf("%q = %+v, %v", want.String(), p, err)
+	}
+	for _, bad := range []string{"203.0.113.9:41000", "203.0.113.9 198.51.100.1", "203.0.113.9:41000 198.51.100.1:25 more", "client server", " 198.51.100.1:25", "203.0.113.9:41000 "} {
+		if p, err := parsePeer(bad); err == nil {
+			t.Errorf("%q was read as %+v", bad, p)
+		}
+	}
+}
+
+// TestAStreamWhosePeerCannotBeReadIsRefusedAndDialsNothing: a peer that is
+// not two addresses, or that is said twice, is a bad request, and the target
+// is not dialled for it. One that is well said is carried on.
+func TestAStreamWhosePeerCannotBeReadIsRefusedAndDialsNothing(t *testing.T) {
+	dials := 0
+	dial := func(context.Context, string) (net.Conn, error) {
+		dials++
+		return nil, errors.New("no target in this test")
+	}
+	ask := func(peers ...string) int {
+		r := httptest.NewRequest(http.MethodPost, "/"+base64.RawURLEncoding.EncodeToString([]byte("echo")), nil)
+		for _, p := range peers {
+			r.Header.Add(peerHeader, p)
+		}
+		w := httptest.NewRecorder()
+		serveStream(w, r, dial)
+		return w.Code
+	}
+	good := "203.0.113.9:41000 198.51.100.1:25"
+	for what, peers := range map[string][]string{
+		"one address":       {"203.0.113.9:41000"},
+		"no ports":          {"203.0.113.9 198.51.100.1"},
+		"words":             {"client server"},
+		"said twice":        {good, good},
+		"said twice, apart": {good, "192.0.2.1:1 198.51.100.1:25"},
+	} {
+		if code := ask(peers...); code != http.StatusBadRequest {
+			t.Errorf("a peer that is %s: %d; want 400", what, code)
+		}
+	}
+	if dials != 0 {
+		t.Fatalf("the target was dialled %d times for peers that could not be read", dials)
+	}
+	if code := ask(good); code != http.StatusForbidden || dials != 1 { // this test's target refuses: the dial is what is counted
+		t.Fatalf("a peer well said: %d, %d dials; want the target dialled once", code, dials)
+	}
+}
+
 // An agent whose target cannot be reached in time gives the client its answer
 // when the client stops waiting, and the place is freed.
 func TestAnOpenThatIsNotWaitedForFreesItsPlace(t *testing.T) {
@@ -680,9 +786,32 @@ func tunnelOver(t *testing.T, max int, wrap func(net.Conn) net.Conn) *Client {
 	return c
 }
 
+// heldByData is a connection whose writes of a stream's bytes wait first, and
+// say that they do. The connection's writer is held for as long, so a request
+// made meanwhile waits its turn behind them.
+type heldByData struct {
+	net.Conn
+	by      time.Duration
+	holding chan struct{} // a write of a stream's bytes began its wait
+}
+
+func (c heldByData) Write(p []byte) (int, error) {
+	// A stream's bytes go in DATA frames (RFC 9113, 6.1: the type, the fourth
+	// byte, is 0). The empty one that ends a stream is nine bytes, and not held.
+	if len(p) > 9 && p[3] == 0 {
+		select {
+		case c.holding <- struct{}{}:
+		default:
+		}
+		time.Sleep(c.by)
+	}
+	return c.Conn.Write(p)
+}
+
 // TestAPingTimesTheRoundTripAndNotTheWaitBeforeIt: what Ping answers is the
-// time from its request leaving to the answer arriving. A link that is slow on
-// the way back is in it; time the request waited before it left is not.
+// time from its request being handed to the connection, its turn come, to the
+// answer arriving. A link that is slow on the way back is in it; time the
+// request waited for its turn is not.
 func TestAPingTimesTheRoundTripAndNotTheWaitBeforeIt(t *testing.T) {
 	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
 	defer stop()
@@ -696,19 +825,127 @@ func TestAPingTimesTheRoundTripAndNotTheWaitBeforeIt(t *testing.T) {
 		}
 	}
 
+	// A stream's bytes hold the connection's writer for held: a request made
+	// then waits its turn behind them, and the wait is not its round trip.
 	const held = 300 * time.Millisecond
-	waits := tunnelOver(t, 4, func(c net.Conn) net.Conn { return slowToSend{c, held} })
+	holding := make(chan struct{}, 1)
+	waits := tunnelOver(t, 4, func(c net.Conn) net.Conn { return heldByData{c, held, holding} })
+	s := open(t, waits, "echo")
+	text := []byte("a stream's bytes, which the connection's writer is held for")
 	for range 3 {
+		wrote := make(chan error, 1)
+		go func() {
+			_, err := s.Write(text)
+			wrote <- err
+		}()
+		select {
+		case <-holding:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the stream's bytes never reached the connection")
+		}
 		began := time.Now()
 		d, err := waits.Ping(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if whole := time.Since(began); whole < held {
-			t.Fatalf("the request was not held: the ping took %v in all, and the hold is %v", whole, held)
+		if whole := time.Since(began); whole < held/2 {
+			t.Fatalf("the request did not wait its turn: the ping took %v in all, and the connection's writer was held for %v", whole, held)
 		}
 		if d >= held/2 {
-			t.Fatalf("a ping whose request waited %v before it left answered %v: the wait is in it", held, d)
+			t.Fatalf("a ping whose request waited its turn for %v answered %v: the wait is in it", held, d)
+		}
+		if err := <-wrote; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(s, make([]byte, len(text))); err != nil {
+			t.Fatalf("the stream's bytes never came back: %v", err)
+		}
+	}
+}
+
+// heardFirst is a connection on which a request can be answered before the
+// writing of it returns: the next so many requests each have their write
+// return only once what came back has been handed to the reader, and a moment
+// after. So the reader notes the answer before the writer can note the request
+// written, which is the order the scheduler sometimes gives on a fast link.
+type heardFirst struct {
+	net.Conn
+	next  atomic.Int32  // the requests still to turn round
+	did   atomic.Int32  // the requests turned round
+	heard chan struct{} // something was read
+}
+
+func newHeardFirst(c net.Conn) *heardFirst {
+	return &heardFirst{Conn: c, heard: make(chan struct{}, 1)}
+}
+
+// heardFirstFor is how long a write waits once the answer is in: time for the
+// reader to note it.
+const heardFirstFor = 60 * time.Millisecond
+
+func (c *heardFirst) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		select {
+		case c.heard <- struct{}{}:
+		default:
+		}
+	}
+	return n, err
+}
+
+func (c *heardFirst) Write(p []byte) (int, error) {
+	// A request begins with a HEADERS frame (RFC 9113, 4.1: its type is the
+	// fourth byte, 1). Nothing else the client writes is turned round.
+	request := len(p) >= 9 && p[3] == 1
+	if !request || c.next.Load() <= 0 {
+		return c.Conn.Write(p)
+	}
+	c.next.Add(-1)
+	select { // what was read before this write is not its answer
+	case <-c.heard:
+	default:
+	}
+	n, err := c.Conn.Write(p)
+	if err != nil {
+		return n, err
+	}
+	select {
+	case <-c.heard:
+		c.did.Add(1)
+		time.Sleep(heardFirstFor)
+	case <-time.After(5 * time.Second):
+	}
+	return n, err
+}
+
+// TestAPingAnsweredBeforeItsWriteReturnsIsTimed: a ping's time starts before
+// its request is written, and not once the write has returned. The goroutine
+// that writes may not run again until the answer is in, on the same host or a
+// near one, and a start taken after the write is then later than the answer.
+//
+// Before, the start was the standard library's "request written", noted by
+// that goroutine: such a ping was "answered and not timed", the gate's figure
+// waited fifteen seconds for the next one, and a tunnel came up with no round
+// trip about once in 150 runs on a machine of two processors. Asking again at
+// once does not mend it: the next request meets the same scheduler.
+func TestAPingAnsweredBeforeItsWriteReturnsIsTimed(t *testing.T) {
+	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	defer stop()
+	var link *heardFirst
+	c := tunnelOver(t, 4, func(c net.Conn) net.Conn { link = newHeardFirst(c); return link })
+	for range 3 {
+		link.did.Store(0)
+		link.next.Store(1)
+		d, err := c.Ping(ctx)
+		if got := link.did.Load(); got != 1 {
+			t.Fatalf("the request was to be answered before its writing returned, and %d were: the test did not make the order it is about", got)
+		}
+		if err != nil {
+			t.Fatalf("a ping answered before its write returned: %v; want its time", err)
+		}
+		if d <= 0 || d >= heardFirstFor {
+			t.Fatalf("it answered %v: the answer was in before the write returned, which was %v later", d, heardFirstFor)
 		}
 	}
 }

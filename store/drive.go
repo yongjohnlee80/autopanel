@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/yongjohnlee80/golib/dao"
@@ -169,6 +170,48 @@ func (d drives) ids(ctx context.Context, stmt string, args ...any) (ids []int64,
 	return ids, errors.Join(err, rows.Err(), rows.Close())
 }
 
+func (d drives) Dead(ctx context.Context, before, after int64, limit int) (out []drive.DeadContent, err error) {
+	rows, err := d.s.conn.QueryContext(ctx, d.s.q("SELECT id, object, died_at, lease_until FROM drive_content WHERE state = 'dead' AND id > ? ORDER BY id LIMIT ?"), after, limit)
+	if err != nil {
+		return nil, err
+	}
+	for err == nil && rows.Next() {
+		var c drive.DeadContent
+		var lease int64
+		err = rows.Scan(&c.ID, &c.Object, &c.Died, &lease)
+		c.Over = c.Died <= before && lease <= before // as Gone decides it
+		out = append(out, c)
+	}
+	return out, errors.Join(err, rows.Err(), rows.Close())
+}
+
+// statesAtOnce is how many names one statement asks for: under what either
+// engine takes as parameters.
+const statesAtOnce = 200
+
+func (d drives) StatesOf(ctx context.Context, objects []string) (map[string]string, error) {
+	out := make(map[string]string, len(objects))
+	for some := range slices.Chunk(objects, statesAtOnce) {
+		args := make([]any, len(some))
+		for i, o := range some {
+			args[i] = o
+		}
+		rows, err := d.s.conn.QueryContext(ctx, d.s.q("SELECT object, state FROM drive_content WHERE object IN (?"+strings.Repeat(", ?", len(some)-1)+")"), args...)
+		if err != nil {
+			return nil, err
+		}
+		for err == nil && rows.Next() {
+			var object, state string
+			err = rows.Scan(&object, &state)
+			out[object] = state
+		}
+		if err := errors.Join(err, rows.Err(), rows.Close()); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 // Gone deletes a dead content's row when it died, and its lease ended, at or
 // before before. Dead is a content's last state, so the one statement decides.
 func (d drives) Gone(ctx context.Context, id, before int64) (state string, gone bool, err error) {
@@ -188,6 +231,42 @@ func (d drives) AnyContent(ctx context.Context) (held bool, err error) {
 	}
 	held = rows.Next()
 	return held, errors.Join(rows.Err(), rows.Close())
+}
+
+func (d drives) Living(ctx context.Context) (bool, error) {
+	n, err := d.first(ctx, "SELECT count(*) FROM drive_content WHERE state <> 'dead'")
+	return n > 0, err
+}
+
+func (d drives) DeadCount(ctx context.Context) (int64, error) {
+	return d.first(ctx, "SELECT count(*) FROM drive_content WHERE state = 'dead'")
+}
+
+// errKept takes a transaction back whose answer was found and is no failure.
+var errKept = errors.New("store: nothing was changed")
+
+func (d drives) DeadSince(ctx context.Context, before int64) (int64, error) {
+	return d.first(ctx, "SELECT count(*) FROM drive_content WHERE state = 'dead' AND died_at <= ? AND lease_until <= ?", before, before)
+}
+
+// ForgetDead deletes first and looks after: dead is a content's last state, so
+// what the delete left is alive, or died since and was alive then. Either is
+// another content that has a row, and the delete is taken back.
+func (d drives) ForgetDead(ctx context.Context, count int64, action, subject, detail string) (dead int64, others bool, err error) {
+	err = d.s.tx(ctx, func(tx dao.TxConn) error {
+		t := &driveTx{ctx: ctx, s: d.s, tx: tx}
+		dead = t.exec("DELETE FROM drive_content WHERE state = 'dead'")
+		others = t.number("SELECT count(*) FROM drive_content") > 0
+		if t.err == nil && (dead != count || others) {
+			return errKept
+		}
+		t.Audit(action, subject, detail)
+		return t.err
+	})
+	if errors.Is(err, errKept) {
+		err = nil
+	}
+	return dead, others, err
 }
 
 func (d drives) Quotas(ctx context.Context) (out []drive.Quota, err error) {

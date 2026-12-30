@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"time"
 
+	"github.com/yongjohnlee80/autopanel/core/audit"
 	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
 	hostdrive "github.com/yongjohnlee80/autopanel/host/drive"
 	hostgate "github.com/yongjohnlee80/autopanel/host/gate"
@@ -24,6 +26,32 @@ type driveCore struct {
 	keep  *coredrive.Buckets
 	api   *apiModule
 	log   *slog.Logger
+	// turned asks for another look at whether the process is to run; nil for
+	// none.
+	turned func(ctx context.Context)
+}
+
+// driveWanted reports whether the drive's process is to run: while the drive
+// is on, and while it is off for as long as the bucket is owed a delete. Then
+// the process only sweeps, since the core gives it no transfer.
+func driveWanted(ctx context.Context, sw coredrive.Switch, d *coredrive.Drive) (bool, error) {
+	on, err := sw.On(ctx)
+	if err != nil || on {
+		return on, err
+	}
+	return d.Owing(ctx)
+}
+
+// tidied is the drive's pass, and a look after each one: it can leave a
+// content dead with the drive off.
+type tidied struct {
+	*coredrive.Drive
+	turned func(ctx context.Context)
+}
+
+func (t tidied) Tidy(ctx context.Context) (coredrive.Tidied, error) {
+	defer t.turned(ctx)
+	return t.Drive.Tidy(ctx)
 }
 
 // on reports whether the drive is on. A setting that can't be read is off.
@@ -62,12 +90,30 @@ func (c driveCore) signedIn(ctx context.Context, r hostdrive.Request, change boo
 	return u.ID, h[:], hostdrive.OK
 }
 
-// settings are the bucket's while the drive is on: none for a drive that is
-// off, and none before the vault is open.
+// settings are the bucket's while the drive is on: what every step of a
+// transfer needs. There are none for a drive that is off.
 func (c driveCore) settings(ctx context.Context) (coredrive.Settings, hostdrive.Status) {
 	if !c.on(ctx) {
 		return coredrive.Settings{}, hostdrive.Unavailable
 	}
+	return c.bucket(ctx)
+}
+
+// sweepable are the settings also while a drive that is off is owed a
+// delete.
+func (c driveCore) sweepable(ctx context.Context) (coredrive.Settings, hostdrive.Status) {
+	wanted, err := driveWanted(ctx, c.sw, c.drive)
+	if err != nil {
+		return coredrive.Settings{}, c.status("whether anything is owed", err)
+	}
+	if !wanted {
+		return coredrive.Settings{}, hostdrive.Unavailable
+	}
+	return c.bucket(ctx)
+}
+
+// bucket is what is kept: none before the vault is open.
+func (c driveCore) bucket(ctx context.Context) (coredrive.Settings, hostdrive.Status) {
 	s, err := c.keep.Settings(ctx)
 	switch {
 	case errors.Is(err, coredrive.ErrLocked), errors.Is(err, coredrive.ErrNoBucket):
@@ -79,7 +125,7 @@ func (c driveCore) settings(ctx context.Context) (coredrive.Settings, hostdrive.
 }
 
 func (c driveCore) Settings(ctx context.Context) (hostdrive.Settings, hostdrive.Status) {
-	s, st := c.settings(ctx)
+	s, st := c.sweepable(ctx)
 	if st != hostdrive.OK {
 		return hostdrive.Settings{}, st
 	}
@@ -101,7 +147,7 @@ func (c driveCore) status(what string, err error) hostdrive.Status {
 		return hostdrive.Trashed
 	case errors.Is(err, coredrive.ErrNoUpload):
 		return hostdrive.NoUpload
-	case errors.Is(err, coredrive.ErrStopped), errors.Is(err, coredrive.ErrBadKey):
+	case errors.Is(err, coredrive.ErrStopped), errors.Is(err, coredrive.ErrBadKey), errors.Is(err, coredrive.ErrNotYet):
 		return hostdrive.Stopped
 	}
 	c.log.Error("drive: a question of its process failed", "question", what, "err", err)
@@ -146,7 +192,84 @@ func (c driveCore) Commit(ctx context.Context, q hostdrive.CommitAsk) (hostdrive
 
 // Abort gives an upload up, the drive on or off: it frees what was reserved.
 func (c driveCore) Abort(ctx context.Context, q hostdrive.AttemptAsk) hostdrive.Status {
-	return c.status("abort", c.drive.Abort(ctx, q.Content, q.Attempt))
+	st := c.status("abort", c.drive.Abort(ctx, q.Content, q.Attempt))
+	if st == hostdrive.OK && !c.on(ctx) {
+		c.look(ctx) // the process was told to stop, and now a delete is owed
+	}
+	return st
+}
+
+func (c driveCore) look(ctx context.Context) {
+	if c.turned != nil {
+		c.turned(ctx)
+	}
+}
+
+// expireMost is how long the core ends what is over before it answers a
+// sweep. What is left then is ended by the next pass.
+const expireMost = 2 * time.Second
+
+func (c driveCore) Owed(ctx context.Context, q hostdrive.OwedAsk) (hostdrive.Owed, hostdrive.Status) {
+	if q.Begin {
+		short, cancel := context.WithTimeout(audit.WithActor(ctx, "autopanel"), expireMost)
+		_, err := c.drive.Expire(short)
+		cancel()
+		if err != nil { // what is dead already can be swept all the same
+			c.log.Error("drive: an upload whose time is over could not be ended", "err", err)
+		}
+	}
+	keep, st := c.sweepable(ctx)
+	if st != hostdrive.OK {
+		return hostdrive.Owed{}, st
+	}
+	page, more, at, err := c.drive.Owed(ctx, q.After, q.AsOf)
+	if err != nil {
+		return hostdrive.Owed{}, c.status("owed", err)
+	}
+	out := hostdrive.Owed{More: more, Generation: keep.Generation, AsOf: at}
+	for _, d := range page {
+		out.Contents = append(out.Contents, hostdrive.Owing{ID: d.ID, Object: d.Object, Over: d.Over})
+	}
+	return out, hostdrive.OK
+}
+
+// Gone forgets a dead content. With the drive off, the last one stops the
+// process.
+func (c driveCore) Gone(ctx context.Context, content int64) hostdrive.Status {
+	st := c.status("gone", c.drive.Gone(ctx, content))
+	if st == hostdrive.OK {
+		if wanted, err := driveWanted(ctx, c.sw, c.drive); err == nil && !wanted {
+			c.look(ctx)
+		}
+	}
+	return st
+}
+
+func (c driveCore) Unsent(ctx context.Context, objects []string) ([]string, hostdrive.Status) {
+	names, err := c.drive.Unsent(ctx, objects)
+	return names, c.status("unsent", err)
+}
+
+func (c driveCore) Unknown(ctx context.Context, objects []string) ([]string, hostdrive.Status) {
+	names, err := c.drive.Unknown(ctx, objects)
+	return names, c.status("unknown", err)
+}
+
+// Swept keeps what the process says a sweep found. Stopped is for a sweep of
+// older settings: nothing of it is kept.
+func (c driveCore) Swept(ctx context.Context, q hostdrive.Swept) hostdrive.Status {
+	r := coredrive.Report{Whole: q.Whole, Why: q.Why, Failed: q.Failed}
+	if l := q.Listing; l != nil {
+		r.Strays = &coredrive.Strays{Unknown: l.Unknown, Names: l.Names, Others: l.Others}
+	}
+	err := c.keep.Swept(ctx, q.Generation, r)
+	if errors.Is(err, coredrive.ErrLocked) || errors.Is(err, coredrive.ErrNoBucket) {
+		return hostdrive.Unavailable
+	}
+	if errors.Is(err, coredrive.ErrOldReport) {
+		return hostdrive.Stopped
+	}
+	return c.status("swept", err)
 }
 
 func (c driveCore) Read(ctx context.Context, q hostdrive.ReadAsk) (hostdrive.Source, hostdrive.Status) {

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ type driveAsks struct {
 	keep  *coredrive.Buckets
 	ask   hostdrive.Client
 	log   *bytes.Buffer
+	looks atomic.Int32 // how often the core was to look whether the process runs
 }
 
 func newDriveAsks(t *testing.T) *driveAsks { return newDriveAsksWith(t, coredrive.DefaultLimits()) }
@@ -48,7 +50,8 @@ func newDriveAsksWith(t *testing.T, limits coredrive.Limits) *driveAsks {
 	}
 	done := make(chan struct{})
 	go func() {
-		_ = hostdrive.ServeCore(l, driveCore{drive: d.drive, sw: d.sw, keep: d.keep, api: f.m, log: slog.New(slog.NewTextHandler(d.log, nil))})
+		_ = hostdrive.ServeCore(l, driveCore{drive: d.drive, sw: d.sw, keep: d.keep, api: f.m, log: slog.New(slog.NewTextHandler(d.log, nil)),
+			turned: func(context.Context) { d.looks.Add(1) }})
 		close(done)
 	}()
 	t.Cleanup(func() { _ = l.Close(); <-done })

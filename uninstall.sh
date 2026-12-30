@@ -29,6 +29,7 @@ SITE_USER=autopanel-site
 DRIVE_UNIT=$UNIT_DIR/autopanel-drive.service
 DRIVE_USER=autopanel-drive
 SITE_DIR=/var/lib/autopanel-site
+SHARE_DIR=/usr/local/share/autopanel   # the release's own files, nothing of the host's
 OLD_UNIT=$UNIT_DIR/autopanel.service   # the one service of v0.1.4 and earlier
 BIN=/usr/local/bin/autopanel
 SELF=/usr/local/sbin/autopanel-uninstall
@@ -187,6 +188,7 @@ rm -f "$CORE_UNIT" "$GATE_UNIT" "$SITE_UNIT" "$DRIVE_UNIT" "$OLD_UNIT"
 rm -rf "$UNIT_DIR/autopanel-core.service.d" "$UNIT_DIR/autopanel.service.d"
 systemctl daemon-reload
 rm -f "$BIN" "$BIN.previous"
+rm -rf "$SHARE_DIR"
 info "removed the services and $BIN"
 
 # --- data, configuration, keys, user (--purge) ---------------------------------

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -321,7 +323,7 @@ func proxyTo(t *testing.T, upstream string, stall, upgraded time.Duration) (*htt
 	rp := &httputil.ReverseProxy{Transport: newUpstreamTransport(), BufferPool: proxyBuffers,
 		Rewrite:      func(pr *httputil.ProxyRequest) { pr.SetURL(u) },
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { w.WriteHeader(http.StatusBadGateway) }}
-	srv := httptest.NewServer(proxied(f, noTrust, stall, upgraded, rp))
+	srv := httptest.NewServer(proxied(f, noTrust, stall, upgraded, duplex(rp)))
 	t.Cleanup(srv.Close)
 	return srv, f
 }
@@ -405,6 +407,131 @@ func TestARequestThatStopsMovingIsEnded(t *testing.T) {
 	res.Body.Close()
 	if err != nil || !strings.HasSuffix(string(body), " got "+strings.Repeat("u", 15)) {
 		t.Fatalf("a slow request that kept moving for longer than the limit was cut: %q, %v", body, err)
+	}
+}
+
+// endless is a reader of zero bytes that never ends.
+type endless struct{}
+
+func (endless) Read(p []byte) (int, error) { clear(p); return len(p), nil }
+
+// TestAClientAndAnUpstreamThatWaitForEachOtherAreEnded: a proxied request is
+// read and answered at the same time, so a client that sends its whole
+// request before it reads anything can meet an upstream that answers at
+// length without reading it. Each then waits for the other, and no byte
+// moves either way. That is a request that has stopped moving: it is ended at
+// the limit, and its place given back.
+func TestAClientAndAnUpstreamThatWaitForEachOtherAreEnded(t *testing.T) {
+	const stall = 300 * time.Millisecond
+	const big = 64 << 20 // more than the sockets between them hold, each way
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(w, io.LimitReader(endless{}, big)) // answers at length, and reads nothing
+	}))
+	defer up.Close()
+	srv, f := proxyTo(t, up.URL, stall, time.Minute)
+	conn, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := fmt.Fprintf(conn, "POST /both HTTP/1.1\r\nHost: gate.test\r\nContent-Length: %d\r\n\r\n", big); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	sent := make(chan error, 1)
+	go func() { // sends its whole request, and reads nothing of the answer
+		n, err := io.Copy(conn, io.LimitReader(endless{}, big))
+		if err == nil && n == big {
+			err = nil
+		}
+		sent <- err
+	}()
+	select {
+	case err := <-sent:
+		if err == nil {
+			t.Fatal("the whole request was taken, though its upstream read none of it")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("a client and an upstream that wait for each other were never ended")
+	}
+	if d := time.Since(start); d < stall {
+		t.Fatalf("it was ended after %s, before the limit of %s: something else ended it", d, stall)
+	}
+	until(t, "the request kept its place", func() bool { return f.now() == 0 })
+}
+
+// TestARequestsBodyIsNotReadAfterItsAnswerWithNoLimit: over HTTP/1.1 the
+// server looks for the end of a request's body once the answer is made, to
+// keep the connection. A client names a body, sends part of it and stops: the
+// connection is ended all the same, whoever answered.
+//
+//   - An answer of the gate's own (no route for the host) has that reading
+//     done as it is written, and a proxy closes the body before it returns:
+//     both under the request's clock, so the connection ends at the limit.
+//   - What the server reads after the handler has returned has a deadline of
+//     its own, the one the answer's last bytes have. Nothing of the gate's
+//     leaves a body to be read then; the last case stands for a handler that
+//     would.
+//
+// None of it waits for a client for ever with the request's place given back.
+func TestARequestsBodyIsNotReadAfterItsAnswerWithNoLimit(t *testing.T) {
+	const stall = 300 * time.Millisecond
+	tbl := core.NewTable[http.Handler]()
+	snap, err := Build([]core.Route{{ID: 1, Host: "down.test", PathPrefix: "/", Upstream: "http://" + freeAddr(t)}}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbl.Swap(snap)
+	ln, err := listenBounded(context.Background(), "127.0.0.1:0", 16, 16, noTrust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newInFlight(8, 8)
+	routes := Handler(tbl)
+	leaves := duplex(http.NotFoundHandler()) // answers at once, told to read and answer at once, and closes no body
+	srv := &http.Server{ConnContext: connContext, Handler: proxied(f, noTrust, stall, time.Minute, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host == "leaves.test" {
+			leaves.ServeHTTP(w, r)
+			return
+		}
+		routes.ServeHTTP(w, r)
+	}))}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	// More of a body with no length than the server reads as it answers
+	// (256 KiB), and no end to it.
+	noEnd := "POST /x HTTP/1.1\r\nHost: nobody.test\r\nTransfer-Encoding: chunked\r\n\r\n" +
+		strconv.FormatInt(300<<10, 16) + "\r\n" + strings.Repeat("u", 300<<10) + "\r\n"
+	for _, c := range []struct {
+		name, request string
+		deadline      time.Duration // of what is read after the handler; 0 leaves the gate's own, which is longer than this test waits
+	}{
+		{"no route for its host", "POST /x HTTP/1.1\r\nHost: nobody.test\r\nContent-Length: 1000\r\n\r\npart", 0},
+		{"an upstream that is down", "POST /x HTTP/1.1\r\nHost: down.test\r\nContent-Length: 1000\r\n\r\npart", 0},
+		{"no route, and a long body with no end", noEnd, 0},
+		{"a handler that leaves its body to the server", "POST /x HTTP/1.1\r\nHost: leaves.test\r\nContent-Length: 1000\r\n\r\npart", 300 * time.Millisecond},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.deadline != 0 {
+				defer func(d int64) { refusalWriteFor.Store(d) }(refusalWriteFor.Load())
+				refusalWriteFor.Store(int64(c.deadline))
+			}
+			conn, err := net.Dial("tcp", ln.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			go func() { _, _ = io.WriteString(conn, c.request) }() // and then nothing more
+			start := time.Now()
+			_ = conn.SetReadDeadline(start.Add(5 * time.Second))
+			_, err = io.Copy(io.Discard, conn) // until the server ends the connection
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				t.Fatalf("the connection was still open %s after the request stopped: its body was being read with no limit, or with a later one than the request's", time.Since(start).Round(time.Millisecond))
+			}
+			until(t, "the request kept its place", func() bool { return f.now() == 0 })
+		})
 	}
 }
 
@@ -625,7 +752,7 @@ func TestALargeDownloadWidensItsConnection(t *testing.T) {
 	ln.cooling = 0
 	f := newInFlight(8, 8)
 	rp := &httputil.ReverseProxy{Transport: newUpstreamTransport(), BufferPool: proxyBuffers, Rewrite: func(pr *httputil.ProxyRequest) { pr.SetURL(u) }}
-	srv := &http.Server{Handler: proxied(f, noTrust, time.Minute, time.Minute, rp), ConnContext: connContext}
+	srv := &http.Server{Handler: proxied(f, noTrust, time.Minute, time.Minute, duplex(rp)), ConnContext: connContext}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 	tr := &http.Transport{}
@@ -661,6 +788,79 @@ func TestALargeDownloadWidensItsConnection(t *testing.T) {
 	}
 	tr.CloseIdleConnections()
 	until(t, "the grant outlived its connection", func() bool { return ln.wide.now() == 0 })
+}
+
+// lateToItsEnd is a request's body whose reader is held for a moment before
+// each read after the first: the read that only learns the body has ended.
+// It is what a busy machine does to the goroutine that copies a request's
+// body upstream, after the body's last byte has gone.
+type lateToItsEnd struct {
+	io.ReadCloser
+	wait  time.Duration
+	reads atomic.Int32
+}
+
+func (b *lateToItsEnd) Read(p []byte) (int, error) {
+	if b.reads.Add(1) > 1 {
+		time.Sleep(b.wait)
+	}
+	return b.ReadCloser.Read(p)
+}
+
+// TestAnAnswerBegunBeforeItsRequestWasReadToItsEndArrivesWhole: an upstream
+// answers as soon as it has a request's body, and that can be before the
+// copy of the body to it has been told the body ended. Over HTTP/1.1 the
+// server would then read the rest of the request's body itself and close it
+// as the answer begins; the copy's next read fails on a closed body, the
+// transport closes the upstream's connection for it, and the answer is cut
+// off where it was. So a route's proxy reads and writes at once (full
+// duplex), and the answer arrives whole however late that read is.
+func TestAnAnswerBegunBeforeItsRequestWasReadToItsEndArrivesWhole(t *testing.T) {
+	const half = 64 << 10
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n, _ := io.Copy(io.Discard, r.Body)
+		// The first half at once, and the second after the late read came.
+		_, _ = io.WriteString(w, strconv.FormatInt(n, 10)+" "+strings.Repeat("a", half))
+		_ = http.NewResponseController(w).Flush()
+		time.Sleep(600 * time.Millisecond)
+		_, _ = io.WriteString(w, strings.Repeat("b", half))
+	}))
+	defer up.Close()
+	ln, err := listenBounded(context.Background(), "127.0.0.1:0", 16, 16, noTrust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newInFlight(8, 8)
+	// The proxy a route is given, behind the bounds as the gate has it: so
+	// this also shows that the proxy's word reaches the server through the
+	// writers the gate wraps it in.
+	route, err := NewProxy(core.Route{ID: 1, Host: "gate.test", PathPrefix: "/", Upstream: up.URL}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = &lateToItsEnd{ReadCloser: r.Body, wait: 200 * time.Millisecond}
+		route.ServeHTTP(w, r)
+	})
+	srv := &http.Server{Handler: proxied(f, noTrust, time.Minute, time.Minute, late), ConnContext: connContext}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+	tr := &http.Transport{}
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, Timeout: 10 * time.Second}
+
+	for _, upload := range []int{10, 100 << 10} {
+		res, err := client.Post("http://"+ln.Addr().String()+"/x", "application/octet-stream", strings.NewReader(strings.Repeat("u", upload)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		want := strconv.Itoa(upload) + " " + strings.Repeat("a", half) + strings.Repeat("b", half)
+		if err != nil || string(body) != want {
+			t.Fatalf("an upload of %d whose answer began before its body was read to its end: %d bytes of %d came back, and the error %v", upload, len(body), len(want), err)
+		}
+	}
 }
 
 // TestTheGateTurnsAwayWhatIsOverItsLimits drives the whole gate: one client

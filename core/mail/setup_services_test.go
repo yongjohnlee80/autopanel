@@ -47,13 +47,20 @@ func (s *memStacks) Get(_ context.Context, name string) (services.Service, error
 	}
 	return v, nil
 }
-func (s *memStacks) Add(_ context.Context, name string) error {
+func (s *memStacks) Accept(_ context.Context, name string, isNew bool, _ *services.Source, p services.Pending) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.m[name]; ok {
+	v, ok := s.m[name]
+	switch {
+	case isNew && ok:
 		return services.ErrDuplicate
+	case !isNew && !ok:
+		return services.ErrNotFound
+	case isNew:
+		v = services.Service{Name: name, State: services.Deploying}
 	}
-	s.m[name] = services.Service{Name: name, State: services.Deploying}
+	v.Pending = &p
+	s.m[name] = v
 	return nil
 }
 func (s *memStacks) update(name string, fn func(*services.Service)) error {
@@ -90,7 +97,6 @@ func (s *memStacks) Remove(_ context.Context, name string) error {
 func (s *memStacks) Source(context.Context, string) (services.Source, bool, error) {
 	return services.Source{}, false, nil
 }
-func (s *memStacks) SetSource(context.Context, string, services.Source) error { return nil }
 
 // machine is the host under the services module. Its stacks' directory is
 // the mail host's: a definition there is what the mail host wrote. It plays
@@ -105,6 +111,11 @@ type machine struct {
 	users  map[string]bool
 	units  map[string]bool
 	starts int
+}
+
+// Adopting: mail's definition is written by mail, never adopted from a folder.
+func (h *machine) Adopting(context.Context, string) (services.Adoption, bool, error) {
+	return services.Adoption{}, false, nil
 }
 
 func (h *machine) definition() []byte {

@@ -248,7 +248,17 @@ func TestTheAppHostsAreSetOnlyWhereTheyCanBeServed(t *testing.T) {
 	if f.bumps != bumps || f.m.forApps() != nil {
 		t.Fatal("a refused setting changed something")
 	}
+	hosted := -1 // the hosts that were on as the serving process was looked at
+	f.m.hosted = func(context.Context) { hosted = len(f.m.appHosts()) }
+	defer func() {
+		if hosted != 0 {
+			t.Errorf("after the hosts were turned off, the serving process was looked at with %d of them on", hosted)
+		}
+	}()
 	got, err := f.m.appSet(ctx, AppSettings{Host: " Web.Example.com", AdminHost: "admin.example.com", AdminAllow: []string{"198.51.100.7/24"}})
+	if hosted != 2 {
+		t.Errorf("after the hosts were set, the serving process was looked at with %d of them on, want 2", hosted)
+	}
 	if err != nil || got.Host != webHost || got.AdminHost != adminHost || got.AdminAllow[0] != "198.51.100.0/24" || len(got.Allow) != 0 {
 		t.Fatalf("a good setting: %+v, %v", got, err)
 	}
@@ -564,10 +574,10 @@ func TestTheSessionVerbsAreExactlyThese(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "auth.passphrase.change auth.session.end auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.whoami" +
-		" drive.bucket.get drive.folder.add drive.get drive.list drive.node.move drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.quota.set drive.remove drive.set drive.share.list drive.share.set drive.upload.begin drive.usage"
+		" drive.bucket.get drive.folder.add drive.get drive.list drive.node.move drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.quota.set drive.remove drive.set drive.share.list drive.share.set drive.sweep.get drive.upload.begin drive.usage"
 	// The drive's administration is the admin host's: an app host's session
 	// never reaches it, whatever its role.
-	adminOnly := "drive.bucket.get drive.get drive.quota.set drive.remove drive.set drive.usage"
+	adminOnly := "drive.bucket.get drive.get drive.quota.set drive.remove drive.set drive.sweep.get drive.usage"
 	var got, kept []string
 	for v := range m.sessionVerbs {
 		got = append(got, v)

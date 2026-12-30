@@ -38,9 +38,27 @@ type Store interface {
 	// before before. It answers what it found: its state ("" for no row),
 	// and whether the row went.
 	Gone(ctx context.Context, id, before int64) (state string, gone bool, err error)
+	// Dead are the contents that are dead, by ID after the one given, at most
+	// limit; over says which died, and whose lease ended, at or before
+	// before. Every one has a row until Gone.
+	Dead(ctx context.Context, before, after int64, limit int) ([]DeadContent, error)
+	// StatesOf are the states of the contents that own these objects' names.
+	// A name no content has is not among them.
+	StatesOf(ctx context.Context, objects []string) (map[string]string, error)
 	// AnyContent reports whether any content has a row, in any state: a dead
 	// one is still owed a delete in the bucket.
 	AnyContent(ctx context.Context) (bool, error)
+	// Living reports whether any content is not dead.
+	Living(ctx context.Context) (bool, error)
+	// DeadCount is how many contents are dead.
+	DeadCount(ctx context.Context) (int64, error)
+	// DeadSince is how many have been dead since before or longer.
+	DeadSince(ctx context.Context, before int64) (int64, error)
+	// ForgetDead deletes the rows of every dead content, when they are
+	// exactly count and no content in another state has a row, with an entry
+	// of the audit log; else it changes nothing. It answers how many are
+	// dead, and whether another has a row.
+	ForgetDead(ctx context.Context, count int64, action, subject, detail string) (dead int64, others bool, err error)
 	// Quotas are every drive's figures, by its owner's name.
 	Quotas(ctx context.Context) ([]Quota, error)
 }

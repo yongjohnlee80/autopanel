@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	coresite "github.com/yongjohnlee80/autopanel/core/site"
 )
 
 const (
@@ -309,18 +311,97 @@ func TestTheAppHostPassesASitesDocumentToTheServingProcess(t *testing.T) {
 		r    appReq
 		code int
 	}{
-		"a POST":                  {appReq{method: "POST", path: doc, body: "{}"}, http.StatusMethodNotAllowed},
-		"an address not let in":   {appReq{method: "GET", path: doc, from: "203.0.113.9:1"}, http.StatusForbidden},
-		"the admin host":          {appReq{method: "GET", path: doc, host: adminTestHost}, http.StatusNotFound},
-		"a path that only starts": {appReq{method: "GET", path: "/sx/blog.example.com/"}, http.StatusNotFound},
+		"a POST":                {appReq{method: "POST", path: doc, body: "{}"}, http.StatusMethodNotAllowed},
+		"an address not let in": {appReq{method: "GET", path: doc, from: "203.0.113.9:1"}, http.StatusForbidden},
 	} {
 		if rec := f.do(tc.r); rec.Code != tc.code || got != nil {
 			t.Errorf("%s: %d, reached the serving process: %v", what, rec.Code, got != nil)
 		}
 	}
+	// Elsewhere it is no document's address, and is asked for as a file.
+	for what, r := range map[string]appReq{
+		"the admin host":          {method: "GET", path: doc, host: adminTestHost},
+		"a path that only starts": {method: "GET", path: "/sx/blog.example.com/"},
+	} {
+		if f.do(r); got == nil || !strings.HasPrefix(got.URL.Path, coresite.AppFilesPrefix) {
+			t.Errorf("%s: asked of the serving process as %v", what, got)
+		}
+		got = nil
+	}
 	// With no serving process there is nothing under /s/.
 	f.api.site = nil
 	if rec := f.do(appReq{method: "GET", path: doc}); rec.Code != http.StatusNotFound {
 		t.Errorf("no serving process: %d", rec.Code)
+	}
+}
+
+// TestAnApplicationsFilesAreAskedOfTheServingProcess: every path of an
+// application's host that is not the API's, nor a document's, is asked of the
+// serving process under the gate's own prefix and the host's kind, whatever
+// the browser wrote; no credential goes with it, and nothing reaches the
+// core. The answer's policy and caching are the serving process's alone. An
+// address the host does not admit gets nothing.
+func TestAnApplicationsFilesAreAskedOfTheServingProcess(t *testing.T) {
+	f := newAppFixture(t, &Apps{Host: appTestHost, Allow: []string{"192.0.2.0/24"}, AdminHost: adminTestHost, AdminAllow: []string{"192.0.2.0/24"}})
+	var got *http.Request
+	f.api.site = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r
+		w.Header().Set("Content-Security-Policy", "script-src 'self'")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = io.WriteString(w, "a file")
+	})
+	for _, c := range []struct{ host, path, want string }{
+		{appTestHost, "/", "app/"},
+		{appTestHost, "/drive/12?x=1", "app/drive/12"},
+		{appTestHost, "/assets/a.js", "app/assets/a.js"},
+		{appTestHost, "/.autopanel-apps/admin/index.html", "app/.autopanel-apps/admin/index.html"},
+		{appTestHost, "/%2e%2e/admin/", "app/../admin/"}, // as it is: the serving process refuses it
+		{appTestHost, "/v1x", "app/v1x"},
+		{adminTestHost, "/users", "admin/users"},
+	} {
+		got = nil
+		rec := f.do(appReq{method: "GET", host: c.host, path: c.path, cookie: "abc"})
+		if rec.Code != 200 || got == nil {
+			t.Errorf("%s%s: %d, asked %v", c.host, c.path, rec.Code, got != nil)
+			continue
+		}
+		if got.URL.Path != coresite.AppFilesPrefix+c.want || got.URL.RawQuery != "" || got.Host != c.host {
+			t.Errorf("%s%s was asked as %s %q?%s", c.host, c.path, got.Host, got.URL.Path, got.URL.RawQuery)
+		}
+		if len(got.Cookies()) != 0 || got.Header.Get("Authorization") != "" {
+			t.Errorf("%s%s: a credential went with it", c.host, c.path)
+		}
+		h := rec.Header()
+		if p := h.Values("Content-Security-Policy"); len(p) != 1 || p[0] != "script-src 'self'" || h.Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s%s: policy %v, caching %q", c.host, c.path, p, h.Get("Cache-Control"))
+		}
+		if h.Get("Strict-Transport-Security") == "" || h.Get("Cross-Origin-Opener-Policy") != "same-origin" {
+			t.Errorf("%s%s: the host's own headers are gone: %v", c.host, c.path, h)
+		}
+	}
+	if sessions, calls := f.asked(); len(sessions) != 0 || len(calls) != 0 {
+		t.Errorf("a file reached the core's link: %v %v", sessions, calls)
+	}
+	got = nil
+	for what, c := range map[string]struct {
+		r    appReq
+		code int
+	}{
+		"a POST":                {appReq{method: "POST", path: "/", body: "{}"}, http.StatusMethodNotAllowed},
+		"an address not let in": {appReq{method: "GET", path: "/", from: "203.0.113.9:1"}, http.StatusForbidden},
+		"the API's own path":    {appReq{method: "GET", path: "/v1"}, http.StatusNotFound},
+	} {
+		if rec := f.do(c.r); rec.Code != c.code || got != nil {
+			t.Errorf("%s: %d, reached the serving process: %v", what, rec.Code, got != nil)
+		}
+	}
+	// A page is several files: they are not held to the API's rate.
+	for range apiBurst + apiPerMinute {
+		if rec := f.do(appReq{method: "GET", path: "/assets/a.js"}); rec.Code != 200 {
+			t.Fatalf("a file was refused: %d", rec.Code)
+		}
+	}
+	if appFiles != coresite.AppFilesPrefix {
+		t.Errorf("the gate asks under %q, and the serving process answers %q", appFiles, coresite.AppFilesPrefix)
 	}
 }

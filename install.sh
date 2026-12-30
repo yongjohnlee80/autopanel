@@ -59,6 +59,8 @@ SITE_USER=autopanel-site
 DRIVE_UNIT=$UNIT_DIR/autopanel-drive.service # the drive's process: the core starts it while the drive is on
 DRIVE_USER=autopanel-drive
 SITE_DIR=/var/lib/autopanel-site
+SHARE_DIR=/usr/local/share/autopanel
+APPS_DIR=$SHARE_DIR/apps                     # the browser applications' files, the release's own
 OLD_UNIT=$UNIT_DIR/autopanel.service   # the one service of v0.1.4 and earlier
 CONTROL_SOCK=/run/autopanel-core/control.sock
 CONF_DIR=/etc/autopanel
@@ -436,6 +438,27 @@ install -m 0644 "$FILES/autopanel-core.service" "$CORE_UNIT"
 install -m 0644 "$FILES/autopanel-gate.service" "$GATE_UNIT"
 install -m 0644 "$FILES/autopanel-site.service" "$SITE_UNIT"
 install -m 0644 "$FILES/autopanel-drive.service" "$DRIVE_UNIT"
+# The browser applications' files, the release's own: root's, read-only for
+# everyone else. Each release's are a directory of their own, and $APPS_DIR is
+# a link to one that is whole: it goes from the old to the new in one step, and
+# only then is the old removed. Stopped anywhere, this leaves the link as it
+# was or as it shall be, and the next run clears what was left beside it.
+place_apps() {
+  install -d -m 0755 "$SHARE_DIR"
+  next=$(mktemp -d "$SHARE_DIR/bundle.XXXXXX")
+  cp -R "$FILES/apps/." "$next/"
+  find "$next" -type d -exec chmod 0755 {} +
+  find "$next" -type f -exec chmod 0644 {} +
+  chown -R root:root "$next"
+  ln -sfn "${next##*/}" "$APPS_DIR.next"
+  mv -T "$APPS_DIR.next" "$APPS_DIR"
+  for old in "$SHARE_DIR"/bundle.*; do
+    [ "$old" = "$next" ] || rm -rf "$old"
+  done
+}
+if [ -d "$FILES/apps" ]; then # a build from source may have none
+  place_apps
+fi
 DROPIN=$UNIT_DIR/autopanel-core.service.d/restart.conf
 if [ "$RESTART" = always ]; then
   rm -f "$DROPIN"

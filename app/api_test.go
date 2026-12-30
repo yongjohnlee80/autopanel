@@ -378,11 +378,16 @@ func (oneVerb) Name() string                 { return "x" }
 func (oneVerb) Errors() []module.PublicError { return nil }
 func (o oneVerb) Verbs() []module.Verb       { return []module.Verb{{Contract: o.c}} }
 
+// publicVerbs are the verbs a token may call over HTTPS, in order. One list
+// for the test that holds the set to exactly these and the test that calls
+// each of them with the vault locked: a verb made public meets both.
+var publicVerbs = []string{"certs.list", "gate.domain.list", "gate.route.list", "services.list", "sys.checks", "sys.firewall.get", "sys.status"}
+
 // TestThePublicVerbsAreExactlyThese: the verbs a token may call over HTTPS.
 // Adding one is a change to this list, reviewed; each is a read whose answer
 // is Plain, and none is of the users' module.
 func TestThePublicVerbsAreExactlyThese(t *testing.T) {
-	want := []string{"certs.list", "gate.domain.list", "gate.route.list", "services.list", "sys.checks", "sys.firewall.get", "sys.status"}
+	want := publicVerbs
 	var got []string
 	for _, m := range contractModules() {
 		for _, v := range m.Verbs() {

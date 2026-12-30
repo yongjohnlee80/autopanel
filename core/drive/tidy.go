@@ -94,6 +94,53 @@ func (d *Drive) eachDue(ctx context.Context, list lister,
 	}
 }
 
+// Owed are the dead contents whose objects and parts are owed a delete, by ID
+// after the one given: a page of them, and whether there may be more. Whether
+// a grace is over is told as it was at asOf, which is now for 0 and is
+// answered. A sweep gives the first page's to every later one: what it learned
+// of the bucket since then is from after each grace it is told is over.
+func (d *Drive) Owed(ctx context.Context, after, asOf int64) (page []DeadContent, more bool, at int64, err error) {
+	const most = 100
+	if at = d.at(); asOf > 0 {
+		at = min(at, asOf)
+	}
+	page, err = d.store.Dead(ctx, at-int64(d.limits.Grace.Seconds()), after, most)
+	return page, len(page) == most, at, err
+}
+
+// Owing reports whether any content is dead: whether the bucket is owed a
+// delete.
+func (d *Drive) Owing(ctx context.Context) (bool, error) {
+	one, err := d.store.Dead(ctx, 0, 0, 1)
+	return len(one) > 0, err
+}
+
+// Unsent are those of the names, each of an unfinished upload the bucket has,
+// that no content being sent owns: nobody will finish them. The names were
+// listed before they are asked for, so an upload begun since is not among them.
+func (d *Drive) Unsent(ctx context.Context, objects []string) ([]string, error) {
+	return d.without(ctx, objects, func(state string) bool { return state == Sending })
+}
+
+// Unknown are those of the names, each of an object the bucket has, that no
+// content has, in any state.
+func (d *Drive) Unknown(ctx context.Context, objects []string) ([]string, error) {
+	return d.without(ctx, objects, func(state string) bool { return state != "" })
+}
+
+func (d *Drive) without(ctx context.Context, objects []string, holds func(state string) bool) (out []string, err error) {
+	states, err := d.store.StatesOf(ctx, objects)
+	if err != nil {
+		return nil, err // never "none of them": a sweep would take that for leave
+	}
+	for _, o := range objects {
+		if !holds(states[o]) {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
 // Astray are the members whose drive's figures are not what its rows add up
 // to. There are none unless something is wrong.
 func (d *Drive) Astray(ctx context.Context) (names []string, err error) {

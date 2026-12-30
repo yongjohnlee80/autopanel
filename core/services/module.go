@@ -41,7 +41,10 @@ type Service struct {
 type Store interface {
 	All(ctx context.Context) ([]Service, error)
 	Get(ctx context.Context, name string) (Service, error) // ErrNotFound
-	Add(ctx context.Context, name string) error            // ErrDuplicate
+	// Accept records an accepted plan, all of it or none of it: the stack's
+	// row when it is new (ErrDuplicate when there is one), where its
+	// definition was imported from when src is given, and the plan.
+	Accept(ctx context.Context, name string, isNew bool, src *Source, p Pending) error
 	SetState(ctx context.Context, name string, state State) error
 	SetPending(ctx context.Context, name string, p Pending) error
 	// SetApplied records what an apply left, clears what was pending, and
@@ -51,9 +54,8 @@ type Store interface {
 	Remove(ctx context.Context, name string) error
 	// Source is where a stack's definition was imported from; ok is false for
 	// one written into the stacks' directory by hand. It outlives the stack, as
-	// the definition does.
+	// the definition does. Accept alone writes it.
 	Source(ctx context.Context, name string) (src Source, ok bool, err error)
-	SetSource(ctx context.Context, name string, src Source) error
 }
 
 // Unit is what the host writes into a stack's home: its unit files.
@@ -97,6 +99,31 @@ type Host interface {
 	// staged file. missing are the paths the definition does not have; links
 	// are the ones that are, or hold, a symbolic link.
 	StagePaths(ctx context.Context, name string, paths []string) (files []Input, missing, links []string, err error)
+	// StageSource and StageSourcePaths are Stage and StagePaths for a
+	// definition that is not in the stacks' directory: they read the folder
+	// from, into name's staged copy. Nothing else is written.
+	StageSource(ctx context.Context, name, from string) (compose, env []byte, err error)
+	StageSourcePaths(ctx context.Context, name, from string, paths []string) (files []Input, missing, links []string, err error)
+	// Adopt writes name's staged copy into the stacks' directory as its
+	// definition: what a review read is what is written. Without replace, a
+	// definition of that name there is ErrDuplicate; with it, the one it
+	// replaces is kept aside. It writes a down before it changes anything, and
+	// the adoption stays begun, wherever it stopped or failed, until Settle
+	// goes forward from it (the new definition stays) or Restore goes back
+	// (the definition is as it was). Both are safe to run again, and do
+	// nothing with no adoption begun.
+	Adopt(ctx context.Context, name string, replace bool, a Adoption) error
+	Settle(ctx context.Context, name string) error
+	Restore(ctx context.Context, name string) error
+	// Adopting is the adoption of name begun and not ended; Unsettled are the
+	// names that have one.
+	Adopting(ctx context.Context, name string) (a Adoption, ok bool, err error)
+	Unsettled(ctx context.Context) ([]string, error)
+	// LeftAside are definitions an import of an older AutoPanel moved aside
+	// and never removed, by path, each beside a stack that has its definition
+	// in place (or one of several, where none could be chosen). Nothing
+	// removes them: they are said, for a person to look at.
+	LeftAside(ctx context.Context) ([]string, error)
 	// Look says which of paths are in the stack's own folder already, and
 	// which of those are, or pass through, a symbolic link.
 	Look(ctx context.Context, name string, paths []string) (present map[string]bool, links []string, err error)
@@ -140,9 +167,6 @@ type Host interface {
 	// SourceManifest hashes a source folder's definition files as an import
 	// would copy them: compose.yaml, .env and paths.
 	SourceManifest(ctx context.Context, from string, paths []string) (files []Input, missing, links []string, err error)
-	// Import copies a source folder's definition into the stacks' directory
-	// as name; with replace, over the one there.
-	Import(ctx context.Context, from, name string, paths []string, replace bool) (files []Input, missing, links []string, err error)
 }
 
 var (
@@ -212,6 +236,7 @@ type Module struct {
 	// this core drives no firewall.
 	firewall Firewall
 	sealed   func(ctx context.Context, name string) ([]byte, error) // nil: no definition may reference one
+	now      func() time.Time                                       // the clock; a test sets it
 }
 
 // Firewall is the core's firewall as an owner of rules uses it.
@@ -239,7 +264,7 @@ func (m *Module) SetGuard(g Guard) { m.guard = g }
 
 // NewModule returns the verbs.
 func NewModule(store Store, host Host) *Module {
-	return &Module{store: store, host: host, locks: map[string]*sync.Mutex{}, busy: map[string]bool{}}
+	return &Module{store: store, host: host, locks: map[string]*sync.Mutex{}, busy: map[string]bool{}, now: time.Now}
 }
 
 func (m *Module) Name() string { return "services" }
@@ -250,6 +275,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrNotInStack, Code: -32180, Name: "services.not_in_stack", Message: "only a file in a stack's folder (one that holds a compose.yaml) can be previewed"},
 		{Err: ErrNotText, Code: -32181, Name: "services.not_text", Message: "the file is not text"},
 		{Err: ErrNoSource, Code: -32182, Name: "services.no_source", Message: "the stack was not imported from a folder"},
+		{Err: ErrNoOrigin, Code: -32227, Name: "services.no_origin", Message: "say where the definition is read from: from (a folder) or source (the stack's recorded one); services.check reviews a stack's own definition"},
 		{Err: ErrIncomplete, Code: -32183, Name: "services.incomplete", Message: "the apply did not finish; fix the cause and apply again to finish it"},
 		{Err: ErrTooLarge, Code: -32184, Name: "services.too_large", Message: "the stack's definition is too large: 1,000 files and 64 MB at most"},
 		{Err: ErrNotApplied, Code: -32185, Name: "services.not_applied", Message: "the stack has not been applied yet"},
@@ -315,6 +341,30 @@ type Accept struct {
 	// lists: the administrator's choice at the moment, so not part of the
 	// definition. Each must be one the stack publishes on a public address.
 	Open []corefw.Want `json:"open,omitempty"`
+	Origin
+}
+
+// Origin is where a definition is read from when it is not the one in the
+// stacks' directory: a folder of the host for a stack that is not registered
+// (an import), or a registered stack's recorded source (the same folder,
+// asked for again). The call that reviews and the call that accepts each say
+// it; nothing is kept between them, so a review that is left leaves nothing.
+type Origin struct {
+	From   string `json:"from,omitempty"`
+	Source bool   `json:"source,omitempty"`
+}
+
+// Named is services.check's param: a stack, by its name. Nothing in it says
+// where a definition is read from: that verb reviews a stack's own.
+type Named struct {
+	Name string `json:"name"`
+}
+
+// CheckAsk is services.source.check's param: a stack, and the folder outside
+// the stacks' directory its definition is to be read from.
+type CheckAsk struct {
+	Name string `json:"name"`
+	Origin
 }
 
 // Remove is services.remove's param.
@@ -343,6 +393,8 @@ type Folder struct {
 const (
 	viewShape = "{name, state, step, user, sha256, changed, source?: {path, imported_at, state}, containers: [{service, image, digest, ports: [{proto, from, to}], stopped, health, active, sub, memory_bytes, restarts, since, cpu_nanos}]}"
 	deploy    = "services.deploy"
+	// reviewShape is a review, as services.check and services.source.check answer it.
+	reviewShape = "{sha256, files: [{path, mode, size, sha256}], containers: [{service, image, user, network, ports, mounts, memory, read_only, restart, depends_on, cap_add, cap_drop}], findings: [{id, severity, service, detail}], removes}"
 )
 
 func (m *Module) Verbs() []module.Verb {
@@ -353,14 +405,17 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(module.Contract{Verb: "services.available", Discloses: module.Plain, Since: 4, Result: "[{name}]",
 			Doc: "The folders under the stacks' directory that hold a compose.yaml and that no stack is registered for."}, m.available),
 		module.Handle(module.Contract{Verb: "services.check", Discloses: module.Plain, Since: 4, Param: "{name}",
-			Result: "{sha256, files: [{path, mode, size, sha256}], containers: [{service, image, user, network, ports, mounts, memory, read_only, restart, depends_on, cap_add, cap_drop}], findings: [{id, severity, service, detail}], removes}",
-			Doc:    "Reviews a stack's definition and changes nothing: every file that defines it, by hash; each container it would run; and what the policy refuses or warns of. Its sha256 is what an apply must be given."}, m.check),
-		module.Handle(change("services.prepare", "{name, accept}",
-			"Registers a stack, makes its user, copies its definition and pulls its images. It writes no unit and starts nothing, so its data can be put in place first."), m.prepare),
-		module.Handle(change("services.add", "{name, accept}",
-			"Registers a stack and applies it; on a prepared stack, starts it. Refused unless accept is the sha256 its review answered. Needs Podman 4.9 or newer."), m.add),
-		module.Handle(change("services.apply", "{name, accept}",
-			"Applies a registered stack's definition as it is now: stops and removes what it no longer has, replaces its configuration, restarts what changed. Also finishes an apply that did not end. A stack's data is never written."), m.applyVerb),
+			Result: reviewShape,
+			Doc:    "Reviews a stack's own definition, in the stacks' directory, and changes nothing: every file that defines it, by hash; each container it would run; and what the policy refuses or warns of. Its sha256 is what an apply must be given."}, m.checkOwn),
+		module.Handle(module.Contract{Verb: "services.source.check", Since: 12, Right: deploy, Param: "{name, from?, source?}",
+			Result: reviewShape,
+			Doc:    "Reviews a definition where it is, outside the stacks' directory, and changes nothing: with from, that folder's, for a stack not registered yet (an import); with source, a registered stack's recorded source as it is now (an update). It reads a folder of the host, as an import does, so it is not for the read-only roles."}, m.checkSource),
+		module.Handle(change("services.prepare", "{name, accept, from?}",
+			"Registers a stack, makes its user, copies its definition and pulls its images. It writes no unit and starts nothing, so its data can be put in place first. With from, as services.add."), m.prepare),
+		module.Handle(change("services.add", "{name, accept, from?}",
+			"Registers a stack and applies it; on a prepared stack, starts it. Refused unless accept is the sha256 its review answered. Needs Podman 4.9 or newer. With from, the stack is imported: that folder is read again, held to accept, and only then written into the stacks' directory, root's alone, with where it came from."), m.add),
+		module.Handle(change("services.apply", "{name, accept, source?}",
+			"Applies a registered stack's definition as it is now: stops and removes what it no longer has, replaces its configuration, restarts what changed. Also finishes an apply that did not end. A stack's data is never written. With source, the stack's recorded source is read again, held to accept, and written over its definition first."), m.applyVerb),
 		module.Handle(change("services.pull", "{name, service?}",
 			"Pulls a stack's images again, records the digests they resolve to now, and restarts the containers whose image changed."), m.pull),
 		module.Handle(module.Contract{Verb: "services.browse", Since: 5, Param: "{path}", Result: "{path, stack, entries: [{name, kind, size, stack}], truncated}",
@@ -369,10 +424,10 @@ func (m *Module) Verbs() []module.Verb {
 			Doc: "A file inside a stack's folder, as text, for the browser's preview: 64 KB at most, every value of a .env and each secret's value masked."}, m.preview),
 		module.Handle(module.Contract{Verb: "services.import", Since: 5, Param: "{from, name?}", Result: "{name, from, sha256, files: [{path, mode, size, sha256}]}",
 			Mutates: true, Privileged: true, Right: deploy,
-			Doc: "Copies a folder's stack definition (compose.yaml, .env, its env_files and read-only mounts; not its data) into the stacks' directory, root's alone, and records where it came from. Runs nothing: services.check reviews it, services.add starts it."}, m.importVerb),
+			Doc: "Reads a folder's stack definition (compose.yaml, .env, its env_files and read-only mounts; not its data) and answers what an import of it would copy. It writes nothing and keeps nothing: services.check with from reviews it, and services.add with from copies it into the stacks' directory, records where it came from, and starts it."}, m.importVerb),
 		module.Handle(module.Contract{Verb: "services.reimport", Since: 5, Param: "{name}", Result: "{name, from, sha256, files: [{path, mode, size, sha256}]}",
 			Mutates: true, Privileged: true, Right: deploy,
-			Doc: "Copies a stack's definition from its source again. What runs does not change until services.apply, which reviews it first."}, m.reimport),
+			Doc: "Reads a stack's source again and answers what it holds now. It writes nothing: services.check with source reviews it, and services.apply with source writes it over the stack's definition and applies it."}, m.reimport),
 		module.Handle(module.Contract{Verb: "services.list", Public: true, Discloses: module.Plain, Since: 3, Result: "[" + viewShape + "]",
 			Doc: "Every stack: what was applied, and what the host says of each container now."}, m.list),
 		module.Handle(change("services.start", "{name, service?}",

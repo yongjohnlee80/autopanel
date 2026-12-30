@@ -96,7 +96,16 @@ The first set is seven reads: `sys.status`, `sys.checks`, `gate.route.list`, `ga
 `certs.list`, `services.list` and `sys.firewall.get` (the admin's; a viewer's token reaches the
 other six).
 
-**In the code:** `app/api_test.go` (`TestThePublicVerbsAreExactlyThese`), `app/api.go` (`serve`).
+**Every public verb answers with the vault locked.** After a restart with no keyfile the vault
+stays locked until root logs in, and a token still signs in, since it is checked against its
+hash. So a verb in the set may not fail as a whole for want of a secret. The one that reads
+sealed values is `certs.list`: a certificate the store holds is then `unknown`, with the reason,
+and the rest of the answer still comes. A test calls each verb of the list in that state, through
+the whole core from where the gate hands a call over, so a verb added to the list is held to it
+too. It says nothing of the HTTPS handshake or the gate's own limits, which have their tests.
+
+**In the code:** `app/api_test.go` (`publicVerbs`, `TestThePublicVerbsAreExactlyThese`),
+`app/api_locked_test.go` (`TestEveryPublicVerbAnswersWithTheVaultLocked`), `app/api.go` (`serve`).
 
 ## Three kinds of host, two credentials
 

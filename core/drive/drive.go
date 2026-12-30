@@ -92,6 +92,14 @@ type Content struct {
 	Died    int64 // when it became dead
 }
 
+// DeadContent is a content whose object, and whose parts, are owed a delete.
+type DeadContent struct {
+	ID     int64
+	Object string
+	Died   int64
+	Over   bool // its grace is over: once the bucket holds nothing of it, its row may go
+}
+
 // Share gives a member a node, and what is under a folder.
 type Share struct {
 	Node, Member int64

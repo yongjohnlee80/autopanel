@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yongjohnlee80/autopanel/internal/proxyv2"
 	"github.com/yongjohnlee80/autopanel/internal/tunnel"
 )
 
@@ -200,6 +202,127 @@ func TestTheAgentServesItsFilesTargetsAndNoOther(t *testing.T) {
 	}
 }
 
+// within runs f and fails the test if it has not returned in d: a read that
+// would wait for ever is a failure, not a test that never ends.
+func within(t *testing.T, d time.Duration, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); f() }()
+	select {
+	case <-done:
+	case <-time.After(d):
+		t.Fatalf("still waiting after %v", d)
+	}
+}
+
+// headerTarget is a service that reads a PROXY protocol v2 header first: it
+// answers each connection's first bytes, as long as a header for an IPv4
+// client, and then echoes.
+func headerTarget(t *testing.T) (addr string, heads <-chan []byte) {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	got := make(chan []byte, 8)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				h := make([]byte, 16+12)
+				if _, err := io.ReadFull(c, h); err != nil {
+					got <- nil
+					return
+				}
+				got <- h
+				_, _ = io.Copy(c, c)
+			}()
+		}
+	}()
+	return l.Addr().String(), got
+}
+
+// TestATargetThatTakesAPROXYHeaderIsToldTheClient: a target whose entry says
+// proxy gets a PROXY header first, naming the client the gate named, and then
+// the stream's bytes. It is not reached at all for a stream that names no
+// client: it would take that stream's first bytes for its header. A target
+// whose entry does not say so gets no header, whoever the gate names.
+func TestATargetThatTakesAPROXYHeaderIsToldTheClient(t *testing.T) {
+	g := newFakeGate(t)
+	withHeader, heads := headerTarget(t)
+	o := g.options(t, map[string]Target{"mail": {To: withHeader, Proxy: true}, "echo": {To: echoAddr(t)}})
+	run(t, o)
+	c := g.next(t)
+	ctx := context.Background()
+	from := tunnel.Peer{Client: netip.MustParseAddrPort("203.0.113.9:41000"), Server: netip.MustParseAddrPort("198.51.100.1:25")}
+
+	s, err := c.OpenFor(ctx, "mail", from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case h := <-heads:
+		if !bytes.Equal(h, proxyv2.Header(from.Client, from.Server)) {
+			t.Fatalf("the target's first bytes = %x; want the header naming %v", h, from)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the target was sent no header before the stream's own bytes")
+	}
+	_, _ = s.Write([]byte("EHLO"))
+	got := make([]byte, 4)
+	within(t, 3*time.Second, func() {
+		if _, err := io.ReadFull(s, got); err != nil || string(got) != "EHLO" {
+			t.Errorf("after the header the stream carried %q, %v", got, err)
+		}
+	})
+	_ = s.Close()
+
+	// For nobody: refused, and the target is not dialled.
+	if _, err := c.Open(ctx, "mail"); !errors.Is(err, tunnel.ErrRefused) {
+		t.Fatalf("a stream that names no client, to a target that takes a header: %v; want refused", err)
+	}
+	select {
+	case h := <-heads:
+		t.Fatalf("the target was reached for a stream that named no client (its first bytes: %x)", h)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	// A target that takes none gets none.
+	s, err = c.OpenFor(ctx, "echo", from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = s.Write([]byte("hello"))
+	got = make([]byte, 5)
+	within(t, 3*time.Second, func() {
+		if _, err := io.ReadFull(s, got); err != nil || string(got) != "hello" {
+			t.Errorf("a target with no proxy sent back %q, %v; want the stream's own bytes and nothing before them", got, err)
+		}
+	})
+	_ = s.Close()
+}
+
+// TestTheFileMayAskForAPROXYHeader: proxy is the file's to say, a target at a
+// time, and off unless it does.
+func TestTheFileMayAskForAPROXYHeader(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.yaml")
+	if err := os.WriteFile(path, []byte("server: example.com\ntargets:\n  mail-in: {to: \"127.0.0.1:2525\", proxy: true}\n  photos: {to: \"127.0.0.1:2283\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := readFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.Targets["mail-in"].Proxy || f.Targets["photos"].Proxy {
+		t.Fatalf("the file's targets = %+v; want proxy for mail-in alone", f.Targets)
+	}
+}
+
 func TestTheAgentDialsAgainWhenTheTunnelIsLost(t *testing.T) {
 	g := newFakeGate(t)
 	o := g.options(t, map[string]Target{"echo": {To: echoAddr(t)}})
@@ -353,6 +476,95 @@ func TestEnrollingFromTheCommandLine(t *testing.T) {
 	}
 	if code, out, _ := cli(t, g, "", "version"); code != 0 || strings.TrimSpace(out) != "v-test" {
 		t.Fatalf("version = %q", out)
+	}
+}
+
+// TestCheckSaysWhetherTheAgentCouldRun: check reads the file and the key as
+// run does and answers by its status: 0 when the agent could run, 3 on a
+// machine that is not enrolled (no file, or no key where the file says its key
+// is), 1 for a file or a key that is there and cannot be used, with why. It
+// dials nothing and changes nothing. An installer asks it before it starts or
+// restarts the agent, and the agent's unit before each start.
+func TestCheckSaysWhetherTheAgentCouldRun(t *testing.T) {
+	g := newFakeGate(t)
+	dir := t.TempDir()
+	config := filepath.Join(dir, "agent.yaml")
+	check := func() (int, string, string) { return cli(t, g, "", "--config", config, "check") }
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Not enrolled: no file, then a file and no key.
+	if code, _, errs := check(); code != 3 || !strings.Contains(errs, "not enrolled") {
+		t.Fatalf("no file: %d %q; want 3, not enrolled", code, errs)
+	}
+	write("server: example.com\ntargets: {}\n")
+	if code, _, errs := check(); code != 3 || !strings.Contains(errs, "not enrolled") {
+		t.Fatalf("a file and no key: %d %q; want 3, not enrolled", code, errs)
+	}
+	// A file that cannot be used is said to be so before any key is looked
+	// for: with no key it is 1 too, never 3, which an installer would take for
+	// a machine to enrol.
+	write("server: example.com\ntargets:\n  a: {to: \"nowhere\"}\n")
+	if code, _, errs := check(); code != 1 || !strings.Contains(errs, "not host:port") {
+		t.Fatalf("a file that cannot be used, and no key: %d %q; want 1, and why", code, errs)
+	}
+	write("server: example.com\ntargets: {}\n")
+	// The key is where the file says, which need not be beside the file.
+	key, err := NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(dir, "keys", "nas.key")
+	if err := os.MkdirAll(filepath.Dir(elsewhere), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteKey(elsewhere, key); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := check(); code != 3 {
+		t.Fatalf("a key that is not where the file says: %d %q; want 3", code, errs)
+	}
+	for what, line := range map[string]string{"a path beside the file": "keys/nas.key", "a whole path": elsewhere} {
+		write("server: example.com\nkey: " + line + "\ntargets:\n  photos: {to: \"127.0.0.1:2283\"}\n")
+		if code, out, errs := check(); code != 0 || !strings.Contains(out, "example.com") || errs != "" {
+			t.Fatalf("a key named by %s: %d %q %q; want 0", what, code, out, errs)
+		}
+	}
+	// There, and not to be run with: 1, and why.
+	for what, c := range map[string]struct{ body, want string }{
+		"a target of no shape": {"server: example.com\nkey: keys/nas.key\ntargets:\n  a: {to: \"nowhere\"}\n", "not host:port"},
+		"a misspelt field":     {"server: example.com\nkey: keys/nas.key\ntarget: {}\n", "not found"},
+		"no server":            {"key: keys/nas.key\ntargets: {}\n", "names no server"},
+	} {
+		write(c.body)
+		if code, _, errs := check(); code != 1 || !strings.Contains(errs, c.want) {
+			t.Errorf("%s: %d %q; want 1, %q", what, code, errs, c.want)
+		}
+	}
+	write("server: example.com\nkey: keys/nas.key\ntargets: {}\n")
+	if err := os.Chmod(elsewhere, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := check(); code != 1 || !strings.Contains(errs, "read by others") {
+		t.Fatalf("a key others can read: %d %q; want 1", code, errs)
+	}
+	if err := os.WriteFile(elsewhere, []byte("not a key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(elsewhere, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := check(); code != 1 || errs == "" {
+		t.Fatalf("a key file that holds no key: %d %q; want 1", code, errs)
+	}
+	g.mu.Lock()
+	dialled := len(g.keys)
+	g.mu.Unlock()
+	if dialled != 0 {
+		t.Fatalf("check reached the server %d times", dialled)
 	}
 }
 

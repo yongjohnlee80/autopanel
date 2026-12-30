@@ -1891,6 +1891,22 @@
         <source>AutoPanel runs stacks under Podman; remove Docker once nothing needs it.</source>
         <translation>AutoPanel は Podman でスタックを動かします。不要になったら Docker を削除してください。</translation>
     </message>
+    <message id="autopanel.notice.check.driveFigures">
+        <source>What a drive is said to hold is not the sum of its files. No file is lost by it, but uploads may be refused too early or too late. This is a fault of AutoPanel's: please report it. drive.sweep.get names the members.</source>
+        <translation>ドライブの使用量とされる値が、ファイルの合計と一致しません。ファイルは失われませんが、アップロードが早すぎる、または遅すぎる時点で拒否されることがあります。AutoPanel の不具合ですので、ご報告ください。drive.sweep.get でメンバー名を確認できます。</translation>
+    </message>
+    <message id="autopanel.notice.check.driveKeepsOld">
+        <source>AutoPanel has stopped cleaning the bucket. What was removed stays there and may be billed. Turning versions off again does not help. Move to a bucket that never kept versions; if only removed files are left, the old one can be given up on (drive.bucket.leave).</source>
+        <translation>AutoPanel はバケットの掃除を止めました。削除したものはそこに残り、課金されることがあります。バージョン管理を再び無効にしても解決しません。バージョンを保持したことのないバケットに移ってください。削除済みのファイルだけが残っている場合は、古いバケットを手放せます（drive.bucket.leave）。</translation>
+    </message>
+    <message id="autopanel.notice.check.driveLate">
+        <source>AutoPanel tries again at least once an hour, and until then they may be billed. The drive's log says why (sudo journalctl -u autopanel-drive). Often the bucket's key has expired or may not delete: set a new one (drive.bucket.set).</source>
+        <translation>AutoPanel は少なくとも1時間に1回再試行しますが、それまで課金されることがあります。理由はドライブのログにあります（sudo journalctl -u autopanel-drive）。多くの場合、バケットのキーが期限切れか、削除の権限がありません。新しいキーを設定してください（drive.bucket.set）。</translation>
+    </message>
+    <message id="autopanel.notice.check.driveUnknown">
+        <source>AutoPanel leaves them alone. They may be from after a backup that was restored, or another AutoPanel's that uses the same bucket: each needs a bucket of its own. drive.sweep.get names some of them.</source>
+        <translation>AutoPanel はこれらに触れません。復元したバックアップより後のものか、同じバケットを使う別の AutoPanel のものかもしれません。それぞれに専用のバケットが必要です。drive.sweep.get で一部の名前を確認できます。</translation>
+    </message>
     <message id="autopanel.notice.check.firewallOff">
         <source>System → Firewall → Turn on shows what it would block before it does.</source>
         <translation>システム → ファイアウォール → オン は、オンにする前に何をブロックするかを示します。</translation>
@@ -2096,8 +2112,8 @@
         <translation>%1 はスタック名として使えません。小文字の英字で始め、英字、数字、ハイフンのみで 29 文字以内にしてください。</translation>
     </message>
     <message id="autopanel.notice.import.done">
-        <source>%1 is imported: %2 files. Review it to add it.</source>
-        <translation>%1 をインポートしました: %2 ファイル。レビューして追加してください。</translation>
+        <source>%1 is read: %2 files. Nothing is copied yet. Review it to add it.</source>
+        <translation>%1 を読み込みました: %2 ファイル。まだ何もコピーしていません。レビューして追加してください。</translation>
     </message>
     <message id="autopanel.notice.import.exists">
         <source>A stack named %1 exists. Choose another name.</source>
@@ -2332,8 +2348,8 @@
         <translation>%1 をディレクトリごと削除しました</translation>
     </message>
     <message id="autopanel.notice.stacks.reimported">
-        <source>%1: its definition is copied again from its source. Review it to apply it.</source>
-        <translation>%1: 定義をソースから再度コピーしました。レビューして適用してください。</translation>
+        <source>%1: its source is read again. Nothing is copied yet. Review it to apply it.</source>
+        <translation>%1: ソースを再度読み込みました。まだ何もコピーしていません。レビューして適用してください。</translation>
     </message>
     <message id="autopanel.notice.stacks.removeDone">
         <source>%1 removed; its directory is kept</source>
@@ -3335,6 +3351,22 @@
         <source>Docker is installed or running</source>
         <translation>Docker がインストールされているか動いています</translation>
     </message>
+    <message id="autopanel.value.check.driveFigures">
+        <source>Drives whose figures do not add up: %1</source>
+        <translation>数値が合っていないドライブ: %1</translation>
+    </message>
+    <message id="autopanel.value.check.driveKeepsOld">
+        <source>The drive's bucket keeps old versions: nothing removed from it is really gone</source>
+        <translation>ドライブのバケットが古いバージョンを保持しています: 削除したものが実際には消えていません</translation>
+    </message>
+    <message id="autopanel.value.check.driveLate">
+        <source>Removed files still in the drive's bucket after a day: %1</source>
+        <translation>1日たってもドライブのバケットに残っている削除済みファイル: %1</translation>
+    </message>
+    <message id="autopanel.value.check.driveUnknown">
+        <source>Objects in the drive's bucket that belong to no file: %1</source>
+        <translation>ドライブのバケットにある、どのファイルにも属さないオブジェクト: %1</translation>
+    </message>
     <message id="autopanel.value.check.firewallOff">
         <source>No firewall is on (%1)</source>
         <translation>オンのファイアウォールがありません (%1)</translation>
@@ -3907,6 +3939,66 @@
         <source>%1 no longer forwards</source>
         <translation>%1 は転送しなくなりました</translation>
     </message>
+    <message id="autopanel.button.mail.user">
+        <source>User…</source>
+        <translation>ユーザー(&amp;U)…</translation>
+    </message>
+    <message id="autopanel.tip.mail.accountUser">
+        <source>Join the selected mailbox to a user of AutoPanel, or end the join. One mailbox a user, and one user a mailbox</source>
+        <translation>選択したメールボックスを AutoPanel のユーザーに結び付けるか、結び付けを終了します。ユーザーごとにメールボックスは一つ、メールボックスごとにユーザーは一人です</translation>
+    </message>
+    <message id="autopanel.label.mail.user">
+        <source>User</source>
+        <translation>ユーザー</translation>
+    </message>
+    <message id="autopanel.value.mail.joinNotWhole">
+        <source>%1 (this join opens nothing: end it, then join again)</source>
+        <translation>%1（この結び付けは機能していません。終了してから、もう一度結び付けてください）</translation>
+    </message>
+    <message id="autopanel.value.mail.joinGone">
+        <source>%1 (the mail server no longer has this mailbox: end the join)</source>
+        <translation>%1（メールサーバーにこのメールボックスはもうありません。結び付けを終了してください）</translation>
+    </message>
+    <message id="autopanel.value.mail.joinOnly">
+        <source>join only</source>
+        <translation>結び付けのみ</translation>
+    </message>
+    <message id="autopanel.value.mail.joined">
+        <source>joined to a user</source>
+        <translation>ユーザーに結び付け済み</translation>
+    </message>
+    <message id="autopanel.value.mail.joinUnchecked">
+        <source>%1 (the mailbox could not be read from the mail server: the join can be ended all the same)</source>
+        <translation>%1（メールサーバーからメールボックスを読み取れませんでした。結び付けはそのまま終了できます）</translation>
+    </message>
+    <message id="autopanel.value.mail.serverDown">
+        <source>mail server down</source>
+        <translation>メールサーバー応答なし</translation>
+    </message>
+    <message id="autopanel.notice.mail.joinOnly">
+        <source>This row is a join with no mailbox beside it: only User… applies, to end the join</source>
+        <translation>この行はメールボックスのない結び付けです。使えるのは「ユーザー…」だけで、結び付けを終了します</translation>
+    </message>
+    <message id="autopanel.title.prompt.mailUser">
+        <source>Mailbox's user</source>
+        <translation>メールボックスのユーザー</translation>
+    </message>
+    <message id="autopanel.label.prompt.mailUser">
+        <source>The user of AutoPanel this mailbox belongs to (a user's name; empty to end the join):</source>
+        <translation>このメールボックスの持ち主となる AutoPanel のユーザー（ユーザー名。空欄で結び付けを終了）：</translation>
+    </message>
+    <message id="autopanel.notice.mail.joined">
+        <source>%1 is now %2's mailbox</source>
+        <translation>%1 は %2 のメールボックスになりました</translation>
+    </message>
+    <message id="autopanel.notice.mail.unjoined">
+        <source>%1 is no longer joined to a user</source>
+        <translation>%1 はどのユーザーにも結び付けられなくなりました</translation>
+    </message>
+    <message id="autopanel.notice.mail.joinedOther">
+        <source>This mailbox is joined to %1: end that join first (an empty line), then join again</source>
+        <translation>このメールボックスは %1 に結び付けられています。先にその結び付けを終了し（空欄）、もう一度結び付けてください</translation>
+    </message>
     <message id="autopanel.notice.mail.forwardOther">
         <source>This account has a Sieve script of its own in the mail server: forwarding is set there, and AutoPanel does not change it</source>
         <translation>このアカウントにはメールサーバー上に独自の Sieve スクリプトがあります。転送はそこで設定され、AutoPanel は変更しません</translation>
@@ -4410,6 +4502,30 @@
     <message id="autopanel.value.sites.waiting">
         <source>waiting</source>
         <translation>待機中</translation>
+    </message>
+    <message id="autopanel.title.widget.news">
+        <source>Newsletter</source>
+        <translation>ニュースレター</translation>
+    </message>
+    <message id="autopanel.menu.view.news">
+        <source>Ne&amp;wsletter</source>
+        <translation>ニュースレター(&amp;W)</translation>
+    </message>
+    <message id="autopanel.note.news.samples">
+        <source>Samples: no news is read yet.</source>
+        <translation>サンプルです。ニュースはまだ取得しません。</translation>
+    </message>
+    <message id="autopanel.value.news.release">
+        <source>release</source>
+        <translation>リリース</translation>
+    </message>
+    <message id="autopanel.value.news.security">
+        <source>security</source>
+        <translation>セキュリティ</translation>
+    </message>
+    <message id="autopanel.value.news.changelog">
+        <source>changes</source>
+        <translation>変更</translation>
     </message>
 </context>
 </TS>

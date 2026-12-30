@@ -248,19 +248,23 @@ type Client interface {
 	// folder is services.ErrNotInStack; one that is not text,
 	// services.ErrNotText.
 	Preview(ctx context.Context, path string) (services.PreviewText, error)
-	// ImportStack copies a folder's definition in as a new stack; it runs
-	// nothing.
+	// ImportStack reads a folder as a new stack's definition and answers what
+	// it holds; it writes nothing. The review that follows names the folder.
 	ImportStack(ctx context.Context, from, name string) (services.Imported, error)
-	// ReimportStack copies a stack's definition from its source again; what
-	// runs does not change until an apply.
+	// ReimportStack reads a stack's source again and answers what it holds
+	// now; it writes nothing. The review that follows asks for the source.
 	ReimportStack(ctx context.Context, name string) (services.Imported, error)
-	// CheckStack reviews a stack's definition and changes nothing.
-	CheckStack(ctx context.Context, name string) (services.Review, error)
+	// CheckStack reviews a stack's definition and changes nothing. o says
+	// where it is read from when that is not the stacks' directory: a folder
+	// being imported, or the stack's source asked for again.
+	CheckStack(ctx context.Context, name string, o services.Origin) (services.Review, error)
 	// ApplyStack runs a reviewed definition: verb is "prepare", "add" or
 	// "apply", and accept is the review's sha256. A definition that changed
 	// since its review is refused with services.ErrChanged.
 	// open are the ports to open in the firewall, of those the review lists.
-	ApplyStack(ctx context.Context, verb, name, accept string, open []corefw.Want) error
+	// o is the review's own: a definition read from a folder is written into
+	// the stacks' directory here, and not before.
+	ApplyStack(ctx context.Context, verb, name, accept string, open []corefw.Want, o services.Origin) error
 	// PullStack pulls the images of a stack again, or of one service of it.
 	PullStack(ctx context.Context, name, service string) error
 	// StackUnit starts, stops or restarts a stack, or one service of it:
@@ -312,6 +316,16 @@ type Client interface {
 	// MailSetForward has an account's mail sent on to these addresses,
 	// keeping a copy in its mailbox or not; none turns forwarding off.
 	MailSetForward(ctx context.Context, address string, to []string, keep bool) (mail.AccountView, error)
+	// MailJoin joins a user of AutoPanel to a mail account, and MailUnjoin
+	// ends the join of that id, which must be that user's: an administrator's,
+	// as the daemon decides. The id is the one the panel was shown, so an end
+	// ends the join that was on screen, or nothing.
+	// MailJoins lists the joins with their users, from the daemon's own
+	// record: it answers with the mail server down, and is refused to a role
+	// that may not read users' names.
+	MailJoin(ctx context.Context, address, user string) (mail.JoinView, error)
+	MailUnjoin(ctx context.Context, id, user string) error
+	MailJoins(ctx context.Context) ([]mail.JoinView, error)
 
 	// The Sites menu. Each is a verb of the daemon's (site.*). Listing the
 	// sites and reading or changing one is an administrator's; a site's

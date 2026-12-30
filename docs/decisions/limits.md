@@ -103,6 +103,67 @@ WebSocket) the limit is ten minutes, as for a forwarded TCP connection.
 
 **In the code:** `host/gate/bounds.go` (`proxied`, `progress`), `host/gate/bounds_test.go`.
 
+## A proxied request is read and answered at the same time
+
+**Decided:** over HTTP/1.1 a route's proxy serves its requests in full duplex: the gate goes on
+reading the request's body while it writes the answer (`ResponseController.EnableFullDuplex`).
+HTTP/2 needs nothing: both at once is how it works. It is the proxy's alone: an answer of the
+gate's own, such as the 404 for a host no route names, is served as the server serves any. Every
+proxy of the gate's is made in one place (`forward`): a route's, a site's and the drive's.
+
+**Why:** left to itself, Go's server closes a request's body as the answer begins, after reading
+what is left of it, up to 256 KiB, itself. The gate copies that body to the upstream in a
+goroutine of the transport's. An upstream answers as soon as it has the body's last byte, and that
+could be before the copy had made its last read, the one that only learns the body has ended.
+That read then failed on a closed body, the transport closed the upstream's connection for it,
+and the answer was cut off where it was: the client was sent an answer that ends early.
+
+- It was rare, and any request with a body could meet it. A test of the gate failed for it about
+  once in 300 runs under the race detector, with the proxy's own line "read error during body
+  copy … use of closed network connection" each time.
+- With a body still arriving, the bytes the server read for itself never reached the upstream.
+- **What is given up:** a client that sends its whole request before it reads anything, met by
+  an upstream that answers at length without reading that request, can stop: each waits for the
+  other. Go's server reads the rest of the body first to spare such clients. A proxy cannot: the
+  body is the upstream's to read. The request then stops moving, and is ended as one that does
+  ([above](#a-request-that-stops-moving-is-ended)).
+
+**No body is read without a limit.** Once an answer is made, the server looks for the end of a
+body the handler left unread, up to 256 KiB of it, to keep the connection. A client that names a
+body and never sends it must not hold a connection by that, with its request's place given back.
+
+- **An answer of the gate's own** has that reading done as the answer is written, inside the
+  request and under its clock. That is why full duplex is not for those: told to read and answer
+  at once, the server would do the reading only after the handler had returned, with the clock
+  stopped. Found in review.
+- **A proxy** closes the body before it returns (`httputil.ReverseProxy` does), so the reading is
+  inside the request there too.
+- **What the server reads after the handler has returned** has a deadline, the ten seconds the
+  answer's last bytes have. Nothing of the gate's leaves a body to be read then; the deadline is
+  for the handler that one day would.
+
+**Known and left: an upstream's early answer leaves with the client's next bytes.** An upstream
+that answers before it has read the request's body (the drive refusing an upload it has no room
+for) has its answer held in the gate until the copy of the body upstream next moves: the proxy
+returns, and the answer is sent, only once that copy has let go of the body.
+
+- A client that goes on sending has the answer with its next bytes, whole, and the connection is
+  ended half a second later: measured at 10 KiB a second, 0.8 MiB a second and 12 MiB a second,
+  the answer came 101 ms, 21 ms and 5 ms after the request, which is each sender's next write.
+- **A client that has stopped sending gets no answer.** It is ended at the request's limit, as
+  any request that stops moving is, with a reset and not the upstream's words.
+- The same on the code before this decision's second half, and with full duplex off: it is how
+  the proxy and the server meet, not this change.
+- Telling the proxy to flush each write at once (`FlushInterval: -1`) sends the answer at once
+  to both, seen in the same measurement. It is not done here: it changes how every route's
+  answer is written, and is a decision of its own.
+
+**In the code:** `host/gate/bounds.go` (`duplex`, `proxied`), `host/gate/gate.go` (`forward`);
+`TestAnUploadTheDriveRefusesIsNotWaitedFor`,
+`TestAnAnswerBegunBeforeItsRequestWasReadToItsEndArrivesWhole`,
+`TestAClientAndAnUpstreamThatWaitForEachOtherAreEnded`,
+`TestARequestsBodyIsNotReadAfterItsAnswerWithNoLimit`.
+
 ## Not decided here
 
 - Limits set from the panel, or sized from the host's memory at install.

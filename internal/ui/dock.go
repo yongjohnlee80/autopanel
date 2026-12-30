@@ -88,6 +88,7 @@ var widgetSpecs = []widgetSpec{
 	{"portsWidget", "portSummaryTable", "⊡", "autopanel.title.widget.ports", "ports", "top", 22, false},
 	{"activityWidget", "activityTable", "≡", "autopanel.title.widget.activity", "activity", "bottom", 24, false},
 	{"mailWidget", "mailQueueTable", "✉", "autopanel.title.widget.mail", "mailWidget", "right", 30, true},
+	{"newsWidget", "", "¶", "autopanel.title.widget.news", "news", "left", 30, true},
 }
 
 // widgetOf is the widget of a tile's id.

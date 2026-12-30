@@ -310,19 +310,23 @@ func (u uiClient) ReimportStack(ctx context.Context, name string) (services.Impo
 	return got, u.call(ctx, "services.reimport", services.Ref{Name: name}, &got)
 }
 
-func (u uiClient) CheckStack(ctx context.Context, name string) (services.Review, error) {
+func (u uiClient) CheckStack(ctx context.Context, name string, o services.Origin) (services.Review, error) {
 	var r services.Review
-	return r, u.call(ctx, "services.check", services.Ref{Name: name}, &r)
+	if o.From == "" && !o.Source {
+		return r, u.call(ctx, "services.check", services.Named{Name: name}, &r)
+	}
+	// A definition outside the stacks' directory is reviewed by a verb of its own.
+	return r, u.call(ctx, "services.source.check", services.CheckAsk{Name: name, Origin: o}, &r)
 }
 
-func (u uiClient) ApplyStack(ctx context.Context, verb, name, accept string, open []corefw.Want) error {
+func (u uiClient) ApplyStack(ctx context.Context, verb, name, accept string, open []corefw.Want, o services.Origin) error {
 	switch verb {
 	case "prepare", "add", "apply":
 	default:
 		return fmt.Errorf("no apply verb %q", verb)
 	}
 	// services.changed is told apart: the panel reviews the definition again.
-	return u.call(ctx, "services."+verb, services.Accept{Name: name, Accept: accept, Open: open}, nil)
+	return u.call(ctx, "services."+verb, services.Accept{Name: name, Accept: accept, Open: open, Origin: o}, nil)
 }
 
 func (u uiClient) PullStack(ctx context.Context, name, service string) error {
@@ -461,6 +465,20 @@ func (u uiClient) MailKeepAppPassword(ctx context.Context, address, id string) e
 
 func (u uiClient) MailRevokeAppPassword(ctx context.Context, address, id string) error {
 	return u.call(ctx, "mail.apppassword.revoke", mail.AppPasswordAsk{Address: address, ID: id}, nil)
+}
+
+func (u uiClient) MailJoin(ctx context.Context, address, user string) (mail.JoinView, error) {
+	var v mail.JoinView
+	return v, u.call(ctx, "mail.account.join", mail.JoinAsk{Address: address, User: user}, &v)
+}
+
+func (u uiClient) MailJoins(ctx context.Context) ([]mail.JoinView, error) {
+	js := []mail.JoinView{}
+	return js, u.call(ctx, "mail.account.joins", nil, &js)
+}
+
+func (u uiClient) MailUnjoin(ctx context.Context, id, user string) error {
+	return u.call(ctx, "mail.account.unjoin", mail.UnjoinAsk{ID: id, User: user}, nil)
 }
 
 func (u uiClient) MailSetForward(ctx context.Context, address string, to []string, keep bool) (mail.AccountView, error) {

@@ -3,8 +3,10 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +25,7 @@ var (
 	ErrNotInStack = errors.New("services: the file is in no stack's folder")
 	ErrNotText    = errors.New("services: the file is not text")
 	ErrNoSource   = errors.New("services: the stack was not imported")
+	ErrNoOrigin   = errors.New("services: say where the definition is read from: from, or source")
 )
 
 // Listing is a folder of the host, as the browser shows it.
@@ -54,6 +57,93 @@ type Source struct {
 	Path       string    `json:"path"`
 	ImportedAt time.Time `json:"imported_at"`
 	SHA256     string    `json:"sha256"` // the manifest as it was imported
+}
+
+// Adoption is an adoption begun, as the host writes it down beside the
+// definitions before it changes one: what the source's record will say once
+// the plan the definition was accepted with is written. The two are written
+// in one transaction, so that record tells an adoption whose plan was written
+// from one the core stopped in before.
+//
+// At names the attempt, and no other: it is never the time the store records
+// for the stack when the adoption begins (attempt). So a record that says
+// what an adoption says was written by that adoption's plan, and not by an
+// import before it of the same files.
+type Adoption struct {
+	SHA256 string `json:"sha256"` // the manifest that was accepted
+	At     int64  `json:"at"`     // this attempt's time, Unix seconds
+}
+
+// of reports whether src is the record this adoption's plan was written with.
+func (a Adoption) of(src Source) bool {
+	return a.SHA256 != "" && a.SHA256 == src.SHA256 && a.At == src.ImportedAt.Unix()
+}
+
+// attempt is the time an adoption of name is written down with, and its
+// plan's source recorded with: now, or one second after the time the store
+// records for the stack's source, whichever is later. A stack's recorded time
+// so only goes up, by one attempt's plan at a time, whatever the clock does
+// and however fast one import follows another. The caller holds name's lock,
+// under which alone that record is written.
+func (m *Module) attempt(ctx context.Context, name string) (int64, error) {
+	at := m.now().Unix()
+	last, has, err := m.store.Source(ctx, name)
+	if err != nil {
+		return 0, err
+	}
+	if has && last.ImportedAt.Unix() >= at {
+		at = last.ImportedAt.Unix() + 1
+	}
+	return at, nil
+}
+
+// settle ends the adoption of name that is begun, if there is one: forward
+// when the plan it was accepted with is written, back when it is not. The
+// caller holds name's lock.
+func (m *Module) settle(ctx context.Context, name string) error {
+	a, ok, err := m.host.Adopting(ctx, name)
+	if err != nil || !ok {
+		return err
+	}
+	src, has, err := m.store.Source(ctx, name)
+	if err != nil {
+		return err
+	}
+	if has && a.of(src) {
+		return m.host.Settle(ctx, name)
+	}
+	return m.host.Restore(ctx, name)
+}
+
+// Settle ends the adoptions the core stopped in. It runs at the core's start;
+// each add, prepare and apply settles its own stack's first, under its lock.
+// A read never does.
+//
+// Decision: docs/decisions/services.md#a-stack-is-imported-from-anywhere
+func (m *Module) Settle(ctx context.Context) error {
+	names, err := m.host.Unsettled(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, name := range names {
+		unlock := m.lock(name)
+		if err := m.settle(ctx, name); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+		}
+		unlock()
+	}
+	// What an import of an older AutoPanel moved aside and never removed is
+	// not touched: it may be a definition someone still wants. It is said at
+	// every start until it is gone.
+	aside, err := m.host.LeftAside(ctx)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	for _, p := range aside {
+		errs = append(errs, fmt.Errorf("%s is a stack's definition that an older import moved aside: it is left as it is, and is yours to put back or remove", p))
+	}
+	return errors.Join(errs...)
 }
 
 // SourceView is a stack's source as a client sees it.
@@ -152,16 +242,54 @@ func (m *Module) sourceFiles(ctx context.Context, from string) ([]string, error)
 	return managedPaths(st), nil
 }
 
-// importFrom copies from into the stacks' directory as name, and records it.
-func (m *Module) importFrom(ctx context.Context, from, name string, replace bool) (Imported, error) {
-	if m.owned(name) {
-		return Imported{}, ErrReserved
+// origin is the folder a definition is read from when a call says so, or ""
+// for the one in the stacks' directory. A folder is taken for a stack that is
+// not registered and has no definition of its name there: importing never
+// writes over a definition, or under a name that is AutoPanel's own. A
+// registered stack's own source is the one recorded when it was imported:
+// the caller says only that it means it, never where it is.
+func (m *Module) origin(ctx context.Context, name string, registered bool, o Origin) (string, error) {
+	switch {
+	case o.From == "" && !o.Source:
+		return "", nil
+	case o.From != "" && o.Source:
+		return "", ErrBadPath
+	case o.Source:
+		if !registered {
+			return "", ErrNotFound
+		}
+		src, ok, err := m.store.Source(ctx, name)
+		switch {
+		case err != nil:
+			return "", err
+		case !ok:
+			return "", ErrNoSource
+		}
+		return src.Path, nil
+	case m.owned(name):
+		return "", ErrReserved
+	case registered:
+		return "", ErrDuplicate
 	}
+	have, err := m.host.Available(ctx)
+	if err != nil {
+		return "", err
+	}
+	if slices.Contains(have, name) {
+		return "", ErrDuplicate
+	}
+	return o.From, nil
+}
+
+// manifestOf reads the folder from as name's definition and answers what an
+// import of it would copy. It refuses what an import refuses, and writes
+// nothing.
+func (m *Module) manifestOf(ctx context.Context, from, name string) (Imported, error) {
 	paths, err := m.sourceFiles(ctx, from)
 	if err != nil {
 		return Imported{}, err
 	}
-	files, missing, links, err := m.host.Import(ctx, from, name, paths, replace)
+	files, missing, links, err := m.host.SourceManifest(ctx, from, paths)
 	switch {
 	case err != nil:
 		return Imported{}, err
@@ -171,12 +299,14 @@ func (m *Module) importFrom(ctx context.Context, from, name string, replace bool
 		return Imported{}, with(ErrRefused, "symlink "+links[0])
 	}
 	man := NewManifest(files)
-	if err := m.store.SetSource(ctx, name, Source{Path: from, ImportedAt: time.Now(), SHA256: man.SHA256}); err != nil {
-		return Imported{}, err
-	}
 	return Imported{Name: name, From: from, SHA256: man.SHA256, Files: man.Files}, nil
 }
 
+// importVerb reads a folder as a stack to import, and answers what it holds.
+// It writes nothing and keeps nothing: the review that follows reads the
+// folder where it is (services.check with from), and the definition is copied
+// into the stacks' directory when that review is accepted (services.add with
+// from). A review that is left leaves no trace.
 func (m *Module) importVerb(ctx context.Context, p Import) (Imported, error) {
 	name := p.Name
 	if name == "" {
@@ -186,29 +316,38 @@ func (m *Module) importVerb(ctx context.Context, p Import) (Imported, error) {
 		return Imported{}, ErrBadName
 	}
 	defer m.lock(name)()
-	if _, err := m.store.Get(ctx, name); err == nil {
-		return Imported{}, ErrDuplicate
-	} else if !errors.Is(err, ErrNotFound) {
+	_, err := m.store.Get(ctx, name)
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return Imported{}, err
 	}
-	return m.importFrom(ctx, p.From, name, false)
+	from, err := m.origin(ctx, name, err == nil, Origin{From: p.From})
+	if err != nil {
+		return Imported{}, err
+	}
+	return m.manifestOf(ctx, from, name)
 }
 
-// reimport copies a stack's definition from its source again. What runs does
-// not change until an apply, which shows the review first.
+// reimport reads a stack's source again and answers what it holds now. It
+// writes nothing: the definition in the stacks' directory is the one that
+// runs until a review of the source is accepted (services.check and
+// services.apply with source).
 func (m *Module) reimport(ctx context.Context, r Ref) (Imported, error) {
 	if !ValidName(r.Name) {
 		return Imported{}, ErrBadName
 	}
 	defer m.lock(r.Name)()
-	src, ok, err := m.store.Source(ctx, r.Name)
+	_, err := m.store.Get(ctx, r.Name)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return Imported{}, err
+	}
+	from, err := m.origin(ctx, r.Name, err == nil, Origin{Source: true})
+	if errors.Is(err, ErrNotFound) {
+		err = ErrNoSource // a stack that is not registered was not imported either
+	}
 	if err != nil {
 		return Imported{}, err
 	}
-	if !ok {
-		return Imported{}, ErrNoSource
-	}
-	return m.importFrom(ctx, src.Path, r.Name, true)
+	return m.manifestOf(ctx, from, r.Name)
 }
 
 // sourceView says whether a stack's source still matches what was imported.

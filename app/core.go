@@ -138,9 +138,22 @@ func (notRoot) ReadSource(context.Context, string) ([]byte, []byte, error) {
 func (notRoot) SourceManifest(context.Context, string, []string) ([]services.Input, []string, []string, error) {
 	return nil, nil, nil, errNotRoot
 }
-func (notRoot) Import(context.Context, string, string, []string, bool) ([]services.Input, []string, []string, error) {
+func (notRoot) StageSource(context.Context, string, string) ([]byte, []byte, error) {
+	return nil, nil, errNotRoot
+}
+func (notRoot) StageSourcePaths(context.Context, string, string, []string) ([]services.Input, []string, []string, error) {
 	return nil, nil, nil, errNotRoot
 }
+func (notRoot) Adopt(context.Context, string, bool, services.Adoption) error { return errNotRoot }
+func (notRoot) Settle(context.Context, string) error                         { return errNotRoot }
+func (notRoot) Restore(context.Context, string) error                        { return errNotRoot }
+
+// A core that is not root adopted nothing, so it has nothing to settle.
+func (notRoot) Adopting(context.Context, string) (services.Adoption, bool, error) {
+	return services.Adoption{}, false, nil
+}
+func (notRoot) Unsettled(context.Context) ([]string, error) { return nil, nil }
+func (notRoot) LeftAside(context.Context) ([]string, error) { return nil, nil }
 func (notRoot) Running(_ context.Context, _ string, units []string) (map[string]services.Running, error) {
 	out := map[string]services.Running{}
 	for _, u := range units {
@@ -276,6 +289,11 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	counts := &counters{}
 	gm := gate.NewModule(st.Routes(), st.Domains(), reload)
 	svcs := services.NewModule(st.Services(), serviceHost(cfg))
+	// What an import left when the core stopped in it is settled before any
+	// stack is added or applied.
+	if err := svcs.Settle(ctx); err != nil {
+		log.Warn("services: settling what an import left", "err", err)
+	}
 	mailMod := mail.NewModule(st.Mail(), mailVault{st: st, vault: vault}, st.Domains(), svcs,
 		hostmail.New(cfg.Stacks, cfg.Services, cfg.GateUser), stalwart.Product{}, switchStreams(streams), log) // the one mail server: the only place that names it
 	svcs.SetGuard(mailMod) // the stack named mail is AutoPanel's, and so are its loopback ports
@@ -382,9 +400,10 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 		if err := reload(ctx); err != nil {
 			return err
 		}
-		keepSiteUnit(ctx, st.Sites().Sites, log)
+		keepSiteUnit(ctx, st.Sites().Sites, apiMod.appHosts, log)
 		return nil
 	}, func(h string) bool { return table.Holds(h) || mailMod.IsHost(h) || apiMod.IsHost(h) })
+	apiMod.hosted = func(ctx context.Context) { keepSiteUnit(ctx, st.Sites().Sites, apiMod.appHosts, log) }
 	// Held documents: the serving process asks on a socket of its own; a
 	// member is known by the app host's session, found valid at each question.
 	siteMod.SetReaders(siteReaders(apiMod))
@@ -392,18 +411,22 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	if err := serveSiteAuth(ctx, siteMod, log); err != nil {
 		return fmt.Errorf("the site's auth socket: %w", err)
 	}
-	keepSiteUnit(ctx, st.Sites().Sites, log)
+	keepSiteUnit(ctx, st.Sites().Sites, apiMod.appHosts, log)
 	// The drive: its folders, shares and quotas, and the life of an upload.
 	// It is off until an administrator turns it on.
 	drives := coredrive.New(st.Drives(), coredrive.DefaultLimits(), driveSessionLive)
 	driveMod := coredrive.NewModule(drives, drivePeople{am}, driveSwitch{st})
 	buckets := coredrive.NewBuckets(driveVault{st: st, vault: vault}, st.Drives(), driveProbe{log}, driveSwitch{st})
 	driveMod.SetBuckets(buckets)
+	sys.driveChecks = driveChecks(drives, buckets, log)
 	// Its process asks on a socket of its own.
-	if err := serveDriveCore(ctx, driveCore{drive: drives, sw: driveSwitch{st}, keep: buckets, api: apiMod, log: log}, log); err != nil {
+	driveKeeper := keepDriveUnit(func(ctx context.Context) (bool, error) { return driveWanted(ctx, driveSwitch{st}, drives) }, log)
+	if err := serveDriveCore(ctx, driveCore{drive: drives, sw: driveSwitch{st}, keep: buckets, api: apiMod, log: log, turned: driveKeeper.turned}, log); err != nil {
 		return fmt.Errorf("the drive's socket: %w", err)
 	}
-	driveMod.SetTurned(keepDriveUnit(ctx, driveSwitch{st}, log)) // after its socket is there to be asked
+	driveMod.SetTurned(driveKeeper.turned)
+	driveMod.SetHalt(driveKeeper.halt)
+	driveKeeper.follow(ctx) // after its socket is there to be asked
 	mods := []module.Module{am, gm, fm, tm, &certsModule{sw: sw}, sys, firewallModule{fwm}, servicesModule{svcs}, mailMod, apiMod, siteMod, driveMod}
 	if err := apiMod.serve(mods...); err != nil {
 		return err
@@ -456,7 +479,9 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	if builds != nil {
 		run("site builds", func(ctx context.Context) error { builds.Run(ctx); return nil })
 	}
-	run("drive pass", func(ctx context.Context) error { return tidyDrives(ctx, drives, driveTidyEvery, log) })
+	run("drive pass", func(ctx context.Context) error {
+		return tidyDrives(ctx, tidied{drives, driveKeeper.turned}, driveTidyEvery, log)
+	})
 	if os.Getuid() == 0 { // mail runs a stack and loads a kernel rule: root's work
 		run("mail", mailMod.Run)
 	}
