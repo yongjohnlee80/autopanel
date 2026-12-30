@@ -400,9 +400,10 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 		if err := reload(ctx); err != nil {
 			return err
 		}
-		keepSiteUnit(ctx, st.Sites().Sites, log)
+		keepSiteUnit(ctx, st.Sites().Sites, apiMod.appHosts, log)
 		return nil
 	}, func(h string) bool { return table.Holds(h) || mailMod.IsHost(h) || apiMod.IsHost(h) })
+	apiMod.hosted = func(ctx context.Context) { keepSiteUnit(ctx, st.Sites().Sites, apiMod.appHosts, log) }
 	// Held documents: the serving process asks on a socket of its own; a
 	// member is known by the app host's session, found valid at each question.
 	siteMod.SetReaders(siteReaders(apiMod))
@@ -410,7 +411,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	if err := serveSiteAuth(ctx, siteMod, log); err != nil {
 		return fmt.Errorf("the site's auth socket: %w", err)
 	}
-	keepSiteUnit(ctx, st.Sites().Sites, log)
+	keepSiteUnit(ctx, st.Sites().Sites, apiMod.appHosts, log)
 	// The drive: its folders, shares and quotas, and the life of an upload.
 	// It is off until an administrator turns it on.
 	drives := coredrive.New(st.Drives(), coredrive.DefaultLimits(), driveSessionLive)

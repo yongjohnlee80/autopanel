@@ -305,6 +305,32 @@ serves only on the core's word ("Held documents", below).
 
 **In the code:** `host/site/serve.go`, `app/sitemain.go`.
 
+## The applications' files
+
+**Decided:** the serving process also serves the pages of the browser applications (mail, the
+drive, the admin application). They are static files the release installs in
+`/usr/local/share/autopanel/apps/`, root's and read-only, with a directory for each kind of
+application host: `app` and `admin`. Nothing is built on the host.
+
+- **The gate asks for them under a path of its own making,** `/.autopanel-apps/<kind>/<path>`,
+  whatever path the browser sent. No browser can ask for that path, and no site has it, since a
+  hidden name is never served. The gate has checked who may reach the host first.
+- **They are the same for everyone.** No cookie and no token is passed on, and nothing is asked of
+  the core. What a page may read or do is decided at each call it makes.
+- **A path that names no file is answered with the first page,** since a page has addresses of its
+  own that must open when they are typed or reloaded. A path that looks like a file's and is not
+  there is `404`: after an upgrade, an old page must not be given HTML for a script.
+- **The policy lets a page run its own scripts and nothing else:** no inline script or style,
+  nothing from another host, and a frame only of its own host.
+- **A file under `assets/` is kept by the browser for good,** because its name changes with its
+  content. Every other file is asked for again each time.
+- **The process runs while a site exists or an application has a host.**
+
+**In the code:** `host/site/apps.go`, `host/gate/apps.go` (`serveAppFile`), `app/siteconf.go`
+(`siteWanted`); `TestTheApplicationsFilesAreServed`,
+`TestAnApplicationsFilesAreAskedOfTheServingProcess`,
+`TestTheServingProcessIsWantedForASiteOrAnApplication`.
+
 ## A build sees public documents only, and is one of a kind at a time
 
 **Decided:** the core builds a site's public pages from its public documents, one build at a time

@@ -59,6 +59,8 @@ SITE_USER=autopanel-site
 DRIVE_UNIT=$UNIT_DIR/autopanel-drive.service # the drive's process: the core starts it while the drive is on
 DRIVE_USER=autopanel-drive
 SITE_DIR=/var/lib/autopanel-site
+SHARE_DIR=/usr/local/share/autopanel
+APPS_DIR=$SHARE_DIR/apps                     # the browser applications' files, the release's own
 OLD_UNIT=$UNIT_DIR/autopanel.service   # the one service of v0.1.4 and earlier
 CONTROL_SOCK=/run/autopanel-core/control.sock
 CONF_DIR=/etc/autopanel
@@ -436,6 +438,20 @@ install -m 0644 "$FILES/autopanel-core.service" "$CORE_UNIT"
 install -m 0644 "$FILES/autopanel-gate.service" "$GATE_UNIT"
 install -m 0644 "$FILES/autopanel-site.service" "$SITE_UNIT"
 install -m 0644 "$FILES/autopanel-drive.service" "$DRIVE_UNIT"
+# The browser applications' files, the release's own: root's, read-only for
+# everyone else. The new ones are put beside the old and take their place, so
+# a page is never served from half of each. A build from source may have none.
+if [ -d "$FILES/apps" ]; then
+  install -d -m 0755 -o root -g root "$SHARE_DIR"
+  rm -rf "$APPS_DIR.new" "$APPS_DIR.old"
+  cp -R "$FILES/apps" "$APPS_DIR.new"
+  chown -R root:root "$APPS_DIR.new"
+  find "$APPS_DIR.new" -type d -exec chmod 0755 {} +
+  find "$APPS_DIR.new" -type f -exec chmod 0644 {} +
+  [ ! -d "$APPS_DIR" ] || mv "$APPS_DIR" "$APPS_DIR.old"
+  mv "$APPS_DIR.new" "$APPS_DIR"
+  rm -rf "$APPS_DIR.old"
+fi
 DROPIN=$UNIT_DIR/autopanel-core.service.d/restart.conf
 if [ "$RESTART" = always ]; then
   rm -f "$DROPIN"
