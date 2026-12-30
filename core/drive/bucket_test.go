@@ -335,6 +335,9 @@ func TestNothingBeginsBetweenTheLookAndTheWrite(t *testing.T) {
 		next.Name = "others"
 		_, err = b.Set(r.ctx, next, "s")
 		r.must(err)
+		if st.looks != 2 {
+			t.Fatalf("the contents were looked for %d times, want before the try and after it", st.looks)
+		}
 		if got := <-began; got != "others <nil>" {
 			t.Errorf("the upload began over %q", got)
 		}
