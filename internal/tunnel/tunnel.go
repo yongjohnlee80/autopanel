@@ -182,6 +182,13 @@ func serveStream(w http.ResponseWriter, r *http.Request, dial Dialer) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	// The gate says it once or not at all: said twice, it is not taken for
+	// either, and nothing is dialled.
+	said := r.Header.Values(peerHeader)
+	if len(said) > 1 {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 	from, err := parsePeer(r.Header.Get(peerHeader))
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)

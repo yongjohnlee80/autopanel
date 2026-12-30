@@ -461,7 +461,9 @@ line `nas-ssh 2222 tunnel://nas/nas-ssh` to reach that machine's SSH on your ser
   its line in the agent's file says `proxy: true`: each connection to it then begins with a PROXY
   protocol v2 header naming the client, as your server saw it. Say so only for a service that
   reads that header, and not for one that lets clients in by their address: it is taking your
-  server's word. A site's route cannot use such a target.
+  server's word. Keep that service's port reachable by the agent alone (bound to loopback, or
+  let through the firewall from the agent only): whoever else can reach it can send a header of
+  their own. A site's route cannot use such a target.
 - While the agent is away, a site through it answers `502` and a forward closes the connection.
 - A restart does not cut a request short: the agent, and the gate, each let what is in flight
   finish for five seconds before they close the tunnel.
