@@ -329,6 +329,65 @@ func TestAPassDoesNotPublishForMailThatIsRemoved(t *testing.T) {
 	}
 }
 
+// TestAPassThatPublishesForADomainRemovedMeanwhileIsUndone: the removal of
+// one domain is not ordered with a pass's publishing, as the removal of mail
+// is (keepIfOurs), and need not be. What a pass publishes is named in the
+// store whether its domain is still mail's or not, and mail goes on: a pass
+// finds the records' owner no domain of mail's and withdraws them: the pass
+// that published them, when it comes to that step after, or the next. The
+// pass is held as it makes a record of the domain's, and the domain is
+// removed meanwhile.
+func TestAPassThatPublishesForADomainRemovedMeanwhileIsUndone(t *testing.T) {
+	m, st, zone, state, _, _ := twoDomainsUp(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	if !zone.forgets("MX", "example.org") {
+		t.Fatal("the domain has no MX record for a pass to publish again")
+	}
+
+	before := zone.made()
+	making, release := zone.holdsCreate()
+	passed := make(chan Sync, 1)
+	go func() { passed <- m.syncAll(ctx, state) }()
+	select {
+	case <-making:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pass never came to publish the domain's record again")
+	}
+	if _, err := m.domainRemove(ctx, Name{Name: "example.org"}); err != nil {
+		t.Fatalf("removing the domain while a pass publishes for it: %v", err)
+	}
+	if n := zone.published("example.org"); n != 0 {
+		t.Fatalf("the removal left %d of the domain's records published", n)
+	}
+	release()
+	select {
+	case <-passed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the pass never ended")
+	}
+	if ds, _ := st.Domains(ctx); slices.Contains(ds, "example.org") {
+		t.Fatal("the domain is still mail's")
+	}
+	if zone.made() == before {
+		t.Fatal("the pass made no record after the domain's removal: this test shows nothing")
+	}
+
+	m.syncAll(ctx, state)
+	if n := zone.published("example.org"); n != 0 {
+		t.Fatalf("%d records of the removed domain are published after the pass that followed", n)
+	}
+	if owners, _ := st.Owners(ctx); slices.Contains(owners, "example.org") {
+		t.Fatal("the store still names records of the removed domain")
+	}
+	if got := zone.has("TXT", "example.org"); len(got) != 1 || got[0] != "google-site-verification=abc" {
+		t.Errorf("the record AutoPanel did not write: %v; want it left", got)
+	}
+	if zone.published("example.net") == 0 {
+		t.Fatal("the other domain's records are gone too")
+	}
+}
+
 // TestALockedVaultIsNotSaidToBeNoToken: with the vault locked the DNS client
 // cannot read its token, and answers as it does with none. Removing mail then
 // says that the vault is locked, not that there is no token and that the

@@ -226,6 +226,13 @@ func (d *fakeDNS) holdsCreate() (making <-chan struct{}, release func()) {
 	return d.making, func() { close(let) }
 }
 
+// made is how many records were made in the zone so far.
+func (d *fakeDNS) made() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.creates
+}
+
 // forgets takes a record out of the zone, as someone does at the provider:
 // the next pass finds it gone and publishes it again.
 func (d *fakeDNS) forgets(typ, name string) bool {

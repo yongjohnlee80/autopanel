@@ -235,7 +235,10 @@ left, it would be a stranger's later, when the name is someone else's.
   holds a lock from its reading of what is published to its drop, and a pass publishes an
   owner's records under that lock's read side, after looking that mail is still set up. A pass
   that is publishing is waited for, and what it published is withdrawn; one that comes after
-  finds mail gone. The lock is its own: adding a domain never waits for a pass.
+  finds mail gone. The lock is its own: adding a domain never waits for a pass. The removal of
+  one domain needs no such order: what a pass publishes for a domain removed meanwhile is named
+  in the store all the same, and a pass withdraws it, the same one when it comes to that step
+  after, or the next.
 - **A record is withdrawn only while it still holds what AutoPanel published.** The withdrawal
   may come long after the removal: with no token it waits, for months if need be, until one is
   set. Meanwhile the domain may have gone to another mail provider by its records being edited

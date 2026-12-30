@@ -189,6 +189,11 @@ func (m *Module) withdrawRemoved(ctx context.Context, host string, fail func(str
 // its reading of what is published to its drop (remove). So a pass either
 // publishes before the removal reads, and the removal withdraws what it
 // published, or comes after and finds mail gone.
+//
+// Whether a domain is still mail's is not looked at here, and need not be:
+// what a pass publishes for a domain removed meanwhile is named in the store
+// all the same, mail goes on, and a pass withdraws it (withdrawRemoved). Only
+// a removal of mail forgets the names.
 func (m *Module) keepIfOurs(ctx context.Context, owner string, want []Record) ([]RecordView, error) {
 	m.dropMu.RLock()
 	defer m.dropMu.RUnlock()
