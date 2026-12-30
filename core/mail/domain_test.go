@@ -173,6 +173,92 @@ func TestOneRecordTheProviderKeepsDoesNotKeepTheOthersPublished(t *testing.T) {
 	}
 }
 
+// TestARecordChangedSinceItWasPublishedIsLeft: a removed domain's records are
+// withdrawn when there is a token to withdraw them with, which may be long
+// after the removal. Meanwhile the domain may have gone to another mail
+// provider, by its MX being edited in place: the DNS provider keeps the
+// record's id. That record is someone's now. A pass withdraws the records that
+// still hold what AutoPanel published, leaves that one as it is, forgets it,
+// and says so once. Before, it was deleted by its id whatever it held.
+func TestARecordChangedSinceItWasPublishedIsLeft(t *testing.T) {
+	m, st, zone, state := twoDomains(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	zone.noToken(true) // the token cleared: the removal withdraws nothing
+	if _, err := m.domainRemove(ctx, Name{Name: "example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	before := zone.published("example.org")
+	if before < 3 {
+		t.Fatalf("%d records of the removed domain are left to withdraw; this needs three or more", before)
+	}
+	const elsewhere = "10 mx.another-provider.example"
+	if !zone.changed("MX", "example.org", elsewhere) {
+		t.Fatal("the removed domain has no MX to edit")
+	}
+	about := func(out Sync) []string {
+		var lines []string
+		for _, e := range out.Errors {
+			if strings.Contains(e, "example.org") {
+				lines = append(lines, e)
+			}
+		}
+		return lines
+	}
+
+	zone.noToken(false) // months later, a token again
+	out := m.syncAll(ctx, state)
+	if got := zone.has("MX", "example.org"); len(got) != 1 || got[0] != elsewhere {
+		t.Fatalf("the MX someone pointed elsewhere: %v; want it left as it is", got)
+	}
+	if n := zone.published("example.org"); n != 1 {
+		t.Fatalf("%d records of the removed domain are in the zone; want the one that was changed, and the rest withdrawn", n)
+	}
+	if owners, _ := st.Owners(ctx); slices.Contains(owners, "example.org") {
+		t.Error("the store still names records of the removed domain: the changed one is to be forgotten")
+	}
+	if lines := about(out); len(lines) != 1 || !strings.Contains(lines[0], "MX example.org") || !strings.Contains(lines[0], "changed since") {
+		t.Errorf("the pass that left it says: %v; want one line that names the record and says it was changed since", lines)
+	}
+	if lines := about(m.syncAll(ctx, state)); len(lines) != 0 {
+		t.Errorf("the pass after says it again: %v", lines)
+	}
+	if zone.published("example.net") == 0 {
+		t.Error("the domain that stays lost its records")
+	}
+}
+
+// TestRemovingMailAnswersTheRecordsThatWereChangedSince: removing mail drops
+// every row that names a record, so a record it leaves because it was changed
+// since is in its answer, as it is now: with leave_records and without.
+func TestRemovingMailAnswersTheRecordsThatWereChangedSince(t *testing.T) {
+	for _, leave := range []bool{false, true} {
+		m, st, zone, state, _, _ := twoDomainsUp(t)
+		ctx := context.Background()
+		m.syncAll(ctx, state)
+		const elsewhere = "10 mx.another-provider.example"
+		if !zone.changed("MX", "example.net", elsewhere) {
+			t.Fatal("the domain has no MX to edit")
+		}
+		out, err := m.remove(ctx, RemoveAsk{LeaveRecords: leave})
+		if err != nil {
+			t.Fatalf("leave_records %v: removing mail: %v", leave, err)
+		}
+		if len(out.Left) != 1 || out.Left[0].Type != "MX" || out.Left[0].Name != "example.net" || out.Left[0].Value != elsewhere {
+			t.Errorf("leave_records %v: left %+v; want the one record that was changed, as it is now", leave, out.Left)
+		}
+		if got := zone.has("MX", "example.net"); len(got) != 1 || got[0] != elsewhere {
+			t.Errorf("leave_records %v: the changed MX: %v; want it left as it is", leave, got)
+		}
+		if n := zone.published("example.net") + zone.published("example.org"); n != 1 {
+			t.Errorf("leave_records %v: %d records are in the zone; want the changed one alone", leave, n)
+		}
+		if _, ok, _ := st.State(ctx); ok {
+			t.Errorf("leave_records %v: mail's record is left", leave)
+		}
+	}
+}
+
 // TestALockedVaultIsNotSaidToBeNoToken: with the vault locked the DNS client
 // cannot read its token, and answers as it does with none. Removing mail then
 // says that the vault is locked, not that there is no token and that the

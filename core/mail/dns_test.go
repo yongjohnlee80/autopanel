@@ -203,6 +203,21 @@ func (d *fakeDNS) Delete(_ context.Context, _ string, id string) error {
 	return nil
 }
 
+// changed edits a record of the zone in place, as someone does at the
+// provider: the record keeps its id, and holds another value.
+func (d *fakeDNS) changed(typ, name, value string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for id, r := range d.records {
+		if r.Type == typ && r.Name == name {
+			r.Value = value
+			d.records[id] = r
+			return true
+		}
+	}
+	return false
+}
+
 // fails makes every Delete answer err, until it is nil again.
 func (d *fakeDNS) fails(err error) {
 	d.mu.Lock()

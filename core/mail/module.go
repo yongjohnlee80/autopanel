@@ -673,9 +673,10 @@ type RemoveAsk struct {
 
 // Removed is mail.remove's answer.
 type Removed struct {
-	// Left are the records AutoPanel published and could not confirm
-	// withdrawn, for the administrator to look for and delete at the DNS
-	// provider. Only a removal told to leave records leaves any.
+	// Left are the records AutoPanel published and did not withdraw, for the
+	// administrator to look at the DNS provider: the ones a removal told to
+	// leave records could not confirm withdrawn, and, in any removal, the
+	// ones that were changed since AutoPanel published them, as they are now.
 	Left []Record `json:"left,omitempty"`
 }
 
@@ -1216,8 +1217,10 @@ func (m *Module) domainRemove(ctx context.Context, p Name) (struct{}, error) {
 			return struct{}{}, serverErr(err)
 		}
 	}
-	// Its records go with it: only the ones AutoPanel published.
-	if _, err := m.keep(ctx, name, nil); err != nil && !errors.Is(err, ErrNoDNS) {
+	// Its records go with it: only the ones AutoPanel published, and of those
+	// only the ones that still hold what it published (ChangedSince).
+	var changed *ChangedSince
+	if _, err := m.keep(ctx, name, nil); err != nil && !errors.Is(err, ErrNoDNS) && !errors.As(err, &changed) {
 		m.log.Warn("mail: a removed domain's records stay until a pass withdraws them", "domain", name, "err", err)
 	}
 	if err := m.store.RemoveDomain(ctx, name); err != nil {
@@ -1753,12 +1756,28 @@ func (m *Module) withdrawOrLeave(ctx context.Context, owner string) ([]Record, e
 	if m.dns != nil {
 		zone, zoneErr = m.dns.Zone(ctx, owner)
 	}
+	// What the zone holds now, by the provider's id: a record is deleted only
+	// while it still holds what AutoPanel published (keep). A zone that cannot
+	// be listed is one that cannot be reached: nothing is deleted unseen.
+	inZone := map[string]Record{}
+	if zoneErr == nil {
+		remote, err := m.dns.Records(ctx, zone)
+		for _, r := range remote {
+			inZone[r.ID] = r.Record
+		}
+		zoneErr = err
+	}
 	var left []Record
 	for _, o := range owned {
 		if !o.Merged { // someone's own SPF that AutoPanel added itself to is left as it is, and forgotten
 			err := zoneErr
 			if err == nil {
-				if err = m.dns.Delete(ctx, zone, o.RemoteID); notFound(err) {
+				if now, there := inZone[o.RemoteID]; there && !same(now, o.Record) {
+					// Changed in place since: someone's record now. Left as it
+					// is, answered as it is, and forgotten below.
+					left = append(left, now)
+					m.log.Warn("mail: a record AutoPanel published was changed since, and is left as it is", "type", o.Type, "name", o.Name)
+				} else if err = m.dns.Delete(ctx, zone, o.RemoteID); notFound(err) {
 					err = nil
 				}
 			}
@@ -1861,8 +1880,13 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (Removed, error) {
 			out.Left = append(out.Left, left...)
 			continue
 		}
+		var changed *ChangedSince
 		switch _, err := m.keep(ctx, owner, nil); {
 		case err == nil:
+		case errors.As(err, &changed):
+			// Left as they are, and forgotten: they are in the answer, since
+			// nothing will name them after this.
+			out.Left = append(out.Left, changed.Records...)
 		case errors.Is(err, ErrNoDNS): // the token went, or the vault was locked, since the check above
 			if err := m.cannotWithdraw(ctx, owner); err != nil {
 				return Removed{}, err

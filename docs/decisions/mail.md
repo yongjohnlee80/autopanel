@@ -226,10 +226,15 @@ left, it would be a stranger's later, when the name is someone else's.
 - **One record the provider will not delete does not keep the others published.** Each of a
   removed domain's records is tried, at its removal and at every pass after. The store goes on
   naming the ones that were not deleted, and the pass names them in what it reports.
-- **A record is AutoPanel's until it is withdrawn, whatever was done to it since.** It is deleted
-  by the id the DNS provider gave it. Someone who changes such a record in place, in the time
-  between a removal and its withdrawal, has changed a record that will be deleted. To keep a
-  record of that name, make a new one.
+- **A record is withdrawn only while it still holds what AutoPanel published.** The withdrawal
+  may come long after the removal: with no token it waits, for months if need be, until one is
+  set. Meanwhile the domain may have gone to another mail provider by its records being edited
+  in place, and the DNS provider keeps a record's id when it is edited. Deleting by the id alone
+  would then delete a live record of a domain that is no longer mail's. So each record is looked
+  at in the zone first: one that holds what AutoPanel wrote is deleted; one that holds something
+  else is someone's now, and is left as it is, forgotten, and said once (in the pass's report,
+  or in a removal's answer). The same holds for a retired DKIM record of a domain that stays.
+  The code already left a wanted record that was changed in place (`different`).
 
 **Why the keys go with the domain, and why the order.** Stalwart keeps a domain that anything
 names, and a DKIM key names its domain; its refusal (`objectIsLinked`) does not say what holds
@@ -563,6 +568,9 @@ leave the account: without a way out, such a host could never remove mail. `mail
   the value) and in the core's log, since the rows that named it are dropped with the rest. "Not
   confirmed" is the most it knows: with no token, or a zone it cannot reach, nothing was asked,
   and such a record may be gone already;
+- a record that was changed since AutoPanel published it is left too, and is in the same answer
+  as it is now. That is so in any removal of mail, told to leave records or not: it is not a
+  record the removal could not withdraw, it is one that is no longer AutoPanel's to withdraw;
 - from then on those records are the administrator's to look for and delete at the DNS provider.
   AutoPanel no longer knows them;
 - only the provider's failures are passed over. If the store fails, the removal stops with that

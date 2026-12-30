@@ -267,8 +267,21 @@ func (m *Module) keep(ctx context.Context, owner string, want []Record) ([]Recor
 	// One the provider will not delete does not keep the others published:
 	// each is tried, the store goes on naming what was not deleted, and that
 	// one is asked again at the next pass.
+	//
+	// A record is withdrawn only while it still holds what AutoPanel
+	// published. One that was changed in place since (the provider keeps its
+	// id) is someone's record now: a removed domain's MX pointed at another
+	// mail provider, say. It is left as it is, forgotten, and said, once.
+	// The withdrawal may come long after the removal, when a token is set
+	// again: deleting by the id alone would then delete a live record of a
+	// domain that is no longer mail's.
+	inZone := map[string]Record{}
+	for _, r := range remote {
+		inZone[r.ID] = r.Record
+	}
 	var kept []string
 	var why error
+	var changed []Record
 	for _, o := range ownedBy {
 		if o.Merged {
 			// AutoPanel added to someone else's record: it gives the record back
@@ -278,7 +291,11 @@ func (m *Module) keep(ctx context.Context, owner string, want []Record) ([]Recor
 			}
 			continue
 		}
-		if err := m.dns.Delete(ctx, zone, o.RemoteID); err != nil && !notFound(err) {
+		if now, there := inZone[o.RemoteID]; there && !same(now, o.Record) {
+			changed = append(changed, now)
+			m.log.Warn("mail: a record AutoPanel published was changed since, and is left as it is", "type", o.Type, "name", o.Name)
+		} else if err := m.dns.Delete(ctx, zone, o.RemoteID); err != nil && !notFound(err) {
+			// (not in the zone's list: gone already, and Delete says so)
 			if kept = append(kept, o.Type+" "+o.Name); why == nil {
 				why = err
 			}
@@ -292,7 +309,28 @@ func (m *Module) keep(ctx context.Context, owner string, want []Record) ([]Recor
 		slices.Sort(kept)
 		return views, fmt.Errorf("deleting %s: %w", strings.Join(kept, ", "), why)
 	}
+	if len(changed) > 0 {
+		return views, &ChangedSince{Records: changed}
+	}
 	return views, nil
+}
+
+// ChangedSince is what a withdrawal answers when it left records as they
+// are: AutoPanel published them, and they hold something else now. Nothing
+// failed, and nothing is left to do: the records are no longer AutoPanel's,
+// and its store has forgotten them. It is an error so that it is said, once,
+// by whoever asked for the withdrawal.
+type ChangedSince struct {
+	Records []Record // as the zone holds them now
+}
+
+func (c *ChangedSince) Error() string {
+	names := make([]string, 0, len(c.Records))
+	for _, r := range c.Records {
+		names = append(names, r.Type+" "+r.Name)
+	}
+	slices.Sort(names)
+	return "left as they are, changed since AutoPanel published them and no longer its own: " + strings.Join(names, ", ")
 }
 
 // published answers the owners of the records AutoPanel created in a zone and
