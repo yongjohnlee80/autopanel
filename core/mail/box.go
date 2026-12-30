@@ -17,6 +17,7 @@ import "errors"
 // Box is one join.
 type Box struct {
 	UserID   int64
+	UserName string // the user's name, as the store reads it with the row; not written
 	Account  string // the mail server's id of the account
 	Address  string // the account's address when it was joined
 	State    string // BoxJoining, BoxJoined, BoxEnding or BoxBroken
