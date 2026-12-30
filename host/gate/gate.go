@@ -111,9 +111,11 @@ func NewProxy(route core.Route, trusted Trusted, dial TunnelDial) (http.Handler,
 }
 
 // forward proxies to up through transport, with the client's address as the
-// gate says it.
+// gate says it. Every proxy of the gate's is made here: a route's, a site's
+// and the drive's. So each reads its request and answers it at once (duplex),
+// and nothing else of the gate's does.
 func forward(up *url.URL, transport http.RoundTripper, onError func(http.ResponseWriter, *http.Request, error), trusted Trusted) http.Handler {
-	return &httputil.ReverseProxy{Transport: transport, ErrorHandler: onError, BufferPool: proxyBuffers, Rewrite: func(pr *httputil.ProxyRequest) {
+	return duplex(&httputil.ReverseProxy{Transport: transport, ErrorHandler: onError, BufferPool: proxyBuffers, Rewrite: func(pr *httputil.ProxyRequest) {
 		pr.SetURL(up)
 		pr.Out.Host = pr.In.Host // the upstream sees the name the client asked for
 		pr.SetXForwarded()
@@ -126,7 +128,7 @@ func forward(up *url.URL, transport http.RoundTripper, onError func(http.Respons
 			pr.Out.Header.Set("X-Forwarded-For", ip.String())
 			pr.Out.Header.Set(cfConnectingIP, ip.String())
 		}
-	}}
+	}})
 }
 
 // SetSiteSocket is where a site's route is served from: the serving process's

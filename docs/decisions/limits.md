@@ -105,9 +105,10 @@ WebSocket) the limit is ten minutes, as for a forwarded TCP connection.
 
 ## A proxied request is read and answered at the same time
 
-**Decided:** over HTTP/1.1 a proxied request is served in full duplex: the gate goes on reading
-the request's body while it writes the answer (`ResponseController.EnableFullDuplex`). HTTP/2
-needs nothing: both at once is how it works.
+**Decided:** over HTTP/1.1 a route's proxy serves its requests in full duplex: the gate goes on
+reading the request's body while it writes the answer (`ResponseController.EnableFullDuplex`).
+HTTP/2 needs nothing: both at once is how it works. It is the proxy's alone: an answer of the
+gate's own, such as the 404 for a host no route names, is served as the server serves any.
 
 **Why:** left to itself, Go's server closes a request's body as the answer begins, after reading
 what is left of it, up to 256 KiB, itself. The gate copies that body to the upstream in a
@@ -126,9 +127,24 @@ and the answer was cut off where it was: the client was sent an answer that ends
   body is the upstream's to read. The request then stops moving, and is ended as one that does
   ([above](#a-request-that-stops-moving-is-ended)).
 
-**In the code:** `host/gate/bounds.go` (`proxied`);
+**No body is read without a limit.** Once an answer is made, the server looks for the end of a
+body the handler left unread, up to 256 KiB of it, to keep the connection. A client that names a
+body and never sends it must not hold a connection by that, with its request's place given back.
+
+- **An answer of the gate's own** has that reading done as the answer is written, inside the
+  request and under its clock. That is why full duplex is not for those: told to read and answer
+  at once, the server would do the reading only after the handler had returned, with the clock
+  stopped. Found in review.
+- **A proxy** closes the body before it returns (`httputil.ReverseProxy` does), so the reading is
+  inside the request there too.
+- **What the server reads after the handler has returned** has a deadline, the ten seconds the
+  answer's last bytes have. Nothing of the gate's leaves a body to be read then; the deadline is
+  for the handler that one day would.
+
+**In the code:** `host/gate/bounds.go` (`duplex`, `proxied`), `host/gate/gate.go` (`NewProxy`);
 `TestAnAnswerBegunBeforeItsRequestWasReadToItsEndArrivesWhole`,
-`TestAClientAndAnUpstreamThatWaitForEachOtherAreEnded`.
+`TestAClientAndAnUpstreamThatWaitForEachOtherAreEnded`,
+`TestARequestsBodyIsNotReadAfterItsAnswerWithNoLimit`.
 
 ## Not decided here
 
