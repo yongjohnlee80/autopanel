@@ -77,6 +77,17 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      # A branch is compared with the commit it left main at, not with main as
+      # it is now. Against main's newest commit, a branch that is behind it is
+      # blamed for what main did since: each of main's later commits reads as
+      # the branch's own change, backwards (its new files deleted, its new
+      # tests gone). A branch that is up to date is compared with the same
+      # commit either way.
+      - name: the base is where the branch left main
+        run: |
+          left=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          echo "main is $BASE_SHA; the branch left it at $left"
+          echo "BASE_SHA=$left" >> "$GITHUB_ENV"
       - name: schema for the PostgreSQL tests
         run: |
           PGPASSWORD=ci-only-not-a-secret psql -h localhost -U postgres -d autopanel_test -c 'CREATE SCHEMA autopanel'
