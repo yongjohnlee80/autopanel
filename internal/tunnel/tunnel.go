@@ -78,7 +78,8 @@ type Dialer func(ctx context.Context, target string) (net.Conn, error)
 //
 // When ctx ends, the agent is stopping: it takes no new stream, and lets the
 // ones in flight finish for Drain. Serve returns when the last has ended, or
-// when Drain is over and what is left has been closed.
+// when Drain is over and what is left has been closed. Nothing of Serve runs
+// once it has returned.
 func Serve(ctx context.Context, conn net.Conn, dial Dialer, maxStreams int) error {
 	srv := &http.Server{
 		Handler:   http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveStream(w, r, dial) }),
@@ -88,14 +89,23 @@ func Serve(ctx context.Context, conn net.Conn, dial Dialer, maxStreams int) erro
 	srv.Protocols.SetUnencryptedHTTP2(true) // the bytes are HTTP/2 from the first one: conn is already the secured channel
 	l := &oneConn{done: make(chan struct{}), stopped: make(chan struct{})}
 	l.conn = &closeNotify{Conn: conn, closed: l.done}
+	stopped := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
+		defer close(stopped)
 		dctx, cancel := context.WithTimeout(context.Background(), Drain)
 		defer cancel()
 		_ = srv.Shutdown(dctx) // no new stream; it answers when none is left, or when Drain is over
 		_ = srv.Close()
 		_ = l.conn.Close()
 	})
-	defer stop()
+	// The stopping runs in a goroutine of the context's. Once it has begun,
+	// Serve waits for it: the connection ending is not that function ending,
+	// and a caller that goes on when Serve returns must not find it running.
+	defer func() {
+		if !stop() {
+			<-stopped
+		}
+	}()
 	err := srv.Serve(l)
 	<-l.done // Serve returns when the listener has nothing more; the connection may live on
 	_ = srv.Close()
