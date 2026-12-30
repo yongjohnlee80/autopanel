@@ -176,7 +176,7 @@ func TestTheOldestGoesBeyondTheHundred(t *testing.T) {
 			t.Fatalf("a hundred: the oldest is %q, used %d", r.state(all[0]), q.Used)
 		}
 		entries := func() int {
-			log, err := r.st.AuditLog(r.ctx, "drive.", 1000)
+			log, err := r.st.AuditLog(r.ctx, "", 1000)
 			r.must(err)
 			return len(log)
 		}
