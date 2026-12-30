@@ -225,9 +225,17 @@ func (s *Store) Length(ctx context.Context, object string) (int64, error) {
 	return 0, storage.ErrNoObject
 }
 
+// Remove deletes the object, and believes it only of a bucket that keeps no
+// versions. One that does, or once did, puts a delete marker over the object
+// and says so in its answer, at every delete: no other question is needed,
+// nor a right to ask one. A version's name in the answer proves nothing.
 func (s *Store) Remove(ctx context.Context, object string) error {
-	if _, err := s.client.DeleteObject(ctx, &awss3.DeleteObjectInput{Bucket: &s.bucket, Key: &object}); err != nil {
+	out, err := s.client.DeleteObject(ctx, &awss3.DeleteObjectInput{Bucket: &s.bucket, Key: &object})
+	if err != nil {
 		return failed("remove", object, err)
+	}
+	if aws.ToBool(out.DeleteMarker) {
+		return failed("remove", object, storage.ErrKeepsOld)
 	}
 	return nil
 }

@@ -30,6 +30,10 @@ var (
 	// ErrOrder: a part was given out of its turn. Parts go one after another
 	// from 1; nothing was sent.
 	ErrOrder = errors.New("drive storage: a part out of its turn")
+	// ErrKeepsOld: the bucket keeps what is removed from it, as an old
+	// version of the object. It then answers that it holds no such object,
+	// and still holds its bytes.
+	ErrKeepsOld = errors.New("drive storage: the bucket keeps old versions of its objects, so what is removed stays there; the drive needs a bucket that keeps none")
 )
 
 // A Store is a bucket.
@@ -54,6 +58,7 @@ type Store interface {
 	// holds none.
 	Length(ctx context.Context, object string) (int64, error)
 	// Remove deletes the object. It is done also when there was none.
+	// ErrKeepsOld when the bucket says that it only hid it.
 	Remove(ctx context.Context, object string) error
 
 	// Unfinished lists the uploads that were begun and neither finished nor

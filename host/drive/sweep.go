@@ -136,6 +136,10 @@ func (s *Server) Sweep(ctx context.Context) error {
 				return failed.err()
 			}
 			failed.add("a dead content", err)
+			if errors.Is(err, storage.ErrKeepsOld) {
+				// So it would be with each, and every delete leaves a marker.
+				return failed.err()
+			}
 			if err == nil {
 				removed++
 			}
@@ -321,8 +325,9 @@ func (s *Server) count(ctx context.Context, v *vault) error {
 
 // isContent reports whether an object's name has the form of a content's: 32
 // random bytes in small base32. No other program makes such a name by chance.
+// The last letter carries one bit of them, so it is an a or a q.
 func isContent(object string) bool {
-	return len(object) == 52 && only(object, "abcdefghijklmnopqrstuvwxyz234567")
+	return len(object) == 52 && only(object, "abcdefghijklmnopqrstuvwxyz234567") && only(object[51:], "aq")
 }
 
 // isTry reports whether it has the form Try gives its object.
