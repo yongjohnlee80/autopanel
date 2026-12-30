@@ -1,0 +1,64 @@
+# AutoPanel's drive: it encrypts members' files and moves them between the
+# gate and the bucket. It decides no right: it asks the core for each request,
+# on a socket only its user reaches, and is given the drive's key and the
+# bucket's credentials there. It keeps them in memory and writes nothing. The
+# core starts it while the drive is on (docs/decisions/drive.md).
+#
+# Its socket's directory belongs to the gate's group (autopanel), mode 2750, as
+# the site's does. This process is never in the gate's group.
+[Unit]
+Description=AutoPanel drive (encrypts members' files and keeps them in the bucket)
+After=network-online.target autopanel-core.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=autopanel-drive
+Group=autopanel-drive
+ExecStart=/usr/local/bin/autopanel --drive
+Restart=always
+RestartSec=2s
+# An upload under way is given up at a stop, and what it left in the bucket is
+# removed: within the time a check has, and a little.
+TimeoutStopSec=75s
+ExecStartPre=+/usr/bin/install -d -m 2750 -o autopanel-drive -g autopanel /run/autopanel-drive
+ReadWritePaths=-/run/autopanel-drive
+Environment=AUTOPANEL_DRIVE_SOCKET=/run/autopanel-drive/drive.sock
+Environment=AUTOPANEL_DRIVE_CORE_SOCKET=/run/autopanel-drive-core/core.sock
+# By arithmetic, not yet by measurement: 4 uploads of 8 MiB and 8 downloads of
+# 4 MiB are 64 MiB of the drive's own buffers.
+Environment=GOMEMLIMIT=160MiB
+MemoryMax=192M
+MemorySwapMax=0
+LimitNOFILE=1024
+LimitCORE=0
+TasksMax=128
+UMask=0077
+InaccessiblePaths=-/var/lib/autopanel -/etc/autopanel -/run/autopanel-core -/run/autopanel-link -/var/lib/autopanel-services
+# The bucket is somewhere on the network, so the unit can't name it: the
+# process itself dials that address alone.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources

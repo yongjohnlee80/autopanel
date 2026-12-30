@@ -56,6 +56,8 @@ CORE_UNIT=$UNIT_DIR/autopanel-core.service
 GATE_UNIT=$UNIT_DIR/autopanel-gate.service
 SITE_UNIT=$UNIT_DIR/autopanel-site.service   # the sites' serving process: the core starts it while a site exists
 SITE_USER=autopanel-site
+DRIVE_UNIT=$UNIT_DIR/autopanel-drive.service # the drive's process: the core starts it while the drive is on
+DRIVE_USER=autopanel-drive
 SITE_DIR=/var/lib/autopanel-site
 OLD_UNIT=$UNIT_DIR/autopanel.service   # the one service of v0.1.4 and earlier
 CONTROL_SOCK=/run/autopanel-core/control.sock
@@ -346,7 +348,7 @@ build_source() {
   ( cd "$TMP/src" && CGO_ENABLED=0 go build -trimpath \
       -ldflags "-s -w -X github.com/$REPO/app.Version=$WANT_VERSION" \
       -o "$TMP/build/autopanel" ./cmd/autopanel ) || die "the build failed; nothing was installed"
-  cp "$TMP/src/uninstall.sh" "$TMP/src/deploy/autopanel-core.service" "$TMP/src/deploy/autopanel-gate.service" "$TMP/src/deploy/autopanel-site.service" "$TMP/build/" \
+  cp "$TMP/src/uninstall.sh" "$TMP/src/deploy/autopanel-core.service" "$TMP/src/deploy/autopanel-gate.service" "$TMP/src/deploy/autopanel-site.service" "$TMP/src/deploy/autopanel-drive.service" "$TMP/build/" \
     || die "the source has no uninstall.sh or units"
   FILES=$TMP/build
   BINARY=$FILES/autopanel
@@ -381,6 +383,7 @@ fi
 [ -f "$FILES/autopanel-core.service" ] || die "autopanel-core.service is missing from $FILES"
 [ -f "$FILES/autopanel-gate.service" ] || die "autopanel-gate.service is missing from $FILES"
 [ -f "$FILES/autopanel-site.service" ] || die "autopanel-site.service is missing from $FILES"
+[ -f "$FILES/autopanel-drive.service" ] || die "autopanel-drive.service is missing from $FILES"
 [ -f "$FILES/uninstall.sh" ] || die "uninstall.sh is missing from $FILES"
 VERSION=$("$BINARY" --version 2>/dev/null) || die "$BINARY does not run on this host"
 # The binary must be the one asked for: compare the version token exactly.
@@ -412,6 +415,13 @@ else
   info "created system user $SITE_USER"
 fi
 install -d -m 0755 -o root -g root "$SITE_DIR"
+# The drive's process: a user of its own too, never in the gate's group.
+if id "$DRIVE_USER" >/dev/null 2>&1; then
+  info "user $DRIVE_USER exists"
+else
+  useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin "$DRIVE_USER"
+  info "created system user $DRIVE_USER"
+fi
 
 # --- 2. the binary and the units ---------------------------------------------
 
@@ -425,6 +435,7 @@ install -m 0755 "$BINARY" "$PREFIX_BIN/autopanel"
 install -m 0644 "$FILES/autopanel-core.service" "$CORE_UNIT"
 install -m 0644 "$FILES/autopanel-gate.service" "$GATE_UNIT"
 install -m 0644 "$FILES/autopanel-site.service" "$SITE_UNIT"
+install -m 0644 "$FILES/autopanel-drive.service" "$DRIVE_UNIT"
 DROPIN=$UNIT_DIR/autopanel-core.service.d/restart.conf
 if [ "$RESTART" = always ]; then
   rm -f "$DROPIN"
@@ -641,7 +652,8 @@ put_back() {
   systemctl disable --now autopanel-core >/dev/null 2>&1 || true
   systemctl stop autopanel-gate >/dev/null 2>&1 || true
   systemctl stop autopanel-site >/dev/null 2>&1 || true
-  rm -f "$CORE_UNIT" "$GATE_UNIT" "$SITE_UNIT"
+  systemctl stop autopanel-drive >/dev/null 2>&1 || true
+  rm -f "$CORE_UNIT" "$GATE_UNIT" "$SITE_UNIT" "$DRIVE_UNIT"
   rm -rf "$UNIT_DIR/autopanel-core.service.d"
   restore_store
   own_by_service
@@ -676,6 +688,8 @@ else
     # them again on the new binary. A site is down from here until then.
     systemctl stop autopanel-gate >/dev/null 2>&1 || true
     systemctl stop autopanel-site >/dev/null 2>&1 || true
+    # Before the core: an upload that is given up says so to it.
+    systemctl stop autopanel-drive >/dev/null 2>&1 || true
     # The core stops before its store is copied: a copy of a store in use
     # may be half a write.
     systemctl stop autopanel-core >/dev/null 2>&1 || true

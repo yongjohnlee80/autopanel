@@ -39,7 +39,12 @@ type Module struct {
 	people People
 	sw     Switch
 	bucket *Buckets // nil: no bucket can be set, and the drive can't be turned on
+	turned func(ctx context.Context)
 }
+
+// SetTurned gives the module what to call after the drive was turned on or
+// off: the host starts its process, or stops it.
+func (m *Module) SetTurned(turned func(ctx context.Context)) { m.turned = turned }
 
 // SetBuckets gives the module where the contents are kept.
 func (m *Module) SetBuckets(b *Buckets) { m.bucket = b }
@@ -325,7 +330,13 @@ func (m *Module) set(ctx context.Context, p State) (State, error) {
 			return State{}, err
 		}
 	}
-	return p, m.sw.Set(ctx, p.On)
+	if err := m.sw.Set(ctx, p.On); err != nil {
+		return State{}, err
+	}
+	if m.turned != nil {
+		m.turned(ctx)
+	}
+	return p, nil
 }
 
 func (m *Module) settings(ctx context.Context) (Settings, error) {

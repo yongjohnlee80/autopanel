@@ -65,6 +65,12 @@ var ErrNoTool = errors.New("hostcmd: the host has no such tool")
 // Run runs tool with args and returns what it printed. A failed run's error
 // carries the tool's own message.
 func Run(ctx context.Context, tool Tool, args ...string) ([]byte, error) {
+	return Feed(ctx, tool, nil, args...)
+}
+
+// Feed is Run with input on the tool's standard input: where a secret goes,
+// since a tool's arguments are there for every user of the host to read.
+func Feed(ctx context.Context, tool Tool, input []byte, args ...string) ([]byte, error) {
 	if tool.path == "" {
 		return nil, ErrNoTool
 	}
@@ -77,6 +83,9 @@ func Run(ctx context.Context, tool Tool, args ...string) ([]byte, error) {
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C", "LC_ALL=C"}
 	var out, errOut bounded
 	cmd.Stdout, cmd.Stderr = &out, &errOut
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
 	err := cmd.Run()
 	switch {
 	case err == nil:

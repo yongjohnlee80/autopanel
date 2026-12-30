@@ -89,7 +89,7 @@ func New(c Config) (*Store, error) {
 		BaseEndpoint:               aws.String(c.Endpoint),
 		UsePathStyle:               c.PathStyle,
 		Credentials:                credentials.NewStaticCredentialsProvider(c.KeyID, c.Secret, ""),
-		HTTPClient:                 &http.Client{Transport: rt},
+		HTTPClient:                 &http.Client{Transport: rt, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, // a bucket is where it was said to be
 		RetryMaxAttempts:           attempts,
 		RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired,
 		ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired,
