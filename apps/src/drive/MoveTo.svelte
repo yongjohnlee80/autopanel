@@ -26,11 +26,12 @@
 
   async function here() {
     if (busy) return;
+    const shut = close; // now: by the time of the answer it can be another question's
     busy = true;
     failed = '';
     try {
       await done(folder.at.folder);
-      close();
+      shut();
     } catch (e) {
       failed = say(e);
       busy = false;

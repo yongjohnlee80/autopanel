@@ -16,11 +16,12 @@
   async function submit(e) {
     e.preventDefault();
     if (busy) return;
+    const shut = close; // now: by the time of the answer it can be another question's
     busy = true;
     failed = '';
     try {
       await done(given);
-      close();
+      shut();
     } catch (err) {
       failed = say(err);
       busy = false;
