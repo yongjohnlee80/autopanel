@@ -28,6 +28,9 @@ type fakeStore struct {
 	domains []string
 	owned   map[string]map[string]Owned
 	dkim    map[string]map[string]DKIMRow
+	dkimErr error            // what DKIM answers, when set
+	domsErr error            // what Domains answers, when set
+	ownErr  error            // what Owned answers, when set
 	users   map[string]int64 // the users a join may name, by name
 	boxes   []Box
 	boxSeq  int // the next join's id: never given twice, as the store's are not
@@ -141,6 +144,9 @@ func (f *fakeStore) SetBootstrapped(_ context.Context, at int64) error {
 func (f *fakeStore) Domains(context.Context) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.domsErr != nil {
+		return nil, f.domsErr
+	}
 	return slices.Clone(f.domains), nil
 }
 func (f *fakeStore) AddDomain(_ context.Context, n string) error {
@@ -159,6 +165,9 @@ func (f *fakeStore) RemoveDomain(_ context.Context, n string) error {
 func (f *fakeStore) Owned(_ context.Context, owner string) ([]Owned, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.ownErr != nil {
+		return nil, f.ownErr
+	}
 	var out []Owned
 	for _, o := range f.owned[owner] {
 		out = append(out, o)
@@ -187,6 +196,9 @@ func (f *fakeStore) DeleteOwned(_ context.Context, owner, name, typ string) erro
 func (f *fakeStore) DKIM(_ context.Context, d string) ([]DKIMRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.dkimErr != nil {
+		return nil, f.dkimErr
+	}
 	var out []DKIMRow
 	for _, r := range f.dkim[d] {
 		out = append(out, r)
@@ -359,6 +371,7 @@ func (s *fakeStacks) Restart(context.Context, string) error {
 }
 
 type fakeHost struct {
+	ipErr      error    // what PublicIPv4 answers, when set
 	journal    []string // what the stack printed
 	definition []byte
 	loopback   int // InstallLoopback calls
@@ -387,7 +400,12 @@ func (h *fakeHost) Journal(context.Context, time.Time) ([]string, error) {
 func (h *fakeHost) Forwarder(context.Context, string) (string, error) {
 	return "10.89.0.0/24", nil
 }
-func (h *fakeHost) PublicIPv4(context.Context) (string, error) { return "192.0.2.10", nil }
+func (h *fakeHost) PublicIPv4(context.Context) (string, error) {
+	if h.ipErr != nil {
+		return "", h.ipErr
+	}
+	return "192.0.2.10", nil
+}
 
 func (h *fakeHost) ReverseNames(context.Context, string) ([]string, error) {
 	h.mu.Lock()
