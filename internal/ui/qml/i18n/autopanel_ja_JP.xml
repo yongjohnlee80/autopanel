@@ -3907,6 +3907,46 @@
         <source>%1 no longer forwards</source>
         <translation>%1 は転送しなくなりました</translation>
     </message>
+    <message id="autopanel.button.mail.user">
+        <source>User…</source>
+        <translation>ユーザー(&amp;U)…</translation>
+    </message>
+    <message id="autopanel.tip.mail.accountUser">
+        <source>Join the selected mailbox to a user of AutoPanel, or end the join. One mailbox a user, and one user a mailbox</source>
+        <translation>選択したメールボックスを AutoPanel のユーザーに結び付けるか、結び付けを終了します。ユーザーごとにメールボックスは一つ、メールボックスごとにユーザーは一人です</translation>
+    </message>
+    <message id="autopanel.label.mail.user">
+        <source>User</source>
+        <translation>ユーザー</translation>
+    </message>
+    <message id="autopanel.value.mail.joinNotWhole">
+        <source>%1 (this join opens nothing: end it, then join again)</source>
+        <translation>%1（この結び付けは機能していません。終了してから、もう一度結び付けてください）</translation>
+    </message>
+    <message id="autopanel.value.mail.joinGone">
+        <source>%1 (the mail server no longer has this mailbox: end the join)</source>
+        <translation>%1（メールサーバーにこのメールボックスはもうありません。結び付けを終了してください）</translation>
+    </message>
+    <message id="autopanel.title.prompt.mailUser">
+        <source>Mailbox's user</source>
+        <translation>メールボックスのユーザー</translation>
+    </message>
+    <message id="autopanel.label.prompt.mailUser">
+        <source>The user of AutoPanel this mailbox belongs to (a user's name; empty to end the join):</source>
+        <translation>このメールボックスの持ち主となる AutoPanel のユーザー（ユーザー名。空欄で結び付けを終了）：</translation>
+    </message>
+    <message id="autopanel.notice.mail.joined">
+        <source>%1 is now %2's mailbox</source>
+        <translation>%1 は %2 のメールボックスになりました</translation>
+    </message>
+    <message id="autopanel.notice.mail.unjoined">
+        <source>%1 is no longer joined to a user</source>
+        <translation>%1 はどのユーザーにも結び付けられなくなりました</translation>
+    </message>
+    <message id="autopanel.notice.mail.joinedOther">
+        <source>This mailbox is joined to %1: end that join first (an empty line), then join again</source>
+        <translation>このメールボックスは %1 に結び付けられています。先にその結び付けを終了し（空欄）、もう一度結び付けてください</translation>
+    </message>
     <message id="autopanel.notice.mail.forwardOther">
         <source>This account has a Sieve script of its own in the mail server: forwarding is set there, and AutoPanel does not change it</source>
         <translation>このアカウントにはメールサーバー上に独自の Sieve スクリプトがあります。転送はそこで設定され、AutoPanel は変更しません</translation>

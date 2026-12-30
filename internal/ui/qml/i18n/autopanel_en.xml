@@ -3907,6 +3907,46 @@
         <source>%1 no longer forwards</source>
         <translation>%1 no longer forwards</translation>
     </message>
+    <message id="autopanel.button.mail.user">
+        <source>User…</source>
+        <translation>&amp;User…</translation>
+    </message>
+    <message id="autopanel.tip.mail.accountUser">
+        <source>Join the selected mailbox to a user of AutoPanel, or end the join. One mailbox a user, and one user a mailbox</source>
+        <translation>Join the selected mailbox to a user of AutoPanel, or end the join. One mailbox a user, and one user a mailbox</translation>
+    </message>
+    <message id="autopanel.label.mail.user">
+        <source>User</source>
+        <translation>User</translation>
+    </message>
+    <message id="autopanel.value.mail.joinNotWhole">
+        <source>%1 (this join opens nothing: end it, then join again)</source>
+        <translation>%1 (this join opens nothing: end it, then join again)</translation>
+    </message>
+    <message id="autopanel.value.mail.joinGone">
+        <source>%1 (the mail server no longer has this mailbox: end the join)</source>
+        <translation>%1 (the mail server no longer has this mailbox: end the join)</translation>
+    </message>
+    <message id="autopanel.title.prompt.mailUser">
+        <source>Mailbox's user</source>
+        <translation>Mailbox's user</translation>
+    </message>
+    <message id="autopanel.label.prompt.mailUser">
+        <source>The user of AutoPanel this mailbox belongs to (a user's name; empty to end the join):</source>
+        <translation>The user of AutoPanel this mailbox belongs to (a user's name; empty to end the join):</translation>
+    </message>
+    <message id="autopanel.notice.mail.joined">
+        <source>%1 is now %2's mailbox</source>
+        <translation>%1 is now %2's mailbox</translation>
+    </message>
+    <message id="autopanel.notice.mail.unjoined">
+        <source>%1 is no longer joined to a user</source>
+        <translation>%1 is no longer joined to a user</translation>
+    </message>
+    <message id="autopanel.notice.mail.joinedOther">
+        <source>This mailbox is joined to %1: end that join first (an empty line), then join again</source>
+        <translation>This mailbox is joined to %1: end that join first (an empty line), then join again</translation>
+    </message>
     <message id="autopanel.notice.mail.forwardOther">
         <source>This account has a Sieve script of its own in the mail server: forwarding is set there, and AutoPanel does not change it</source>
         <translation>This account has a Sieve script of its own in the mail server: forwarding is set there, and AutoPanel does not change it</translation>

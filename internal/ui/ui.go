@@ -316,6 +316,10 @@ type Client interface {
 	// MailSetForward has an account's mail sent on to these addresses,
 	// keeping a copy in its mailbox or not; none turns forwarding off.
 	MailSetForward(ctx context.Context, address string, to []string, keep bool) (mail.AccountView, error)
+	// MailJoin joins a user of AutoPanel to a mail account, and MailUnjoin
+	// ends that user's join of it: an administrator's, as the daemon decides.
+	MailJoin(ctx context.Context, address, user string) (mail.JoinView, error)
+	MailUnjoin(ctx context.Context, address, user string) error
 
 	// The Sites menu. Each is a verb of the daemon's (site.*). Listing the
 	// sites and reading or changing one is an administrator's; a site's

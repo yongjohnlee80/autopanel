@@ -256,7 +256,24 @@ func (h *host) mailAccountDetail() string {
 		[2]string{"autopanel.label.mail.used", sizeText(a.Used)},
 		[2]string{"autopanel.label.mail.aliases", orDash(aliases)},
 		[2]string{"autopanel.label.mail.forward", forwardText(h, a)},
+		[2]string{"autopanel.label.mail.user", userText(h, a)},
 		[2]string{"autopanel.label.mail.signIn", accountState(h, a.Disabled)})
+}
+
+// userText is whose mailbox an account is: the joined user's name, with a
+// word more when the mail server no longer lists the account, or the join is
+// in any state but joined: such a join opens nothing and is an
+// administrator's to end.
+func userText(h *host, a mail.AccountView) string {
+	switch {
+	case a.User == "":
+		return orDash("")
+	case a.Gone:
+		return h.trf("autopanel.value.mail.joinGone", a.User)
+	case a.Join != mail.BoxJoined:
+		return h.trf("autopanel.value.mail.joinNotWhole", a.User)
+	}
+	return a.User
 }
 
 // mailServerRows are Mail › Server's facts, a row each (a problem a row of
@@ -856,6 +873,59 @@ func (h *host) mailAccountForward(row int) error {
 				h.say(h.trf("autopanel.notice.mail.forwardOff", addr))
 			} else {
 				h.say(h.trf("autopanel.notice.mail.forwardSet", addr, strings.Join(to, ", ")))
+			}
+			h.loadMail()
+		})
+		return nil
+	})
+}
+
+// mailAccountUser says whose the selected mailbox is: the name of a user of
+// AutoPanel joins it to that user, and an empty line ends the join. A mailbox
+// that is one user's is not given to another in one answer: its join is ended
+// first, so that each answer is one change and none is left half made.
+func (h *host) mailAccountUser(row int) error {
+	if row < 0 || row >= len(h.mail.accountList) {
+		h.say(h.tr("autopanel.notice.mail.none"))
+		return nil
+	}
+	a := h.mail.accountList[row]
+	addr, was := a.Address, a.User
+	return h.prompt("autopanel.title.prompt.mailUser", "autopanel.label.prompt.mailUser", was, func(text string) error {
+		user := strings.TrimSpace(text)
+		switch {
+		case user == was && a.Join == mail.BoxJoined, user == "" && was == "":
+			h.promptDone() // as it is
+			return nil
+		case user != "" && was != "":
+			// Another user's name, or the same one over a join that is not
+			// whole: either way the join that is there is ended first.
+			h.promptRefused(h.trf("autopanel.notice.mail.joinedOther", was))
+			return nil
+		case h.busy:
+			h.promptRefused(h.tr("autopanel.notice.app.busy"))
+			return nil
+		}
+		h.busy = true
+		h.background(func(ctx context.Context) error {
+			if user == "" {
+				// The user's name with the address: two joins may have been
+				// made at one address, and the selected row is one of them.
+				return h.client.MailUnjoin(ctx, addr, was)
+			}
+			_, err := h.client.MailJoin(ctx, addr, user)
+			return err
+		}, func(err error) {
+			h.busy = false
+			if err != nil {
+				h.promptRefused(h.trf("autopanel.notice.app.error", err.Error()))
+				return
+			}
+			h.promptDone()
+			if user == "" {
+				h.say(h.trf("autopanel.notice.mail.unjoined", addr))
+			} else {
+				h.say(h.trf("autopanel.notice.mail.joined", addr, user))
 			}
 			h.loadMail()
 		})

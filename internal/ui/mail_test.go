@@ -630,6 +630,110 @@ func TestAnAccountsMailIsForwarded(t *testing.T) {
 	f.mu.Unlock()
 }
 
+func (f *fakeClient) MailJoin(_ context.Context, address, user string) (mail.JoinView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mail.asks = append(f.mail.asks, "join "+address+" "+user)
+	if user == "nobody" {
+		return mail.JoinView{}, errors.New("no user of that name")
+	}
+	for i := range f.mail.accounts {
+		if a := &f.mail.accounts[i]; a.Address == address {
+			a.User, a.Join = user, mail.BoxJoined
+			return mail.JoinView{Address: address, User: user, State: mail.BoxJoined}, nil
+		}
+	}
+	return mail.JoinView{}, errors.New("no such account")
+}
+
+func (f *fakeClient) MailUnjoin(_ context.Context, address, user string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mail.asks = append(f.mail.asks, "unjoin "+address+" "+user)
+	for i := range f.mail.accounts {
+		if a := &f.mail.accounts[i]; a.Address == address && a.User == user {
+			a.User, a.Join = "", ""
+			return nil
+		}
+	}
+	return errors.New("no such account")
+}
+
+// TestAMailboxIsJoinedToAUser: u on Mail › Accounts joins the selected
+// mailbox to a user of AutoPanel, by name, and the pane then says whose it
+// is. A refusal of the daemon's is said in the prompt, which stays. A mailbox
+// that is one user's is not given to another in one answer; an empty line ends
+// the join; and a join that is not whole is said so, and only ended.
+func TestAMailboxIsJoinedToAUser(t *testing.T) {
+	f := withMail()
+	h, s := startHost(t, f)
+	s.WaitForText(t, "CA LE staging")
+	run(t, h, h.openMailAccounts)
+	s.WaitForText(t, "ana@example.com")
+	clear := func(text string) {
+		for range len(text) {
+			s.Keys(t, backspace)
+		}
+	}
+
+	s.Keys(t, decltest.Rune('u'))
+	s.WaitForText(t, "The user of AutoPanel this mailbox belongs to")
+	s.Keys(t, decltest.Type("nobody")...)
+	s.Keys(t, enter)
+	waitMailAsked(t, s, f, "join ana@example.com nobody")
+	s.WaitForText(t, "no user of that name")
+	clear("nobody")
+	s.Keys(t, decltest.Type("mia")...)
+	s.Keys(t, enter)
+	waitMailAsked(t, s, f, "join ana@example.com mia")
+	s.WaitForText(t, "ana@example.com is now mia's mailbox")
+
+	// One user's: another name is refused here, and nothing is asked of the daemon.
+	s.Keys(t, decltest.Rune('u'))
+	s.WaitForText(t, "The user of AutoPanel this mailbox belongs to")
+	clear("mia")
+	s.Keys(t, decltest.Type("noa")...)
+	s.Keys(t, enter)
+	s.WaitForText(t, "This mailbox is joined to mia")
+	clear("noa")
+	// An empty line ends the join, which is named by its user as well.
+	s.Keys(t, enter)
+	waitMailAsked(t, s, f, "unjoin ana@example.com mia")
+	s.WaitForText(t, "ana@example.com is no longer joined to a user")
+	for _, ask := range f.mailAsked() {
+		if strings.HasPrefix(ask, "join ana@example.com noa") {
+			t.Errorf("a mailbox that was one user's was given to another in one answer: %s", ask)
+		}
+	}
+
+	// A join whose account the mail server no longer has: said beside the name.
+	f.mu.Lock()
+	f.mail.accounts[0].User, f.mail.accounts[0].Join, f.mail.accounts[0].Gone = "mia", mail.BoxJoined, true
+	f.mu.Unlock()
+	run(t, h, h.openMailAccounts)
+	s.WaitForText(t, "mia (the mail server no longer has")
+
+	// A join that is not whole: said beside the name, and the same name again
+	// does not make it whole.
+	f.mu.Lock()
+	f.mail.accounts[0].User, f.mail.accounts[0].Join, f.mail.accounts[0].Gone = "mia", mail.BoxBroken, false
+	n := len(f.mail.asks)
+	f.mu.Unlock()
+	run(t, h, h.openMailAccounts)
+	s.WaitForText(t, "mia (this join opens nothing")
+	s.Keys(t, decltest.Rune('u'))
+	s.WaitForText(t, "The user of AutoPanel this mailbox belongs to")
+	s.Keys(t, enter)
+	s.WaitForText(t, "This mailbox is joined to mia")
+	f.mu.Lock()
+	for _, ask := range f.mail.asks[n:] {
+		if strings.HasPrefix(ask, "join") || strings.HasPrefix(ask, "unjoin") {
+			t.Errorf("a join that is not whole was changed by its own name: %s", ask)
+		}
+	}
+	f.mu.Unlock()
+}
+
 func (f *fakeClient) MailRepairCheck(context.Context) (mail.Diagnosis, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

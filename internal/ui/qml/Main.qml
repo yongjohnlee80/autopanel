@@ -875,6 +875,7 @@ Window {
         Shortcut { sequence: "i"; onActivated: App.mailAccountAliases(mailAccountsTable.currentIndex) }
         Shortcut { sequence: "w"; onActivated: App.mailAccountForward(mailAccountsTable.currentIndex) }
         Shortcut { sequence: "c"; onActivated: App.mailForwardKeep(mailAccountsTable.currentIndex) }
+        Shortcut { sequence: "u"; onActivated: App.mailAccountUser(mailAccountsTable.currentIndex) }
         Flex {
             direction: Tui.Vertical
             Split {
@@ -927,6 +928,8 @@ Window {
                 Button { text: qsTrId("autopanel.button.mail.forward"); toolTipText: App.tipMailAccountForward; onClicked: App.mailAccountForward(mailAccountsTable.currentIndex) }
                 Text { text: " " }
                 Button { text: qsTrId("autopanel.button.mail.forwardKeep"); toolTipText: App.tipMailForwardKeep; onClicked: App.mailForwardKeep(mailAccountsTable.currentIndex) }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.mail.user"); toolTipText: App.tipMailAccountUser; onClicked: App.mailAccountUser(mailAccountsTable.currentIndex) }
                 Text { text: " "; Layout.fillWidth: true }
             }
             Flex {
