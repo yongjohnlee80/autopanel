@@ -2,11 +2,14 @@
   // The drive's page: its lists, and what is done to one entry at a time. After
   // every change the list is read again: the page shows what the core answered,
   // never what it expects.
-  import { onMount, untrack } from 'svelte';
-  import { fileAt, Folder, folderAt, may, where } from './folder.js';
+  import { onDestroy, onMount, untrack } from 'svelte';
+  import { fileAt, fileNamed, Folder, folderAt, may, where } from './folder.js';
+  import { Queue, State } from './queue.js';
   import words from './words/index.js';
   import Ask from './Ask.svelte';
   import MoveTo from './MoveTo.svelte';
+  import Sending from './Sending.svelte';
+  import Versions from './Versions.svelte';
 
   let { session, speech, router, path } = $props();
   const own = $derived(speech.with(words));
@@ -17,6 +20,16 @@
   const folder = new Folder(call, () => seen++);
   const list = $derived((seen, { at: folder.at, path: folder.path, nodes: folder.nodes, next: folder.next, state: folder.state, error: folder.error }));
   const at = $derived(where(path));
+
+  let moved = $state(0); // the same for the queue
+  let shown = 0; // how many files of the queue the list has been read for
+  const queue = new Queue(call, (...a) => session.put(...a), () => {
+    moved++;
+    arrived();
+  });
+  const files = $derived((moved, queue.files.map((f) => ({ ...f, of: f }))));
+  let picker = $state(null);
+  let over = $state(false); // files are held over the page
   let quota = $state(null);
   let ask = $state.raw(null); // the question that is open: {act, entry, folder, done, close}
   let told = $state(''); // what was done, for a person who can't see it
@@ -39,8 +52,64 @@
       failed = '';
       figures();
       if (at) folder.again();
+      queue.back();
     });
   });
+  onDestroy(() => queue.files.forEach((f) => queue.stop(f))); // signed out: nobody is there to be told
+
+  // Closing the tab would leave something undone: the browser asks first.
+  $effect(() => {
+    if (!(moved, queue.busy)) return;
+    const stay = (e) => e.preventDefault();
+    addEventListener('beforeunload', stay);
+    return () => removeEventListener('beforeunload', stay);
+  });
+
+  // Reads the list again for what has arrived: once the queue rests, or after ten
+  // files, since each reading is a request that the queue could use.
+  function arrived() {
+    const done = queue.files.filter((f) => f.state === State.done).length;
+    if (done < shown) shown = done; // the list of them was cleared
+    if (done === shown || (done - shown < 10 && queue.files.some((f) => f.state === State.sending || f.state === State.waiting))) return;
+    shown = done;
+    if (at) folder.again();
+    figures();
+  }
+
+  function send(chosen) {
+    failed = '';
+    const none = queue.add(chosen, at.folder);
+    if (none) failed = t('too_many_files', { n: none });
+  }
+
+  function picked() {
+    send(picker.files);
+    picker.value = ''; // the same file can be picked again
+  }
+
+  const holdsFiles = (e) => sends && e.dataTransfer?.types.includes('Files');
+
+  function held(e) {
+    if (!holdsFiles(e)) return;
+    e.preventDefault();
+    over = true;
+  }
+
+  function left(e) {
+    if (!e.currentTarget.contains(e.relatedTarget)) over = false;
+  }
+
+  function drop(e) {
+    over = false;
+    if (!holdsFiles(e)) return;
+    e.preventDefault();
+    const items = [...e.dataTransfer.items].filter((i) => i.kind === 'file');
+    const chosen = items.filter((i) => !i.webkitGetAsEntry?.()?.isDirectory).map((i) => i.getAsFile()).filter(Boolean);
+    if (chosen.length) send(chosen);
+    if (chosen.length < items.length) failed = t('no_folders_sent');
+  }
+
+  const sends = $derived(at && at.of === '' && list.state !== 'failed');
 
   const title = $derived.by(() => {
     if (!at) return t('no_such');
@@ -92,6 +161,7 @@
     add: (q, name) => change('drive.folder.add', { folder: q.folder || undefined, name }, t('added', { name }), true),
     rename: (q, name) => change('drive.node.rename', { id: q.entry.id, name }, t('renamed', { name }), true),
     purge: (q) => change('drive.node.purge', { id: q.entry.id }, t('purged', { name: q.entry.name }), true),
+    versions: (q, content) => change('drive.node.previous.restore', { id: q.entry.id, content }, t('brought_back', { name: q.entry.name }), true),
     move: (q, to) => change('drive.node.move', { id: q.entry.id, to: to || undefined }, t('moved', { name: q.entry.name }), true),
   };
 
@@ -118,7 +188,7 @@
   <a href="/drive/shared" onclick={router.click} aria-current={at?.of === 'shared' ? 'page' : undefined}>{t('shared')}</a>
   <a href="/drive/trash" onclick={router.click} aria-current={at?.of === 'trash' ? 'page' : undefined}>{t('trash')}</a>
 </nav>
-<main class="wide">
+<main class={['wide', over && 'over-it']} ondragover={held} ondragleave={left} ondrop={drop}>
   {#if at?.folder && list.path.length > 1}
     <nav aria-label={t('way')}>
       <ol class="way">
@@ -130,8 +200,12 @@
   {/if}
   <div class="top">
     <h1><bdi>{title}</bdi></h1>
-    {#if at && at.of === '' && list.state !== 'failed'}
-      <button class="quiet" onclick={() => question('add')}>{t('new_folder')}</button>
+    {#if sends}
+      <span class="acts">
+        <button onclick={() => picker.click()}>{t('send_files')}</button>
+        <button class="quiet" onclick={() => question('add')}>{t('new_folder')}</button>
+        <input bind:this={picker} type="file" multiple hidden aria-label={t('send_files')} onchange={picked}>
+      </span>
     {/if}
   </div>
   {#if quota}
@@ -142,6 +216,8 @@
   {#if undo}
     <p class="done"><span>{t('trashed', { name: undo.name })}</span> <button class="quiet" onclick={() => putBack(undo)}>{t('undo')}</button></p>
   {/if}
+
+  <Sending speech={own} {queue} {files} there={(where, name) => fileNamed(call, where, name).catch(() => null)} />
 
   {#if !at}
     <p><a href="/drive" onclick={router.click}>{t('my_files')}</a></p>
@@ -170,6 +246,7 @@
             <span class="acts">
               {#if may(entry, at).rename}<button class="quiet" aria-label={t('rename_it', { name: entry.name })} onclick={() => question('rename', entry)}>{t('rename')}</button>{/if}
               {#if may(entry, at).move}<button class="quiet" aria-label={t('move_it', { name: entry.name })} onclick={() => question('move', entry)}>{t('move')}</button>{/if}
+              {#if may(entry, at).versions}<button class="quiet" aria-label={t('versions_of', { name: entry.name })} onclick={() => question('versions', entry)}>{t('versions')}</button>{/if}
               {#if may(entry, at).trash}<button class="quiet" aria-label={t('remove_it', { name: entry.name })} onclick={() => trash(entry)}>{t('remove')}</button>{/if}
               {#if may(entry, at).restore}<button class="quiet" aria-label={t('restore_it', { name: entry.name })} onclick={() => putBack(entry)}>{t('restore')}</button>{/if}
               {#if may(entry, at).purge}<button class="quiet" aria-label={t('purge_it', { name: entry.name })} onclick={() => question('purge', entry)}>{t('purge')}</button>{/if}
@@ -191,6 +268,8 @@
   {#key ask}
     {#if ask.act === 'move'}
       <MoveTo {session} speech={own} {call} question={ask} from={list.path} />
+    {:else if ask.act === 'versions'}
+      <Versions {session} speech={own} {call} question={ask} />
     {:else}
       <Ask {session} speech={own} question={ask} />
     {/if}

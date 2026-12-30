@@ -49,7 +49,7 @@ export class Queue {
     const room = Math.max(0, MOST - this.files.filter((f) => f.state === State.waiting || f.state === State.asking).length);
     const list = [...files];
     for (const file of list.slice(0, room)) {
-      this.files.push({ key: this.#next++, file, folder, name: file.name, size: file.size, state: State.waiting, sent: 0, ticket: '', target: null, error: null, outcome: null, stopped: false, tries: 0, rests: false, renewed: false, why: null, abort: null });
+      this.files.push({ key: this.#next++, file, folder, name: file.name, size: file.size, state: State.waiting, sent: 0, asked: 0, ticket: '', target: null, error: null, outcome: null, stopped: false, tries: 0, rests: false, renewed: false, why: null, abort: null });
     }
     this.#pump();
     return Math.max(0, list.length - room);
@@ -194,8 +194,10 @@ export class Queue {
   #notBegun(f, e) {
     if (f.stopped) this.#set(f, State.stopped);
     else if (this.#everyones(e)) this.#set(f, State.waiting);
-    else if (e.name === 'drive.name_taken') this.#set(f, State.asking);
-    else if (f.target?.file && (e.name === 'drive.not_found' || e.name === 'drive.trashed')) {
+    else if (e.name === 'drive.name_taken') {
+      f.asked++;
+      this.#set(f, State.asking);
+    } else if (f.target?.file && (e.name === 'drive.not_found' || e.name === 'drive.trashed')) {
       f.target = null; // the file to replace is gone: asked for by its name once more
       this.#set(f, State.waiting);
     } else if (e.status === 0 || e.name === 'drive.busy' || e.status === 503) this.#rest(f);

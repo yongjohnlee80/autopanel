@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fileAt, Folder, folderAt, may, where } from '../src/drive/folder.js';
+import { fileAt, fileNamed, Folder, folderAt, may, where } from '../src/drive/folder.js';
 
 const entry = (id, more) => ({ id, kind: 'file', name: `f${id}`, mine: true, write: true, ...more });
 const later = () => {
@@ -23,10 +23,11 @@ test('an address names one list or none', () => {
 test('what is offered is what the core allows', () => {
   const root = where('/drive'), inside = where('/drive/folder/3'), shared = where('/drive/shared'), trash = where('/drive/trash');
   const theirs = (write) => entry(1, { mine: false, write, owner: 'bob' });
-  assert.deepEqual(may(entry(1), root), { rename: true, move: true, trash: true });
-  assert.deepEqual(may(theirs(true), inside), { rename: true, move: true, trash: false });
-  assert.deepEqual(may(theirs(false), inside), { rename: false, move: false, trash: false });
-  assert.deepEqual(may(theirs(true), shared), { rename: false, move: false, trash: false });
+  assert.deepEqual(may(entry(1), root), { rename: true, move: true, trash: true, versions: true });
+  assert.equal(may(entry(1, { kind: 'folder' }), root).versions, false);
+  assert.deepEqual(may(theirs(true), inside), { rename: true, move: true, trash: false, versions: false });
+  assert.deepEqual(may(theirs(false), inside), { rename: false, move: false, trash: false, versions: false });
+  assert.deepEqual(may(theirs(true), shared), { rename: false, move: false, trash: false, versions: false });
   assert.deepEqual(may(entry(1), trash), { restore: true, purge: true });
 });
 
@@ -86,4 +87,15 @@ test('more is not asked for twice at once', async () => {
   wait.ok({ path: [], nodes: [entry(2)] });
   await one;
   assert.deepEqual([n, f.nodes.length], [2, 2]);
+});
+
+test('the file that has a name is found on any page of its folder; a folder of the name is none to replace', async () => {
+  const pages = { '': { nodes: [entry(1, { name: 'A.txt' }), entry(2, { kind: 'folder', name: 'dir' })], next: 'x' }, x: { nodes: [entry(3, { name: 'Caf\u00e9.txt' })] } };
+  const asked = [];
+  const call = async (verb, p) => { asked.push(p.after ?? ''); return pages[p.after ?? '']; };
+  assert.equal((await fileNamed(call, 7, 'a.TXT')).id, 1);
+  assert.deepEqual(asked, ['']);
+  assert.equal((await fileNamed(call, 7, 'cafe\u0301.txt')).id, 3);
+  assert.equal(await fileNamed(call, 7, 'DIR'), null);
+  assert.equal(await fileNamed(call, 7, 'none'), null);
 });

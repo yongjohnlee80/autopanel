@@ -20,7 +20,22 @@ export function may(entry, at) {
   // One that is shared by itself is its owner's to name; one in a shared folder
   // is named and moved by whoever may change that folder.
   const change = entry.mine || (at.of === '' && at.folder !== 0 && entry.write);
-  return { rename: change, move: change, trash: entry.mine };
+  return { rename: change, move: change, trash: entry.mine, versions: entry.mine && entry.kind === 'file' };
+}
+
+/** The file of a folder that has a name, or null: none, or a folder has it. The
+ *  core tells names apart as this does, but for rare letters; then none is found
+ *  and a file is not offered to be replaced. */
+export async function fileNamed(call, folder, name) {
+  const same = (n) => n.normalize('NFC').toLowerCase() === name.normalize('NFC').toLowerCase();
+  let after;
+  do {
+    const page = await call('drive.list', { folder: folder || undefined, after });
+    const n = page.nodes.find((x) => same(x.name));
+    if (n) return n.kind === 'file' ? n : null;
+    after = page.next;
+  } while (after);
+  return null;
 }
 
 /** A list, read a page at a time. changed is run after every step of it. */
