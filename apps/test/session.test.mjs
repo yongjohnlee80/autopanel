@@ -74,7 +74,7 @@ test('signing out forgets the token also when the host does not answer', async (
 
 test('what the page says of a refusal', async () => {
   const of = async (...a) => say(await new Session(host(a).fetch).call('a.b').catch((e) => e));
-  assert.equal(await of(401, refused('auth.bad_login', 'wrong user, passphrase or code')), 'That name, passphrase or code is not right.');
+  assert.equal(await of(401, refused('auth.bad_login', 'wrong user, passphrase or code')), 'That name, passphrase or code is not right, or the last try was too recent. Wait a little, then try again.');
   assert.equal(await of(429, refused('app.login_rate'), { 'Retry-After': '12' }), 'Too many tries from this address. Try again in 12 seconds.');
   assert.equal(await of(400, refused('auth.weak', 'that passphrase is too easy to guess')), 'That passphrase is too easy to guess.');
   assert.equal(await of(502, 'not the core\'s'), 'The server answered 502.');
