@@ -130,8 +130,14 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(mine(module.Contract{Verb: "drive.quota", Result: "{allowed, used, reserved, trash, kept, nodes}",
 			Doc: "Your drive's figures, in bytes: what it may hold, what it holds, what uploads under way have reserved, and what you could purge: the trash, and the old contents of replaced files."}), m.quota),
 
-		module.Handle(mine(module.Contract{Verb: "drive.upload.begin", Mutates: true, Param: "{folder?, name, replace?, size} or {file, size}", Result: "{ticket}",
-			Doc: "Asks to upload a file of exactly size bytes into a folder you may change (none: the root of your drive), or a new content for the file you may change. replace: true puts it in the place of a file of that name. The ticket is good once, in this session, for 15 minutes: PUT the bytes to /v1/drive/upload/<ticket>."}), m.uploadBegin),
+		module.Handle(mine(module.Contract{Verb: "drive.upload.begin", Mutates: true, Param: "{folder?, name, replace?, number?, size} or {file, size}", Result: "{ticket}",
+			Doc: "Asks to upload a file of exactly size bytes into a folder you may change (none: the root of your drive), or a new content for the file you may change. replace: true puts it in the place of a file of that name. number: true gives it the next free name when that one is taken, which the upload's answer has. The ticket is good once, in this session, for 15 minutes: PUT the bytes to /v1/drive/upload/<ticket>."}), m.uploadBegin),
+		module.Handle(mine(module.Contract{Verb: "drive.upload.get", Param: "{ticket}", Result: "{state: waiting | sending | kept | not_kept, now?: file | trash | replaced | removed, id?, name?}",
+			Doc: "What became of an upload of yours, by its ticket, for when its answer was lost. waiting: the ticket can still be used. not_kept: no file was made, and none will be. kept: it was, and now is where its content is; id and name are the file's as it is now, while you may read it. No such file is no answer to whether it was kept: an upload is forgotten a while after its content is gone."}), m.uploadGet),
+		module.Handle(mine(module.Contract{Verb: "drive.node.previous.list", Param: "{id, after?}", Result: "{versions: [{content, size, kept, by}], next?}",
+			Doc: "What a file of yours held before it was replaced, the latest first, a hundred at a time; kept is when it was replaced, by who uploaded it. They are kept for 30 days, a hundred of a file at most, and are its owner's alone to see."}), m.previousList),
+		module.Handle(mine(module.Contract{Verb: "drive.node.previous.restore", Mutates: true, Param: "{id, content}", Result: "{id, kind, name, ...}",
+			Doc: "Gives a file of yours a content it held before. The one it has now is kept in its place, so this can be undone the same way."}), m.previousRestore),
 
 		module.Handle(admin(module.Contract{Verb: "drive.get", Discloses: module.Plain, Result: "{on}",
 			Doc: "Whether the drive is on, on this host."}), m.get),
@@ -294,6 +300,7 @@ type UploadAsk struct {
 	Folder  int64  `json:"folder"`
 	Name    string `json:"name"`
 	Replace bool   `json:"replace"`
+	Number  bool   `json:"number"`
 	File    int64  `json:"file"`
 	Size    *int64 `json:"size"`
 }
@@ -301,6 +308,37 @@ type UploadAsk struct {
 // Ticket is drive.upload.begin's answer.
 type Ticket struct {
 	Ticket string `json:"ticket"`
+}
+
+func (m *Module) uploadGet(ctx context.Context, p Ticket) (Outcome, error) {
+	who, err := m.member(ctx)
+	if err != nil {
+		return Outcome{}, err
+	}
+	return m.drive.Outcome(ctx, who.ID, p.Ticket)
+}
+
+// PreviousAsk is drive.node.previous.*'s param.
+type PreviousAsk struct {
+	ID      int64  `json:"id"`
+	After   string `json:"after"`
+	Content int64  `json:"content"`
+}
+
+func (m *Module) previousList(ctx context.Context, p PreviousAsk) (PreviousPage, error) {
+	who, err := m.member(ctx)
+	if err != nil {
+		return PreviousPage{}, err
+	}
+	return m.drive.Previous(ctx, who.ID, p.ID, p.After)
+}
+
+func (m *Module) previousRestore(ctx context.Context, p PreviousAsk) (Entry, error) {
+	who, err := m.member(ctx)
+	if err != nil {
+		return Entry{}, err
+	}
+	return m.drive.RestorePrevious(ctx, who.ID, p.ID, p.Content)
 }
 
 func (m *Module) uploadBegin(ctx context.Context, p UploadAsk) (Ticket, error) {
@@ -313,10 +351,10 @@ func (m *Module) uploadBegin(ctx context.Context, p UploadAsk) (Ticket, error) {
 		return Ticket{}, err
 	}
 	// The size is said, not left out: a file of no bytes is asked for with 0.
-	if p.Size == nil || *p.Size < 0 || p.File != 0 && (p.Folder != 0 || p.Name != "" || p.Replace) {
+	if p.Size == nil || *p.Size < 0 || p.File != 0 && (p.Folder != 0 || p.Name != "" || p.Replace || p.Number) || p.Replace && p.Number {
 		return Ticket{}, module.ErrInvalidParams
 	}
-	t, err := m.drive.Begin(ctx, who.ID, who.Session, Upload{Folder: p.Folder, Name: p.Name, Replace: p.Replace, File: p.File, Size: *p.Size})
+	t, err := m.drive.Begin(ctx, who.ID, who.Session, Upload{Folder: p.Folder, Name: p.Name, Replace: p.Replace, Number: p.Number, File: p.File, Size: *p.Size})
 	return Ticket{Ticket: t}, err
 }
 

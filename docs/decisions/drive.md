@@ -210,6 +210,43 @@ folder it was in, or purged.
 **In the code:** `core/drive/nodes.go` (`Trash`, `Restore`, `Purge`), `core/drive/tidy.go`,
 `app/drivetidy.go`.
 
+## Earlier versions
+
+**Decided:** a file's owner can bring back what the file held before it was replaced
+(`drive.node.previous.list`, `drive.node.previous.restore`).
+
+- **They are the owner's alone,** also in a folder shared for writing. A share gives a member what a file
+  holds from now on. What it held before the share, or between two saves, was never shown to them.
+- **Bringing one back swaps the two.** The content the file has is kept from now on, first, since a file
+  has one whole content; then the other is the file's. So it is undone the same way, and its 30 days
+  are counted from the swap. Who uploaded each, and when, stays as it was. What the drive uses is the
+  same sum, and no byte moves in the bucket.
+- **One whose 30 days are over is not there any more,** also when the pass has not come to it yet.
+- **A file keeps a hundred at most.** At the save that is one too many the oldest is dead, in the same
+  transaction. A client that saves every few seconds, or saves empty files, would otherwise fill the
+  table without touching the quota.
+
+**In the code:** `core/drive/previous.go`, `core/drive/previous_test.go`.
+
+## What became of an upload
+
+**Decided:** the member who began an upload asks the core what became of it, by its ticket
+(`drive.upload.get`). An answer can be lost on its way, and a list of the folder would prove nothing:
+the file can have taken another name, or been renamed, replaced or removed since.
+
+- **The answer comes from the upload's own row,** which keeps the hash of its ticket and who began it for
+  as long as it is there: `waiting`, `sending`, `kept` or `not_kept`. The last two are for good.
+- **A ticket whose time or whose session is over is `not_kept`:** a claim is refused by the same looks,
+  and neither comes back. A sender whose lease is over is ended by the question, as the pass would
+  end it, so that a commit that comes later is refused.
+- **No row is "no such file", never "not kept".** A row goes a while after its content is dead.
+- **Of the file it tells only what the member may read now.** That their upload was kept is theirs to
+  know; its name, its place and whether it is in the trash are not, once a share is gone.
+- **`number: true` in `drive.upload.begin` takes the next free name** when the one asked for is taken, by
+  the rule a commit has for a name taken meanwhile.
+
+**In the code:** `core/drive/outcome.go`, `core/drive/outcome_test.go`.
+
 ## The sweep
 
 **Decided:** the drive's process removes from the bucket what the core says is dead, once an hour and
