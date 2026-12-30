@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	coresite "github.com/yongjohnlee80/autopanel/core/site"
 )
@@ -324,14 +325,51 @@ func TestAMissOnASitesHostAsksOnlyWhileItHasSomethingProtected(t *testing.T) {
 	}
 }
 
+// slowToLetGo is a listener whose connections return from writing an answer a
+// moment after the answer has gone. The asker has its answer, and the place
+// the question took is still held: what a busy machine does to the goroutine
+// that answered.
+type slowToLetGo struct {
+	net.Listener
+	by time.Duration
+}
+
+func (l slowToLetGo) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return answeredThenHeld{c, l.by}, nil
+}
+
+type answeredThenHeld struct {
+	net.Conn
+	by time.Duration
+}
+
+func (c answeredThenHeld) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	time.Sleep(c.by)
+	return n, err
+}
+
 // TestTheAuthSocketAnswersOneBoundedQuestion: a question too long, or none,
 // gets no answer; more than the limit at once are told the core is busy.
+//
+// A question's place is given back a moment after its answer has gone, so an
+// asker that comes at once may still be told the core is busy. The test
+// therefore fills the limit with askers that ask again when told so, and its
+// listener holds each place for a while after the answer, so that the moment
+// is there on every run. Before, it took every asker to have got in at the
+// first try, and waited for ever for one that had been turned away: ten
+// minutes, in a run under coverage.
 func TestTheAuthSocketAnswersOneBoundedQuestion(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "auth.sock")
-	l, err := net.Listen("unix", sock)
+	plain, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
+	l := slowToLetGo{plain, 100 * time.Millisecond}
 	release := make(chan struct{})
 	entered := make(chan struct{}, AuthInFlight+1)
 	waiter := &fakeCore{answer: func(a coresite.ReadAsk) coresite.ReadAnswer {
@@ -363,10 +401,24 @@ func TestTheAuthSocketAnswersOneBoundedQuestion(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < AuthInFlight; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); _, _ = askCore(ctx, sock, coresite.ReadAsk{Path: "/wait"}) }()
+		go func() {
+			defer wg.Done()
+			// Told the core is busy, it asks again: a place taken by a question
+			// already answered is free in a moment.
+			for {
+				if _, err := askCore(ctx, sock, coresite.ReadAsk{Path: "/wait"}); err != ErrAuthDown {
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}()
 	}
 	for i := 0; i < AuthInFlight; i++ {
-		<-entered
+		select {
+		case <-entered:
+		case <-time.After(20 * time.Second):
+			t.Fatalf("only %d of %d questions reached the core at once", i, AuthInFlight)
+		}
 	}
 	if _, err := askCore(ctx, sock, coresite.ReadAsk{Path: "/x"}); err != ErrAuthDown {
 		t.Fatalf("a question over the in-flight limit: %v", err)
