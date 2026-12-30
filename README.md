@@ -807,7 +807,8 @@ The bucket is tried before it is kept: one small object is written, read and rem
 `"path_style": true` if your provider wants the bucket's name in the path. Once the drive holds
 files, only the key can be changed; another bucket needs an empty drive.
 
-**Members.** Everyone with a login has a drive of 5 GiB. See how full each one is, and give one more:
+**Members.** Everyone with a login has a drive of 5 GiB, whatever their role. See how full each one is (a
+member is listed once they have used it), and give one more:
 
 ```sh
 sudo autopanel --call drive.usage
