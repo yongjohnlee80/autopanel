@@ -18,6 +18,9 @@ export const State = {
 
 const AT_ONCE = 2; // the member's own limit at the host
 const MOST = 500; // files that wait in one tab
+const HOLD = 5; // seconds at least that the queue waits when the host's limit is met
+const GAP = 3; // and then between two files, until it is empty: a file is two of the
+// 60 requests a minute that one person has, and the page needs some for its clicks
 const again = (n) => [5, 10, 20][n] ?? 30; // seconds before a next try
 
 // What a sender is told when no file was made and none will be.
@@ -35,6 +38,8 @@ export class Queue {
   #sending = 0;
   #held = 0; // the timer's number while the queue waits for the host's word; 0: it does not
   #gone = false; // the session is over, until the same person is back
+  #paced = false; // the host's limit was met: files follow one another at a distance
+  #gap = false; // the time between two of them
 
   /** call(verb, param); put(path, file, onProgress) -> {done, stop}; later(fn, ms). */
   constructor(call, put, changed = () => {}, later = (fn, ms) => setTimeout(fn, ms)) {
@@ -124,7 +129,8 @@ export class Queue {
       if (this.#held !== mine) return;
       this.#held = 0;
       this.#on();
-    }, (e.wait || 5) * 1000);
+    }, Math.max(e.wait || 0, HOLD) * 1000);
+    this.#paced = true;
   }
 
   // What is not about one file: the host's limit, and the session's end. It
@@ -146,11 +152,19 @@ export class Queue {
   }
 
   #pump() {
-    while (!this.#held && !this.#gone && this.#sending < AT_ONCE) {
+    if (!this.files.some((f) => f.state === State.waiting || f.state === State.sending)) this.#paced = false;
+    while (!this.#held && !this.#gone && !this.#gap && this.#sending < AT_ONCE) {
       const ready = this.files.filter((f) => f.state === State.waiting && !f.rests);
       const f = ready.find((x) => x.ticket) ?? ready[0]; // a ticket holds a place at the host
       if (!f) break;
       this.#sending++;
+      if (this.#paced) {
+        this.#gap = true;
+        this.#later(() => {
+          this.#gap = false;
+          this.#pump();
+        }, GAP * 1000);
+      }
       this.#set(f, State.sending);
       this.#send(f).finally(() => {
         this.#sending--;
@@ -169,8 +183,8 @@ export class Queue {
         this.#notBegun(f, e);
         return;
       }
-      if (f.stopped) { // while it was asked for: no byte was sent
-        this.#set(f, State.stopped);
+      if (f.stopped) { // while it was asked for: no byte was sent, and its place is given back
+        await this.#settle(f);
         return;
       }
     }
@@ -239,14 +253,16 @@ export class Queue {
     this.#set(f, State.done);
   }
 
-  /** Asks the core what became of an upload until it says for certain. */
+  /** Asks the core what became of an upload until it says for certain. One that
+   *  the member stopped is ended by the question, if no sender has it yet: its last
+   *  bytes may be on their way, and only the core can say that they come too late. */
   async #settle(f) {
     f.parked = this.#held !== 0 || this.#gone;
     this.#set(f, State.settling);
     if (f.parked) return;
     let o;
     try {
-      o = await this.#call('drive.upload.get', { ticket: f.ticket });
+      o = await this.#call(f.stopped ? 'drive.upload.cancel' : 'drive.upload.get', { ticket: f.ticket });
     } catch (e) {
       if (e.name === 'drive.not_found') this.#set(f, State.unknown);
       else if (this.#everyones(e)) f.parked = true;
@@ -254,7 +270,7 @@ export class Queue {
       return;
     }
     if (o.state === 'kept') this.#kept(f, { now: o.now, id: o.id, name: o.name });
-    else if (o.state === 'sending') this.#settleLater(f);
+    else if (o.state === 'sending' || (o.state === 'waiting' && f.stopped)) this.#settleLater(f); // stopped while it was asked about
     else if (f.stopped) this.#set(f, State.stopped);
     else if (o.state === 'waiting') this.#rest(f); // with the same ticket: of two senders the core takes one
     else if (f.why?.name === 'drive.no_upload' && !f.renewed) { // its ticket was too old, or another session's

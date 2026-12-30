@@ -40,6 +40,7 @@ class Core {
     }
     const r = this.rows.get(p.ticket);
     if (!r) throw refusal(404, 'drive.not_found');
+    if (verb === 'drive.upload.cancel' && r.state === 'waiting') r.state = 'not_kept';
     return r.state === 'kept' ? { state: 'kept', now: 'file', id: r.id, name: r.name } : { state: r.state };
   });
 
@@ -275,6 +276,10 @@ test('the host\'s limit holds the whole queue, and what has a ticket goes first'
   await pass(8);
   assert.equal(core.asked.length, asked); // nothing at all while it is held
   assert.equal(states(q), 'waiting,waiting,waiting');
+  await pass(2);
+  assert.equal(states(q), 'done,waiting,waiting');
+  await pass(3);
+  assert.equal(states(q), 'done,done,waiting'); // three seconds between two
   await pass(3);
   assert.equal(states(q), 'done,done,done');
   assert.deepEqual(core.asked.slice(asked, asked + 2), [['PUT', 't1'], ['PUT', 't2']]);
@@ -389,7 +394,7 @@ test('after a hold the one that has a ticket goes before those that came earlier
   assert.equal(states(q), 'asking,waiting');
   q.answer(q.files[0], 'both');
   const asked = core.asked.length;
-  await pass(12);
+  await pass(15);
   assert.deepEqual(core.asked.slice(asked, asked + 2).map((a) => a[0]), ['PUT', 'drive.upload.begin']);
   assert.equal(states(q), 'done,done');
 });
@@ -419,4 +424,59 @@ test('no place in the host\'s process: that ticket is spent, and another is aske
   q.add([file('a')], 0);
   await pass(10);
   assert.deepEqual([states(q), core.count('drive.upload.begin'), core.count('drive.upload.get'), core.count('PUT')], ['done', 2, 0, 2]);
+});
+
+test('the queue goes at a pace once it has met the host\'s limit, and at its own again once it was empty', async () => {
+  const { core, q, pass } = rig();
+  let budget = 20, refused = 0;
+  core.cut = () => (budget-- > 0 ? undefined : (refused++, refusal(429, 'api.rate', 1)));
+  q.add(Array.from({ length: 40 }, (_, i) => file(`f${i}`)), 0);
+  for (let s = 0; s < 150; s++) { // a request a second comes back, as at the gate
+    await pass(1);
+    budget = Math.min(20, Math.max(0, budget) + 1);
+  }
+  assert.deepEqual([core.kept.length, q.busy], [40, false]);
+  assert.ok(refused <= 6, `${refused} were refused`);
+  budget = 20;
+  q.add([file('x'), file('y'), file('z')], 0);
+  await pass(1);
+  assert.equal(core.kept.length, 43);
+});
+
+test('a stop ends the ticket: bytes that come after it are not kept, and its place is free', async () => {
+  const { core, q, pass } = rig();
+  let arrive;
+  const way = new Promise((ok) => (arrive = ok));
+  const put = core.put;
+  core.places = 1;
+  const slow = new Queue(core.call, (path, f, onProgress) => {
+    let stop;
+    const stopped = new Promise((_, no) => (stop = () => no(refusal(0, 'app.stopped'))));
+    stopped.catch(() => {});
+    const late = way.then(() => put(path, f, onProgress).done); // what left the page before it was stopped
+    late.catch(() => {});
+    return { done: Promise.race([stopped, late]), stop };
+  }, () => {}, () => {});
+  slow.add([file('a')], 0);
+  await pass(1);
+  slow.stop(slow.files[0]);
+  await pass(1);
+  assert.equal(slow.files[0].state, State.stopped);
+  arrive();
+  await pass(1);
+  assert.deepEqual([core.kept, core.count('PUT')], [[], 1]);
+  q.add([file('b')], 0); // the one place
+  await pass(1);
+  assert.deepEqual(core.kept, ['b']);
+});
+
+test('a hold is five seconds at least, whatever the host says of the next request', async () => {
+  const { core, q, pass } = rig();
+  let one = true;
+  core.cut = () => (one ? ((one = false), refusal(429, 'api.rate', 1)) : undefined);
+  q.add([file('a')], 0);
+  await pass(4);
+  assert.equal(core.asked.length, 1);
+  await pass(2);
+  assert.equal(states(q), 'done');
 });
