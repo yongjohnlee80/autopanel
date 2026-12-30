@@ -325,6 +325,15 @@ application host: `app` and `admin`. Nothing is built on the host.
 - **A file under `assets/` is kept by the browser for good,** because its name changes with its
   content. Every other file is asked for again each time.
 - **The process runs while a site exists or an application has a host.**
+- **The pages are Svelte, built by the release** (`make apps`), in a container, from the lock
+  file's packages and with no package's install script run. The build ends in a check
+  (`apps/check.mjs`) that fails it when the bundle holds anything the policy blocks or the process
+  does not serve: an inline script or style, `eval`, an address of another host.
+- **The first page signs a person in.** It asks whether there is a session, and shows the form when
+  there is none. The session's cookie is one no script can read; the page keeps the second token in
+  memory alone, and asks for it again after a reload. A person whose passphrase was set for them
+  changes it before anything else is shown. That is the core's rule: the page only shows it.
+- **A build from source has no pages** unless `make apps` was run first.
 
 **In the code:** `host/site/apps.go`, `host/gate/apps.go` (`serveAppFile`), `app/siteconf.go`
 (`siteWanted`); `TestTheApplicationsFilesAreServed`,

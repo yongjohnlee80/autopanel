@@ -120,6 +120,26 @@ jobs:
         with:
           go-version-file: go.mod
 
+  # The browser applications (apps/): their tests, their build, and the check
+  # that nothing in the bundle is of a kind the pages' policy blocks.
+  apps:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: test, build and check the pages
+        run: make apps
+      - name: audit their packages
+        run: |
+          image=$(sed -n 's/^NODEIMAGE ?= //p' Makefile)
+          docker run --rm -e HOME=/tmp -v "$PWD/apps:/apps:ro" -w /apps "$image" npm audit --audit-level=high
+      - name: a tarball has them
+        run: |
+          make dist VERSION=ci
+          tar -tzf bin/autopanel-ci-linux-amd64.tar.gz | grep -x 'autopanel-ci-linux-amd64/apps/app/index.html'
+
   # The site kit (site/): its sources hold no script, its image builds as the
   # release builds it, and the packages its lock file pins are audited. A
   # site's pages run no script but the kit's own, which the core's output
