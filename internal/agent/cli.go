@@ -65,9 +65,13 @@ The file (default ` + DefaultConfig + `):
   targets:
     photos: {to: "127.0.0.1:2283"}
     nas-ssh: {to: "10.0.0.5:22"}
+    mail-in: {to: "127.0.0.1:2525", proxy: true}
 
 Only what the file lists can be reached through the tunnel. Nothing the
-server sends can add a target or change where one leads.
+server sends can add a target or change where one leads. With proxy: true
+each connection to the target begins with a PROXY protocol v2 header that
+names the client as the server saw it: for a target that reads one. Such
+a target is for a port forward, and takes the server's word for the client.
 `
 
 // Main is the command. It returns the exit status.

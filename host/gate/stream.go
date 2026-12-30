@@ -2,8 +2,8 @@ package gate
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
+	"github.com/yongjohnlee80/autopanel/internal/proxyv2"
 	"github.com/yongjohnlee80/autopanel/internal/tunnel"
 	"io"
 	"log/slog"
@@ -53,8 +53,9 @@ var rebindEvery = 15 * time.Second
 // forwarder runs the streams the core names, and holds their limits.
 type forwarder struct {
 	log *slog.Logger
-	// tunnel reaches a target behind a tunnel agent; nil: no tunnels here.
-	tunnel TunnelDial
+	// tunnel reaches a target behind a tunnel agent, for a client's
+	// connection, which the agent is told; nil: no tunnels here.
+	tunnel func(ctx context.Context, agent, target string, from tunnel.Peer) (net.Conn, error)
 
 	mu       sync.Mutex
 	total    int                   // at most this many forwarded connections at once, every stream together
@@ -401,7 +402,7 @@ func (f *forwarder) forward(ctx context.Context, r *streamRun, c *net.TCPConn) {
 	defer r.untrack(c)
 
 	if agent, target, ok := tunnel.ParseAddress(r.s.To); ok {
-		f.throughTunnel(ctx, r, c, agent, target)
+		f.throughTunnel(ctx, r, c, agent, target, tunnel.Peer{Client: client, Server: local})
 		return
 	}
 	d := net.Dialer{Timeout: dialTimeout}
@@ -420,7 +421,7 @@ func (f *forwarder) forward(ctx context.Context, r *streamRun, c *net.TCPConn) {
 	defer r.untrack(uc)
 	if !r.s.Plain {
 		_ = uc.SetWriteDeadline(time.Now().Add(dialTimeout))
-		if _, err := uc.Write(proxyHeader(client, local)); err != nil {
+		if _, err := uc.Write(proxyv2.Header(client, local)); err != nil {
 			return
 		}
 		_ = uc.SetWriteDeadline(time.Time{}) // the header's deadline only: pipe sets its own
@@ -432,12 +433,12 @@ func (f *forwarder) forward(ctx context.Context, r *streamRun, c *net.TCPConn) {
 // throughTunnel carries a client's connection to a tunnel agent's target. An
 // agent that is away, or full, is a connection closed: there is nothing to
 // say to a client in a protocol the gate does not know.
-func (f *forwarder) throughTunnel(ctx context.Context, r *streamRun, c *net.TCPConn, agent, target string) {
+func (f *forwarder) throughTunnel(ctx context.Context, r *streamRun, c *net.TCPConn, agent, target string, from tunnel.Peer) {
 	if f.tunnel == nil {
 		return
 	}
 	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
-	up, err := f.tunnel(dctx, agent, target)
+	up, err := f.tunnel(dctx, agent, target, from)
 	cancel()
 	if err != nil {
 		f.log.Warn("gate: a stream's tunnel does not carry it", "stream", r.s.Name, "to", r.s.To, "err", err)
@@ -643,30 +644,4 @@ func pipe(a, b *net.TCPConn, idle time.Duration) {
 	go cp(a, b)
 	wg.Wait()
 	closeBoth()
-}
-
-// proxySignature opens every PROXY protocol v2 header.
-var proxySignature = []byte("\r\n\r\n\x00\r\nQUIT\n")
-
-// proxyHeader is the PROXY protocol v2 header for a TCP connection from src to
-// dst: version 2, command PROXY, over TCP, IPv4 when both ends are, else IPv6.
-func proxyHeader(src, dst netip.AddrPort) []byte {
-	s, d := src.Addr().Unmap(), dst.Addr().Unmap()
-	h := make([]byte, 0, 16+36)
-	h = append(h, proxySignature...)
-	h = append(h, 0x21) // version 2, PROXY
-	if s.Is4() && d.Is4() {
-		h = append(h, 0x11, 0, 12) // TCP over IPv4, 12 bytes of addresses
-		s4, d4 := s.As4(), d.As4()
-		h = append(h, s4[:]...)
-		h = append(h, d4[:]...)
-	} else {
-		h = append(h, 0x21, 0, 36) // TCP over IPv6, 36 bytes of addresses
-		s16, d16 := src.Addr().As16(), dst.Addr().As16()
-		h = append(h, s16[:]...)
-		h = append(h, d16[:]...)
-	}
-	h = binary.BigEndian.AppendUint16(h, src.Port())
-	h = binary.BigEndian.AppendUint16(h, dst.Port())
-	return h
 }

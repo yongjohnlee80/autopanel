@@ -22,6 +22,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,8 +70,60 @@ func h2config(maxStreams int) *http.HTTP2Config {
 
 // Dialer turns a target's name into a connection, on the agent's side. It is
 // where the agent's own list of targets is held: a name it does not have is
-// an error, and nothing the other end sends can add one.
+// an error, and nothing the other end sends can add one. From(ctx) is the
+// client the stream was opened for, when the other end named one.
 type Dialer func(ctx context.Context, target string) (net.Conn, error)
+
+// Peer is the connection a stream is opened for, as the gate saw it: the
+// client's address, and the address it reached the gate at. The zero Peer is
+// a stream opened for nobody: a route's request, a ping, the list of targets.
+//
+// It is the gate's word, carried on the tunnel the agent dialled. The agent
+// passes it on only to a target whose own entry asks for it.
+type Peer struct {
+	Client netip.AddrPort
+	Server netip.AddrPort
+}
+
+// Known reports a Peer that names both ends.
+func (p Peer) Known() bool { return p.Client.IsValid() && p.Server.IsValid() }
+
+// peerHeader carries a Peer on the stream's request: the client's address and
+// port, a space, the server's. An agent that does not know it ignores it, and
+// a gate that does not send it names nobody.
+const peerHeader = "Autopanel-Peer"
+
+func (p Peer) String() string { return p.Client.String() + " " + p.Server.String() }
+
+// parsePeer reads a peerHeader's value. An empty one is nobody; anything else
+// that is not two addresses with ports is an error.
+func parsePeer(v string) (Peer, error) {
+	if v == "" {
+		return Peer{}, nil
+	}
+	client, server, ok := strings.Cut(v, " ")
+	if !ok {
+		return Peer{}, errors.New("tunnel: a peer is two addresses")
+	}
+	c, err := netip.ParseAddrPort(client)
+	if err != nil {
+		return Peer{}, err
+	}
+	s, err := netip.ParseAddrPort(server)
+	if err != nil {
+		return Peer{}, err
+	}
+	return Peer{Client: c, Server: s}, nil
+}
+
+type peerKey struct{}
+
+// From is the client a stream was opened for, as the Dialer's context holds
+// it. ok is false when the other end named none.
+func From(ctx context.Context) (Peer, bool) {
+	p, ok := ctx.Value(peerKey{}).(Peer)
+	return p, ok && p.Known()
+}
 
 // Serve is the agent's side: it serves streams on conn until the connection
 // ends or ctx does, opening each one's target with dial. maxStreams bounds the
@@ -128,7 +181,16 @@ func serveStream(w http.ResponseWriter, r *http.Request, dial Dialer) {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	up, err := dial(r.Context(), target)
+	from, err := parsePeer(r.Header.Get(peerHeader))
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	ctx := r.Context()
+	if from.Known() {
+		ctx = context.WithValue(ctx, peerKey{}, from)
+	}
+	up, err := dial(ctx, target)
 	if err != nil {
 		w.WriteHeader(http.StatusForbidden) // one answer whatever was wrong: the other end learns nothing of this network
 		return
@@ -415,6 +477,12 @@ func (c *Client) Close() error {
 // has no more to send. With every stream in use it is ErrBusy at once, never
 // a wait.
 func (c *Client) Open(ctx context.Context, target string) (net.Conn, error) {
+	return c.OpenFor(ctx, target, Peer{})
+}
+
+// OpenFor is Open for a client's connection: the agent is told whose it is,
+// and may tell its target (a target whose entry asks for a PROXY header).
+func (c *Client) OpenFor(ctx context.Context, target string, from Peer) (net.Conn, error) {
 	select {
 	case <-c.closed:
 		return nil, ErrClosed
@@ -436,6 +504,9 @@ func (c *Client) Open(ctx context.Context, target string) (net.Conn, error) {
 	if err != nil {
 		cancel()
 		return nil, err
+	}
+	if from.Known() {
+		req.Header.Set(peerHeader, from.String())
 	}
 	type result struct {
 		res *http.Response

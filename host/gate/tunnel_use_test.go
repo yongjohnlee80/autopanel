@@ -8,12 +8,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
 
 	core "github.com/yongjohnlee80/autopanel/core/gate"
 	"github.com/yongjohnlee80/autopanel/internal/agent"
+	"github.com/yongjohnlee80/autopanel/internal/proxyv2"
 	"github.com/yongjohnlee80/autopanel/internal/tunnel"
 )
 
@@ -205,7 +207,7 @@ func TestAForwardThroughATunnelCarriesTCP(t *testing.T) {
 	ts, stopAgent := behindAnAgent(t, map[string]agent.Target{"ssh": {To: greeter.Addr().String()}, "echo": {To: echoTarget(t)}})
 
 	f := newForwarder(quiet())
-	f.tunnel = ts.dial
+	f.tunnel = ts.dialFor
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(func() { f.stopAll(); cancel() })
 	sshAddr, idleAddr, awayAddr := freeAddr(t), freeAddr(t), freeAddr(t)
@@ -429,5 +431,78 @@ func TestARequestStillReachingItsSiteWhenTheGateStopsIsAnswered(t *testing.T) {
 	case <-stopped:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the gate did not stop once its request had finished")
+	}
+}
+
+// TestAForwardThroughATunnelNamesItsClientToTheAgent: the gate tells the agent
+// whose connection a forward's stream is for, and a target whose entry on the
+// agent's machine asks for a PROXY header gets one that names that client and
+// the port it reached, before the client's own bytes. The same client through
+// a route is named to nobody: a target that takes a header is not reached
+// that way.
+func TestAForwardThroughATunnelNamesItsClientToTheAgent(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	heads := make(chan []byte, 4)
+	go func() { // a service that reads a PROXY header first, then echoes
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer c.Close()
+				h := make([]byte, 16+12)
+				if _, err := io.ReadFull(c, h); err != nil {
+					heads <- nil
+					return
+				}
+				heads <- h
+				_, _ = io.Copy(c, c)
+			}()
+		}
+	}()
+	ts, _ := behindAnAgent(t, map[string]agent.Target{"mail": {To: l.Addr().String(), Proxy: true}})
+
+	f := newForwarder(quiet())
+	f.tunnel = ts.dialFor
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { f.stopAll(); cancel() })
+	addr := freeAddr(t)
+	f.apply(ctx, 20, []Stream{{Name: "forward:mail", Listen: addr, To: "tunnel://nas/mail", IdleSecs: 30, PerClient: 4, Share: 8, Plain: true}})
+	var c net.Conn
+	until(t, "the forward never listened", func() bool {
+		var err error
+		c, err = net.DialTimeout("tcp", addr, time.Second)
+		return err == nil
+	})
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(10 * time.Second))
+	_, _ = io.WriteString(c, "EHLO")
+	want := proxyv2.Header(netip.MustParseAddrPort(c.LocalAddr().String()), netip.MustParseAddrPort(c.RemoteAddr().String()))
+	select {
+	case h := <-heads:
+		if !bytes.Equal(h, want) {
+			t.Fatalf("the target's first bytes = %x; want the header naming this client and the forward's port, %x", h, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the target was never reached")
+	}
+	got := make([]byte, 4)
+	if _, err := io.ReadFull(c, got); err != nil || string(got) != "EHLO" {
+		t.Fatalf("after the header the client's bytes came back as %q, %v", got, err)
+	}
+
+	// Through a route the stream names nobody, and the target is not reached.
+	if _, err := ts.dial(context.Background(), "nas", "mail"); err == nil {
+		t.Fatal("a stream for nobody was opened to a target that takes a PROXY header")
+	}
+	select {
+	case h := <-heads:
+		t.Fatalf("the target was reached for a stream that named no client (its first bytes: %x)", h)
+	case <-time.After(200 * time.Millisecond):
 	}
 }

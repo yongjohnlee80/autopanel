@@ -251,17 +251,35 @@ request with the forwarded headers the gate sets. No connection is kept idle on 
 agent's streams. With the agent away the answer is `502`, on a page that names neither the agent
 nor the target.
 
-**A forward through a tunnel** is one TCP port with no PROXY header: the agent is not told who
-the client is. Its public port keeps every rule of a forward; its target is not checked as an
-address is, since where a name leads is the agent's file's to say. With the agent away the
-connection is closed.
+**A forward through a tunnel** is one TCP port. Its public port keeps every rule of a forward;
+its target is not checked as an address is, since where a name leads is the agent's file's to
+say. With the agent away the connection is closed.
+
+**Whether its target is told the client is the agent's file's to say too.** The gate names the
+client to the agent with each stream it opens for a forward's connection: the client's address
+and the address it reached. A target whose entry says `proxy: true` then gets a PROXY protocol v2
+header naming that client before the client's bytes. The forward itself still takes no PROXY
+header setting: asked for there, it is refused, with where to ask instead.
+
+- **Why the file:** a header on a target that does not read one breaks every connection to it,
+  and only the machine that runs the service knows which it is. And it is one more thing the
+  server cannot turn on for a network it does not own.
+- **What it gives up, said plainly:** such a target takes the server's word for who the client
+  is. A server that has been broken into reaches no more targets than the file lists, as before,
+  and can lie to those that take the header about where a connection came from. A target that
+  lets clients in by their address should not take it.
+- **A stream that names no client is not carried to such a target:** a route's request names
+  none, and neither does a server older than the agent. The target would take that stream's
+  first bytes for its header, so the agent refuses, and a route to it answers `502`.
+- An agent older than this ignores what the gate names, and its file has no `proxy`.
 
 **A host check, `tunnel-down`,** names an agent that a site or a forward depends on and that
 holds no tunnel.
 
-**Not built:** UDP through a tunnel, an agent for Windows or macOS, a PROXY header from the
-agent, and tunnels to whole networks (this reaches named services).
+**Not built:** UDP through a tunnel, an agent for Windows or macOS, and tunnels to whole
+networks (this reaches named services).
 
-**In the code:** `internal/tunnel` (the streams), `internal/agent` and `cmd/autopanel-agent` (the
-far end), `core/tunnel` (the agents and their enrolment), `host/gate/tunnel.go` (the gate's side),
+**In the code:** `internal/tunnel` (the streams, and `Peer`: the client a stream is for),
+`internal/agent` and `cmd/autopanel-agent` (the far end), `internal/proxyv2` (the header),
+`core/tunnel` (the agents and their enrolment), `host/gate/tunnel.go` (the gate's side),
 `deploy/autopanel-agent.service`.
