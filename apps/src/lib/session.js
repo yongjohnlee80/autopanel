@@ -22,7 +22,7 @@ export class Session {
   #fetch;
   #newRequest;
   #csrf = '';
-  #who = '';
+  #who = 0; // the account's id: a name can be another person's later
   #lost = () => {};
   #back = new Set();
 
@@ -91,7 +91,7 @@ export class Session {
   }
 
   #is(s) {
-    this.#who = s.user.name;
+    this.#who = s.user.id;
     return { ...s.user, apps: s.apps ?? [] };
   }
 
@@ -105,8 +105,8 @@ export class Session {
     const s = await this.#ask('POST', '/v1/session', { name, passphrase, code });
     this.#csrf = s.csrf;
     const user = this.#is(s);
-    if (before === user.name) for (const fn of [...this.#back]) fn();
-    else this.#back.clear(); // the work was another person's
+    if (before && before === user.id && !user.must_change) for (const fn of [...this.#back]) fn();
+    else this.#back.clear(); // the work was another person's, or its page gives way to a new passphrase
     return user;
   }
 
@@ -115,7 +115,7 @@ export class Session {
       await this.#ask('DELETE', '/v1/session');
     } finally {
       this.#csrf = '';
-      this.#who = '';
+      this.#who = 0;
       this.#back.clear();
     }
   }

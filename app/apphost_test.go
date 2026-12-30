@@ -179,6 +179,9 @@ func (f *appFixture) signIn(t *testing.T, kind, name string) (cookie, csrf strin
 	if err := json.Unmarshal(a.Result, &o); err != nil || o.CSRF == "" {
 		t.Fatalf("the sign-in's answer: %s", a.Result)
 	}
+	if o.User.ID != f.ids[name] {
+		t.Fatalf("the sign-in says that %s is account %d, not %d", name, o.User.ID, f.ids[name])
+	}
 	return a.Cookie, o.CSRF
 }
 
@@ -460,7 +463,7 @@ func TestASessionsStateTokenAndSignOut(t *testing.T) {
 	cookie, csrf := f.signIn(t, hostgate.HostApp, "vera")
 	a := f.session(t, hostgate.SessionAsk{Op: hostgate.SessionGet, Host: hostgate.HostApp, Session: cookie, Method: "GET"})
 	var st SessionState
-	if a.Error != nil || json.Unmarshal(a.Result, &st) != nil || st.User.Name != "vera" {
+	if a.Error != nil || json.Unmarshal(a.Result, &st) != nil || st.User.Name != "vera" || st.User.ID != f.ids["vera"] || st.User.ID == 0 {
 		t.Fatalf("its state: %s %+v", a.Result, a.Error)
 	}
 	if a := f.session(t, hostgate.SessionAsk{Op: hostgate.SessionCSRF, Host: hostgate.HostApp, Session: cookie, Authority: webHost, Origin: "https://evil.example.net"}); a.Error == nil {

@@ -5,7 +5,7 @@ import { Speech } from '../src/lib/speech.js';
 
 const { say } = new Speech('en');
 
-const user = { name: 'ana', role: 'member', must_change: false };
+const user = { id: 7, name: 'ana', role: 'member', must_change: false };
 
 /** A host that answers from a list, and what it was asked. */
 function host(...answers) {
@@ -132,7 +132,7 @@ test('a file that is refused, stopped or cut off says which', async () => {
 });
 
 test('the same person signed in again goes on; another person does not', async () => {
-  const other = { ...user, name: 'ben' };
+  const other = { ...user, id: 8 }; // of the same name: the account was removed and made again
   const { s } = await sending([401, refused('app.unauthorized')], [200, { csrf: 'B', user, expires_at: 1 }], [401, refused('app.unauthorized')], [200, { csrf: 'C', user: other, expires_at: 1 }], [200, { csrf: 'D', user: other, expires_at: 1 }]);
   let back = 0;
   let gone = 0;
@@ -142,9 +142,18 @@ test('the same person signed in again goes on; another person does not', async (
   await s.signIn('ana', 'p', '');
   assert.deepEqual([back, gone], [1, 0]);
   await assert.rejects(s.call('a.b'));
-  await s.signIn('ben', 'p', '');
-  await s.signIn('ben', 'p', '');
+  await s.signIn('ana', 'p', '');
+  await s.signIn('ana', 'p', '');
   assert.equal(back, 1);
+});
+
+test('work does not go on for a person who must change their passphrase first', async () => {
+  const { s } = await sending([401, refused('app.unauthorized')], [200, { csrf: 'B', user: { ...user, must_change: true }, expires_at: 1 }]);
+  let back = 0;
+  s.onBack(() => back++);
+  await assert.rejects(s.call('a.b'));
+  await s.signIn('ana', 'p', '');
+  assert.equal(back, 0);
 });
 
 test('a late refusal of the session before does not end the one there is', async () => {

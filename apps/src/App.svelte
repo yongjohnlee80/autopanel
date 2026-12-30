@@ -58,8 +58,8 @@
   }
 
   async function signedIn(u) {
-    const same = over && u.name === user.name;
-    user = u; // another person's page is made anew: it is keyed by the name
+    const same = over && u.id === user.id;
+    user = u; // another person's page is made anew: it is keyed by the account's id
     over = false;
     notice = '';
     view = 'page';
@@ -103,7 +103,7 @@
     </dialog>
   {/if}
   {#if user}
-    {#key user.name}
+    {#key user.id}
       <div class="page" hidden={over} inert={over}>
         {#if user.must_change}
           <NewPassphrase {session} {speech} {user} done={() => (user = { ...user, must_change: false })} {signOut} />
