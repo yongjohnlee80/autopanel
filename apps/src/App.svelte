@@ -6,6 +6,7 @@
   import SignIn from './SignIn.svelte';
   import NewPassphrase from './NewPassphrase.svelte';
   import Home from './Home.svelte';
+  import Drive from './drive/Drive.svelte';
 
   const session = new Session();
   const router = new Router();
@@ -24,6 +25,18 @@
     path = p;
     await tick();
     toHeading();
+  });
+
+  // The application an address belongs to, when this person has it; the first
+  // they have for the bare address.
+  const app = $derived.by(() => {
+    const has = user?.apps ?? [];
+    const first = path.split('/')[1];
+    return first ? has.find((a) => a === first) : has[0];
+  });
+
+  $effect(() => {
+    if (view === 'page' && path === '/' && app) router.go(`/${app}`, { replace: true });
   });
 
   // A person who can't see the page is told of the change by its heading.
@@ -97,7 +110,8 @@
         {#if user.must_change}
           <NewPassphrase {session} {speech} {user} done={() => (user = { ...user, must_change: false })} {signOut} />
         {:else}
-          <Home {user} {speech} {router} {path} {signOut} />
+          <Home {user} {speech} {router} {path} {signOut} {app} />
+          {#if app === 'drive'}<Drive {session} {speech} {router} {path} />{/if}
         {/if}
       </div>
     {/key}
