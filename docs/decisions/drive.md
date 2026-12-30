@@ -235,6 +235,7 @@ bucket, leaves a thing as it is for the next sweep.
   there, writes why in the log and lets no row go, also when versions were turned on after the bucket
   was set. Turning them off again is not enough: such a bucket still hides what it removes. A bucket
   that keeps old bytes in another way and does not say so is not noticed.
+  The way out of one that was set already is to give it up (`drive.bucket.leave`).
 - **What is not the drive's is left alone.** A content's object is 52 random letters and digits, the
   last an `a` or a `q`, and
   the sweep aborts uploads of that form only. It also aborts one that a try of the bucket left behind,
@@ -384,6 +385,15 @@ the vault. The core keeps them and gives them to the drive's process; the core r
   content left. The look for contents is made again after the new bucket was tried, and from
   that look until the new bucket is kept no upload can begin and the drive can't be turned on: both
   wait. The drive is turned off only once an upload being asked for has its row.
+- **A bucket that can't be reached any more can be given up on** (`drive.bucket.leave`), or no other
+  could ever be set. A new key for it comes first: that often is all it needs. An administrator names
+  the bucket whole (endpoint, region, name and way of addressing it) and how many deletes it is owed,
+  as `drive.bucket.get` tells them, on the host. The drive is off and no content is left but dead
+  ones, or the process is not touched. Then it is stopped, and nothing starts it until the rows are
+  gone: what the core had already read would otherwise start it again behind the stop. All is
+  compared again, and the rows go in one transaction with the audit log's entry. It says nothing of the bucket: the
+  objects, old versions of them and unfinished uploads stay there, may be billed, and nothing removes
+  them later.
 - **The drive's key is made once, at the first set, and no set replaces it.** It is kept before the
   settings that name it.
 - **The settings have a generation,** which rises at every set. The core says it with every claim,
