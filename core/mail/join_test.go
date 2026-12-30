@@ -293,6 +293,16 @@ func TestAnEndNamesItsJoinExactly(t *testing.T) {
 	if got := whose(); len(got) != 1 || got["mia"] != "ana@example.net" {
 		t.Fatalf("after the end by address: %v; want noa's ended and mia's, of the account that is gone, left", got)
 	}
+	// By the address alone once more. The mailbox there now is joined to no
+	// one: nothing is ended. Mia's join was made at that address, of the
+	// account before this one, and an address that names this mailbox does
+	// not reach back to it.
+	if _, err := m.unjoin(ctx, UnjoinAsk{Address: "ana@example.net"}); !errors.Is(err, ErrNoBox) {
+		t.Fatalf("an end by the address of a mailbox that is joined to no one: %v; want ErrNoBox", err)
+	}
+	if got := whose(); len(got) != 1 || got["mia"] != "ana@example.net" {
+		t.Fatalf("after that end: %v; want mia's join, of the account that was there before, left as it was", got)
+	}
 	// With its user: the join of the account that is gone, and noa's stays.
 	if _, err := m.join(ctx, JoinAsk{Address: "ana@example.net", User: "noa"}); err != nil {
 		t.Fatal(err)

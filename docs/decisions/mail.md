@@ -456,11 +456,13 @@ the app password a join will make for that page, are later steps.
 - **An address alone does not always name a join, and what the mail server would say is never
   guessed.** An account removed at the mail server and made again at the same address is another
   account, and each may have been joined in its time; an account may have another address now.
-  With the address alone, the join meant is that of the account the mail server has there now;
-  with none joined there, the one join that was made at that address. When the mail server does
-  not answer, the end is refused and the user asked for (`mail.box_which`): the same request
-  would otherwise end one join with the server up and another with it down. Two joins made at
-  one address are not chosen between either.
+  With the address alone, a mailbox the mail server has there now is the one meant: its join is
+  ended, and when it has none nothing is (`mail.no_box`), though another account was joined at
+  that address before it. That older join is another mailbox's, which may be gone or live on at
+  another address, and is named by its user or its id. Only with no mailbox there is the one
+  join that was made at that address meant; two are not chosen between. When the mail server
+  does not answer, the end is refused and the user asked for (`mail.box_which`): the same
+  request would otherwise end one join with the server up and another with it down.
 - **Ending a join needs nothing of the mail server:** a join whose account is gone there, or has
   another address now, is ended all the same, and the account and its mail are not touched by it.
 - **A join and a removal of its user at the same moment end in words an administrator can act

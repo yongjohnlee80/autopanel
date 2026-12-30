@@ -427,7 +427,7 @@ func (m *Module) Verbs() []module.Verb {
 			return c
 		}(), m.join),
 		module.Handle(func() module.Contract {
-			c := adminChange("mail.account.unjoin", "{id?, user?, address?}", "Ends a join of a mail account to a user. The account and its mail stay. The join's id names that join and no other, ever; the user's name names the user's one join. Neither needs anything of the mail server. An address alone names the join of the account the mail server has there now, or the one join made at it, and is refused when the mail server does not answer: name the user then.")
+			c := adminChange("mail.account.unjoin", "{id?, user?, address?}", "Ends a join of a mail account to a user. The account and its mail stay. The join's id names that join and no other, ever; the user's name names the user's one join. Neither needs anything of the mail server. An address alone names the join of the mailbox the mail server has there now, and nothing when that mailbox has none; with no mailbox there, the one join made at that address. It is refused when the mail server does not answer: name the user then.")
 			c.Since = 14
 			return c
 		}(), m.unjoin),
