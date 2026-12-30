@@ -34,6 +34,13 @@ type bucket struct {
 	down    error
 
 	finishRefused, finishLost, partCut bool
+	held                               *held // the next put or finish waits here
+}
+
+// held is a write the bucket has taken and not yet carried out.
+type held struct {
+	arrived chan struct{}
+	release chan struct{}
 }
 
 // Store is a bucket in memory. Its zero value is not one: use New.
@@ -90,6 +97,47 @@ func (s *Store) FinishLost() { s.arm(func(b *bucket) { b.finishLost = true }) }
 // PartCut makes the next part fail: none of it is taken.
 func (s *Store) PartCut() { s.arm(func(b *bucket) { b.partCut = true }) }
 
+// Hold makes the next Put or Finish one the bucket has taken and has not
+// carried out: arrived closes when it is there, and release carries it out.
+// A caller that gives up meanwhile gets its context's error, and the write
+// still lands at the release, as one that a real bucket had accepted does.
+func (s *Store) Hold() (arrived <-chan struct{}, release func()) {
+	h := &held{arrived: make(chan struct{}), release: make(chan struct{})}
+	s.arm(func(b *bucket) { b.held = h })
+	return h.arrived, sync.OnceFunc(func() { close(h.release) })
+}
+
+// write carries out a put or a finish: at once, or when a hold lets it go.
+// do runs with the bucket locked.
+func (b *bucket) write(ctx context.Context, do func() error) error {
+	b.mu.Lock()
+	if err := b.refuses(ctx); err != nil {
+		b.mu.Unlock()
+		return err
+	}
+	h := b.held
+	b.held = nil
+	if h == nil {
+		defer b.mu.Unlock()
+		return do()
+	}
+	b.mu.Unlock()
+	close(h.arrived)
+	done := make(chan error, 1)
+	go func() {
+		<-h.release
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		done <- do()
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 func (s *Store) arm(set func(*bucket)) {
 	s.b.mu.Lock()
 	defer s.b.mu.Unlock()
@@ -113,14 +161,11 @@ func (b *bucket) refuses(ctx context.Context) error {
 }
 
 func (s *Store) Put(ctx context.Context, object string, body []byte) error {
-	b := s.b
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if err := b.refuses(ctx); err != nil {
-		return err
-	}
-	b.objects[object] = bytes.Clone(body)
-	return nil
+	b, kept := s.b, bytes.Clone(body)
+	return b.write(ctx, func() error {
+		b.objects[object] = kept
+		return nil
+	})
 }
 
 func (s *Store) Begin(ctx context.Context, object string) (storage.Upload, error) {
@@ -268,25 +313,22 @@ func (u *upload) Part(ctx context.Context, n int, body []byte) error {
 
 func (u *upload) Finish(ctx context.Context) error {
 	b := u.b
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if err := b.refuses(ctx); err != nil {
-		return err
-	}
-	switch {
-	case !u.held():
-		return errNoUpload
-	case len(u.parts) == 0:
-		return errors.New("memory storage: an upload of no part")
-	case take(&b.finishRefused):
-		return errFault
-	}
-	b.objects[u.object] = bytes.Join(u.parts, nil)
-	b.uploads = slices.DeleteFunc(b.uploads, func(x *upload) bool { return x == u })
-	if take(&b.finishLost) {
-		return errFault
-	}
-	return nil
+	return b.write(ctx, func() error {
+		switch {
+		case !u.held():
+			return errNoUpload
+		case len(u.parts) == 0:
+			return errors.New("memory storage: an upload of no part")
+		case take(&b.finishRefused):
+			return errFault
+		}
+		b.objects[u.object] = bytes.Join(u.parts, nil)
+		b.uploads = slices.DeleteFunc(b.uploads, func(x *upload) bool { return x == u })
+		if take(&b.finishLost) {
+			return errFault
+		}
+		return nil
+	})
 }
 
 func (u *upload) Abort(ctx context.Context) error {

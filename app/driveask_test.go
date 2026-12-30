@@ -28,10 +28,12 @@ type driveAsks struct {
 	log   *bytes.Buffer
 }
 
-func newDriveAsks(t *testing.T) *driveAsks {
+func newDriveAsks(t *testing.T) *driveAsks { return newDriveAsksWith(t, coredrive.DefaultLimits()) }
+
+func newDriveAsksWith(t *testing.T, limits coredrive.Limits) *driveAsks {
 	t.Helper()
 	f := newAppCore(t)
-	d := &driveAsks{appFixture: f, drive: coredrive.New(f.st.Drives(), coredrive.DefaultLimits(), driveSessionLive),
+	d := &driveAsks{appFixture: f, drive: coredrive.New(f.st.Drives(), limits, driveSessionLive),
 		sw: driveSwitch{&fakeSettings{m: map[string]string{}}}, log: &bytes.Buffer{}}
 	if err := d.sw.Set(context.Background(), true); err != nil {
 		t.Fatal(err)
