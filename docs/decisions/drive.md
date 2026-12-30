@@ -390,7 +390,8 @@ the vault. The core keeps them and gives them to the drive's process; the core r
   the bucket and how many deletes it is owed, as `drive.bucket.get` tells them, on the host. The drive
   is off and no content is left but dead ones; its process is stopped first, both are compared again,
   and the rows go in one transaction with the audit log's entry. It says nothing of the bucket: the
-  objects and unfinished uploads stay there, may be billed, and nothing removes them later.
+  objects, old versions of them and unfinished uploads stay there, may be billed, and nothing removes
+  them later.
 - **The drive's key is made once, at the first set, and no set replaces it.** It is kept before the
   settings that name it.
 - **The settings have a generation,** which rises at every set. The core says it with every claim,
