@@ -327,6 +327,7 @@ func TestASocketThatWasReplacedIsNotUsed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Cleanup(func() { tr.set("") })
 			hold, held := make(chan struct{}), make(chan struct{}, 1)
+			closed := make(chan string, 64)
 			serve := func(says string) string {
 				sock := filepath.Join(t.TempDir(), "a.sock")
 				l, err := net.Listen("unix", sock)
@@ -339,7 +340,11 @@ func TestASocketThatWasReplacedIsNotUsed(t *testing.T) {
 						<-hold
 					}
 					_, _ = io.WriteString(w, says)
-				})}
+				}), ConnState: func(_ net.Conn, st http.ConnState) {
+					if st == http.StateClosed {
+						closed <- says
+					}
+				}}
 				go func() { _ = srv.Serve(l) }()
 				t.Cleanup(func() { _ = srv.Close() })
 				return sock
@@ -372,6 +377,11 @@ func TestASocketThatWasReplacedIsNotUsed(t *testing.T) {
 			tr.set(first)
 			is("the first", "first") // and its connection stays, warm
 			tr.set(filepath.Join(t.TempDir(), "nobody.sock"))
+			select {
+			case <-closed:
+			case <-time.After(10 * time.Second):
+				t.Error("the idle connection to it was not let go")
+			}
 			if got, err := ask("/"); err == nil {
 				t.Errorf("a socket nobody is at answered %q", got)
 			}
