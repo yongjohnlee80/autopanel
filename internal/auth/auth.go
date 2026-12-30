@@ -118,6 +118,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrLastAdmin, Code: -32168, Name: "auth.last_admin", Message: "that would leave no admin"},
 		{Err: ErrRootUser, Code: -32169, Name: "auth.root", Message: "root is never removed, demoted or disabled"},
 		{Err: ErrHasDrive, Code: -32118, Name: "auth.has_drive", Message: "that user's drive still holds something: remove the drive first (drive.remove)"},
+		{Err: ErrHasMailbox, Code: -32229, Name: "auth.has_mailbox", Message: "that user is joined to a mailbox: end the join first (mail.account.unjoin, with the user's name)"},
 		{Err: ErrHasDocs, Code: -32117, Name: "auth.has_documents", Message: "that user still owns documents or folders on a site: remove those first"},
 		{Err: ErrBadName, Code: -32120, Name: "auth.bad_name", Message: "a user's name is a lower-case letter, then letters, digits, . _ -, 32 at most"},
 		{Err: ErrBadRole, Code: -32121, Name: "auth.bad_role", Message: "a role is admin, operator, mail, viewer or member"},

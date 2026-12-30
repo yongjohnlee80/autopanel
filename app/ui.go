@@ -467,6 +467,20 @@ func (u uiClient) MailRevokeAppPassword(ctx context.Context, address, id string)
 	return u.call(ctx, "mail.apppassword.revoke", mail.AppPasswordAsk{Address: address, ID: id}, nil)
 }
 
+func (u uiClient) MailJoin(ctx context.Context, address, user string) (mail.JoinView, error) {
+	var v mail.JoinView
+	return v, u.call(ctx, "mail.account.join", mail.JoinAsk{Address: address, User: user}, &v)
+}
+
+func (u uiClient) MailJoins(ctx context.Context) ([]mail.JoinView, error) {
+	js := []mail.JoinView{}
+	return js, u.call(ctx, "mail.account.joins", nil, &js)
+}
+
+func (u uiClient) MailUnjoin(ctx context.Context, id, user string) error {
+	return u.call(ctx, "mail.account.unjoin", mail.UnjoinAsk{ID: id, User: user}, nil)
+}
+
 func (u uiClient) MailSetForward(ctx context.Context, address string, to []string, keep bool) (mail.AccountView, error) {
 	var v mail.AccountView
 	if to == nil {

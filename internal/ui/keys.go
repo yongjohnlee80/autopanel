@@ -188,6 +188,7 @@ var tips = map[string]string{
 	"App.tipMailAccountAliases": "autopanel.tip.mail.accountAliases",
 	"App.tipMailAccountForward": "autopanel.tip.mail.accountForward",
 	"App.tipMailForwardKeep":    "autopanel.tip.mail.forwardKeep",
+	"App.tipMailAccountUser":    "autopanel.tip.mail.accountUser",
 	"App.tipSitesDocuments":     "autopanel.tip.sites.documents",
 	"App.tipSitesAdd":           "autopanel.tip.sites.add",
 	"App.tipSitesContent":       "autopanel.tip.sites.content",
