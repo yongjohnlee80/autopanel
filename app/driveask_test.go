@@ -324,3 +324,17 @@ func TestWhoTheApplicationHostTurnsAway(t *testing.T) {
 	d.m.mu.Unlock()
 	turnedAway("an address not admitted", vera, vcsrf, hostdrive.Forbidden)
 }
+
+// TestNoBucketIsKeptYet: this build has no program that can try one, so the
+// drive can't be turned on.
+func TestNoBucketIsKeptYet(t *testing.T) {
+	f, ctx := newAppCore(t), context.Background()
+	sw := driveSwitch{f.m.st}
+	b := coredrive.NewBuckets(driveVault{st: f.st, vault: openVault(t)}, f.st.Drives(), noProbe{}, sw)
+	if _, err := b.Set(ctx, coredrive.Bucket{Endpoint: "https://s3.example.com", Region: "auto", Name: "files", KeyID: "id"}, "s"); !errors.Is(err, coredrive.ErrProbe) {
+		t.Fatalf("a bucket was kept: %v", err)
+	}
+	if _, err := b.Settings(ctx); !errors.Is(err, coredrive.ErrNoBucket) {
+		t.Fatalf("the settings: %v", err)
+	}
+}

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -193,5 +194,31 @@ func TestWhoCallsTheDrive(t *testing.T) {
 		if got := driveSessionLive(c.s, now); got != c.want {
 			t.Errorf("%s: live %v, want %v", what, got, c.want)
 		}
+	}
+}
+
+// TestTheDrivesSecretsAreSealed: what the drive keeps comes back under the
+// same master key alone, and a locked vault keeps and answers nothing.
+func TestTheDrivesSecretsAreSealed(t *testing.T) {
+	st, ctx := newAppCore(t).st, context.Background()
+	v := driveVault{st: st, vault: openVault(t)}
+	if _, err := v.Get(ctx, "drive/x"); !errors.Is(err, coredrive.ErrNoSecret) {
+		t.Errorf("a secret that is not there: %v", err)
+	}
+	if err := v.Put(ctx, "drive/x", []byte("S3cr3t-value")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := v.Get(ctx, "drive/x"); err != nil || string(got) != "S3cr3t-value" {
+		t.Errorf("it came back as %q, %v", got, err)
+	}
+	if got, err := (driveVault{st: st, vault: openVault(t)}).Get(ctx, "drive/x"); err == nil {
+		t.Errorf("another master key opened it: %q", got)
+	}
+	locked := driveVault{st: st, vault: &keyslot.Vault{}}
+	if err := locked.Put(ctx, "drive/x", []byte("y")); !errors.Is(err, coredrive.ErrLocked) {
+		t.Errorf("a locked vault kept a secret: %v", err)
+	}
+	if _, err := locked.Get(ctx, "drive/x"); !errors.Is(err, coredrive.ErrLocked) {
+		t.Errorf("a locked vault answered: %v", err)
 	}
 }

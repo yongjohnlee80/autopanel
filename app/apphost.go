@@ -221,11 +221,11 @@ func (m *apiModule) forApps() *hostgate.Apps {
 // it was sent to one), and Sec-Fetch-Site, when the browser sends it, is
 // same-origin. A request with no Origin is not.
 func (m *apiModule) sameOrigin(kind, authority, origin, fetchSite string) bool {
-	port, ours := m.sentTo(kind, authority)
+	name, port, ours := m.sentTo(kind, authority)
 	if !ours || origin == "" {
 		return false
 	}
-	want := "https://" + m.appHostOf(kind)
+	want := "https://" + name
 	if port != "" && port != "443" {
 		want += ":" + port
 	}
@@ -233,14 +233,15 @@ func (m *apiModule) sameOrigin(kind, authority, origin, fetchSite string) bool {
 }
 
 // sentTo reports whether authority, the host a request was sent to, is the
-// application host of that kind, and answers the port it named, if any.
-func (m *apiModule) sentTo(kind, authority string) (port string, ours bool) {
+// application host of that kind, and answers the host's name and the port it
+// named, if any.
+func (m *apiModule) sentTo(kind, authority string) (name, port string, ours bool) {
 	host, port, err := net.SplitHostPort(authority)
 	if err != nil {
 		host, port = authority, ""
 	}
 	h, err := gate.CanonicalHost(host)
-	return port, err == nil && h != "" && h == m.appHostOf(kind)
+	return h, port, err == nil && h != "" && h == m.appHostOf(kind)
 }
 
 // resolve is the live session a cookie names on a kind of host, and its user,
