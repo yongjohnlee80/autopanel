@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,16 +40,19 @@ import (
 // The whole core runs, twice: once with its keyfile, to make a route and a
 // token; then with none. Between the two a certificate is put in the store
 // for the route's name, sealed as the core seals one. The verbs are asked
-// over the link socket, as the gate passes an API call on.
+// over the link socket, as the gate passes an API call on: this is the call
+// from where the core takes it (the token, the public set, the role, the
+// verb). The HTTPS handshake and the gate's own limits are other tests'.
 func TestEveryPublicVerbAnswersWithTheVaultLocked(t *testing.T) {
-	// The host reads are the test's own: no real socket table, journal or firewall.
-	defer func(l func(context.Context) ([]sysinfo.Listener, error), s func(context.Context, int) ([]sysinfo.SSHLogin, error), u func(int) string) {
-		readListeners, readSSHLogins, userName = l, s, u
-	}(readListeners, readSSHLogins, userName)
+	// The host reads are the test's own: no real socket table, journal or
+	// firewall. They are put back by the first cleanup registered, which is
+	// the last to run: after every core of this test has stopped.
+	l, s, u := readListeners, readSSHLogins, userName
+	t.Cleanup(func() { readListeners, readSSHLogins, userName = l, s, u })
 	readListeners = func(context.Context) ([]sysinfo.Listener, error) { return nil, nil }
 	readSSHLogins = func(context.Context, int) ([]sysinfo.SSHLogin, error) { return nil, nil }
 	userName = func(int) string { return "" }
-	defer useFirewall(sysinfo.Firewall{Manager: "ufw", Active: true, Default: "deny", Limits: []string{}, Rules: []sysinfo.Rule{}})()
+	t.Cleanup(useFirewall(sysinfo.Firewall{Manager: "ufw", Active: true, Default: "deny", Limits: []string{}, Rules: []sysinfo.Rule{}}))
 
 	const pass, name = "a long master passphrase", "app.example.com"
 	cfg := testConfig(t)
@@ -57,22 +61,47 @@ func TestEveryPublicVerbAnswersWithTheVaultLocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	// run starts the core and answers what stops it and waits for its end.
+	// Stopping it is registered before its sockets are waited for, and may be
+	// asked for twice: whatever fails after this, no core outlives the test.
 	run := func() (stop func()) {
 		ctx, cancel := context.WithCancel(bg)
-		done := make(chan error, 1)
-		go func() { done <- CoreContext(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil) }()
-		coreUp(t, cfg, done)
-		return func() {
-			cancel()
-			select {
-			case err := <-done:
-				if err != nil {
-					t.Fatalf("the core stopped with %v", err)
+		ended := make(chan struct{})
+		var endErr error
+		go func() {
+			endErr = CoreContext(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+			close(ended)
+		}()
+		var once sync.Once
+		stop = func() {
+			once.Do(func() {
+				cancel()
+				select {
+				case <-ended:
+					if endErr != nil {
+						t.Errorf("the core stopped with %v", endErr)
+					}
+				case <-time.After(15 * time.Second):
+					t.Error("the core did not stop")
 				}
-			case <-time.After(15 * time.Second):
-				t.Fatal("the core did not stop")
-			}
+			})
 		}
+		t.Cleanup(stop)
+		until(t, "the core's sockets never came up", func() bool {
+			select {
+			case <-ended:
+				t.Fatalf("the core stopped before its sockets came up: %v", endErr)
+			default:
+			}
+			return hostcontrol.InUse(cfg.Socket) && hostcontrol.InUse(cfg.LinkSocket)
+		})
+		return stop
+	}
+	// closing closes what was opened when the test ends, if it was not closed before.
+	closing := func(c io.Closer) (closeNow func()) {
+		var once sync.Once
+		closeNow = func() { once.Do(func() { _ = c.Close() }) }
+		t.Cleanup(closeNow)
+		return closeNow
 	}
 
 	// 1. With its keyfile: a domain, a route under it, and an admin's token.
@@ -81,6 +110,7 @@ func TestEveryPublicVerbAnswersWithTheVaultLocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeC := closing(c)
 	if err := c.Call(bg, "auth.login", auth.Login{User: "root", Passphrase: pass}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +124,7 @@ func TestEveryPublicVerbAnswersWithTheVaultLocked(t *testing.T) {
 	if err := c.Call(bg, "auth.token.create", auth.TokenAsk{Name: "ci", Role: auth.RoleAdmin, Passphrase: pass}, &made); err != nil || made.Token == "" {
 		t.Fatalf("auth.token.create: %+v, %v", made.ID, err)
 	}
-	c.Close()
+	closeC()
 	stop()
 
 	// 2. A certificate for the route's name, in the store as the core keeps
@@ -103,6 +133,7 @@ func TestEveryPublicVerbAnswersWithTheVaultLocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeStore := closing(st)
 	vault := &keyslot.Vault{}
 	if err := unlockWithKeyfile(bg, cfg, st, vault); err != nil {
 		t.Fatal(err)
@@ -112,19 +143,18 @@ func TestEveryPublicVerbAnswersWithTheVaultLocked(t *testing.T) {
 	if err := st.Blobs(vault).Put(bg, key, selfSignedFor(t, name, now.Add(-24*time.Hour), now.Add(89*24*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
-	st.Close()
+	closeStore()
 
 	// 3. With no keyfile: the vault stays locked.
 	if err := os.Remove(cfg.Keyfile); err != nil {
 		t.Fatal(err)
 	}
-	stop = run()
-	defer stop()
+	run()
 	lc, err := hostcontrol.Dial(bg, cfg.LinkSocket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lc.Close()
+	closing(lc)
 	ask := func(verb string) hostgate.APIAnswer {
 		t.Helper()
 		var ans hostgate.APIAnswer
@@ -164,7 +194,7 @@ func TestEveryPublicVerbAnswersWithTheVaultLocked(t *testing.T) {
 			t.Errorf("%s with the vault locked answered what is not JSON: %v", verb, err)
 		}
 	}
-	if r := row(); r.State != certUnknown || !strings.Contains(r.Error, "locked") || r.NotAfter != 0 {
+	if r := row(); r.State != certUnknown || !strings.Contains(r.Error, "locked") || r.Issuer != "" || r.NotBefore != 0 || r.NotAfter != 0 || r.RenewFrom != 0 {
 		t.Errorf("the stored certificate with the vault locked = %+v; want unknown, with the reason and nothing of the certificate", r)
 	}
 
@@ -174,7 +204,7 @@ func TestEveryPublicVerbAnswersWithTheVaultLocked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
+	closing(c)
 	var in auth.LoggedIn
 	if err := c.Call(bg, "auth.login", auth.Login{User: "root", Passphrase: pass}, &in); err != nil || !in.Unlocked {
 		t.Fatalf("root's login: unlocked %v, %v; want it to unlock the vault", in.Unlocked, err)
