@@ -40,9 +40,11 @@ type sender struct {
 	moved atomic.Bool  // a byte came since the last renewal
 	calls atomic.Int32 // the calls to the bucket that are out, each with a time of its own
 
+	asking sync.Mutex // one renewal at a time
+
 	mu    sync.Mutex
-	until time.Time   // the lease's end, as the sender takes it
-	timer *time.Timer // ends ctx then
+	until time.Time   // the lease's end, as the sender takes it: it only moves on
+	timer *time.Timer // looks at the lease then
 }
 
 func (u *sender) word() AttemptAsk { return AttemptAsk{Content: u.c.Content, Attempt: u.c.Attempt} }
@@ -51,13 +53,26 @@ func (u *sender) word() AttemptAsk { return AttemptAsk{Content: u.c.Content, Att
 func (u *sender) leased(sent time.Time) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.until = sent.Add(u.s.times.Lease - u.s.times.Margin)
-	left := time.Until(u.until)
-	if u.timer == nil {
-		u.timer = time.AfterFunc(left, func() { u.end(errLease) })
-		return
+	if until := sent.Add(u.s.times.Lease - u.s.times.Margin); until.After(u.until) {
+		u.until = until
 	}
-	u.timer.Reset(left)
+	if u.timer == nil {
+		u.timer = time.AfterFunc(time.Until(u.until), u.expire)
+	}
+}
+
+// expire ends the upload when its lease is over, and otherwise looks again
+// when it will be: the lease may have moved on since the timer was set.
+func (u *sender) expire() {
+	u.mu.Lock()
+	left := time.Until(u.until)
+	if left > 0 {
+		u.timer.Reset(left)
+	}
+	u.mu.Unlock()
+	if left <= 0 {
+		u.end(errLease)
+	}
 }
 
 // alive is nil while the sender may call the bucket. It reads the time
@@ -75,20 +90,47 @@ func (u *sender) alive() error {
 	return nil
 }
 
-// renew says one renewal. An error is why the upload must stop: the core
-// refused it. A core that can't answer extends nothing and ends nothing: the
-// lease does.
-func (u *sender) renew() error {
+// renew says one renewal, and answers whether the core accepted it. An error
+// is why the upload must stop: the core refused it. A core that can't answer
+// accepts nothing, extends nothing and ends nothing: the lease does.
+func (u *sender) renew() (accepted bool, err error) {
+	u.asking.Lock()
+	defer u.asking.Unlock()
 	sent := time.Now()
 	_, st, err := u.s.core.Renew(u.ctx, u.word())
 	switch {
 	case err != nil, st == Unavailable:
-		return nil
+		return false, nil
 	case st != OK:
-		return errOver
+		return false, errOver
 	}
 	u.leased(sent)
-	return nil
+	return true, nil
+}
+
+// confirm renews until the core has accepted one, or the lease is over. The
+// bucket is told to make an object only after it: a sender the core has
+// ended, or that can't learn whether it has, makes none.
+func (u *sender) confirm() error {
+	for {
+		accepted, err := u.renew()
+		if err != nil || accepted {
+			return err
+		}
+		if err := u.wait(); err != nil {
+			return err
+		}
+	}
+}
+
+// wait stands for a moment between two tries of the core.
+func (u *sender) wait() error {
+	select {
+	case <-u.ctx.Done():
+		return context.Cause(u.ctx)
+	case <-time.After(u.s.times.Renew / 15):
+		return nil
+	}
 }
 
 // keep renews while something moves, until ctx ends.
@@ -104,7 +146,7 @@ func (u *sender) keep() {
 		if !u.moved.Swap(false) && u.calls.Load() == 0 {
 			continue // nothing moves: the lease runs out
 		}
-		if err := u.renew(); err != nil {
+		if _, err := u.renew(); err != nil {
 			u.end(err)
 			return
 		}
@@ -112,11 +154,13 @@ func (u *sender) keep() {
 }
 
 // call makes one call to the bucket, inside the lease and a time of its own.
+// The lease is looked at here, and again by Reach as each request of the call
+// leaves, a second try of the client's among them.
 func (u *sender) call(most time.Duration, do func(ctx context.Context) error) error {
 	if err := u.alive(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(u.ctx, most)
+	ctx, cancel := context.WithTimeout(While(u.ctx, u.alive), most)
 	defer cancel()
 	u.calls.Add(1)
 	defer u.calls.Add(-1)
@@ -185,7 +229,11 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, ticket string) {
 		return
 	}
 	up, wrapped, err := u.send(counted{r.Body, &u.moved})
-	unblock()
+	if !unblock() {
+		// The connection's reads were ended, for good: another request on it
+		// would be taken for one whose browser had gone.
+		w.Header().Set("Connection", "close")
+	}
 	if err != nil {
 		switch cause := context.Cause(ctx); {
 		case cause != nil:
@@ -241,6 +289,9 @@ func (u *sender) send(body io.Reader) (up storage.Upload, wrapped []byte, err er
 		return nil, nil, err
 	}
 	if shape.Length() <= int64(shape.Part()) {
+		if err := u.confirm(); err != nil {
+			return nil, nil, err
+		}
 		err := u.call(u.s.times.Part, func(ctx context.Context) error { return u.v.store.Put(ctx, u.c.Object, part) })
 		return nil, wrapped, u.landed(err)
 	}
@@ -288,10 +339,7 @@ func (u *sender) landed(said error) error {
 // core has ended makes no object.
 func (u *sender) settle(up storage.Upload, wrapped []byte) (File, Status, error) {
 	if up != nil {
-		err := u.alive()
-		if err == nil {
-			err = u.renew()
-		}
+		err := u.confirm()
 		if err == nil {
 			err = u.landed(u.call(u.s.times.Finish, up.Finish))
 		}
@@ -315,10 +363,8 @@ func (u *sender) settle(up storage.Upload, wrapped []byte) (File, Status, error)
 		case err == nil && st != Unavailable:
 			return f, st, nil
 		}
-		select {
-		case <-u.ctx.Done():
+		if u.wait() != nil {
 			return File{}, "", errUnsure
-		case <-time.After(u.s.times.Renew / 15):
 		}
 	}
 }
@@ -326,20 +372,20 @@ func (u *sender) settle(up storage.Upload, wrapped []byte) (File, Status, error)
 // errUnsure is a commit no answer came for: the file may be there.
 var errUnsure = errors.New("drive: the commit was not answered")
 
-// giveUp ends an upload that failed: its parts and its object are removed
-// from the bucket, and the core is told. What can't be done here is done by
-// the lease's end and the sweep. It has a time of its own, for the upload's
-// is over.
+// giveUp ends an upload that failed. Its parts are removed at once: no file
+// is ever parts. Its object is removed only once the core has said that the
+// content is dead, for an object may be a file's by then; without that word
+// it is left to the lease's end and the sweep. This has a time of its own,
+// for the upload's is over.
 func (s *Server) giveUp(u *sender, up storage.Upload) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(s.base), s.times.Check)
 	defer cancel()
 	if up != nil {
 		_ = up.Abort(ctx)
 	}
-	if u.v != nil {
+	if st, err := s.core.Abort(ctx, u.word()); err == nil && st == OK && u.v != nil {
 		_ = u.v.store.Remove(ctx, u.c.Object)
 	}
-	_, _ = s.core.Abort(ctx, u.word())
 }
 
 // failed answers an upload that made no file, or may have.
