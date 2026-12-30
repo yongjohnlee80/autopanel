@@ -195,13 +195,15 @@ func (m *Module) unjoin(ctx context.Context, p UnjoinAsk) (struct{}, error) {
 //   - With a user: that user's join. An address given too must be that
 //     join's: made at it, or its account is the one the mail server has there
 //     now. The user alone asks the mail server nothing.
-//   - With an address alone, the mail server must answer: the join meant is
-//     that of the account it has there now; with none joined there, the one
-//     join that was made at that address. When it does not answer, what it
-//     would have said is not guessed, and the user is asked for: the same
-//     address would otherwise name one join with the server up and another
-//     with it down. Two joins made at one address are not chosen between
-//     either.
+//   - With an address alone, the mail server must answer. A mailbox it has
+//     there now is the one meant: its join is ended, and when it has none
+//     nothing is, though another account was joined at that address before
+//     it. That join is another mailbox's, and is named by its user or its
+//     id. With no mailbox there, the one join that was made at that address
+//     is meant; two are not chosen between. When the server does not answer,
+//     what it would have said is not guessed, and the user is asked for: the
+//     same address would otherwise name one join with the server up and
+//     another with it down.
 func (m *Module) pick(ctx context.Context, id, address, user string) (Box, error) {
 	boxes, err := m.store.Boxes(ctx)
 	if err != nil {
@@ -239,6 +241,11 @@ func (m *Module) pick(ctx context.Context, id, address, user string) (Box, error
 				return b, nil
 			}
 		}
+		// A mailbox is there and is joined to no one. A join made at this
+		// address before it is another account's, which may be gone or live
+		// on at another address: an address that names this mailbox does not
+		// end that one.
+		return Box{}, ErrNoBox
 	}
 	var at []Box
 	for _, b := range boxes {
