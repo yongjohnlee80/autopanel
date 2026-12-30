@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -95,6 +96,25 @@ func rigs(t *testing.T, limits drive.Limits) map[string]*rig {
 		add(dao.DialectPostgres, p).raw = raw
 	}
 	return out
+}
+
+// snapshotByDefault opens the rig's PostgreSQL store again on connections
+// whose transactions are Repeatable Read unless they ask otherwise, as a
+// role or a database can be set to.
+func (r *rig) snapshotByDefault() {
+	r.t.Helper()
+	u, err := url.Parse(os.Getenv("AUTOPANEL_TEST_POSTGRES_DSN"))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		r.t.Skip("this case adds a setting to the DSN, and needs it in its URL form")
+	}
+	q := u.Query()
+	q.Set("default_transaction_isolation", "repeatable read")
+	u.RawQuery = q.Encode()
+	st, err := store.Open(r.ctx, store.Config{Engine: dao.DialectPostgres, DSN: u.String()})
+	r.must(err)
+	r.t.Cleanup(func() { _ = st.Close() })
+	r.st, r.d = st, drive.New(st.Drives(), r.d.Limits(), live)
+	r.d.SetNow(func() time.Time { return time.Unix(r.clock.Load(), 0) })
 }
 
 // each runs a test on every engine.

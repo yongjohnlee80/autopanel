@@ -97,13 +97,22 @@ func TestAViewIsOneMoment(t *testing.T) {
 // TestTwoBeginsForTheLastPlace: the count of uploads at once spans drives, so
 // no drive's row makes it exact. Two begins in two drives wait for the
 // count's own lock, and one of them gets the last place.
-func TestTwoBeginsForTheLastPlace(t *testing.T) {
+func TestTwoBeginsForTheLastPlace(t *testing.T) { lastPlace(t, func(*rig) {}) }
+
+// TestTwoBeginsOnASnapshotByDefault: the same on a database whose
+// transactions take one snapshot unless they ask otherwise. There the count
+// would be the one from before the wait, and both would begin: the store
+// asks for what is committed at each statement, whatever the default is.
+func TestTwoBeginsOnASnapshotByDefault(t *testing.T) { lastPlace(t, (*rig).snapshotByDefault) }
+
+func lastPlace(t *testing.T, on func(*rig)) {
 	limits := drive.DefaultLimits()
 	limits.UploadsAll = 1
 	each(t, limits, func(t *testing.T, r *rig) {
 		if r.engine != dao.DialectPostgres {
 			t.Skip("SQLite: one writer at a time")
 		}
+		on(r)
 		holder := r.who("holder")
 		members := map[int64][]byte{r.who("ann"): r.session("ann"), r.who("bob"): r.session("bob")}
 		holding, release, held := make(chan struct{}), make(chan struct{}), make(chan error, 1)
