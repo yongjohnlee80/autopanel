@@ -127,6 +127,11 @@ func newProcess(t *testing.T, times hostdrive.Times, open func(storage.Store) st
 	t.Helper()
 	limits := coredrive.DefaultLimits()
 	limits.Chunk = chunk
+	return newProcessWith(t, limits, times, open)
+}
+
+func newProcessWith(t *testing.T, limits coredrive.Limits, times hostdrive.Times, open func(storage.Store) storage.Store) *process {
+	t.Helper()
 	p := &process{driveAsks: newDriveAsksWith(t, limits), t: t, bucket: memory.New(), logs: &lockedBuffer{}}
 	p.line = &wire{Client: p.ask}
 	srv := hostdrive.NewServer(p.line, func(s hostdrive.Settings) (storage.Store, error) {
