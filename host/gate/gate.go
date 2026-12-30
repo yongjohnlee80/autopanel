@@ -11,7 +11,6 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
-	"sync/atomic"
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/internal/tunnel"
@@ -130,19 +129,13 @@ func forward(up *url.URL, transport http.RoundTripper, onError func(http.Respons
 	}}
 }
 
-// siteSocket is the serving process's socket, as the core said at the
-// gate's start (Hello.SiteSocket).
-var siteSocket atomic.Pointer[string]
+// SetSiteSocket is where a site's route is served from: the serving process's
+// socket, as the core says it (Hello.SiteSocket).
+func SetSiteSocket(path string) { siteTransport.set(path) }
 
-// SetSiteSocket is where a site's route is served from.
-func SetSiteSocket(path string) { siteSocket.Store(&path) }
-
-// driveSocket is the drive's process's socket, as the core said
-// (Hello.DriveSocket).
-var driveSocket atomic.Pointer[string]
-
-// SetDriveSocket is where the drive's paths are served from.
-func SetDriveSocket(path string) { driveSocket.Store(&path) }
+// SetDriveSocket is where the drive's paths are served from: its process's
+// socket, as the core says it (Hello.DriveSocket).
+func SetDriveSocket(path string) { driveTransport.set(path) }
 
 var errNoDrive = errors.New("gate: this host has no drive")
 
