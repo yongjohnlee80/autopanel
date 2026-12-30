@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -66,4 +68,22 @@ func TestTheDrivesUnit(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestACoreThatIsNotRootKeepsNoUnit: it runs no process of the drive's, so
+// there is none to stop or to follow, and giving up on a bucket is not held up
+// by a systemctl it may not use.
+func TestACoreThatIsNotRootKeepsNoUnit(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("runs as root: it would stop this host's own unit")
+	}
+	if err := haltDriveUnit(t.Context()); err != nil {
+		t.Errorf("the stop: %v", err)
+	}
+	turned, follow := keepDriveUnit(t.Context(), func(context.Context) (bool, error) {
+		t.Error("it looked whether the process is to run")
+		return true, nil
+	}, slog.New(slog.DiscardHandler))
+	follow()
+	turned(t.Context())
 }
