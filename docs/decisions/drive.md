@@ -406,9 +406,11 @@ the vault. The core keeps them and gives them to the drive's process; the core r
   wait. The drive is turned off only once an upload being asked for has its row.
 - **A bucket that can't be reached any more can be given up on** (`drive.bucket.leave`), or no other
   could ever be set. A new key for it comes first: that often is all it needs. An administrator names
-  the bucket and how many deletes it is owed, as `drive.bucket.get` tells them, on the host. The drive
-  is off and no content is left but dead ones; its process is stopped first, both are compared again,
-  and the rows go in one transaction with the audit log's entry. It says nothing of the bucket: the
+  the bucket whole (endpoint, region, name and way of addressing it) and how many deletes it is owed,
+  as `drive.bucket.get` tells them, on the host. The drive is off and no content is left but dead
+  ones, or the process is not touched. Then it is stopped, and nothing starts it until the rows are
+  gone: what the core had already read would otherwise start it again behind the stop. All is
+  compared again, and the rows go in one transaction with the audit log's entry. It says nothing of the bucket: the
   objects, old versions of them and unfinished uploads stay there, may be billed, and nothing removes
   them later.
 - **The drive's key is made once, at the first set, and no set replaces it.** It is kept before the

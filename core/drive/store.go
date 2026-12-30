@@ -48,6 +48,8 @@ type Store interface {
 	// AnyContent reports whether any content has a row, in any state: a dead
 	// one is still owed a delete in the bucket.
 	AnyContent(ctx context.Context) (bool, error)
+	// Living reports whether any content is not dead.
+	Living(ctx context.Context) (bool, error)
 	// DeadCount is how many contents are dead.
 	DeadCount(ctx context.Context) (int64, error)
 	// DeadSince is how many have been dead since before or longer.

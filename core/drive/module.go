@@ -40,11 +40,12 @@ type Module struct {
 	sw     Switch
 	bucket *Buckets // nil: no bucket can be set, and the drive can't be turned on
 	turned func(ctx context.Context)
-	halt   func(ctx context.Context) error // stops the drive's process, and waits for it; nil: there is none
+	halt   func(ctx context.Context) (release func(), err error) // see SetHalt; nil: there is no process
 }
 
-// SetHalt gives the module what stops the drive's process at once.
-func (m *Module) SetHalt(halt func(ctx context.Context) error) { m.halt = halt }
+// SetHalt gives the module what stops the drive's process, waits until it has
+// stopped, and lets nothing start it before release.
+func (m *Module) SetHalt(halt func(ctx context.Context) (release func(), err error)) { m.halt = halt }
 
 // SetTurned gives the module what to call after the drive was turned on or
 // off: the host starts its process, or stops it.
@@ -144,8 +145,8 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(module.Contract{Verb: "drive.bucket.set", Area: "drive.admin", Since: since, Mutates: true, Privileged: true,
 			Param: "{endpoint, region, bucket, path_style?, key_id, secret}", Result: "{endpoint, region, bucket, path_style, key_id}",
 			Doc: "Keeps the files' contents in an S3-compatible bucket, encrypted on this host. The bucket is tried before it is kept, and one that keeps old versions of its objects is refused. While it holds any content only key_id and secret can change; another bucket needs the drive off and no content left. The endpoint is https; http is taken only for a loopback address."}, m.bucketSet),
-		module.Handle(module.Contract{Verb: "drive.bucket.leave", Area: "drive.admin", Since: since, Mutates: true, Privileged: true, Param: "{endpoint, bucket, owed}",
-			Doc: "Gives up on what the bucket is still owed (drive.bucket.get), so that another can be set. For a bucket that can't be reached any more: try a new key for it first (drive.bucket.set). The objects, old versions of them and unfinished uploads stay there, may be billed, and nothing removes them later. Needs the drive off and no file left in any drive; endpoint, bucket and owed must be what drive.bucket.get answers."}, m.bucketLeave),
+		module.Handle(module.Contract{Verb: "drive.bucket.leave", Area: "drive.admin", Since: since, Mutates: true, Privileged: true, Param: "{endpoint, region, bucket, path_style?, owed}",
+			Doc: "Gives up on what the bucket is still owed (drive.bucket.get), so that another can be set. For a bucket that can't be reached any more: try a new key for it first (drive.bucket.set). The objects, old versions of them and unfinished uploads stay there, may be billed, and nothing removes them later. Needs the drive off and no file left in any drive; endpoint, region, bucket, path_style and owed must be what drive.bucket.get answers."}, m.bucketLeave),
 		module.Handle(admin(module.Contract{Verb: "drive.usage", Discloses: module.Plain, Result: "[{member, allowed, used, reserved, trash, kept, nodes}]",
 			Doc: "Each drive's size, in bytes and in folders and files. No name of a file, and no file."}), m.usage),
 		module.Handle(admin(module.Contract{Verb: "drive.quota.set", Mutates: true, Param: "{name, allowed}", Result: "{member, allowed, used, reserved}",
@@ -362,12 +363,11 @@ type BucketKept struct {
 }
 
 func (m *Module) bucketGet(ctx context.Context, _ struct{}) (BucketKept, error) {
-	s, err := m.settings(ctx)
-	if err != nil {
-		return BucketKept{}, err
+	if m.bucket == nil {
+		return BucketKept{}, ErrNoBucket
 	}
-	owed, err := m.drive.store.DeadCount(ctx)
-	return BucketKept{Bucket: s.Bucket, Owed: owed}, err
+	b, owed, err := m.bucket.Kept(ctx)
+	return BucketKept{Bucket: b, Owed: owed}, err
 }
 
 func (m *Module) bucketLeave(ctx context.Context, p Leaving) (struct{}, error) {

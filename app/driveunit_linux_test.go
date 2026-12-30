@@ -77,13 +77,15 @@ func TestACoreThatIsNotRootKeepsNoUnit(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("runs as root: it would stop this host's own unit")
 	}
-	if err := haltDriveUnit(t.Context()); err != nil {
-		t.Errorf("the stop: %v", err)
-	}
-	turned, follow := keepDriveUnit(t.Context(), func(context.Context) (bool, error) {
+	k := keepDriveUnit(func(context.Context) (bool, error) {
 		t.Error("it looked whether the process is to run")
 		return true, nil
 	}, slog.New(slog.DiscardHandler))
-	follow()
-	turned(t.Context())
+	k.follow(t.Context())
+	k.turned(t.Context())
+	release, err := k.halt(t.Context())
+	if err != nil {
+		t.Fatalf("the stop: %v", err)
+	}
+	release()
 }

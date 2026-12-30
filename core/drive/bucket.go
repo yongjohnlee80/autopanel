@@ -172,9 +172,37 @@ func (b *Buckets) Set(ctx context.Context, next Bucket, secret string) (Bucket, 
 // Leaving names the bucket an administrator gives up on, and how many deletes
 // they were told it is owed.
 type Leaving struct {
-	Endpoint string `json:"endpoint"`
-	Name     string `json:"bucket"`
-	Owed     int64  `json:"owed"`
+	Endpoint  string `json:"endpoint"`
+	Region    string `json:"region"`
+	Name      string `json:"bucket"`
+	PathStyle bool   `json:"path_style"`
+	Owed      int64  `json:"owed"`
+}
+
+func (p Leaving) place() Bucket {
+	return Bucket{Endpoint: p.Endpoint, Region: p.Region, Name: p.Name, PathStyle: p.PathStyle}
+}
+
+// placed is the place in the audit log's words. It has no key.
+func (p Leaving) placed() string {
+	how := "a name under the host"
+	if p.PathStyle {
+		how = "in the path"
+	}
+	return "endpoint " + p.Endpoint + ", region " + p.Region + ", " + how
+}
+
+// Kept is the bucket that is set and how many deletes it is owed, both of one
+// moment between two sets.
+func (b *Buckets) Kept(ctx context.Context) (Bucket, int64, error) {
+	b.door.RLock()
+	defer b.door.RUnlock()
+	s, err := b.Settings(ctx)
+	if err != nil {
+		return Bucket{}, 0, err
+	}
+	owed, err := b.store.DeadCount(ctx)
+	return s.Bucket, owed, err
 }
 
 // Leave forgets what the bucket is owed, so that another can be set when this
@@ -183,27 +211,30 @@ type Leaving struct {
 // will remove them.
 //
 // The drive is off, and no content is left but dead ones. halt stops the
-// drive's process first, so that no sweep is under way. The bucket and the
+// drive's process first, so that no sweep is under way, and nothing starts it
+// before what halt answers is called. The bucket and the
 // count are then compared again, and the rows go with the audit log's entry in
 // one transaction. While that runs no bucket is set, no upload begins and the
 // drive can't be turned on (mu, door).
-func (b *Buckets) Leave(ctx context.Context, p Leaving, halt func(ctx context.Context) error) error {
+func (b *Buckets) Leave(ctx context.Context, p Leaving, halt func(ctx context.Context) (release func(), err error)) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.leavable(ctx, p); err != nil {
 		return err
 	}
 	if halt != nil {
-		if err := halt(ctx); err != nil {
+		release, err := halt(ctx)
+		if err != nil {
 			return err
 		}
+		defer release()
 	}
 	b.door.Lock()
 	defer b.door.Unlock()
 	if err := b.leavable(ctx, p); err != nil {
 		return err
 	}
-	dead, others, err := b.store.ForgetDead(ctx, p.Owed, "drive.bucket.leave", "bucket "+p.Name, "endpoint "+p.Endpoint+", "+strconv.FormatInt(p.Owed, 10)+" deletes given up")
+	dead, others, err := b.store.ForgetDead(ctx, p.Owed, "drive.bucket.leave", "bucket "+p.Name, p.placed()+", "+strconv.FormatInt(p.Owed, 10)+" deletes given up")
 	switch {
 	case err != nil:
 		return err
@@ -228,8 +259,17 @@ func (b *Buckets) leavable(ctx context.Context, p Leaving) error {
 	if on {
 		return ErrBucketOn
 	}
+	if !p.place().samePlace(now.Bucket) {
+		return ErrNotAsKept
+	}
+	switch living, err := b.store.Living(ctx); {
+	case err != nil:
+		return err
+	case living:
+		return ErrBucketInUse
+	}
 	dead, err := b.store.DeadCount(ctx)
-	if err == nil && (p.Endpoint != now.Endpoint || p.Name != now.Name || p.Owed != dead || dead == 0) {
+	if err == nil && (p.Owed != dead || dead == 0) {
 		err = ErrNotAsKept
 	}
 	return err

@@ -233,6 +233,11 @@ func (d drives) AnyContent(ctx context.Context) (held bool, err error) {
 	return held, errors.Join(rows.Err(), rows.Close())
 }
 
+func (d drives) Living(ctx context.Context) (bool, error) {
+	n, err := d.first(ctx, "SELECT count(*) FROM drive_content WHERE state <> 'dead'")
+	return n > 0, err
+}
+
 func (d drives) DeadCount(ctx context.Context) (int64, error) {
 	return d.first(ctx, "SELECT count(*) FROM drive_content WHERE state = 'dead'")
 }
