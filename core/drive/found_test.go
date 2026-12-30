@@ -80,7 +80,7 @@ func TestWhatTheSweepsFound(t *testing.T) {
 		if s := get(); s.Owed != 1 || s.Late != 0 || s.Why != drive.WhyKeepsOld || s.Whole != 0 {
 			t.Errorf("a bucket that keeps old versions: %+v", s)
 		}
-		_, err = call[any](t, m, "adm", "drive.bucket.leave", drive.Leaving{Endpoint: other.Endpoint, Name: other.Name, Owed: 1})
+		_, err = call[any](t, m, "adm", "drive.bucket.leave", drive.Leaving{Endpoint: other.Endpoint, Region: other.Region, Name: other.Name, PathStyle: other.PathStyle, Owed: 1})
 		r.must(err)
 		none("given up on")
 	})
