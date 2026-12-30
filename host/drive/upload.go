@@ -40,7 +40,8 @@ type sender struct {
 	moved atomic.Bool  // a byte came since the last renewal
 	calls atomic.Int32 // the calls to the bucket that are out, each with a time of its own
 
-	asking sync.Mutex // one renewal at a time
+	asking     sync.Mutex // one renewal at a time
+	committing bool       // with asking held: the commit is asked for, and nothing is renewed any more
 
 	mu    sync.Mutex
 	until time.Time   // the lease's end, as the sender takes it: it only moves on
@@ -115,6 +116,9 @@ func (u *sender) renew() (accepted bool, err error) {
 	defer u.asking.Unlock()
 	if err := u.alive(); err != nil { // the wait for its turn may have been long
 		return false, err
+	}
+	if u.committing {
+		return false, nil
 	}
 	sent := time.Now()
 	_, st, err := u.s.core.Renew(u.ctx, u.word())
@@ -371,6 +375,16 @@ func (u *sender) settle(up storage.Upload, wrapped []byte) (File, Status, error)
 			u.s.giveUp(u, up)
 			return File{}, "", err
 		}
+	}
+	// No renewal beside the commit: one that comes to the core after it finds the
+	// content whole, and its "stopped" would be taken for the upload's end while
+	// the commit's own answer is on its way. One that is out is waited for.
+	u.asking.Lock()
+	u.committing = true
+	u.asking.Unlock()
+	if err := u.alive(); err != nil {
+		u.s.giveUp(u, up) // ended before a commit was asked for: it is known not to be made
+		return File{}, "", err
 	}
 	// A commit that got no answer may have been made: it is said again with
 	// the same attempt, which gives the same answer, and nothing is removed

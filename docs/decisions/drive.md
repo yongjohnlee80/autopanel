@@ -524,6 +524,9 @@ time, seals it and sends it, and keeps the content's lease while something moves
   A sender takes its lease to be over 10 seconds early, counted from when it sent the renewal, and
   begins no call after that; the lease is looked at again as each request leaves, a second try of the
   client's among them. A core that does not answer extends nothing.
+- **Nothing is renewed beside a commit.** A renewal that comes to the core just after the commit finds
+  the content whole and is refused, which would end the upload while the commit's own answer is on its
+  way: a file that was kept would be said to be in doubt. One that is out is waited for first.
 - **The bucket is told to make an object only after a renewal the core accepted.** A sender the core
   has ended, or that can't learn whether it has, makes none.
 - **The body is exactly the size that was asked for.** A shorter or a longer one makes no file.
