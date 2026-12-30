@@ -3939,6 +3939,46 @@
         <source>%1 no longer forwards</source>
         <translation>%1 não encaminha mais</translation>
     </message>
+    <message id="autopanel.button.mail.user">
+        <source>User…</source>
+        <translation>&amp;Usuário…</translation>
+    </message>
+    <message id="autopanel.tip.mail.accountUser">
+        <source>Join the selected mailbox to a user of AutoPanel, or end the join. One mailbox a user, and one user a mailbox</source>
+        <translation>Unir a caixa selecionada a um usuário do AutoPanel, ou encerrar a união. Uma caixa por usuário, e um usuário por caixa</translation>
+    </message>
+    <message id="autopanel.label.mail.user">
+        <source>User</source>
+        <translation>Usuário</translation>
+    </message>
+    <message id="autopanel.value.mail.joinNotWhole">
+        <source>%1 (this join opens nothing: end it, then join again)</source>
+        <translation>%1 (esta união não abre nada: encerre-a e una de novo)</translation>
+    </message>
+    <message id="autopanel.value.mail.joinGone">
+        <source>%1 (the mail server no longer has this mailbox: end the join)</source>
+        <translation>%1 (o servidor de e-mail não tem mais esta caixa: encerre a união)</translation>
+    </message>
+    <message id="autopanel.title.prompt.mailUser">
+        <source>Mailbox's user</source>
+        <translation>Usuário da caixa</translation>
+    </message>
+    <message id="autopanel.label.prompt.mailUser">
+        <source>The user of AutoPanel this mailbox belongs to (a user's name; empty to end the join):</source>
+        <translation>O usuário do AutoPanel a quem esta caixa pertence (o nome de um usuário; vazio para encerrar a união):</translation>
+    </message>
+    <message id="autopanel.notice.mail.joined">
+        <source>%1 is now %2's mailbox</source>
+        <translation>%1 agora é a caixa de %2</translation>
+    </message>
+    <message id="autopanel.notice.mail.unjoined">
+        <source>%1 is no longer joined to a user</source>
+        <translation>%1 não está mais unida a um usuário</translation>
+    </message>
+    <message id="autopanel.notice.mail.joinedOther">
+        <source>This mailbox is joined to %1: end that join first (an empty line), then join again</source>
+        <translation>Esta caixa está unida a %1: encerre primeiro essa união (uma linha vazia) e una de novo</translation>
+    </message>
     <message id="autopanel.notice.mail.forwardOther">
         <source>This account has a Sieve script of its own in the mail server: forwarding is set there, and AutoPanel does not change it</source>
         <translation>Esta conta tem um script Sieve próprio no servidor de e-mail: o encaminhamento é definido lá, e o AutoPanel não o altera</translation>

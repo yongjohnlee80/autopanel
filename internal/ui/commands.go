@@ -135,6 +135,7 @@ func (h *host) commandTable() map[string]decl.HandlerFunc {
 		"App.mailQueueMoved":        oneRow("App.mailQueueMoved", h.mailQueueMoved),
 		"App.mailAccountForward":    oneRow("App.mailAccountForward", h.mailAccountForward),
 		"App.mailForwardKeep":       oneRow("App.mailForwardKeep", h.mailForwardKeep),
+		"App.mailAccountUser":       oneRow("App.mailAccountUser", h.mailAccountUser),
 		"App.secretEntered":         oneString("App.secretEntered", h.secretEntered),
 		"App.openDnsRecords":        none(h.openDNSRecords),
 
