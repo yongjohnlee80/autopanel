@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -40,5 +42,30 @@ func TestACallsParam(t *testing.T) {
 				t.Errorf("%v, %v; want %v", got, err, c.want)
 			}
 		})
+	}
+}
+
+// TestACallsParamIsRefusedBeforeTheCall: a terminal is not waited on, a stdin
+// that can't be read is said, and the command ends with 2, asking for no login.
+func TestACallsParamIsRefusedBeforeTheCall(t *testing.T) {
+	tty, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	if err != nil {
+		t.Skip("no terminal to be had here: ", err)
+	}
+	defer tty.Close()
+	if _, err := callParam([]string{"-"}, tty); err == nil || !strings.Contains(err.Error(), "give it a file") {
+		t.Errorf("a terminal: %v", err)
+	}
+	dir, err := os.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	if _, err := callParam([]string{"-"}, dir); err == nil || !strings.Contains(err.Error(), "reading the param") {
+		t.Errorf("what can't be read: %v", err)
+	}
+	var out, errs bytes.Buffer
+	if code := Main([]string{"--call", "drive.get", "{"}, &out, &errs); code != 2 || !strings.Contains(errs.String(), "not JSON") || out.Len() != 0 {
+		t.Errorf("exit %d, %q, %q", code, out.String(), errs.String())
 	}
 }
