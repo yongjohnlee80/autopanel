@@ -168,6 +168,15 @@ func (d drives) Gone(ctx context.Context, id, before int64) (state string, gone 
 	return state, gone, err
 }
 
+func (d drives) AnyContent(ctx context.Context) (held bool, err error) {
+	rows, err := d.s.conn.QueryContext(ctx, "SELECT 1 FROM drive_content LIMIT 1")
+	if err != nil {
+		return false, err
+	}
+	held = rows.Next()
+	return held, errors.Join(rows.Err(), rows.Close())
+}
+
 func (d drives) Quotas(ctx context.Context) (out []drive.Quota, err error) {
 	rows, err := d.s.conn.QueryContext(ctx, `SELECT q.owner_id, q.allowed, q.used, q.reserved, q.nodes
 FROM drive_quota q JOIN app_user u ON u.id = q.owner_id ORDER BY u.name`)

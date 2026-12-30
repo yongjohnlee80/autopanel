@@ -19,6 +19,7 @@ import (
 type driveCore struct {
 	drive *coredrive.Drive
 	sw    coredrive.Switch
+	keep  *coredrive.Buckets
 	api   *apiModule
 	log   *slog.Logger
 }
@@ -58,6 +59,31 @@ func (c driveCore) signedIn(ctx context.Context, r hostdrive.Request, change boo
 	return u.ID, h[:], hostdrive.OK
 }
 
+// settings are the bucket's while the drive is on: none for a drive that is
+// off, and none before the vault is open.
+func (c driveCore) settings(ctx context.Context) (coredrive.Settings, hostdrive.Status) {
+	if !c.on(ctx) {
+		return coredrive.Settings{}, hostdrive.Unavailable
+	}
+	s, err := c.keep.Settings(ctx)
+	switch {
+	case errors.Is(err, coredrive.ErrLocked), errors.Is(err, coredrive.ErrNoBucket):
+		return coredrive.Settings{}, hostdrive.Unavailable // a state of the host, not a failure to log at every question
+	case err != nil:
+		return coredrive.Settings{}, c.status("settings", err)
+	}
+	return s, hostdrive.OK
+}
+
+func (c driveCore) Settings(ctx context.Context) (hostdrive.Settings, hostdrive.Status) {
+	s, st := c.settings(ctx)
+	if st != hostdrive.OK {
+		return hostdrive.Settings{}, st
+	}
+	return hostdrive.Settings{Generation: s.Generation, Endpoint: s.Endpoint, Region: s.Region, Bucket: s.Name, PathStyle: s.PathStyle,
+		KeyID: s.KeyID, Secret: s.Secret, KeyGen: s.KeyGen, Key: s.Key}, hostdrive.OK
+}
+
 // status is a refusal as the process is told it. What it does not know is a
 // failure of the core's, logged here and nowhere said.
 func (c driveCore) status(what string, err error) hostdrive.Status {
@@ -84,20 +110,27 @@ func (c driveCore) Claim(ctx context.Context, q hostdrive.ClaimAsk) (hostdrive.C
 	if st != hostdrive.OK {
 		return hostdrive.Claimed{}, st
 	}
+	// The settings before the claim: a ticket is spent only when there is a
+	// bucket to send to.
+	keep, st := c.settings(ctx)
+	if st != hostdrive.OK {
+		return hostdrive.Claimed{}, st
+	}
 	got, err := c.drive.Claim(ctx, q.Ticket, who, session)
 	if err != nil {
 		return hostdrive.Claimed{}, c.status("claim", err)
 	}
-	return hostdrive.Claimed{Content: got.Content, Object: got.Object, Size: got.Size, Chunk: got.Chunk, Format: got.Format, Attempt: got.Attempt, Member: who}, hostdrive.OK
+	return hostdrive.Claimed{Content: got.Content, Object: got.Object, Size: got.Size, Chunk: got.Chunk, Format: got.Format, Attempt: got.Attempt, Member: who, Generation: keep.Generation}, hostdrive.OK
 }
 
 // Renew keeps a sender's lease while the drive is on: turned off, an upload
 // ends at its next word.
-func (c driveCore) Renew(ctx context.Context, q hostdrive.AttemptAsk) hostdrive.Status {
-	if !c.on(ctx) {
-		return hostdrive.Unavailable
+func (c driveCore) Renew(ctx context.Context, q hostdrive.AttemptAsk) (int64, hostdrive.Status) {
+	keep, st := c.settings(ctx)
+	if st != hostdrive.OK {
+		return 0, st
 	}
-	return c.status("renew", c.drive.Renew(ctx, q.Content, q.Attempt))
+	return keep.Generation, c.status("renew", c.drive.Renew(ctx, q.Content, q.Attempt))
 }
 
 func (c driveCore) Commit(ctx context.Context, q hostdrive.CommitAsk) (hostdrive.File, hostdrive.Status) {
@@ -118,9 +151,13 @@ func (c driveCore) Read(ctx context.Context, q hostdrive.ReadAsk) (hostdrive.Sou
 	if st != hostdrive.OK {
 		return hostdrive.Source{}, st
 	}
+	keep, st := c.settings(ctx)
+	if st != hostdrive.OK {
+		return hostdrive.Source{}, st
+	}
 	s, err := c.drive.Read(ctx, who, session, q.File, q.Content)
 	if err != nil {
 		return hostdrive.Source{}, c.status("read", err)
 	}
-	return hostdrive.Source{Name: s.Name, Content: s.Content, Object: s.Object, Size: s.Size, Chunk: s.Chunk, Format: s.Format, Key: s.Key, KeyGen: s.KeyGen, Member: who}, hostdrive.OK
+	return hostdrive.Source{Name: s.Name, Content: s.Content, Object: s.Object, Size: s.Size, Chunk: s.Chunk, Format: s.Format, Key: s.Key, KeyGen: s.KeyGen, Member: who, Generation: keep.Generation}, hostdrive.OK
 }

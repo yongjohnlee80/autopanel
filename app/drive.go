@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
 	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
+	"github.com/yongjohnlee80/autopanel/internal/keyslot"
 	"github.com/yongjohnlee80/autopanel/internal/module"
+	"github.com/yongjohnlee80/autopanel/store"
 )
 
 // drivePeople is who calls the drive: a user signed in from a browser or on
@@ -56,6 +59,37 @@ func (s driveSwitch) Set(ctx context.Context, on bool) error {
 	}
 	return s.st.PutSetting(ctx, driveOnSetting, v)
 }
+
+// driveVault is the drive's Vault: the store's secret table, sealed under
+// the master key, as mail's is.
+type driveVault struct {
+	st    *store.Store
+	vault *keyslot.Vault
+}
+
+func (v driveVault) Put(ctx context.Context, name string, value []byte) error {
+	if !v.vault.Unlocked() {
+		return coredrive.ErrLocked
+	}
+	return v.st.PutSecret(ctx, v.vault, name, value)
+}
+
+func (v driveVault) Get(ctx context.Context, name string) ([]byte, error) {
+	if !v.vault.Unlocked() {
+		return nil, coredrive.ErrLocked
+	}
+	b, err := v.st.Secret(ctx, v.vault, name)
+	if errors.Is(err, store.ErrNoSecret) {
+		return nil, coredrive.ErrNoSecret
+	}
+	return b, err
+}
+
+// noProbe is the drive's Prober while this build has no program that can try
+// a bucket: none can be kept, so the drive can't be turned on.
+type noProbe struct{}
+
+func (noProbe) Probe(context.Context, coredrive.Settings) error { return coredrive.ErrProbe }
 
 // driveSessionLive is the browser login's rule for the session an upload
 // belongs to: a session of the application host that is not over.

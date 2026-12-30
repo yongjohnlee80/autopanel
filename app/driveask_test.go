@@ -14,6 +14,7 @@ import (
 	hostdrive "github.com/yongjohnlee80/autopanel/host/drive"
 	hostgate "github.com/yongjohnlee80/autopanel/host/gate"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
+	"github.com/yongjohnlee80/autopanel/internal/keyslot"
 )
 
 // driveAsks is the drive's process as the core meets it: the real rules over
@@ -22,6 +23,7 @@ type driveAsks struct {
 	*appFixture
 	drive *coredrive.Drive
 	sw    driveSwitch
+	keep  *coredrive.Buckets
 	ask   hostdrive.Client
 	log   *bytes.Buffer
 }
@@ -34,6 +36,7 @@ func newDriveAsks(t *testing.T) *driveAsks {
 	if err := d.sw.Set(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
+	d.keep = keptBucket(t, f.st, d.sw)
 	sock := filepath.Join(t.TempDir(), "core.sock")
 	l, err := net.Listen("unix", sock)
 	if err != nil {
@@ -41,7 +44,7 @@ func newDriveAsks(t *testing.T) *driveAsks {
 	}
 	done := make(chan struct{})
 	go func() {
-		_ = hostdrive.ServeCore(l, driveCore{drive: d.drive, sw: d.sw, api: f.m, log: slog.New(slog.NewTextHandler(d.log, nil))})
+		_ = hostdrive.ServeCore(l, driveCore{drive: d.drive, sw: d.sw, keep: d.keep, api: f.m, log: slog.New(slog.NewTextHandler(d.log, nil))})
 		close(done)
 	}()
 	t.Cleanup(func() { _ = l.Close(); <-done })
@@ -72,17 +75,17 @@ func TestAnUploadAndADownloadAskedOfTheCore(t *testing.T) {
 	r := d.request(cookie, csrf)
 	ticket := d.begin(t, "vera", cookie, "a.txt")
 	c, st, err := d.ask.Claim(ctx, hostdrive.ClaimAsk{Request: r, Ticket: ticket})
-	if err != nil || st != hostdrive.OK || c.Size != 3 || c.Object == "" || len(c.Attempt) != 16 || c.Member != d.ids["vera"] || c.Chunk == 0 || c.Format != coredrive.Format {
+	if err != nil || st != hostdrive.OK || c.Size != 3 || c.Object == "" || len(c.Attempt) != 16 || c.Member != d.ids["vera"] || c.Generation != 1 || c.Chunk == 0 || c.Format != coredrive.Format {
 		t.Fatalf("the claim: %+v, %q, %v", c, st, err)
 	}
 	if _, st, err := d.ask.Claim(ctx, hostdrive.ClaimAsk{Request: r, Ticket: ticket}); err != nil || st != hostdrive.NoUpload {
 		t.Errorf("a ticket used twice: %q, %v", st, err)
 	}
 	word := hostdrive.AttemptAsk{Content: c.Content, Attempt: c.Attempt}
-	if st, err := d.ask.Renew(ctx, word); err != nil || st != hostdrive.OK {
+	if gen, st, err := d.ask.Renew(ctx, word); err != nil || st != hostdrive.OK || gen != 1 {
 		t.Errorf("a renewal: %q, %v", st, err)
 	}
-	if st, err := d.ask.Renew(ctx, hostdrive.AttemptAsk{Content: c.Content, Attempt: []byte("another attempt!")}); err != nil || st != hostdrive.Stopped {
+	if _, st, err := d.ask.Renew(ctx, hostdrive.AttemptAsk{Content: c.Content, Attempt: []byte("another attempt!")}); err != nil || st != hostdrive.Stopped {
 		t.Errorf("another sender's renewal: %q, %v", st, err)
 	}
 	key := bytes.Repeat([]byte{7}, coredrive.WrappedKey)
@@ -105,7 +108,7 @@ func TestAnUploadAndADownloadAskedOfTheCore(t *testing.T) {
 	link := hostdrive.Request{Method: "GET", Authority: webHost, Client: "203.0.113.9", Session: cookie}
 	for _, content := range []int64{0, c.Content} {
 		s, st, err := d.ask.Read(ctx, hostdrive.ReadAsk{Request: link, File: file.ID, Content: content})
-		if err != nil || st != hostdrive.OK || s.Name != "a.txt" || s.Content != c.Content || s.Object != c.Object || s.Size != 3 || !bytes.Equal(s.Key, key) || s.KeyGen != 1 || s.Member != d.ids["vera"] {
+		if err != nil || st != hostdrive.OK || s.Name != "a.txt" || s.Content != c.Content || s.Object != c.Object || s.Size != 3 || !bytes.Equal(s.Key, key) || s.KeyGen != 1 || s.Member != d.ids["vera"] || s.Generation != 1 {
 			t.Fatalf("the read of content %d: %+v, %q, %v", content, s, st, err)
 		}
 	}
@@ -176,7 +179,7 @@ func TestADriveTurnedOffAnswersNoTransfer(t *testing.T) {
 	if _, st, _ := d.ask.Claim(ctx, hostdrive.ClaimAsk{Request: r, Ticket: waiting}); st != hostdrive.Unavailable {
 		t.Errorf("a claim: %q", st)
 	}
-	if st, _ := d.ask.Renew(ctx, word); st != hostdrive.Unavailable {
+	if _, st, _ := d.ask.Renew(ctx, word); st != hostdrive.Unavailable {
 		t.Errorf("a renewal: %q", st)
 	}
 	if _, st, _ := d.ask.Commit(ctx, hostdrive.CommitAsk{AttemptAsk: word, Key: make([]byte, coredrive.WrappedKey), KeyGen: 1}); st != hostdrive.Unavailable {
@@ -224,7 +227,45 @@ func TestAFailureOfTheCoresIsSaidNowhere(t *testing.T) {
 // apart from every refusal.
 func TestNoCoreIsNoAnswer(t *testing.T) {
 	none := hostdrive.NewClient(filepath.Join(t.TempDir(), "none.sock"))
-	if st, err := none.Renew(context.Background(), hostdrive.AttemptAsk{}); !errors.Is(err, hostdrive.ErrCoreDown) || st != "" {
+	if _, st, err := none.Renew(context.Background(), hostdrive.AttemptAsk{}); !errors.Is(err, hostdrive.ErrCoreDown) || st != "" {
 		t.Fatalf("%q, %v", st, err)
+	}
+}
+
+// TestTheProcessIsGivenTheSettings: the bucket, its secret and the drive's
+// key while the drive is on and the vault open; nothing otherwise, and no
+// claim or read either: the ticket is still good after.
+func TestTheProcessIsGivenTheSettings(t *testing.T) {
+	d, ctx := newDriveAsks(t), context.Background()
+	s, st, err := d.ask.Settings(ctx)
+	want, _ := d.keep.Settings(ctx)
+	if err != nil || st != hostdrive.OK || s.Endpoint != "https://s3.example.com" || s.Bucket != "files" || s.Region != "auto" || s.KeyID != "id" || s.PathStyle ||
+		s.Secret != "S3cr3t-value" || s.Generation != 1 || s.KeyGen != 1 || !bytes.Equal(s.Key, want.Key) || len(s.Key) != 32 {
+		t.Fatalf("the settings: %q, %v", st, err)
+	}
+	if err := d.sw.Set(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if s, st, err := d.ask.Settings(ctx); err != nil || st != hostdrive.Unavailable || s.Secret != "" || s.Key != nil {
+		t.Errorf("with the drive off: %q, %v", st, err)
+	}
+	if err := d.sw.Set(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	cookie, csrf := d.signIn(t, hostgate.HostApp, "vera")
+	ask := hostdrive.ClaimAsk{Request: d.request(cookie, csrf), Ticket: d.begin(t, "vera", cookie, "a.txt")}
+	locked := driveCore{drive: d.drive, sw: d.sw, api: d.m, log: slog.New(slog.NewTextHandler(d.log, nil)),
+		keep: coredrive.NewBuckets(driveVault{st: d.st, vault: &keyslot.Vault{}}, d.st.Drives(), anyBucket{}, d.sw)}
+	if s, st := locked.Settings(ctx); st != hostdrive.Unavailable || s.Secret != "" || s.Key != nil {
+		t.Errorf("with the vault locked: %q", st)
+	}
+	if _, st := locked.Claim(ctx, ask); st != hostdrive.Unavailable {
+		t.Errorf("a claim with the vault locked: %q", st)
+	}
+	if d.log.Len() != 0 {
+		t.Errorf("a locked vault is logged at every question:\n%s", d.log)
+	}
+	if _, st, err := d.ask.Claim(ctx, ask); err != nil || st != hostdrive.OK {
+		t.Errorf("the ticket once the vault is open: %q, %v", st, err)
 	}
 }

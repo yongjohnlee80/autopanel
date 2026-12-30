@@ -19,13 +19,13 @@ type held struct {
 	out chan struct{}
 }
 
-func (h held) Renew(ctx context.Context, _ AttemptAsk) Status {
+func (h held) Renew(ctx context.Context, _ AttemptAsk) (int64, Status) {
 	h.in <- struct{}{}
 	select {
 	case <-h.out:
 	case <-ctx.Done():
 	}
-	return OK
+	return 1, OK
 }
 
 func serve(t *testing.T, core Core) string {
@@ -76,7 +76,7 @@ func TestTheCoresSocketAnswersOneBoundedQuestion(t *testing.T) {
 	k, answers := NewClient(sock), make(chan error, AskInFlight)
 	for range AskInFlight {
 		go func() {
-			st, err := k.Renew(context.Background(), AttemptAsk{Content: 1})
+			_, st, err := k.Renew(context.Background(), AttemptAsk{Content: 1})
 			if err == nil && st != OK {
 				err = errors.New(string(st))
 			}
@@ -89,7 +89,7 @@ func TestTheCoresSocketAnswersOneBoundedQuestion(t *testing.T) {
 	if got := say(`{"renew":{"content":1}}` + "\n"); !strings.Contains(got, string(statusBusy)) {
 		t.Errorf("one question too many was answered %q", got)
 	}
-	if _, err := k.Renew(context.Background(), AttemptAsk{Content: 1}); !errors.Is(err, ErrCoreDown) {
+	if _, _, err := k.Renew(context.Background(), AttemptAsk{Content: 1}); !errors.Is(err, ErrCoreDown) {
 		t.Errorf("busy, to its asker: %v", err)
 	}
 	close(h.out)
@@ -98,7 +98,7 @@ func TestTheCoresSocketAnswersOneBoundedQuestion(t *testing.T) {
 			t.Errorf("a question in flight: %v", err)
 		}
 	}
-	if st, err := k.Renew(context.Background(), AttemptAsk{Content: 1}); err != nil || st != OK {
+	if _, st, err := k.Renew(context.Background(), AttemptAsk{Content: 1}); err != nil || st != OK {
 		t.Errorf("a question after them: %q, %v", st, err)
 	}
 }
@@ -127,7 +127,8 @@ func TestAnAnswerThatLacksWhatItPromisesIsNone(t *testing.T) {
 		_, _, claim := k.Claim(ctx, ClaimAsk{})
 		_, _, commit := k.Commit(ctx, CommitAsk{})
 		_, _, read := k.Read(ctx, ReadAsk{})
-		for _, err := range []error{claim, commit, read} {
+		_, _, settings := k.Settings(ctx)
+		for _, err := range []error{claim, commit, read, settings} {
 			if !errors.Is(err, ErrCoreDown) {
 				t.Errorf("%s: %v", name, err)
 			}
@@ -143,7 +144,7 @@ func TestAnAskerThatGivesUpIsNotKept(t *testing.T) {
 	defer close(h.out)
 	ctx, cancel := context.WithCancel(context.Background())
 	got := make(chan error, 1)
-	go func() { _, err := k.Renew(ctx, AttemptAsk{Content: 1}); got <- err }()
+	go func() { _, _, err := k.Renew(ctx, AttemptAsk{Content: 1}); got <- err }()
 	<-h.in
 	cancel()
 	select {

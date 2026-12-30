@@ -33,6 +33,9 @@ type Store interface {
 	// before before. It answers what it found: its state ("" for no row),
 	// and whether the row went.
 	Gone(ctx context.Context, id, before int64) (state string, gone bool, err error)
+	// AnyContent reports whether any content has a row, in any state: a dead
+	// one is still owed a delete in the bucket.
+	AnyContent(ctx context.Context) (bool, error)
 	// Quotas are every drive's figures, by its owner's name.
 	Quotas(ctx context.Context) ([]Quota, error)
 }

@@ -395,7 +395,14 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	keepSiteUnit(ctx, st.Sites().Sites, log)
 	// The drive: its folders, shares and quotas, and the life of an upload.
 	// It is off until an administrator turns it on.
-	driveMod := coredrive.NewModule(coredrive.New(st.Drives(), coredrive.DefaultLimits(), driveSessionLive), drivePeople{am}, driveSwitch{st})
+	drives := coredrive.New(st.Drives(), coredrive.DefaultLimits(), driveSessionLive)
+	driveMod := coredrive.NewModule(drives, drivePeople{am}, driveSwitch{st})
+	buckets := coredrive.NewBuckets(driveVault{st: st, vault: vault}, st.Drives(), noProbe{}, driveSwitch{st})
+	driveMod.SetBuckets(buckets)
+	// Its process asks on a socket of its own.
+	if err := serveDriveCore(ctx, driveCore{drive: drives, sw: driveSwitch{st}, keep: buckets, api: apiMod, log: log}, log); err != nil {
+		return fmt.Errorf("the drive's socket: %w", err)
+	}
 	mods := []module.Module{am, gm, fm, tm, &certsModule{sw: sw}, sys, firewallModule{fwm}, servicesModule{svcs}, mailMod, apiMod, siteMod, driveMod}
 	if err := apiMod.serve(mods...); err != nil {
 		return err

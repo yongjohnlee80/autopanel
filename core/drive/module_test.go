@@ -64,6 +64,13 @@ func TestTheDrivesVerbs(t *testing.T) {
 	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
 		sw := &lever{}
 		m := drive.NewModule(r.d, callers{"ann": {ID: r.who("ann")}, "bob": {ID: r.who("bob")}, "adm": {ID: r.admin("adm")}}, sw)
+		m.SetBuckets(r.buckets(sw, &prober{}))
+		if _, err := call[drive.State](t, m, "adm", "drive.set", params{"on": true}); !errors.Is(err, drive.ErrNoBucket) || sw.on {
+			t.Fatalf("turned on with no bucket: %v, on: %v", err, sw.on)
+		}
+		if _, err := call[drive.Bucket](t, m, "adm", "drive.bucket.set", params{"endpoint": "https://s3.example.com", "region": "auto", "bucket": "files", "key_id": "id", "secret": "a-secret"}); err != nil {
+			t.Fatalf("drive.bucket.set: %v", err)
+		}
 		// Off: every member's verb says so, before anything else.
 		for _, v := range m.Verbs() {
 			if v.AreaOf() != "drive" {
@@ -201,11 +208,11 @@ func TestTheDrivesContracts(t *testing.T) {
 	if m.Name() != "drive" {
 		t.Fatal(m.Name())
 	}
-	admin := map[string]bool{"drive.get": true, "drive.set": true, "drive.usage": true, "drive.quota.set": true, "drive.remove": true}
+	admin := map[string]bool{"drive.bucket.get": true, "drive.bucket.set": true, "drive.get": true, "drive.set": true, "drive.usage": true, "drive.quota.set": true, "drive.remove": true}
 	seen := 0
 	for _, v := range m.Verbs() {
 		seen++
-		if !strings.HasPrefix(v.Verb, "drive.") || v.Since != 13 || !v.Session || v.Public || v.Open || v.Login || v.Doc == "" {
+		if !strings.HasPrefix(v.Verb, "drive.") || v.Since != 13 || v.Session == (v.Verb == "drive.bucket.set") || v.Public || v.Open || v.Login || v.Doc == "" {
 			t.Errorf("%s: %+v", v.Verb, v.Contract)
 		}
 		if want := map[bool]string{true: "drive.admin", false: "drive"}[admin[v.Verb]]; v.AreaOf() != want {
@@ -215,8 +222,8 @@ func TestTheDrivesContracts(t *testing.T) {
 			t.Errorf("%s: personal %v", v.Verb, v.Personal)
 		}
 	}
-	if seen != 16 {
-		t.Fatalf("%d verbs, want 16", seen)
+	if seen != 18 {
+		t.Fatalf("%d verbs, want 18", seen)
 	}
 	codes, names := map[int64]bool{}, map[string]bool{}
 	for _, e := range m.Errors() {
@@ -228,7 +235,7 @@ func TestTheDrivesContracts(t *testing.T) {
 	for _, err := range []error{drive.ErrNotFound, drive.ErrNotYours, drive.ErrBadName, drive.ErrNameTaken, drive.ErrNotAFolder, drive.ErrTrashed,
 		drive.ErrNotTrashed, drive.ErrFolderTrashed, drive.ErrCycle, drive.ErrTooDeep, drive.ErrFolderFull, drive.ErrTooManyNodes, drive.ErrOtherDrive,
 		drive.ErrNoMember, drive.ErrBadShare, drive.ErrTooManyShares, drive.ErrQuotaFull, drive.ErrTooLarge, drive.ErrBusy, drive.ErrQuotaInUse,
-		drive.ErrOff, drive.ErrNotMember} {
+		drive.ErrOff, drive.ErrNotMember, drive.ErrLocked, drive.ErrNoBucket, drive.ErrBadBucket, drive.ErrBucketInUse, drive.ErrBucketOn, drive.ErrProbe} {
 		if _, ok := module.Public(err, m.Errors()); !ok {
 			t.Errorf("%v is declared nowhere", err)
 		}
