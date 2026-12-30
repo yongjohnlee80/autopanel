@@ -170,6 +170,73 @@ services already published through it, and nothing else on that network.
   ten minutes and for one use. Only its hash is stored.
 - On the machine, `autopanel-agent enroll <server>` makes the key and offers the token; the key is
   kept only once the server has taken it.
+- **The agent's tarball has an installer, `install-agent.sh`,** for that machine: the user, the
+  binary, the unit, the folder, then the enrolment as that user. It downloads nothing and holds no
+  token: the agent reads it from the terminal. It never changes a key or a file that is there,
+  and it leaves an agent that is not enrolled off, since a service with no key would only fail
+  and be started again. Run with no name on a machine that has the agent, it is the upgrade.
+- **Whether the agent could run is the agent's to say** (`autopanel-agent check`): it reads its
+  file and finds its key as it does when it starts, dials nothing, and answers by its status: it
+  could run, this machine is not enrolled, or what is here cannot be used. The installer asks it,
+  as the agent's user, in place of looking for a key file itself, since the file may name the key
+  elsewhere. Something there that cannot be used stops the installer: nothing is enrolled over
+  it, and nothing is started or restarted. The unit asks the same before each start
+  (`ExecStartPre`), so a start that cannot work fails where it was asked for; and it asks under
+  the unit's own limits, which the installer's question is not under (a key under `/home` is out
+  of the service's reach).
+  - **The file is judged before the key is looked for.** A file that cannot be used is said to
+    be so on a machine with no key too. Before, it read as "not enrolled", and the installer
+    enrolled over it and only then stopped. Found in a second review.
+- **An upgrade leaves the agent as its administrator had it, or leaves what was there.** Found
+  in a second review: the installer enabled and started every enrolled agent, so an upgrade
+  opened again a tunnel its administrator had closed. And a new agent that did not start left
+  the machine with no agent, on what is often the one way in to it.
+  - **The state is the administrator's.** An agent that ran is restarted. One that was stopped
+    stays stopped; one that was disabled stays disabled. A masked unit stops the script before
+    anything is changed. Only a first install, or a machine enrolled in that run, is enabled and
+    started.
+  - **What was there is kept until the new agent runs:** the binary and the unit, a linked unit
+    as the link it is. Anything that ends the run early, a failed command of the script's own
+    too, puts them back and starts again the agent that ran. "Runs" is the same process still
+    running two seconds after the start: one that ends and is started again by systemd reads
+    "active" too, and is not a start.
+  - **The way back ends what the upgrade started, first.** Once the script has asked systemd to
+    restart the agent, what runs is the new agent or systemd's next try of it. Both are stopped
+    before the files are put back, and the agent that ran is then started and seen to stay up.
+    Found in review: the way back started the old agent only when the unit was not active, so a
+    try of the new agent that came up in between was taken for the old one, and ran on with the
+    old files beside it. An agent the script never restarted is left running as it is.
+  - **The script does not need its terminal.** An administrator upgrades over a connection
+    that may run through this very tunnel, and loses it when the agent restarts. A hangup or a
+    reader that stops reading does not end the run; an interrupt ends it through the way back,
+    which itself is not interrupted between its stop and its start. What the run did is a line
+    in the journal (`journalctl -t autopanel-agent-install`). Before, a closed pipe ended the
+    script at its second line, and a hangup left the new binary installed, the agent not
+    restarted and the kept files beside it.
+  - **When the agent that ran cannot be started again, the script says that it is not running,**
+    and gives the command to start it, on the terminal and in the journal.
+  - **The journal is given only sentences the script wrote itself.** What it says on the
+    terminal may quote the unit's command line or the agent's own words, which are the
+    administrator's to see. The journal's line, and the process list a logger's argument is in,
+    get neither: a fixed sentence for each way the run can stop, with what to do next. Found in
+    review: the first version passed the terminal's message on whole.
+  - **A unit file changed on disk that systemd has not read yet stops the script before
+    anything is changed.** systemd still answers the unit as it was, so every question above
+    would be answered of the old one, and the file would be written over with its
+    administrator's change in it lost. Found in review. The script says to run
+    `systemctl daemon-reload` and come again.
+  - The questions are asked as systemd has understood them since version 230
+    (`systemctl show -p … --value`), so a host of an older release line is not refused for the
+    asking.
+  - **A unit set up to read another file or to run as another user is refused before anything
+    is changed, whether it runs or not.** The script asks systemd for the unit's user and
+    command as they are in effect, drop-ins and all, and stops when either is not the stock one,
+    naming both and the drop-ins. Found in review: the check was made only for an agent that
+    ran, so a stopped one was reported upgraded, its own unit gone, and could not start at the
+    next boot. A drop-in that changes neither (a memory limit) is left alone, and the agent is
+    upgraded. The folder's owner and mode are left alone on an upgrade for the same reason.
+  - **Known and left:** a unit that is enabled on a machine with no key is started again every
+    five seconds, as before this script. The script never leaves one so; a set-up by hand can.
 - Whoever uses a token first becomes that agent. So the agent prints its key's fingerprint, the
   panel lists the fingerprint and the address the agent enrolled from, and the administrator
   compares them before routing anything to it.

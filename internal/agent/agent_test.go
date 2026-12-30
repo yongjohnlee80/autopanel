@@ -479,6 +479,95 @@ func TestEnrollingFromTheCommandLine(t *testing.T) {
 	}
 }
 
+// TestCheckSaysWhetherTheAgentCouldRun: check reads the file and the key as
+// run does and answers by its status: 0 when the agent could run, 3 on a
+// machine that is not enrolled (no file, or no key where the file says its key
+// is), 1 for a file or a key that is there and cannot be used, with why. It
+// dials nothing and changes nothing. An installer asks it before it starts or
+// restarts the agent, and the agent's unit before each start.
+func TestCheckSaysWhetherTheAgentCouldRun(t *testing.T) {
+	g := newFakeGate(t)
+	dir := t.TempDir()
+	config := filepath.Join(dir, "agent.yaml")
+	check := func() (int, string, string) { return cli(t, g, "", "--config", config, "check") }
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(config, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Not enrolled: no file, then a file and no key.
+	if code, _, errs := check(); code != 3 || !strings.Contains(errs, "not enrolled") {
+		t.Fatalf("no file: %d %q; want 3, not enrolled", code, errs)
+	}
+	write("server: example.com\ntargets: {}\n")
+	if code, _, errs := check(); code != 3 || !strings.Contains(errs, "not enrolled") {
+		t.Fatalf("a file and no key: %d %q; want 3, not enrolled", code, errs)
+	}
+	// A file that cannot be used is said to be so before any key is looked
+	// for: with no key it is 1 too, never 3, which an installer would take for
+	// a machine to enrol.
+	write("server: example.com\ntargets:\n  a: {to: \"nowhere\"}\n")
+	if code, _, errs := check(); code != 1 || !strings.Contains(errs, "not host:port") {
+		t.Fatalf("a file that cannot be used, and no key: %d %q; want 1, and why", code, errs)
+	}
+	write("server: example.com\ntargets: {}\n")
+	// The key is where the file says, which need not be beside the file.
+	key, err := NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := filepath.Join(dir, "keys", "nas.key")
+	if err := os.MkdirAll(filepath.Dir(elsewhere), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteKey(elsewhere, key); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := check(); code != 3 {
+		t.Fatalf("a key that is not where the file says: %d %q; want 3", code, errs)
+	}
+	for what, line := range map[string]string{"a path beside the file": "keys/nas.key", "a whole path": elsewhere} {
+		write("server: example.com\nkey: " + line + "\ntargets:\n  photos: {to: \"127.0.0.1:2283\"}\n")
+		if code, out, errs := check(); code != 0 || !strings.Contains(out, "example.com") || errs != "" {
+			t.Fatalf("a key named by %s: %d %q %q; want 0", what, code, out, errs)
+		}
+	}
+	// There, and not to be run with: 1, and why.
+	for what, c := range map[string]struct{ body, want string }{
+		"a target of no shape": {"server: example.com\nkey: keys/nas.key\ntargets:\n  a: {to: \"nowhere\"}\n", "not host:port"},
+		"a misspelt field":     {"server: example.com\nkey: keys/nas.key\ntarget: {}\n", "not found"},
+		"no server":            {"key: keys/nas.key\ntargets: {}\n", "names no server"},
+	} {
+		write(c.body)
+		if code, _, errs := check(); code != 1 || !strings.Contains(errs, c.want) {
+			t.Errorf("%s: %d %q; want 1, %q", what, code, errs, c.want)
+		}
+	}
+	write("server: example.com\nkey: keys/nas.key\ntargets: {}\n")
+	if err := os.Chmod(elsewhere, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := check(); code != 1 || !strings.Contains(errs, "read by others") {
+		t.Fatalf("a key others can read: %d %q; want 1", code, errs)
+	}
+	if err := os.WriteFile(elsewhere, []byte("not a key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(elsewhere, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errs := check(); code != 1 || errs == "" {
+		t.Fatalf("a key file that holds no key: %d %q; want 1", code, errs)
+	}
+	g.mu.Lock()
+	dialled := len(g.keys)
+	g.mu.Unlock()
+	if dialled != 0 {
+		t.Fatalf("check reached the server %d times", dialled)
+	}
+}
+
 func TestTheFileIsReadStrictlyAndTheKeyIsItsOwnersAlone(t *testing.T) {
 	g := newFakeGate(t)
 	dir := t.TempDir()
