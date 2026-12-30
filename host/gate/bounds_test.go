@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -322,7 +323,7 @@ func proxyTo(t *testing.T, upstream string, stall, upgraded time.Duration) (*htt
 	rp := &httputil.ReverseProxy{Transport: newUpstreamTransport(), BufferPool: proxyBuffers,
 		Rewrite:      func(pr *httputil.ProxyRequest) { pr.SetURL(u) },
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) { w.WriteHeader(http.StatusBadGateway) }}
-	srv := httptest.NewServer(proxied(f, noTrust, stall, upgraded, rp))
+	srv := httptest.NewServer(proxied(f, noTrust, stall, upgraded, duplex(rp)))
 	t.Cleanup(srv.Close)
 	return srv, f
 }
@@ -457,6 +458,81 @@ func TestAClientAndAnUpstreamThatWaitForEachOtherAreEnded(t *testing.T) {
 		t.Fatalf("it was ended after %s, before the limit of %s: something else ended it", d, stall)
 	}
 	until(t, "the request kept its place", func() bool { return f.now() == 0 })
+}
+
+// TestARequestsBodyIsNotReadAfterItsAnswerWithNoLimit: over HTTP/1.1 the
+// server looks for the end of a request's body once the answer is made, to
+// keep the connection. A client names a body, sends part of it and stops: the
+// connection is ended all the same, whoever answered.
+//
+//   - An answer of the gate's own (no route for the host) has that reading
+//     done as it is written, and a proxy closes the body before it returns:
+//     both under the request's clock, so the connection ends at the limit.
+//   - What the server reads after the handler has returned has a deadline of
+//     its own, the one the answer's last bytes have. Nothing of the gate's
+//     leaves a body to be read then; the last case stands for a handler that
+//     would.
+//
+// None of it waits for a client for ever with the request's place given back.
+func TestARequestsBodyIsNotReadAfterItsAnswerWithNoLimit(t *testing.T) {
+	const stall = 300 * time.Millisecond
+	tbl := core.NewTable[http.Handler]()
+	snap, err := Build([]core.Route{{ID: 1, Host: "down.test", PathPrefix: "/", Upstream: "http://" + freeAddr(t)}}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbl.Swap(snap)
+	ln, err := listenBounded(context.Background(), "127.0.0.1:0", 16, 16, noTrust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newInFlight(8, 8)
+	routes := Handler(tbl)
+	leaves := duplex(http.NotFoundHandler()) // answers at once, told to read and answer at once, and closes no body
+	srv := &http.Server{ConnContext: connContext, Handler: proxied(f, noTrust, stall, time.Minute, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host == "leaves.test" {
+			leaves.ServeHTTP(w, r)
+			return
+		}
+		routes.ServeHTTP(w, r)
+	}))}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	// More of a body with no length than the server reads as it answers
+	// (256 KiB), and no end to it.
+	noEnd := "POST /x HTTP/1.1\r\nHost: nobody.test\r\nTransfer-Encoding: chunked\r\n\r\n" +
+		strconv.FormatInt(300<<10, 16) + "\r\n" + strings.Repeat("u", 300<<10) + "\r\n"
+	for _, c := range []struct {
+		name, request string
+		deadline      time.Duration // of what is read after the handler; 0 leaves the gate's own, which is longer than this test waits
+	}{
+		{"no route for its host", "POST /x HTTP/1.1\r\nHost: nobody.test\r\nContent-Length: 1000\r\n\r\npart", 0},
+		{"an upstream that is down", "POST /x HTTP/1.1\r\nHost: down.test\r\nContent-Length: 1000\r\n\r\npart", 0},
+		{"no route, and a long body with no end", noEnd, 0},
+		{"a handler that leaves its body to the server", "POST /x HTTP/1.1\r\nHost: leaves.test\r\nContent-Length: 1000\r\n\r\npart", 300 * time.Millisecond},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if c.deadline != 0 {
+				defer func(d int64) { refusalWriteFor.Store(d) }(refusalWriteFor.Load())
+				refusalWriteFor.Store(int64(c.deadline))
+			}
+			conn, err := net.Dial("tcp", ln.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			go func() { _, _ = io.WriteString(conn, c.request) }() // and then nothing more
+			start := time.Now()
+			_ = conn.SetReadDeadline(start.Add(5 * time.Second))
+			_, err = io.Copy(io.Discard, conn) // until the server ends the connection
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				t.Fatalf("the connection was still open %s after the request stopped: its body was being read with no limit, or with a later one than the request's", time.Since(start).Round(time.Millisecond))
+			}
+			until(t, "the request kept its place", func() bool { return f.now() == 0 })
+		})
+	}
 }
 
 // TestAnUpgradedConnectionHasItsOwnLimit: once a connection is upgraded (a
@@ -676,7 +752,7 @@ func TestALargeDownloadWidensItsConnection(t *testing.T) {
 	ln.cooling = 0
 	f := newInFlight(8, 8)
 	rp := &httputil.ReverseProxy{Transport: newUpstreamTransport(), BufferPool: proxyBuffers, Rewrite: func(pr *httputil.ProxyRequest) { pr.SetURL(u) }}
-	srv := &http.Server{Handler: proxied(f, noTrust, time.Minute, time.Minute, rp), ConnContext: connContext}
+	srv := &http.Server{Handler: proxied(f, noTrust, time.Minute, time.Minute, duplex(rp)), ConnContext: connContext}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 	tr := &http.Transport{}
@@ -737,7 +813,7 @@ func (b *lateToItsEnd) Read(p []byte) (int, error) {
 // server would then read the rest of the request's body itself and close it
 // as the answer begins; the copy's next read fails on a closed body, the
 // transport closes the upstream's connection for it, and the answer is cut
-// off where it was. So a proxied request reads and writes at once (full
+// off where it was. So a route's proxy reads and writes at once (full
 // duplex), and the answer arrives whole however late that read is.
 func TestAnAnswerBegunBeforeItsRequestWasReadToItsEndArrivesWhole(t *testing.T) {
 	const half = 64 << 10
@@ -750,17 +826,23 @@ func TestAnAnswerBegunBeforeItsRequestWasReadToItsEndArrivesWhole(t *testing.T) 
 		_, _ = io.WriteString(w, strings.Repeat("b", half))
 	}))
 	defer up.Close()
-	u, _ := url.Parse(up.URL)
 	ln, err := listenBounded(context.Background(), "127.0.0.1:0", 16, 16, noTrust)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := newInFlight(8, 8)
-	rp := &httputil.ReverseProxy{Transport: newUpstreamTransport(), BufferPool: proxyBuffers, Rewrite: func(pr *httputil.ProxyRequest) {
-		pr.SetURL(u)
-		pr.Out.Body = &lateToItsEnd{ReadCloser: pr.Out.Body, wait: 200 * time.Millisecond}
-	}}
-	srv := &http.Server{Handler: proxied(f, noTrust, time.Minute, time.Minute, rp), ConnContext: connContext}
+	// The proxy a route is given, behind the bounds as the gate has it: so
+	// this also shows that the proxy's word reaches the server through the
+	// writers the gate wraps it in.
+	route, err := NewProxy(core.Route{ID: 1, Host: "gate.test", PathPrefix: "/", Upstream: up.URL}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = &lateToItsEnd{ReadCloser: r.Body, wait: 200 * time.Millisecond}
+		route.ServeHTTP(w, r)
+	})
+	srv := &http.Server{Handler: proxied(f, noTrust, time.Minute, time.Minute, late), ConnContext: connContext}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 	tr := &http.Transport{}
