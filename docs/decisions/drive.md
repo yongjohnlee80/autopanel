@@ -3,9 +3,10 @@
 Each member has a drive: folders and files, shared with other members by name. This page grows
 with the feature. So far the store and the rules exist (folders, shares, quotas, the trash, and
 the life of an upload from the moment it is asked for), and so do the format a content's bytes
-are encrypted in, the storage that keeps them, and what the core answers the process that will
-move them. **No file can be uploaded or downloaded yet:** that process is not here, so no bucket
-can be tried, none can be kept, and the drive, which is off on every host, can't be turned on.
+are encrypted in, the storage that keeps them, and the process that moves them. **No browser
+reaches it yet:** the gate has no route to that process. **Nothing sweeps the bucket yet:** what an
+upload that failed could not remove by itself stays there. Until both are here the drive is not for
+use on a host. It is off until an administrator turns it on.
 
 ## The structure is the store's; a file's bytes are never in it
 
@@ -341,8 +342,9 @@ the vault. The core keeps them and gives them to the drive's process; the core r
 
 ## The drive's process
 
-**Decided:** the process that will move the bytes decides no right and no content's fate. It asks
-the core on a socket only it reaches, and does what it is told. The core never sees a file's bytes.
+**Decided:** the process that moves the bytes (`autopanel --drive`) decides no right and no
+content's fate. It asks the core on a socket only it reaches, and does what it is told. The core
+never sees a file's bytes. The core starts it while the drive is on, and stops it after.
 
 - **It asks, and the core answers:** the settings, a claim, a renewal, a commit, an abort, a read.
   One question and one answer a connection, each one bounded line. At most 16 are answered at once.
@@ -360,7 +362,64 @@ the core on a socket only it reaches, and does what it is told. The core never s
 - **With the drive off, the vault locked or no bucket set, nothing is claimed or read,** and a
   ticket is not spent. An upload can still be given up, which frees what it had reserved.
 
-**In the code:** `host/drive/ask.go`, `app/driveask.go`, `app/drivesock.go`, `core/drive/read.go`.
+- **It holds the drive's key and the bucket's credentials in memory** and writes them nowhere. Until
+  it has them it answers `503`.
+- **It reaches its bucket and nothing else.** A request to another scheme, host or port is refused
+  before it is dialled. A name is looked up once a connection, and the address that was checked is
+  the one dialled: never this host's own, unless the endpoint is itself a loopback address, and
+  never a link-local one or a cloud's metadata service. No redirect is followed. This holds a
+  mistake and a hostile answer; it does not hold a process that was taken over, whose unit can't
+  name the bucket.
+- **Its unit** (`deploy/autopanel-drive.service`) gives it a user of its own, no capability, nothing
+  of the core's files, no core dump, and a bound on its memory. Its socket is the gate's group's.
+
+**In the code:** `host/drive/ask.go`, `host/drive/server.go`, `host/drive/reach.go`,
+`host/drive/try.go`, `app/driveask.go`, `app/driveunit.go`, `core/drive/read.go`.
+
+## An upload's bytes
+
+**Decided:** an upload is a `PUT` of its ticket. One sender claims it, reads the body a part at a
+time, seals it and sends it, and keeps the content's lease while something moves.
+
+- **The lease is renewed every 30 seconds** while a byte came or a call to the bucket is out, and
+  each call has a time of its own: 5 minutes for a part, 10 for a finish, 30 seconds for a length.
+  A sender takes its lease to be over 10 seconds early, counted from when it sent the renewal, and
+  begins no call after that. A core that does not answer extends nothing.
+- **The body is exactly the size that was asked for.** A shorter or a longer one makes no file.
+- **Once the whole body is read, the rest does not hang on the browser:** the finish, the object's
+  length and the commit. The gate ends a request in which nothing moves for 5 minutes, and a large
+  finish may take longer. A browser that is still there gets the file's number; one that is gone
+  finds the file in its list. Before the last byte, a browser that goes ends the upload.
+- **The object's length settles every write,** whatever the bucket answered.
+- **A commit that got no answer is said again** with the same attempt, until the lease is over. Then
+  the browser is told that the file may be there, and nothing is removed on a guess.
+- **An upload that fails removes its parts and its object** and gives back what it reserved.
+- **At once:** 2 uploads a member and 4 in all; a place is held until the last word is said.
+
+**In the code:** `host/drive/upload.go`, `app/driveproc_test.go`.
+
+## A download
+
+**Decided:** a download is a `GET` of a file's number, whole or one range. The file is sent to be
+saved and is never shown: a member can upload any bytes and share them, and this is the address
+members sign in at.
+
+- **Every answer that carries a file's bytes** says `Content-Disposition: attachment`,
+  `application/octet-stream`, `nosniff`, a policy that runs nothing and frames nothing (`sandbox`),
+  `same-origin`, `no-store` and `no-referrer`. The name is in `filename*`, percent-encoded, and in a
+  plain form in which every byte that could end the header or name a path is `_`.
+- **The core is asked again every 30 seconds.** A right that ended, a content that was replaced, a
+  drive turned off and a core that does not answer each end the download.
+- **Before the first byte a failure is a status. After it the response is cut short,** so the browser
+  sees a transfer that broke and never a file that ends early and looks whole.
+- **A damaged chunk is never sent,** and is recorded by the content's number.
+- **A content has a mark (`ETag`).** A browser that goes on with a download names it, and gets the
+  file whole when it was replaced meanwhile, never one content's end on another's beginning.
+- **One that stands still is ended:** a minute in which the bucket gave nothing, or the browser took
+  nothing.
+- **At once:** 4 downloads a member and 8 in all.
+
+**In the code:** `host/drive/download.go`, `app/driveproc_test.go`.
 
 ## The bounds
 
@@ -371,6 +430,7 @@ the core on a socket only it reaches, and does what it is told. The core never s
 | A file | 5 GiB |
 | A new drive's quota | 5 GiB; an administrator sets a member's |
 | Uploads at once | 2 a member, 4 in all; one that is begun and not yet sent counts |
+| Downloads at once | 4 a member, 8 in all |
 | A ticket | 15 minutes to be claimed |
 | An upload's lease | 2 minutes from each renewal |
 | An upload, in all | 6 hours |
