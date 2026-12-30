@@ -381,7 +381,10 @@ func TestTheAuthSocketAnswersOneBoundedQuestion(t *testing.T) {
 	}}
 	go func() { _ = ServeAuth(l, waiter) }()
 	t.Cleanup(func() { _ = l.Close() })
-	// Ended with the test, however it ends: the askers below ask until then.
+	// However the test ends, the questions the core holds are let go, and
+	// the askers below stop asking: nothing here waits without a limit.
+	letGo := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(letGo)
 	ctx, stop := context.WithCancel(context.Background())
 	t.Cleanup(stop)
 	if ans, err := askCore(ctx, sock, coresite.ReadAsk{Path: "/x"}); err != nil || ans.Status != coresite.ReadMissing {
@@ -406,10 +409,12 @@ func TestTheAuthSocketAnswersOneBoundedQuestion(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			// Told the core is busy, it asks again: a place taken by a question
-			// already answered is free in a moment.
-			for {
-				if _, err := askCore(ctx, sock, coresite.ReadAsk{Path: "/wait"}); err != ErrAuthDown || ctx.Err() != nil {
-					return // answered; or the test is over, and a socket that is gone says "down" for ever
+			// already answered is free in a moment. It asks for two seconds
+			// at most, and not once the test is over: a socket that is gone,
+			// or a core that answers nobody, says "down" for ever.
+			for tries := 0; tries < 400 && ctx.Err() == nil; tries++ {
+				if _, err := askCore(ctx, sock, coresite.ReadAsk{Path: "/wait"}); err != ErrAuthDown {
+					return
 				}
 				time.Sleep(5 * time.Millisecond)
 			}
@@ -425,8 +430,18 @@ func TestTheAuthSocketAnswersOneBoundedQuestion(t *testing.T) {
 	if _, err := askCore(ctx, sock, coresite.ReadAsk{Path: "/x"}); err != ErrAuthDown {
 		t.Fatalf("a question over the in-flight limit: %v", err)
 	}
-	close(release)
-	wg.Wait()
+	letGo()
+	// The askers end once their questions are answered, and the wait for
+	// them has a limit too: this test's own goroutine is the one that would
+	// end them, so it must not be the one left waiting.
+	ended := make(chan struct{})
+	go func() { wg.Wait(); close(ended) }()
+	select {
+	case <-ended:
+	case <-time.After(20 * time.Second):
+		stop()
+		t.Fatal("the askers did not end once their questions were let go")
+	}
 }
 
 func post(s Server, host, target, form string, hdr ...string) *http.Response {
