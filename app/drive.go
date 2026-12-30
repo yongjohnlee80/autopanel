@@ -85,12 +85,6 @@ func (v driveVault) Get(ctx context.Context, name string) ([]byte, error) {
 	return b, err
 }
 
-// noProbe is the drive's Prober while this build has no program that can try
-// a bucket: none can be kept, so the drive can't be turned on.
-type noProbe struct{}
-
-func (noProbe) Probe(context.Context, coredrive.Settings) error { return coredrive.ErrProbe }
-
 // driveSessionLive is the browser login's rule for the session an upload
 // belongs to: a session of the application host that is not over.
 func driveSessionLive(s coredrive.Session, at time.Time) bool {

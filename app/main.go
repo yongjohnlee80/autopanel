@@ -43,6 +43,9 @@ const usage = `usage:
   autopanel --call --token-file <file> <verb> [json]
                                     the same, logged in with the API token the file holds (0600, the caller's own)
   autopanel --site                  serve the sites' pages, read-only, on a unix socket for the gate
+  autopanel --drive                 move and encrypt the drive's files, on a unix socket for the gate; asks the core
+                                    for every right, and for the bucket and the key
+  autopanel --drive-check           try the bucket whose settings are on standard input (the core runs it)
   autopanel --site-build            in the site kit's container: render the bodies, then build the pages
   autopanel --site-kit              print the image a site is built in (its name by digest), or nothing
   autopanel --ui                    open the admin TUI on the running core
@@ -108,6 +111,18 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	case "--site":
 		if err := Site(log); err != nil {
 			log.Error("autopanel site stopped", "err", err)
+			return 1
+		}
+		return 0
+	case "--drive":
+		if err := DriveProcess(log); err != nil {
+			log.Error("autopanel drive stopped", "err", err)
+			return 1
+		}
+		return 0
+	case "--drive-check":
+		if err := driveCheck(os.Stdin); err != nil {
+			fmt.Fprintln(stderr, err)
 			return 1
 		}
 		return 0

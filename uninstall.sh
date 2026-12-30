@@ -26,6 +26,8 @@ CORE_UNIT=$UNIT_DIR/autopanel-core.service
 GATE_UNIT=$UNIT_DIR/autopanel-gate.service
 SITE_UNIT=$UNIT_DIR/autopanel-site.service
 SITE_USER=autopanel-site
+DRIVE_UNIT=$UNIT_DIR/autopanel-drive.service
+DRIVE_USER=autopanel-drive
 SITE_DIR=/var/lib/autopanel-site
 OLD_UNIT=$UNIT_DIR/autopanel.service   # the one service of v0.1.4 and earlier
 BIN=/usr/local/bin/autopanel
@@ -178,9 +180,10 @@ fi
 # earlier version, if it is still here.
 systemctl stop autopanel-gate >/dev/null 2>&1 || true
 systemctl stop autopanel-site >/dev/null 2>&1 || true
+systemctl stop autopanel-drive >/dev/null 2>&1 || true
 systemctl disable --now autopanel-core >/dev/null 2>&1 || true
 systemctl disable --now autopanel >/dev/null 2>&1 || true
-rm -f "$CORE_UNIT" "$GATE_UNIT" "$SITE_UNIT" "$OLD_UNIT"
+rm -f "$CORE_UNIT" "$GATE_UNIT" "$SITE_UNIT" "$DRIVE_UNIT" "$OLD_UNIT"
 rm -rf "$UNIT_DIR/autopanel-core.service.d" "$UNIT_DIR/autopanel.service.d"
 systemctl daemon-reload
 rm -f "$BIN" "$BIN.previous"
@@ -201,6 +204,10 @@ if [ "$MODE" = purge ]; then
   if id "$SITE_USER" >/dev/null 2>&1; then
     userdel "$SITE_USER" 2>/dev/null || info "could not remove user $SITE_USER; remove it by hand"
     info "removed system user $SITE_USER"
+  fi
+  if id "$DRIVE_USER" >/dev/null 2>&1; then
+    userdel "$DRIVE_USER" 2>/dev/null || info "could not remove user $DRIVE_USER; remove it by hand"
+    info "removed system user $DRIVE_USER"
   fi
   if id "$SVC_USER" >/dev/null 2>&1; then
     userdel "$SVC_USER" 2>/dev/null || info "could not remove user $SVC_USER; remove it by hand"
