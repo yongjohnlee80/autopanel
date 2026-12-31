@@ -197,7 +197,7 @@ request whose device it is.
 
 | An address (IPv6 by /64) | Figure |
 | --- | --- |
-| Requests | 600 a minute, 120 at once in a burst |
+| Requests | 6,000 a minute, 1,200 at once in a burst |
 | Requests at once | 16; 64 on the host |
 | Requests with nothing proven there in 10 minutes | 20 a minute |
 | Refused secrets with nothing proven | 5 in a minute, then it waits a minute |
@@ -206,8 +206,11 @@ request whose device it is.
   address the gate can't tell them apart, and the bad one must not shut the good one out. A guesser
   there can slow a home down and not get in: the secret has 256 bits.
 - **A core that doesn't answer is no refusal,** and counts against nobody.
-- **A device has a rate of its own in the process,** 600 a minute wherever it asks from, so that two
-  devices of one home don't share it.
+- **A device has a rate of its own in the process,** 1,800 a minute and 600 at once in a burst, wherever
+  it asks from. Past it a request waits its turn, and is refused only when that is more than ten
+  seconds away. The first figure was 600 a minute with a refusal: a program that walks a tree asks
+  once a folder and met it after 120, and two of the three that were tried (cadaver, davfs2) took the
+  refusal for the end.
 
 - **A refusal of the gate's own is not waited on:** one that its client does not take, or whose
   body never comes, ends in ten seconds with its connection. Such a request has no place yet, so

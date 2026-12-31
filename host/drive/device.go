@@ -27,8 +27,13 @@ const (
 	// the answer.
 	deviceKnown = "X-Autopanel-Device"
 
-	devicePerMinute = 600 // a device's requests; a client asks for each file it shows
-	deviceBurst     = 120
+	// A device's requests. A file manager asks for every folder and file it
+	// shows, and a copy of a tree for each in it: some clients take a refusal
+	// for the end, so one that asks faster is slowed down, and refused only
+	// when it would wait longer than deviceWait.
+	devicePerMinute = 1800
+	deviceBurst     = 600
+	deviceWait      = 10 * time.Second
 	devicesHeld     = 4096 // devices whose rate is remembered
 )
 
@@ -114,8 +119,7 @@ func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 		refused(w, st, err)
 		return
 	}
-	if wait, ok := s.rate.take(v.ID, time.Now()); !ok {
-		tooMany(w, wait)
+	if !s.turn(w, r, v.ID) {
 		return
 	}
 	h.Set("DAV", "1") // no locks
@@ -245,8 +249,10 @@ type spent struct {
 	at   time.Time
 }
 
-// take spends one request of a device's, or answers the seconds to wait.
-func (d *deviceRate) take(id int64, now time.Time) (wait int, ok bool) {
+// take spends one request of a device's and answers how long it waits for its
+// turn. One that would wait longer than deviceWait is refused, and spends
+// nothing.
+func (d *deviceRate) take(id int64, now time.Time) (wait time.Duration, ok bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.by == nil {
@@ -257,12 +263,12 @@ func (d *deviceRate) take(id int64, now time.Time) (wait int, ok bool) {
 		if len(d.by) >= devicesHeld {
 			// One that has its whole burst again is as one never seen.
 			for k, o := range d.by {
-				if now.Sub(o.at).Minutes()*devicePerMinute >= deviceBurst {
+				if o.left+now.Sub(o.at).Minutes()*devicePerMinute >= deviceBurst {
 					delete(d.by, k)
 				}
 			}
 			if len(d.by) >= devicesHeld {
-				return 1, false
+				return time.Second, false
 			}
 		}
 		s = &spent{left: deviceBurst, at: now}
@@ -271,10 +277,36 @@ func (d *deviceRate) take(id int64, now time.Time) (wait int, ok bool) {
 	s.left = min(deviceBurst, s.left+now.Sub(s.at).Minutes()*devicePerMinute)
 	s.at = now
 	if s.left < 1 {
-		return 1, false
+		wait = time.Duration((1 - s.left) / devicePerMinute * float64(time.Minute))
+	}
+	if wait > deviceWait {
+		return wait, false
 	}
 	s.left--
-	return 0, true
+	return wait, true
+}
+
+// turn waits for a request's turn, or answers for it: false when it is
+// refused, or gone.
+func (s *Server) turn(w http.ResponseWriter, r *http.Request, device int64) bool {
+	wait, ok := s.rate.take(device, time.Now())
+	if !ok {
+		tooMany(w, int(wait/time.Second)+1)
+		return false
+	}
+	if wait == 0 {
+		return true
+	}
+	t := time.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-r.Context().Done():
+	case <-s.base.Done():
+	}
+	refused(w, Unavailable, nil)
+	return false
 }
 
 // forDevice reports whether the gate took a request on the devices' host.

@@ -28,8 +28,8 @@ const (
 	// none. It never leaves the gate.
 	davKnown = "X-Autopanel-Device"
 
-	davPerMinute     = 600 // an address's requests, whatever is proven
-	davBurst         = 120
+	davPerMinute     = 6000 // an address's requests, whatever is proven: several devices', each with a rate of its own
+	davBurst         = 1200
 	davUnproven      = 20 // a minute, from an address with nothing proven
 	davRefusals      = 5  // in a minute, with nothing proven: then it waits
 	davRefusedWait   = time.Minute
