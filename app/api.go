@@ -80,6 +80,7 @@ type apiModule struct {
 
 	logins   appLogins      // the browser sign-in
 	sessions *auth.Sessions // the browser sessions
+	apps     []webApp       // the applications a session is told of
 
 	public       map[string]module.Verb
 	sessionVerbs map[string]module.Verb // the verbs a session may call (the admin host's)
