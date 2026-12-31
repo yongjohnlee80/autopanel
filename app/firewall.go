@@ -36,6 +36,7 @@ func (firewallModule) Errors() []module.PublicError {
 		{Err: corefw.ErrLockoutUnknown, Code: -32201, Name: "firewall.lockout_unknown", Message: "whether SSH logins would still reach this host after the change cannot be told; do it by hand if you are sure"},
 		{Err: corefw.ErrUnmanaged, Code: -32202, Name: "firewall.unmanaged", Message: "this host's firewall is not one AutoPanel can change"},
 		{Err: corefw.ErrNotApplied, Code: -32203, Name: "firewall.not_applied", Message: "the manager did not make the change"},
+		{Err: corefw.ErrHalfOn, Code: -32290, Name: "firewall.half_on", Message: "turning the firewall on failed, and AutoPanel could not turn it off again: keep the session you have. The rules it added stay, SSH's among them, and it is turned off within two minutes of the attempt if the host can"},
 		{Err: corefw.ErrNoSuchRule, Code: -32204, Name: "firewall.no_such_rule", Message: "no rule has that id; read the firewall again"},
 		{Err: corefw.ErrChanged, Code: -32205, Name: "firewall.changed", Message: "the host changed since the plan was made; review the new plan"},
 		{Err: corefw.ErrNotPlanned, Code: -32206, Name: "firewall.not_planned", Message: "a port to allow is not one the plan lists"},
