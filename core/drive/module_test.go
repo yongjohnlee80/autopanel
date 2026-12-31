@@ -155,7 +155,7 @@ func TestTheDrivesVerbs(t *testing.T) {
 		if l, err := call[drive.Listing](t, m, "ann", "drive.list", params{"of": "trash"}); err != nil || len(l.Nodes) != 1 || l.Nodes[0].ID != f.ID {
 			t.Fatalf("drive.list of the trash: %+v, %v", l, err)
 		}
-		if u, err := call[drive.Usage](t, m, "ann", "drive.quota", nil); err != nil || u.Used != 40 || u.Trash != 40 || u.Allowed != r.limits().Quota || u.Nodes != 3 {
+		if u, err := call[drive.OwnUsage](t, m, "ann", "drive.quota", nil); err != nil || u.Used != 40 || u.Trash != 40 || u.Allowed != r.limits().Quota || u.Nodes != 3 {
 			t.Fatalf("drive.quota: %+v, %v", u, err)
 		}
 		if n, err := call[drive.NodeView](t, m, "ann", "drive.node.restore", params{"id": f.ID}); err != nil || n.ID != f.ID {
@@ -173,11 +173,11 @@ func TestTheDrivesVerbs(t *testing.T) {
 		if _, err := call[struct{}](t, m, "ann", "drive.node.purge", params{"id": f.ID}); err != nil {
 			t.Fatal(err)
 		}
-		if u, _ := call[drive.Usage](t, m, "ann", "drive.quota", nil); u.Used != 0 || u.Nodes != 2 {
+		if u, _ := call[drive.OwnUsage](t, m, "ann", "drive.quota", nil); u.Used != 0 || u.Nodes != 2 {
 			t.Fatalf("drive.quota after the purge: %+v", u)
 		}
 		// bob never used his drive: its figures are what a new drive is allowed.
-		if u, err := call[drive.Usage](t, m, "bob", "drive.quota", nil); err != nil || u.Allowed != r.limits().Quota || u.Used != 0 {
+		if u, err := call[drive.OwnUsage](t, m, "bob", "drive.quota", nil); err != nil || u.Allowed != r.limits().Quota || u.Used != 0 {
 			t.Fatalf("drive.quota of a drive never used: %+v, %v", u, err)
 		}
 

@@ -62,3 +62,12 @@ select { min-height: 2.75rem; padding: .4rem .6rem; font: inherit; color: inheri
 .rows select { min-height: 2.25rem; padding: .2rem .4rem; }
 select:focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
 dialog form { margin-top: 1rem; }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 1rem; }
+label select { width: 100%; }
+.give { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2rem .6rem; align-items: center; margin: .75rem 0; }
+.give strong { grid-column: 1 / -1; font-size: .875rem; }
+.give code { padding: .55rem .7rem; overflow-wrap: anywhere; font: 600 1rem/1.4 ui-monospace, Menlo, Consolas, monospace; background: var(--ground); border: 1px solid var(--line); border-radius: .4rem; }
+.begin { justify-content: flex-start; margin-bottom: .5rem; }
+.begin button { min-height: 2.25rem; padding: .25rem .7rem; font-weight: 400; }
+[aria-pressed="true"] { font-weight: 600; border-color: var(--act); }
+dialog ol:not(.way) { margin: .75rem 0 1rem; padding-inline-start: 1.4rem; }

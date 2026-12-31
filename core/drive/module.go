@@ -44,7 +44,12 @@ type Module struct {
 	bucket *Buckets // nil: no bucket can be set, and the drive can't be turned on
 	turned func(ctx context.Context)
 	halt   func(ctx context.Context) (release func(), err error) // see SetHalt; nil: there is no process
+	host   func() string                                         // see SetDeviceHost; nil: there is none
 }
+
+// SetDeviceHost gives the module the name of the host where devices open the
+// drive, "" while there is none.
+func (m *Module) SetDeviceHost(host func() string) { m.host = host }
 
 // SetHalt gives the module what stops the drive's process, waits until it has
 // stopped, and lets nothing start it before release.
@@ -139,8 +144,8 @@ func (m *Module) Verbs() []module.Verb {
 			Doc: "Shares a folder or a file of yours with a named member, to read or to change, or ends that share. A folder's share covers what is under it, now and later."}), m.shareSet),
 		module.Handle(mine(module.Contract{Verb: "drive.share.list", Param: "{id}", Result: "[{member, access}]",
 			Doc: "The members a folder or a file of yours is shared with."}), m.shareList),
-		module.Handle(mine(module.Contract{Verb: "drive.quota", Result: "{allowed, used, reserved, trash, kept, nodes}",
-			Doc: "Your drive's figures, in bytes: what it may hold, what it holds, what uploads under way have reserved, and what you could purge: the trash, and the old contents of replaced files."}), m.quota),
+		module.Handle(mine(module.Contract{Verb: "drive.quota", Result: "{allowed, used, reserved, trash, kept, nodes, device_host}",
+			Doc: "Your drive's figures, in bytes: what it may hold, what it holds, what uploads under way have reserved, and what you could purge: the trash, and the old contents of replaced files. device_host is the name of the host where your devices open the drive, empty while there is none."}), m.quota),
 
 		module.Handle(mine(module.Contract{Verb: "drive.upload.begin", Mutates: true, Param: "{folder?, name, replace?, number?, size} or {file, size}", Result: "{ticket}",
 			Doc: "Asks to upload a file of exactly size bytes into a folder you may change (none: the root of your drive), or a new content for the file you may change. replace: true puts it in the place of a file of that name. number: true gives it the next free name when that one is taken, which the upload's answer has. The ticket is good once, in this session, for 15 minutes: PUT the bytes to /v1/drive/upload/<ticket>."}), m.uploadBegin),
@@ -155,8 +160,8 @@ func (m *Module) Verbs() []module.Verb {
 
 		module.Handle(device(mine(module.Contract{Verb: "drive.device.add", Mutates: true, Param: "{passphrase, name, folder?, write?, days?}", Result: "{id, user, secret, name, folder, write, made, seen, ends}",
 			Doc: "Makes a way into your drive for one device, with your passphrase asked again. It signs in as user with secret, which is shown this once. folder: it opens that folder alone (none: all you may open). write: true lets it change what you may change; without it, it reads. days: it stops working after so many (none: until it is revoked)."})), m.deviceAdd),
-		module.Handle(device(mine(module.Contract{Verb: "drive.device.list", Result: "[{id, name, folder, write, made, seen, ends}]",
-			Doc: "Your devices, the oldest first. seen is when one was last used, to the minute (0: never); ends is when it stops working (0: when it is revoked)."})), m.deviceList),
+		module.Handle(device(mine(module.Contract{Verb: "drive.device.list", Result: "[{id, name, folder, folder_name?, write, made, seen, ends}]",
+			Doc: "Your devices, the oldest first. folder_name is there while you can open the folder it is bound to. seen is when one was last used, to the minute (0: never); ends is when it stops working (0: when it is revoked)."})), m.deviceList),
 		module.Handle(device(mine(module.Contract{Verb: "drive.device.revoke", Mutates: true, Param: "{id}",
 			Doc: "Ends a device of yours. What it is sending or reading stops within a minute; what it uploaded stays."})), m.deviceRevoke),
 
@@ -311,12 +316,22 @@ func (m *Module) shareList(ctx context.Context, p ShareAsk) ([]Shared, error) {
 	return m.drive.Shares(ctx, who.ID, p.ID)
 }
 
-func (m *Module) quota(ctx context.Context, _ struct{}) (Usage, error) {
+// OwnUsage is a drive's figures as its member is told them.
+type OwnUsage struct {
+	Usage
+	DeviceHost string `json:"device_host"` // "": devices open no drive here
+}
+
+func (m *Module) quota(ctx context.Context, _ struct{}) (out OwnUsage, err error) {
 	who, err := m.member(ctx)
 	if err != nil {
-		return Usage{}, err
+		return OwnUsage{}, err
 	}
-	return m.drive.QuotaOf(ctx, who.ID)
+	if m.host != nil {
+		out.DeviceHost = m.host()
+	}
+	out.Usage, err = m.drive.QuotaOf(ctx, who.ID)
+	return out, err
 }
 
 // UploadAsk is drive.upload.begin's param: a folder and a name, or the file
