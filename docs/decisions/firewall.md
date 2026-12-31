@@ -145,7 +145,16 @@ chosen, then makes, in order, under the firewall lock:
    default back after 120 seconds;
 5. the enable.
 
-A step that fails undoes the ones before it. `sys.firewall.confirm` stops the timer. It is
+A step that fails undoes the ones before it.
+
+**An enable that fails is turned off first.** `ufw` can exit with an error when it has begun to
+drop what no rule allows, and after a time limit it can be at work still. So the firewall is turned
+off, and the timer, the default and the rules go only once it is seen to be off. When it can't be
+turned off, or can't be read, they stay: SSH's rule is what lets someone in, and the timer tries
+again. The error (`firewall.half_on`) says to keep the session, and gives the command.
+`sys.firewall.disable` keeps the same order.
+
+`sys.firewall.confirm` stops the timer. It is
 accepted only from another login than the one that enabled the firewall, and over SSH when the
 enable came over SSH. What it must prove is that a new SSH login still gets in.
 
