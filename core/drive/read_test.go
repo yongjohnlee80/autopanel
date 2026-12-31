@@ -11,7 +11,7 @@ import (
 
 // read asks for a file as a member, in that member's session.
 func (r *rig) read(as string, file, content int64) (drive.Source, error) {
-	return r.d.Read(r.ctx, r.who(as), r.session(as), file, content)
+	return r.d.Read(r.ctx, r.who(as), drive.Credential{Session: r.session(as)}, file, content)
 }
 
 // TestWhoMayReadAFile: the owner and whoever it is shared with, by itself or
@@ -72,13 +72,13 @@ func TestADownloadIsAskedAgain(t *testing.T) {
 				f := r.put("ann", folder, "f", 5)
 				r.share("ann", folder, "bob", "read")
 				who, session := r.who("bob"), r.session("bob")
-				first, err := r.d.Read(r.ctx, who, session, f.ID, 0)
+				first, err := r.d.Read(r.ctx, who, drive.Credential{Session: session}, f.ID, 0)
 				r.must(err)
-				if _, err := r.d.Read(r.ctx, who, session, f.ID, first.Content); err != nil {
+				if _, err := r.d.Read(r.ctx, who, drive.Credential{Session: session}, f.ID, first.Content); err != nil {
 					t.Fatalf("asked again with nothing changed: %v", err)
 				}
 				c.change(r, folder, f.ID)
-				_, err = r.d.Read(r.ctx, who, session, f.ID, first.Content)
+				_, err = r.d.Read(r.ctx, who, drive.Credential{Session: session}, f.ID, first.Content)
 				r.is(err, c.want)
 			})
 		})
@@ -91,15 +91,15 @@ func TestAReadNeedsALiveSession(t *testing.T) {
 	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
 		f := r.put("ann", 0, "f", 5)
 		who, session := r.who("ann"), r.session("ann")
-		r.must2(r.d.Read(r.ctx, who, session, f.ID, 0))
+		r.must2(r.d.Read(r.ctx, who, drive.Credential{Session: session}, f.ID, 0))
 		for name, s := range map[string][]byte{"none": nil, "unknown": hashOf("no such cookie"), "another member's": r.session("bob"),
 			"the admin host's": r.sessionOn("ann", "an admin cookie", auth.HostAdmin)} {
-			if _, err := r.d.Read(r.ctx, who, s, f.ID, 0); err == nil {
+			if _, err := r.d.Read(r.ctx, who, drive.Credential{Session: s}, f.ID, 0); err == nil {
 				t.Errorf("a session that is %s reads", name)
 			}
 		}
 		r.pass(31 * time.Minute)
-		_, err := r.d.Read(r.ctx, who, session, f.ID, 0)
+		_, err := r.d.Read(r.ctx, who, drive.Credential{Session: session}, f.ID, 0)
 		r.is(err, drive.ErrNotMember)
 	})
 }

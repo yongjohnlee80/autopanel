@@ -29,6 +29,33 @@ func (c storeCallers) Caller(ctx context.Context) (auth.User, error) {
 	return u, nil
 }
 
+// Confirm answers as the auth module does: "again" is a user who must wait.
+func (c storeCallers) Confirm(_ context.Context, _ auth.User, passphrase string) error {
+	switch passphrase {
+	case "right":
+		return nil
+	case "again":
+		return auth.ErrThrottled
+	}
+	return auth.ErrBadLogin
+}
+
+// TestADevicesPassphraseIsAskedInTheDrivesWords: what the auth module answers
+// is an error the drive declares, so a page can tell a wrong passphrase.
+func TestADevicesPassphraseIsAskedInTheDrivesWords(t *testing.T) {
+	f := newDriveCore(t)
+	p := drivePeople{storeCallers{f.st}}
+	ctx := module.WithPrincipal(context.Background(), "user:"+strconv.FormatInt(f.ids["vera"], 10))
+	for pass, want := range map[string]error{"right": nil, "wrong": coredrive.ErrPassphrase, "": coredrive.ErrPassphrase, "again": coredrive.ErrWait} {
+		if err := p.Confirm(ctx, pass); err != want {
+			t.Errorf("%q: %v, want %v", pass, err, want)
+		}
+	}
+	if err := p.Confirm(module.WithPrincipal(context.Background(), "user:999999"), "right"); err == nil {
+		t.Error("nobody's passphrase was right")
+	}
+}
+
 // anyBucket is a Prober that finds every bucket good.
 type anyBucket struct{}
 

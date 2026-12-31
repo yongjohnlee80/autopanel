@@ -22,6 +22,24 @@ type drivePeople struct{ am driveCallers }
 // a call is for.
 type driveCallers interface {
 	Caller(ctx context.Context) (auth.User, error)
+	Confirm(ctx context.Context, u auth.User, passphrase string) error
+}
+
+// Confirm asks the auth module for the caller's passphrase again, and says in
+// the drive's words what it answered.
+func (p drivePeople) Confirm(ctx context.Context, passphrase string) error {
+	u, err := p.am.Caller(ctx)
+	if err != nil {
+		return err
+	}
+	err = p.am.Confirm(ctx, u, passphrase)
+	switch {
+	case errors.Is(err, auth.ErrBadLogin):
+		return coredrive.ErrPassphrase
+	case errors.Is(err, auth.ErrThrottled):
+		return coredrive.ErrWait
+	}
+	return err
 }
 
 func (p drivePeople) Caller(ctx context.Context) (coredrive.Caller, error) {

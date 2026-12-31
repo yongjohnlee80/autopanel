@@ -102,6 +102,12 @@ func (m *Module) confirm(ctx context.Context, u User, pass string) error {
 	return nil
 }
 
+// Confirm is confirm for another module, whose verb makes a credential of its
+// own kind: a device of the drive.
+func (m *Module) Confirm(ctx context.Context, u User, pass string) error {
+	return m.confirm(ctx, u, pass)
+}
+
 // SessionView is one of a user's browser sessions as auth.session.list shows
 // it: never its id or its key.
 type SessionView struct {

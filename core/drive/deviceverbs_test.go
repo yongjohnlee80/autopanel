@@ -1,0 +1,88 @@
+package drive_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/yongjohnlee80/autopanel/core/drive"
+	"github.com/yongjohnlee80/autopanel/internal/module"
+)
+
+func TestTheDeviceVerbs(t *testing.T) {
+	each(t, small(), func(t *testing.T, r *rig) {
+		ann := r.who("ann")
+		sw := &lever{on: true}
+		m := drive.NewModule(r.d, callers{"ann": {ID: ann}, "bob": {ID: r.who("bob")}, "adm": {ID: r.admin("adm")}}, sw)
+		docs := r.mkdir("ann", 0, "Docs")
+
+		// no passphrase, no device
+		for pass, want := range map[string]error{"": drive.ErrPassphrase, "a guess": drive.ErrPassphrase, "again": drive.ErrWait} {
+			if made, err := call[drive.MadeDevice](t, m, "ann", "drive.device.add", drive.DeviceAsk{Name: "laptop", Passphrase: pass}); !errors.Is(err, want) || made.Secret != "" {
+				t.Errorf("%q: %+v, %v", pass, made.DeviceView, err)
+			}
+		}
+		for _, days := range []int64{-1, 3651} {
+			if _, err := call[drive.MadeDevice](t, m, "ann", "drive.device.add", drive.DeviceAsk{Name: "laptop", Days: days, Passphrase: "a passphrase"}); !errors.Is(err, module.ErrInvalidParams) {
+				t.Errorf("%d days: %v", days, err)
+			}
+		}
+		if list, err := call[[]drive.DeviceView](t, m, "ann", "drive.device.list", nil); err != nil || list == nil || len(list) != 0 {
+			t.Fatalf("devices before the first: %v, %v", list, err)
+		}
+
+		made, err := call[drive.MadeDevice](t, m, "ann", "drive.device.add", drive.DeviceAsk{Name: "Ann's laptop", Folder: docs, Write: true, Days: 2, Passphrase: "a passphrase"})
+		r.must(err)
+		want := drive.DeviceView{ID: made.ID, Name: "Ann's laptop", Folder: docs, Write: true, Made: r.now(), Ends: r.now() + 2*86400}
+		if made.DeviceView != want || made.User != "ann" {
+			t.Fatalf("made %+v for %q", made.DeviceView, made.User)
+		}
+		if who, by, err := r.d.SignIn(r.ctx, made.User, made.Secret); err != nil || who != ann || by.Device != made.ID {
+			t.Fatalf("what was shown does not sign in: %v", err)
+		}
+		want.Seen = r.now()
+		if list, err := call[[]drive.DeviceView](t, m, "ann", "drive.device.list", nil); err != nil || len(list) != 1 || list[0] != want {
+			t.Fatalf("devices: %+v, %v", list, err)
+		}
+
+		// another member sees none of it, and ends none of it
+		if list, err := call[[]drive.DeviceView](t, m, "bob", "drive.device.list", nil); err != nil || len(list) != 0 {
+			t.Errorf("another member's list: %+v, %v", list, err)
+		}
+		if _, err := call[struct{}](t, m, "bob", "drive.device.revoke", drive.DeviceAsk{ID: made.ID}); !errors.Is(err, drive.ErrNoDevice) {
+			t.Errorf("another member's device revoked: %v", err)
+		}
+
+		// an administrator sees that it is there, and not the member's words
+		held, err := call[[]map[string]any](t, m, "adm", "drive.member.devices", drive.DeviceAsk{Name: "ann"})
+		if err != nil || len(held) != 1 || len(held[0]) != 4 || held[0]["name"] != nil || held[0]["folder"] != nil {
+			t.Errorf("a member's devices, to an administrator: %v, %v", held, err)
+		}
+		if _, err := call[[]drive.MemberDevice](t, m, "adm", "drive.member.devices", drive.DeviceAsk{Name: "nobody"}); !errors.Is(err, drive.ErrNoMember) {
+			t.Errorf("nobody's devices: %v", err)
+		}
+		if _, err := call[struct{}](t, m, "adm", "drive.member.device.revoke", drive.DeviceAsk{Name: "bob", ID: made.ID}); !errors.Is(err, drive.ErrNoDevice) {
+			t.Errorf("a device revoked as another member's: %v", err)
+		}
+
+		// off, the member's verbs answer nothing; a lost laptop is ended still
+		sw.on = false
+		for verb, param := range map[string]any{
+			"drive.device.add":    drive.DeviceAsk{Name: "x", Passphrase: "a passphrase"},
+			"drive.device.list":   nil,
+			"drive.device.revoke": drive.DeviceAsk{ID: made.ID},
+		} {
+			if _, err := call[any](t, m, "ann", verb, param); !errors.Is(err, drive.ErrOff) {
+				t.Errorf("%s with the drive off: %v", verb, err)
+			}
+		}
+		_, err = call[struct{}](t, m, "adm", "drive.member.device.revoke", drive.DeviceAsk{Name: "ann", ID: made.ID})
+		r.must(err)
+		if _, _, err := r.d.SignIn(r.ctx, made.User, made.Secret); !errors.Is(err, drive.ErrNotMember) {
+			t.Errorf("a revoked device: %v", err)
+		}
+		if strings.Contains(made.Secret, " ") {
+			t.Errorf("a secret with a space in it")
+		}
+	})
+}

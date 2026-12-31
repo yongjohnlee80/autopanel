@@ -179,6 +179,9 @@ func (f *appFixture) signIn(t *testing.T, kind, name string) (cookie, csrf strin
 	if err := json.Unmarshal(a.Result, &o); err != nil || o.CSRF == "" {
 		t.Fatalf("the sign-in's answer: %s", a.Result)
 	}
+	if o.User.ID != f.ids[name] {
+		t.Fatalf("the sign-in says that %s is account %d, not %d", name, o.User.ID, f.ids[name])
+	}
 	return a.Cookie, o.CSRF
 }
 
@@ -412,6 +415,44 @@ func TestTheCoreChecksTheAdminHostsSourcesAgain(t *testing.T) {
 	}
 }
 
+// TestASessionIsToldItsApplications: those the person has, on the app host
+// alone; one that can't be read is left out, and none is an empty list.
+func TestASessionIsToldItsApplications(t *testing.T) {
+	f := newAppCore(t)
+	told := func(kind, name string) (opened, state string) {
+		t.Helper()
+		host := webHost
+		if kind == hostgate.HostAdmin {
+			host = adminHost
+		}
+		a := f.session(t, hostgate.SessionAsk{Op: hostgate.SessionOpen, Host: kind, Authority: host, Origin: "https://" + host, FetchSite: "same-origin",
+			Param: []byte(`{"name":"` + name + `","passphrase":"` + goodPass + `"}`)})
+		b := f.session(t, hostgate.SessionAsk{Op: hostgate.SessionGet, Host: kind, Session: a.Cookie, Method: "GET"})
+		var o, s struct {
+			Apps json.RawMessage `json:"apps"`
+		}
+		if json.Unmarshal(a.Result, &o) != nil || json.Unmarshal(b.Result, &s) != nil {
+			t.Fatalf("%s %s: %s %s", kind, name, a.Result, b.Result)
+		}
+		return string(o.Apps), string(s.Apps)
+	}
+	is := func(what, kind, name, want string) {
+		t.Helper()
+		if o, s := told(kind, name); o != want || s != want {
+			t.Errorf("%s: the sign-in says %s and the session %s, not %s", what, o, s, want)
+		}
+	}
+	is("no application", hostgate.HostApp, "vera", `[]`)
+	f.m.apps = []webApp{
+		{"drive", func(context.Context, auth.User) (bool, error) { return true, nil }},
+		{"broken", func(context.Context, auth.User) (bool, error) { return true, errors.New("no store") }},
+		{"mail", func(_ context.Context, u auth.User) (bool, error) { return u.Name == "vera", nil }},
+	}
+	is("two, and one that can't be read", hostgate.HostApp, "vera", `["drive","mail"]`)
+	is("another person", hostgate.HostApp, "neo", `["drive"]`)
+	is("the admin host", hostgate.HostAdmin, "ada", `[]`)
+}
+
 // TestASessionsStateTokenAndSignOut: the page asks who it is with the cookie
 // alone; its token again from its own origin; signing out is a change.
 func TestASessionsStateTokenAndSignOut(t *testing.T) {
@@ -422,13 +463,17 @@ func TestASessionsStateTokenAndSignOut(t *testing.T) {
 	cookie, csrf := f.signIn(t, hostgate.HostApp, "vera")
 	a := f.session(t, hostgate.SessionAsk{Op: hostgate.SessionGet, Host: hostgate.HostApp, Session: cookie, Method: "GET"})
 	var st SessionState
-	if a.Error != nil || json.Unmarshal(a.Result, &st) != nil || st.User.Name != "vera" {
+	if a.Error != nil || json.Unmarshal(a.Result, &st) != nil || st.User.Name != "vera" || st.User.ID != f.ids["vera"] || st.User.ID == 0 {
 		t.Fatalf("its state: %s %+v", a.Result, a.Error)
 	}
 	if a := f.session(t, hostgate.SessionAsk{Op: hostgate.SessionCSRF, Host: hostgate.HostApp, Session: cookie, Authority: webHost, Origin: "https://evil.example.net"}); a.Error == nil {
 		t.Fatal("the token, to another origin")
 	}
 	a = f.session(t, hostgate.SessionAsk{Op: hostgate.SessionCSRF, Host: hostgate.HostApp, Session: cookie, Authority: webHost, Origin: webOrigin})
+	var again SessionOpened
+	if a.Error == nil && (json.Unmarshal(a.Result, &again) != nil || again.User != st.User || again.ExpiresAt != st.ExpiresAt || again.Apps == nil) {
+		t.Fatalf("the token again comes with %s; want whose it is, as the session's state has it: %+v", a.Result, st)
+	}
 	if a.Error != nil || !strings.Contains(string(a.Result), `"csrf":"`+csrf+`"`) {
 		t.Fatalf("the token again: %s %+v; want the same in every tab", a.Result, a.Error)
 	}
@@ -574,10 +619,10 @@ func TestTheSessionVerbsAreExactlyThese(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "auth.passphrase.change auth.session.end auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.whoami" +
-		" drive.bucket.get drive.folder.add drive.get drive.list drive.node.move drive.node.previous.list drive.node.previous.restore drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.quota.set drive.remove drive.set drive.share.list drive.share.set drive.sweep.get drive.upload.begin drive.upload.cancel drive.upload.get drive.usage"
+		" drive.bucket.get drive.device.add drive.device.list drive.device.revoke drive.folder.add drive.get drive.list drive.member.device.revoke drive.member.devices drive.node.move drive.node.previous.list drive.node.previous.restore drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.quota.set drive.remove drive.set drive.share.list drive.share.set drive.sweep.get drive.upload.begin drive.upload.cancel drive.upload.get drive.usage"
 	// The drive's administration is the admin host's: an app host's session
 	// never reaches it, whatever its role.
-	adminOnly := "drive.bucket.get drive.get drive.quota.set drive.remove drive.set drive.sweep.get drive.usage"
+	adminOnly := "drive.bucket.get drive.get drive.member.device.revoke drive.member.devices drive.quota.set drive.remove drive.set drive.sweep.get drive.usage"
 	var got, kept []string
 	for v := range m.sessionVerbs {
 		got = append(got, v)

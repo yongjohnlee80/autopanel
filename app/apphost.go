@@ -299,23 +299,59 @@ func admits(kind string, role auth.Role) bool {
 	return kind != hostgate.HostAdmin || role == auth.RoleAdmin || role == auth.RoleOperator
 }
 
-// SessionUser is a signed-in person, as the applications see them.
+// SessionUser is a signed-in person, as the applications see them. The ID is who
+// they are: a name can be another account's later, an ID never is.
 type SessionUser struct {
+	ID         int64     `json:"id"`
 	Name       string    `json:"name"`
 	Role       auth.Role `json:"role"`
 	MustChange bool      `json:"must_change"`
 }
 
-// SessionOpened is POST /v1/session's answer; SessionState is GET's.
+func sessionUser(u auth.User) SessionUser {
+	return SessionUser{ID: u.ID, Name: u.Name, Role: u.Role, MustChange: u.MustChange}
+}
+
+// SessionOpened is POST /v1/session's answer, and that of its token asked for
+// again; SessionState is GET's.
 type SessionOpened struct {
 	CSRF      string      `json:"csrf"`
 	User      SessionUser `json:"user"`
+	Apps      []string    `json:"apps"`
 	ExpiresAt int64       `json:"expires_at"`
 }
 
+// SessionState says who is signed in and which applications they have here, by
+// name. It is for the page's menu: each verb checks for itself.
 type SessionState struct {
 	User      SessionUser `json:"user"`
+	Apps      []string    `json:"apps"`
 	ExpiresAt int64       `json:"expires_at"`
+}
+
+// appsOf is the applications u has on this kind of host, never nil. One whose
+// state can't be read is left out.
+func (m *apiModule) appsOf(ctx context.Context, kind string, u auth.User) []string {
+	out := []string{}
+	if kind != hostgate.HostApp {
+		return out
+	}
+	for _, a := range m.apps {
+		has, err := a.has(ctx, u)
+		if err != nil {
+			m.log.Warn("app: whether an application is on could not be read", "app", a.name, "err", err)
+		}
+		if err == nil && has {
+			out = append(out, a.name)
+		}
+	}
+	return out
+}
+
+// webApp is an application with a page on the app host.
+type webApp struct {
+	name string
+	has  func(ctx context.Context, u auth.User) (bool, error)
 }
 
 // signIn is POST /v1/session's body.
@@ -384,24 +420,26 @@ func (m *apiModule) session(ctx context.Context, ask hostgate.SessionAsk) (ans h
 			return sessionGone, nil
 		}
 		m.note(ctx, u.Name+" (browser "+client+")", "auth.session.open", ask.Host, "session "+o.ShortID)
-		b, _ := json.Marshal(SessionOpened{CSRF: o.CSRF, User: SessionUser{Name: u.Name, Role: u.Role, MustChange: u.MustChange}, ExpiresAt: o.ExpiresAt})
+		b, _ := json.Marshal(SessionOpened{CSRF: o.CSRF, User: sessionUser(u), Apps: m.appsOf(ctx, ask.Host, u), ExpiresAt: o.ExpiresAt})
 		return hostgate.SessionAnswer{Result: b, Cookie: o.Cookie}, nil
 	case hostgate.SessionGet:
 		s, u, err := m.resolve(ctx, ask.Session, ask.Host)
 		if err != nil {
 			return m.lost(err), nil
 		}
-		b, _ := json.Marshal(SessionState{User: SessionUser{Name: u.Name, Role: u.Role, MustChange: u.MustChange}, ExpiresAt: m.sessions.ExpiresAt(s)})
+		b, _ := json.Marshal(SessionState{User: sessionUser(u), Apps: m.appsOf(ctx, ask.Host, u), ExpiresAt: m.sessions.ExpiresAt(s)})
 		return hostgate.SessionAnswer{Result: b}, nil
 	case hostgate.SessionCSRF:
-		s, _, err := m.resolve(ctx, ask.Session, ask.Host)
+		s, u, err := m.resolve(ctx, ask.Session, ask.Host)
 		if err != nil {
 			return m.lost(err), nil
 		}
 		if !same {
 			return crossOrigin, nil
 		}
-		b, _ := json.Marshal(map[string]string{"csrf": m.sessions.Token(s, ask.Session)})
+		// The token and whose it is, in one answer: asked for apart, another tab
+		// could sign another person in between the two.
+		b, _ := json.Marshal(SessionOpened{CSRF: m.sessions.Token(s, ask.Session), User: sessionUser(u), Apps: m.appsOf(ctx, ask.Host, u), ExpiresAt: m.sessions.ExpiresAt(s)})
 		return hostgate.SessionAnswer{Result: b}, nil
 	case hostgate.SessionEnd:
 		s, u, err := m.resolve(ctx, ask.Session, ask.Host)

@@ -51,7 +51,7 @@ func small() drive.Limits {
 	return l
 }
 
-var driveTables = []string{"drive_content", "drive_share", "drive_node", "drive_quota", "web_session", "audit", "keyslot", "mail_box", "app_user"}
+var driveTables = []string{"drive_content", "drive_device", "drive_share", "drive_node", "drive_quota", "web_session", "audit", "keyslot", "mail_box", "app_user"}
 
 // rigs are the engines a test runs on.
 func rigs(t *testing.T, limits drive.Limits) map[string]*rig {

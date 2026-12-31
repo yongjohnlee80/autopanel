@@ -15,6 +15,7 @@ export function faults(dir) {
   let total = 0;
   const files = readdirSync(dir, { recursive: true }).map(String).filter((f) => statSync(join(dir, f)).isFile());
   if (!files.includes('index.html')) out.push('index.html: there is no first page');
+  const has = (url) => files.includes(url.slice(1).split(/[?#]/)[0]);
   for (const f of files) {
     const bad = (what) => out.push(`${relative('.', f)}: ${what}`);
     const ext = extname(f);
@@ -30,7 +31,11 @@ export function faults(dir) {
       if (/\sstyle\s*=/i.test(text)) bad('a style attribute');
       if (/\son[a-z]+\s*=/i.test(text)) bad('an event handler attribute');
       if (/<base\b|<iframe\b|<object\b|<embed\b/i.test(text)) bad('an element the page has no use for');
-      for (const [, url] of text.matchAll(/\s(?:src|href)="([^"]*)"/gi)) if (!/^\/(?!\/)/.test(url)) bad(`an address that is not of this host: ${url}`);
+      if (f === 'index.html' && !/<script\b[^>]*\ssrc="/i.test(text)) bad('the first page starts no script');
+      for (const [, url] of text.matchAll(/\s(?:src|href)="([^"]*)"/gi)) {
+        if (!/^\/(?!\/)/.test(url)) bad(`an address that is not of this host: ${url}`);
+        else if (!has(url)) bad(`a file that is not in the bundle: ${url}`);
+      }
     }
     if (ext === '.js') {
       if (/\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(\s*["'`]/.test(text)) bad('code made from text (eval, new Function)');
