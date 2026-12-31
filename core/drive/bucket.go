@@ -69,6 +69,7 @@ var (
 	ErrBucketOn    = errors.New("drive: the drive is on")
 	ErrProbe       = errors.New("drive: the bucket could not be used")
 	ErrNotAsKept   = errors.New("drive: not the bucket that is set, or not what it is owed")
+	ErrOldReport   = errors.New("drive: a sweep's word of older settings")
 )
 
 const (
@@ -92,6 +93,8 @@ type Buckets struct {
 	// so until the new one is kept. The try of a bucket is outside it. One
 	// core holds the store at a time, so a lock in its memory is enough.
 	door sync.RWMutex
+
+	found finds // what the sweeps said of the bucket
 }
 
 // NewBuckets keeps the bucket's settings in vault.
@@ -164,7 +167,13 @@ func (b *Buckets) Set(ctx context.Context, next Bucket, secret string) (Bucket, 
 	if err != nil {
 		return Bucket{}, err
 	}
-	return next, b.vault.Put(ctx, bucketSecret, raw)
+	if err := b.vault.Put(ctx, bucketSecret, raw); err != nil {
+		return next, err
+	}
+	if moves {
+		b.forget() // also when the bucket before is set again some day
+	}
+	return next, nil
 }
 
 // Leaving names the bucket an administrator gives up on, and how many deletes
@@ -241,6 +250,7 @@ func (b *Buckets) Leave(ctx context.Context, p Leaving, halt func(ctx context.Co
 	case dead != p.Owed:
 		return ErrNotAsKept
 	}
+	b.forget()
 	return nil
 }
 

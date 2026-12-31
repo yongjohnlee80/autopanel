@@ -52,7 +52,8 @@ worked out from where a node is now, at each call, and is stored nowhere on the 
 - **What a writer adds to a shared folder is the folder owner's,** and counts against the owner's
   quota. The node keeps who added it, so the owner sees it.
 - **A share is with an enabled member.** A disabled member's shares give nothing while the member
-  is disabled. Nothing in the trash is shared.
+  is disabled, and give it again once the member is enabled; its owner can end one meanwhile. Nothing in
+  the trash is shared.
 - **A refusal for what the caller may not know of is "no such file":** the same error for a node
   that is hidden and for one that is not there.
 - **An administrator is a member like any other here.** The role is not in the table, and the
@@ -210,6 +211,46 @@ folder it was in, or purged.
 **In the code:** `core/drive/nodes.go` (`Trash`, `Restore`, `Purge`), `core/drive/tidy.go`,
 `app/drivetidy.go`.
 
+## Earlier versions
+
+**Decided:** a file's owner can bring back what the file held before it was replaced
+(`drive.node.previous.list`, `drive.node.previous.restore`).
+
+- **They are the owner's alone,** also in a folder shared for writing. A share gives a member what a file
+  holds from now on. What it held before the share, or between two saves, was never shown to them.
+- **Bringing one back swaps the two.** The content the file has is kept from now on, first, since a file
+  has one whole content; then the other is the file's. So it is undone the same way, and its 30 days
+  are counted from the swap. Who uploaded each, and when, stays as it was. What the drive uses is the
+  same sum, and no byte moves in the bucket.
+- **One whose 30 days are over is not there any more,** also when the pass has not come to it yet.
+- **A file keeps a hundred at most.** At the save that is one too many the oldest is dead, in the same
+  transaction and with no entry in the audit log. A client that saves every few seconds, or saves empty
+  files, would otherwise fill the table without touching the quota, and the log with what no member did.
+
+**In the code:** `core/drive/previous.go`, `core/drive/previous_test.go`.
+
+## What became of an upload
+
+**Decided:** the member who began an upload asks the core what became of it, by its ticket
+(`drive.upload.get`). An answer can be lost on its way, and a list of the folder would prove nothing:
+the file can have taken another name, or been renamed, replaced or removed since.
+
+- **The answer comes from the upload's own row,** which keeps the hash of its ticket and who began it for
+  as long as it is there: `waiting`, `sending`, `kept` or `not_kept`. The last two are for good.
+- **A ticket whose time or whose session is over is `not_kept`:** a claim is refused by the same looks,
+  and neither comes back. A sender whose lease is over is ended by the question, as the pass would
+  end it, so that a commit that comes later is refused.
+- **`drive.upload.cancel` ends an upload that no sender has claimed.** A member who stops one may have its
+  last bytes on their way still: only the core can say that they will not be taken. The place and the
+  room it held are free at once, and not after its ticket's 15 minutes.
+- **No row is "no such file", never "not kept".** A row goes a while after its content is dead.
+- **Of the file it tells only what the member may read now.** That their upload was kept is theirs to
+  know; its name, its place and whether it is in the trash are not, once a share is gone.
+- **`number: true` in `drive.upload.begin` takes the next free name** when the one asked for is taken, by
+  the rule a commit has for a name taken meanwhile.
+
+**In the code:** `core/drive/outcome.go`, `core/drive/outcome_test.go`.
+
 ## The sweep
 
 **Decided:** the drive's process removes from the bucket what the core says is dead, once an hour and
@@ -245,7 +286,7 @@ bucket, leaves a thing as it is for the next sweep.
   host moved to a new machine while the old one still runs on a copy of the store: the old one aborts
   the new one's uploads, and after 30 days empties a trash the new one may have restored from. So
   turn the old host's drive off, or change the bucket's key, before the new host starts.
-- **Once a day, and at its start, every object is listed.** Objects no content has are counted in the
+- **Once a day, at its start, and at once under new settings, every object is listed.** Objects no content has are counted in the
   log, up to ten of them by name, and never deleted: the row that would say why they are there is what
   is missing.
 - **With the drive off, the process runs for as long as anything is dead.** The core answers a sweep's
@@ -254,7 +295,30 @@ bucket, leaves a thing as it is for the next sweep.
   content dead with the drive off. Without this another bucket could never be set, since that needs
   the drive off and no content left.
 
-**In the code:** `host/drive/sweep.go`, `core/drive/tidy.go` (`Owed`, `Unsent`, `Unknown`, `Owing`),
+### What the sweep found
+
+**Decided:** the process tells the core what each sweep found, and the core holds it in memory, for
+the bucket it is about. No table: after a start, and for another bucket, it says that nothing was
+looked at yet, which is not "nothing found".
+
+- **Setting another bucket drops it all,** in the same step, so setting the first one again finds
+  nothing of before. A word from a sweep with older settings is refused.
+- **Three times are kept apart:** the last sweep, the last that did all of it, and the last whole list
+  of the bucket's objects. A list that failed or was cut short replaces nothing, and one the core did
+  not take is made again by the next sweep, not a day later.
+- **A failure is one word** (`keeps_old`, `bucket`, `core`, `time`). The bucket's own words are another
+  host's: they are in the drive's log alone. That the bucket keeps old versions is said whatever else
+  failed before it.
+- **`drive.sweep.get` answers it to an administrator,** with how many deletes are owed, how many of
+  those have waited for a day, and ten names at most of objects no content has.
+- **System › Host checks says what is wrong:** `drive-keeps-old`, an alert: nothing removed goes, and
+  the sweep has stopped. `drive-late`, an alert: contents dead for a day that are still owed a delete;
+  not said beside the first, which is why. `drive-unknown`, a notice: objects no content has.
+  `drive-figures`, an alert: how many drives' figures are not the sum of their contents. It names no
+  member, since a viewer's token reads Host checks; `drive.sweep.get` does, to an administrator. The second
+  and the last are read from the rows, so they hold after a start too.
+
+**In the code:** `core/drive/found.go`, `app/drivechecks.go`, `host/drive/sweep.go`, `core/drive/tidy.go` (`Owed`, `Unsent`, `Unknown`, `Owing`),
 `app/driveask.go` (`driveWanted`), `app/drivesweep_test.go`, `app/drivegarage_test.go`.
 
 ## How a content is encrypted
@@ -399,7 +463,8 @@ the vault. The core keeps them and gives them to the drive's process; the core r
 - **The settings have a generation,** which rises at every set. The core says it with every claim,
   read and renewal, so the process asks for a new key before the old one is refused.
 - **No verb shows the secret or the drive's key,** and the audit log holds neither.
-  `drive.bucket.set` is not a browser session's: the secret is typed on the host.
+  `drive.bucket.set` is not a browser session's: the secret is given on the host, on
+  stdin (`autopanel --call drive.bucket.set -`), so that no command line holds it.
 
 **In the code:** `core/drive/bucket.go`, `core/drive/bucket_test.go`, `app/drive.go` (`driveVault`).
 
@@ -464,6 +529,10 @@ time, seals it and sends it, and keeps the content's lease while something moves
   A sender takes its lease to be over 10 seconds early, counted from when it sent the renewal, and
   begins no call after that; the lease is looked at again as each request leaves, a second try of the
   client's among them. A core that does not answer extends nothing.
+- **Nothing is renewed beside a commit.** A renewal that comes to the core just after the commit finds
+  the content whole and is refused, which would end the upload while the commit's own answer is on its
+  way: a file that was kept would be said to be in doubt. One that is out is waited for first. When
+  the core refuses that one, the upload has ended, and no commit is asked for.
 - **The bucket is told to make an object only after a renewal the core accepted.** A sender the core
   has ended, or that can't learn whether it has, makes none.
 - **The body is exactly the size that was asked for.** A shorter or a longer one makes no file.
