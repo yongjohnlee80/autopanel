@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
@@ -96,8 +97,44 @@ func Transient(tool hostcmd.Tool, args ...string) []string {
 // the caller reads the firewall back to know what happened.
 func (h *Host) change(ctx context.Context, tool hostcmd.Tool, args []string) error {
 	_, err := h.Run(ctx, hostcmd.SystemdRun, Transient(tool, args...)...)
+	if _, ok := hostcmd.ExitCode(err); ok {
+		return &toolFailed{err: err}
+	}
 	return err
 }
+
+// ErrTool is a change the manager's own tool did not make.
+var ErrTool = errors.New("firewall: the manager's tool failed")
+
+// toolFailed is ErrTool with what the tool said, for the administrator: the
+// reason is the host's, and only the tool knows it.
+type toolFailed struct{ err error }
+
+func (e *toolFailed) Error() string   { return ErrTool.Error() + ": " + e.err.Error() }
+func (e *toolFailed) Unwrap() []error { return []error{ErrTool, e.err} }
+
+// PublicDetail is the tool's words, without the command's name and its exit.
+func (e *toolFailed) PublicDetail() string {
+	s := e.err.Error()
+	if m := exitWords.FindStringIndex(s); m != nil {
+		s = s[m[1]:]
+	}
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, s))
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200])
+	}
+	if s == "" {
+		return "it said nothing"
+	}
+	return s
+}
+
+var exitWords = regexp.MustCompile(`exit status \d+(: |$)`)
 
 // Allow makes r on the host's manager.
 func (h *Host) Allow(ctx context.Context, fw sysinfo.Firewall, r sysinfo.Rule) error {

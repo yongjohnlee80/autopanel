@@ -47,6 +47,7 @@ func (firewallModule) Errors() []module.PublicError {
 		{Err: corefw.ErrBadAllow, Code: -32210, Name: "firewall.bad_allow", Message: "a rule needs tcp or udp, a port from 1 to 65535, and addresses of one family"},
 		{Err: corefw.ErrUndoArmed, Code: -32211, Name: "firewall.undo_armed", Message: "an enable is already waiting to be confirmed"},
 		{Err: corefw.ErrActive, Code: -32212, Name: "firewall.active", Message: "the firewall is already on"},
+		{Err: hostfirewall.ErrTool, Code: -32289, Name: "firewall.tool", Message: "the firewall manager's own tool did not make the change, and said"},
 		{Err: hostfirewall.ErrUnsupported, Code: -32213, Name: "firewall.unsupported", Message: "this host's firewall manager is not one AutoPanel can change yet"},
 		{Err: hostfirewall.ErrNotModelled, Code: -32214, Name: "firewall.not_modelled", Message: "the rule is not one AutoPanel can write; change it with the manager's own tool"},
 	}
