@@ -12,9 +12,10 @@
   let { session, speech, call, host } = $props();
   const { t, say } = $derived(speech);
   let devices = $state.raw(null);
-  let ask = $state.raw(null); // {act: 'add' | 'new' | 'remove', device}
+  let ask = $state.raw(null); // {act: 'add' | 'new' | 'remove', device, host}
   let failed = $state('');
   let told = $state('');
+  let news = $state(''); // what to tell once the dialog has gone: a reader is told of nothing behind one
   let turn = 0;
 
   async function read() {
@@ -34,12 +35,23 @@
     return session.onBack(read);
   });
 
+  // A moment after the dialog has gone, for the page is there again for a reader only then.
+  $effect(() => {
+    if (ask || !news) return;
+    const words = news;
+    const wait = setTimeout(() => {
+      told = words;
+      news = '';
+    }, 200);
+    return () => clearTimeout(wait);
+  });
+
   const close = () => (ask = null);
 
   // What a question asks for. A refusal is thrown to it. The list is read again
   // either way: an answer that was lost may have been a yes.
   async function change(verb, param) {
-    told = '';
+    told = news = '';
     try {
       return await call(verb, param);
     } finally {
@@ -47,14 +59,17 @@
     }
   }
 
+  // Its answer takes any question's place, however late it comes: the secret in it has to be seen.
   async function add(param) {
-    ask = { act: 'new', device: await change('drive.device.add', param) };
+    const at = host;
+    ask = { act: 'new', device: await change('drive.device.add', param), host: at };
   }
 
   async function remove(device) {
+    const asked = ask;
     await change('drive.device.revoke', { id: device.id });
-    ask = null;
-    told = t('dev_removed', { name: device.name });
+    if (ask === asked) ask = null; // a late answer closes no other question
+    news = t('dev_removed', { name: device.name });
   }
 </script>
 
@@ -86,7 +101,7 @@
 {#if ask?.act === 'add'}
   <AddDevice {session} {speech} {call} done={add} {close} />
 {:else if ask?.act === 'new'}
-  <NewDevice {speech} {host} device={ask.device} {close} />
+  <NewDevice {speech} host={ask.host} device={ask.device} {close} />
 {:else if ask?.act === 'remove'}
   <RemoveDevice {session} {speech} device={ask.device} done={remove} {close} />
 {/if}

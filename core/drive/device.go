@@ -91,7 +91,7 @@ func (d *Drive) stands(r Reads, who int64, c Credential) (Scope, bool) {
 // over reports whether a device's time has ended.
 func (v Device) over(now int64) bool { return v.Ends != 0 && now >= v.Ends }
 
-// deviceName is the longest name of a device, in bytes.
+// deviceName is the longest name of a device, in letters of any script.
 const deviceName = 64
 
 // secrets writes a device's secret: 32 bytes as 52 letters and digits, in
@@ -138,7 +138,7 @@ type NewDevice struct {
 // caller has been asked for their passphrase.
 func (d *Drive) AddDevice(ctx context.Context, who int64, ask NewDevice) (made Device, user, secret string, err error) {
 	name := strings.TrimSpace(ask.Name)
-	if name == "" || len(name) > deviceName || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) || ask.Folder < 0 || ask.Ends < 0 {
+	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > deviceName || strings.ContainsFunc(name, unicode.IsControl) || ask.Folder < 0 || ask.Ends < 0 {
 		return Device{}, "", "", ErrBadDevice
 	}
 	raw := make([]byte, 32)

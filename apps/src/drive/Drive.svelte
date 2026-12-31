@@ -35,6 +35,7 @@
   let picker = $state(null);
   let over = $state(false); // files are held over the page
   let quota = $state(null);
+  let deviceHost = $state(null); // where devices open the drive, as last heard; '': nowhere
   let ask = $state.raw(null); // the question that is open: {act, entry, folder, done, close}
   let told = $state(''); // what was done, for a person who can't see it
   let news = $state(''); // the same, while a dialog is open: a reader is told of nothing behind one
@@ -141,6 +142,7 @@
   async function figures() {
     try {
       quota = await call('drive.quota', {});
+      deviceHost = quota.device_host ?? '';
     } catch {
       quota = null; // the list says what is wrong; the figures are only left out
     }
@@ -212,11 +214,11 @@
   <a href="/drive" onclick={router.click} aria-current={path === '/drive' ? 'page' : undefined}>{t('my_files')}</a>
   <a href="/drive/shared" onclick={router.click} aria-current={at?.of === 'shared' ? 'page' : undefined}>{t('shared')}</a>
   <a href="/drive/trash" onclick={router.click} aria-current={at?.of === 'trash' ? 'page' : undefined}>{t('trash')}</a>
-  {#if devices || quota?.device_host}<a href="/drive/devices" onclick={router.click} aria-current={devices ? 'page' : undefined}>{t('devices')}</a>{/if}
+  {#if devices || deviceHost}<a href="/drive/devices" onclick={router.click} aria-current={devices ? 'page' : undefined}>{t('devices')}</a>{/if}
 </nav>
 <main class={['wide', over && 'over-it']} ondragover={held} ondragleave={left} ondrop={drop}>
   {#if devices}
-    <Devices {session} speech={own} {call} host={quota ? quota.device_host ?? '' : null} />
+    <Devices {session} speech={own} {call} host={deviceHost} />
   {:else}
   {#if at?.folder && list.path.length > 1}
     <nav aria-label={t('way')}>

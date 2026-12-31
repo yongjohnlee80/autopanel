@@ -180,7 +180,7 @@ alone. Every step of what it does asks the store about the device again.
   or saves over can be brought back; one that could only read would fail at the first save. The list says when
   each was last used.
 - **The secret is shown until its member says they are done.** Escape does not put it away, and nothing shows it
-  again. After an answer that was lost the list is read again: a device whose secret nobody saw is there to be
+  again. Leaving the page, by the browser's back button too, is not stopped, and loses it. After an answer that was lost the list is read again: a device whose secret nobody saw is there to be
   removed.
 
 **In the code:** `core/drive/device.go`, `core/drive/deviceverbs.go`, `apps/src/drive/Devices.svelte` and what it opens,

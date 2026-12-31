@@ -71,6 +71,9 @@ func TestAFileIsSentToAPath(t *testing.T) {
 		if _, err := r.d.BeginAt(r.ctx, r.who("ann"), drive.Credential{Device: ro.ID}, names("My files/x"), 1, drive.Conditions{}); !errors.Is(err, drive.ErrNotYours) {
 			t.Errorf("a device that reads: %v", err)
 		}
+		if _, err := r.d.BeginAt(r.ctx, r.who("ann"), drive.Credential{Device: ro.ID}, names("My files/Docs/caf\u00e9"), 1, drive.Conditions{}); !errors.Is(err, drive.ErrNotYours) {
+			t.Errorf("a device that reads, over a file that is there: %v", err)
+		}
 		r.holds("ann", 30, 0)
 	})
 }

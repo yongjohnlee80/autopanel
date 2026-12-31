@@ -127,3 +127,15 @@ func TestADevicesListSaysItsFolder(t *testing.T) {
 		}
 	})
 }
+
+// TestADevicesNameIsCountedInLetters: of any script, as its member counts them.
+func TestADevicesNameIsCountedInLetters(t *testing.T) {
+	each(t, small(), func(t *testing.T, r *rig) {
+		for name, want := range map[string]error{strings.Repeat("a", 64): nil, strings.Repeat("a", 65): drive.ErrBadDevice, strings.Repeat("\uae30", 64): nil, strings.Repeat("\uae30", 65): drive.ErrBadDevice, " ": drive.ErrBadDevice} {
+			v, _, _, err := r.d.AddDevice(r.ctx, r.who("ann"), drive.NewDevice{Name: name})
+			if !errors.Is(err, want) || err == nil && (want != nil || v.Name != name) {
+				t.Errorf("a name of %d bytes: %v, want %v", len(name), err, want)
+			}
+		}
+	})
+}

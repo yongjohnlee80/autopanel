@@ -102,7 +102,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrProbe, Code: -32427, Name: "drive.bucket_failed", Message: "the bucket could not be written, read and cleared with these settings: nothing was changed"},
 		{Err: ErrNotAsKept, Code: -32428, Name: "drive.not_as_kept", Message: "that is not the bucket that is set, or not how many deletes it is owed: read drive.bucket.get again"},
 		{Err: ErrNoDevice, Code: -32429, Name: "drive.no_device", Message: "no such device"},
-		{Err: ErrBadDevice, Code: -32430, Name: "drive.bad_device", Message: "a device has a name of 1 to 64 bytes, a folder you may open or none, and an end to come or none"},
+		{Err: ErrBadDevice, Code: -32430, Name: "drive.bad_device", Message: "a device has a name of 1 to 64 letters, a folder you may open or none, and an end to come or none"},
 		{Err: ErrTooManyDevices, Code: -32431, Name: "drive.too_many_devices", Message: "too many devices: revoke one first"},
 		{Err: ErrPassphrase, Code: -32432, Name: "drive.wrong_passphrase", Message: "that is not your passphrase"},
 		{Err: ErrWait, Code: -32433, Name: "drive.wait", Message: "too many wrong passphrases; wait and try again"},

@@ -206,7 +206,7 @@ var (
 	ErrQuotaInUse     = errors.New("drive: the drive holds more than that")
 	ErrOff            = errors.New("drive: the drive is off on this host")
 	ErrNoDevice       = errors.New("drive: no such device")
-	ErrBadDevice      = errors.New("drive: a device has a name of 1 to 64 bytes, a folder you may open or none, and an end to come or none")
+	ErrBadDevice      = errors.New("drive: a device has a name of 1 to 64 letters, a folder you may open or none, and an end to come or none")
 	ErrTooManyDevices = errors.New("drive: too many devices")
 	ErrPassphrase     = errors.New("drive: that is not the passphrase")
 	ErrWait           = errors.New("drive: too many wrong passphrases; wait and try again")
