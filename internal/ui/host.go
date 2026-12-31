@@ -70,6 +70,9 @@ type host struct {
 	panelOpen map[string]bool    // the panels open, hidden or not, by key
 	lastPanel []string           // the panels open, the one opened last at the end
 	place     map[string]tilePlace
+	// session counts the sign-ins and sign-outs: a read keeps the number it
+	// began under, and its answer is dropped under another.
+	session int
 	// rowDragged are the rows a border was moved in by hand: their widths are
 	// no longer set by what is shown.
 	rowDragged map[string]bool

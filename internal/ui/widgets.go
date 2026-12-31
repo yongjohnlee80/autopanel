@@ -540,7 +540,7 @@ func (h *host) poll() {
 	wantMail := h.shown("mailWidget") && time.Since(h.wid.mailReadAt) >= h.mailEvery
 	// The Mail widget hidden and not yet offered: whether mail is set up now,
 	// from here or by anyone else. Its queue is read only while it is shown.
-	who := h.me.User
+	session := h.session
 	wantMailState := !wantMail && !h.mailWidgetAsked && time.Since(h.mailAskedAt) >= h.mailEvery
 	var (
 		mailState                                         mail.Status
@@ -592,6 +592,9 @@ func (h *host) poll() {
 		return nil
 	}, func(error) {
 		h.polling = false
+		if session != h.session {
+			return
+		}
 		now := time.Now()
 		if wantMetrics {
 			h.wid.metricsErr = metricsErr
@@ -633,7 +636,7 @@ func (h *host) poll() {
 		if wantMail {
 			h.wid.mailErr, h.wid.mailReadAt = mailErr, now
 			if mailTold { // whatever the queue answered
-				h.mailSaid(who, mailStatus)
+				h.mailSaid(mailStatus)
 			}
 			if mailErr == nil {
 				h.wid.mailStatus, h.wid.mailQueued, h.wid.mailAllowed = &mailStatus, nil, mailAllowed
@@ -658,7 +661,7 @@ func (h *host) poll() {
 		if wantMailState {
 			h.mailAskedAt = now
 			if mailStateErr == nil { // a role that may not read it is not told
-				h.mailSaid(who, mailState)
+				h.mailSaid(mailState)
 			}
 		}
 	})

@@ -76,6 +76,7 @@ func (h *host) login(user, pass, code string) error {
 			h.refuseLogin(h.trf("autopanel.notice.app.error", err.Error()))
 			return
 		}
+		h.newSession(me.User)
 		h.signedIn = true
 		h.setMe(me)
 		h.touch()
@@ -104,13 +105,6 @@ func (h *host) loginDeclined() error {
 // setMe puts who is logged in on screen: the menus a role cannot use are
 // greyed out (the daemon refuses regardless).
 func (h *host) setMe(me auth.Whoami) {
-	if me.User != h.me.User { // what another person hid is not this one's choice
-		h.mailWidgetAsked, h.mailWidgetDue, h.mailAskedAt = false, false, time.Time{}
-		if h.p != nil && !h.hidden(mailWidgetID) && h.p.Call(mailWidgetID, "toggle") == nil {
-			h.tidyRows() // shown again once the daemon tells this one that mail is set up
-			h.refreshDock()
-		}
-	}
 	h.me = me
 	admin := me.Role == auth.RoleAdmin
 	changes := admin || me.Role == auth.RoleOperator
@@ -139,10 +133,30 @@ func (h *host) checkIdle() {
 	}
 }
 
+// newSession begins user's session. An answer asked for in an earlier one is
+// dropped when it comes (host.session), and what was known of mail with it is
+// forgotten: the role may be another, under the same name too. What a person
+// chose by hand for the Mail widget stands for the same person signing in
+// again; for another, the widget is back in the dock.
+func (h *host) newSession(user string) {
+	h.session++
+	h.mailWidgetDue, h.mailAskedAt = false, time.Time{}
+	h.wid.mailStatus, h.wid.mailQueued, h.wid.mailAllowed, h.wid.mailErr, h.wid.mailReadAt = nil, nil, false, nil, time.Time{}
+	if user == h.me.User {
+		return
+	}
+	h.mailWidgetAsked = false
+	if !h.hidden(mailWidgetID) && h.p.Call(mailWidgetID, "toggle") == nil {
+		h.tidyRows()
+		h.refreshDock()
+	}
+}
+
 // signOut stops reading and asks for the login again; the next login
 // replaces this connection's.
 func (h *host) signOut(why string) {
 	h.signedIn = false
+	h.session++
 	// a secret shown once leaves the screen with its person
 	_ = h.p.Call("totpDialog", "close")
 	_ = h.p.Call("onceDialog", "close")

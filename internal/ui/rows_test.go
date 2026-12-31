@@ -1,8 +1,11 @@
 package ui
 
 import (
+	"bytes"
+	"context"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -207,8 +210,8 @@ func TestTheMailWidgetShowsOnceMailIsSetUp(t *testing.T) {
 	signIn(t, s)
 	waitRows(t, s, one, two, without)
 	up := mail.Status{SetUp: true, Bootstrapped: 1}
-	ready := func() error { h.mailSaid(h.me.User, up); return nil }
-	run(t, h, func() error { h.mailSaid(h.me.User, mail.Status{SetUp: true}); return nil }) // not running yet
+	ready := func() error { h.mailSaid(up); return nil }
+	run(t, h, func() error { h.mailSaid(mail.Status{SetUp: true}); return nil }) // not running yet
 	waitRows(t, s, one, two, without)
 	run(t, h, ready) // set up while the panel is open
 	waitRows(t, s, one, two, with)
@@ -229,7 +232,7 @@ func TestTheMailWidgetShowsOnceMailIsSetUp(t *testing.T) {
 	for range 2 {
 		run(t, h, func() error { return h.toggleWidgetNamed("mailWidget") })
 	}
-	run(t, h, func() error { h.mailSaid(h.me.User, up); return nil })
+	run(t, h, func() error { h.mailSaid(up); return nil })
 	waitRows(t, s, one, two, without)
 
 	// Set up by someone else while the panel is open: the poll sees it.
@@ -243,27 +246,18 @@ func TestTheMailWidgetShowsOnceMailIsSetUp(t *testing.T) {
 	run(t, h, func() error { h.mailAskedAt = time.Time{}; h.poll(); return nil })
 	waitRows(t, s, one, two, with)
 
-	// Another person signs in: what the first hid is asked anew.
+	// Another person signs in: what the first hid is asked anew, and what the
+	// daemon told the first is not known of the second.
 	run(t, h, func() error { return h.toggleWidgetNamed("mailWidget") })
 	waitRows(t, s, one, two, without)
-	run(t, h, func() error {
-		me := h.me
-		me.User = "ana"
-		h.setMe(me)
-		if h.mailWidgetDue {
-			t.Error("what the daemon said to one login stands for the next")
-		}
-		h.mailSaid("root", up) // an answer to the login before
-		return nil
-	})
+	run(t, h, func() error { h.newSession("ana"); h.me.User = "ana"; return nil })
 	run(t, h, h.resetLayout)
-	run(t, h, func() error { return nil })
 	waitRows(t, s, one, two, without)
-	run(t, h, func() error { h.mailSaid("ana", up); return nil })
+	run(t, h, func() error { h.mailSaid(up); return nil })
 	waitRows(t, s, one, two, with)
 
 	// What a read for the shown widget says counts for Reset too.
-	run(t, h, func() error { h.mailSaid("ana", mail.Status{}); return nil })
+	run(t, h, func() error { h.mailSaid(mail.Status{}); return nil })
 	run(t, h, h.resetLayout)
 	waitRows(t, s, one, two, without)
 }
@@ -384,4 +378,104 @@ func TestResetKeepsAnOpenPanel(t *testing.T) {
 	waitFact(t, s, "Service", "app of stack web")
 	s.Keys(t, decltest.Rune('q')) // the keyboard is still the panel's
 	waitRows(t, s, "Host,Stacks,Certificates", "Network,Traffic,Ports", "Activity")
+}
+
+// heldMail is a daemon whose answer about mail waits, once hold is set, until
+// release is closed.
+type heldMail struct {
+	*fakeClient
+	hold          atomic.Bool
+	held, release chan struct{}
+}
+
+func (c *heldMail) MailStatus(ctx context.Context) (mail.Status, error) {
+	st, err := c.fakeClient.MailStatus(ctx)
+	if c.hold.CompareAndSwap(true, false) {
+		close(c.held)
+		<-c.release
+	}
+	return st, err
+}
+
+// TestAnAnswerOfAnEarlierSessionIsDropped: a read of mail's state is held at
+// the daemon while the person signs out and in again, under the same name.
+// Mail is gone by then. The held answer, that it is set up, changes nothing.
+func TestAnAnswerOfAnEarlierSessionIsDropped(t *testing.T) {
+	for _, read := range []string{"the poll's", "the Mail menu's"} {
+		t.Run(read, func(t *testing.T) {
+			c := &heldMail{fakeClient: newFakeClient(), held: make(chan struct{}), release: make(chan struct{})}
+			h, s := openHost(t, c, 160, 42)
+			signIn(t, s)
+			rows := []string{"Host,Stacks,Certificates", "Network,Traffic,Ports", "Activity"}
+			waitRows(t, s, rows...)
+			s.WaitFor(t, "no read under way", func(string) bool { return onLoop(h, func() bool { return !h.polling && h.mail.statusRead }) })
+
+			c.mu.Lock()
+			none := c.mail
+			c.mail = withMail().mail
+			c.mu.Unlock()
+			c.hold.Store(true)
+			run(t, h, func() error {
+				if read == "the poll's" {
+					h.mailAskedAt = time.Time{}
+					h.poll()
+				} else {
+					h.loadMail()
+				}
+				return nil
+			})
+			<-c.held
+			c.mu.Lock()
+			c.mail = none
+			c.mu.Unlock()
+			run(t, h, func() error { h.signOut("idle"); return nil })
+			signIn(t, s)
+			s.WaitFor(t, "signed in again", func(string) bool { return onLoop(h, func() bool { return h.signedIn }) })
+			close(c.release)
+			time.Sleep(200 * time.Millisecond) // the held answer comes
+			if onLoop(h, func() bool { return h.mailWidgetDue || h.mail.status.SetUp }) {
+				t.Error("an answer of the session before is taken")
+			}
+			if strings.Contains(s.String(), "┌ Mail") {
+				t.Errorf("it showed the Mail widget:\n%s", s)
+			}
+			run(t, h, h.resetLayout)
+			waitRows(t, s, rows...)
+		})
+	}
+}
+
+// TestAHandsChoiceStandsForTheSamePerson: a person who hid the Mail widget and
+// signs in again has it hidden still.
+func TestAHandsChoiceStandsForTheSamePerson(t *testing.T) {
+	h, s := openHost(t, withMail(), 160, 42)
+	signIn(t, s)
+	one, two := "Host,Stacks,Certificates", "Network,Traffic,Ports"
+	waitRows(t, s, one, two, "Activity,Mail")
+	run(t, h, func() error { return h.toggleWidgetNamed("mailWidget") })
+	waitRows(t, s, one, two, "Activity")
+	run(t, h, func() error { h.signOut("idle"); return nil })
+	signIn(t, s)
+	s.WaitFor(t, "mail's state read again", func(string) bool { return onLoop(h, func() bool { return h.mailWidgetDue }) })
+	waitRows(t, s, one, two, "Activity")
+}
+
+// TestARefusedResetChangesNothing: a layout Reset cannot take apart leaves the
+// screen, and the places kept for it, as they were.
+func TestARefusedResetChangesNothing(t *testing.T) {
+	h, s := openHost(t, withStacks(), 160, 42)
+	signIn(t, s)
+	waitRows(t, s, "Host,Stacks,Certificates", "Network,Traffic,Ports", "Activity")
+	run(t, h, func() error { return h.widgetResized("networkWidget", 60) })
+	run(t, h, func() error {
+		h.layout = bytes.Replace(h.layout, []byte(widgetsEnd), nil, 1)
+		return h.resetLayout()
+	})
+	run(t, h, func() error { return nil })
+	if got := onLoop(h, func() float64 { return h.place["networkWidget"].size }); got != 60 {
+		t.Errorf("a refused Reset left Network asking for %v; want 60", got)
+	}
+	if !onLoop(h, func() bool { return h.rowDragged["rowTwo"] }) {
+		t.Error("a refused Reset forgot the border moved by hand")
+	}
 }

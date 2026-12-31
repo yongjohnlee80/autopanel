@@ -172,16 +172,16 @@ func (h *host) widgetResized(id string, size float64) error {
 // handler that asked, as showTheme does.
 func (h *host) resetLayout() error {
 	h.p.Post(func() {
-		h.place, h.rowDragged = defaultPlaces(), map[string]bool{}
 		layout := withTheme(h.layout, h.theme)
 		bare, err := withoutWidgets(layout)
 		if err == nil {
 			_, err = h.p.Reload(bare)
 		}
-		if err != nil {
+		if err != nil { // the screen and what is known of it are as they were
 			h.failed(err)
 			return
 		}
+		h.place, h.rowDragged = defaultPlaces(), map[string]bool{}
 		if _, err := h.p.Reload(layout); err != nil {
 			// The screen has no widgets now. A reload after one that failed
 			// part-way builds the whole document afresh.
@@ -287,13 +287,13 @@ func (h *host) tidyRows() {
 // mailIsSetUp reports whether st says that mail is set up and running.
 func mailIsSetUp(st mail.Status) bool { return st.SetUp && st.Bootstrapped != 0 }
 
-// mailSaid takes what the daemon said of mail to who, whichever read asked:
+// mailSaid takes what the daemon said of mail, whichever read asked:
 // it is what Reset the layout goes by. The Mail widget shows by itself once
 // mail is set up. It does so once: a person who showed or hid it by hand,
-// before or after, has it stay as they left it until Reset. An answer to
-// another login than the one now is dropped.
-func (h *host) mailSaid(who string, st mail.Status) {
-	if !h.signedIn || who != h.me.User {
+// before or after, has it stay as they left it until Reset. Its callers drop
+// the answers of an earlier session.
+func (h *host) mailSaid(st mail.Status) {
+	if !h.signedIn {
 		return
 	}
 	h.mailWidgetDue = mailIsSetUp(st)
