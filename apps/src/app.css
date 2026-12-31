@@ -55,3 +55,6 @@ a { color: var(--act); }
 .pick { max-height: 40vh; overflow-y: auto; }
 dialog:not(.over) { width: min(28rem, 100% - 2rem); padding: 1.5rem; color: inherit; background: var(--paper); border: 1px solid var(--line); border-radius: .75rem; }
 dialog:not(.over)::backdrop { background: rgb(0 0 0 / .45); }
+.sending { margin: 1rem 0; }
+.sending progress { display: block; width: 100%; height: .5rem; margin-top: .3rem; accent-color: var(--act); }
+.over-it { outline: 3px dashed var(--act); outline-offset: .75rem; border-radius: .25rem; }
