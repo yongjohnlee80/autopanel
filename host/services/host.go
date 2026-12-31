@@ -383,12 +383,15 @@ func (h *Host) runtimeDir(uid int) string { return "/run/user/" + strconv.Itoa(u
 
 const authPrefix = "autopanel-pull-"
 
-// dropAuthFiles removes the credentials' files in dir. A stack has one pull at
-// a time, so none is in use when the next one begins.
+// dropAuthFiles removes the credentials' files in dir that are older than a pull
+// may take. A younger one can be another pull's of the same stack: keeping what
+// a deploy applied can pull while the next change does.
 func dropAuthFiles(dir string) {
 	old, _ := filepath.Glob(filepath.Join(dir, authPrefix+"*.json"))
 	for _, f := range old {
-		_ = os.Remove(f)
+		if fi, err := os.Lstat(f); err == nil && time.Since(fi.ModTime()) > pullTime {
+			_ = os.Remove(f)
+		}
 	}
 }
 

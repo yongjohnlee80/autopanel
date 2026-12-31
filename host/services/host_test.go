@@ -697,14 +697,18 @@ func TestAuthJSON(t *testing.T) {
 
 func TestDropAuthFiles(t *testing.T) {
 	dir := t.TempDir()
-	for _, n := range []string{authPrefix + "0a.json", authPrefix + "1b.json", "other.json"} {
-		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o600); err != nil {
+	for n, age := range map[string]time.Duration{authPrefix + "left.json": pullTime + time.Minute, authPrefix + "used.json": time.Minute, "other.json": 24 * time.Hour} {
+		p := filepath.Join(dir, n)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, time.Time{}, time.Now().Add(-age)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	dropAuthFiles(dir)
 	left, err := os.ReadDir(dir)
-	if err != nil || len(left) != 1 || left[0].Name() != "other.json" {
-		t.Errorf("left = %v, %v; want the other file alone", left, err)
+	if err != nil || len(left) != 2 || left[0].Name() != authPrefix+"used.json" || left[1].Name() != "other.json" {
+		t.Errorf("left = %v, %v; want the one in use and the other file", left, err)
 	}
 }
