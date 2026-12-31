@@ -53,9 +53,13 @@ answered, it tries again an hour later.
   release, and a build that names no version is never said to be behind.
 
 **Nothing is installed by it.** The core does not download or run a new version of itself: an
-administrator runs the installer.
+administrator runs the installer. **System → Update…** shows the versions, when the check was last
+answered and why it brought nothing, and the one line to run. The line is compiled into the panel and
+is the README's: nothing a notice says is shown as a command. The panel reads what the core knows at
+an administrator's sign-in and once an hour, and the status bar gains a few words; nothing
+blinks or asks.
 
-**In the code:** `app/update.go`; `TestOffNothingLeavesTheHost`,
+**In the code:** `app/update.go`, `internal/ui/update.go`; `TestOffNothingLeavesTheHost`,
 `TestANoticeThatIsNotBelievedChangesNothing`, `TestANoticeEditedInTheStoreIsNotBelieved`.
 
 ### An upgrade is tried before it is used, and put back when it fails

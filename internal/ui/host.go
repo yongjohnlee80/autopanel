@@ -93,6 +93,7 @@ type host struct {
 	domains     []gate.DomainView  // the same rows
 	fwd         forwardsState      // Routes › Port forwarding
 	drv         drivesState        // Users › Drives
+	upd         updateState        // System › Update
 	tun         tunnelsState       // Routes › Tunnels
 	sit         sitesState         // Sites › Sites and Documents (sites.go)
 	domainsRead bool
@@ -258,6 +259,13 @@ func (h *host) sessionState() map[string]any {
 		"App.caStaging":           false,
 		"App.caProduction":        false,
 		"App.aboutDaemon":         "-",
+		"App.updateText":          "",
+		"App.updateNewer":         false,
+		"App.updateLine":          "",
+		"App.updateToggle":        "",
+		"App.updateCheck":         false,
+		"App.updateNote":          "",
+		"App.updateNoteShown":     false,
 		"App.routesTitle":         "",
 		"App.routeDetail":         "",
 		"App.domainsTitle":        "",
@@ -380,16 +388,26 @@ func (h *host) setStatus(st Status) {
 		h.say(h.trf("autopanel.notice.app.otherVersion", st.Version, h.version))
 	}
 	h.wid.certErr = nil
+	h.renderStatusLine(st)
 	ca := strings.TrimSpace(st.CA)
 	_ = h.p.SetMany(map[string]any{"App.caStaging": false, "App.caProduction": false})
 	_ = h.p.SetMany(map[string]any{
-		"App.status":       statusLine(h, st),
 		"App.statusCenter": h.trf("autopanel.status.bar.readAt", time.Now().Format("15:04:05")),
 		"App.aboutDaemon":  h.trf("autopanel.value.about.daemon", orDash(st.Version), orDash(st.Uptime)),
 		"App.caStaging":    ca == certmagic.LetsEncryptStagingCA,
 		"App.caProduction": ca == certmagic.LetsEncryptProductionCA,
 	})
 	h.renderCloudflare()
+}
+
+// renderStatusLine is the status bar's line, with a word when a newer release
+// is known.
+func (h *host) renderStatusLine(st Status) {
+	line := statusLine(h, st)
+	if h.updateKnown() {
+		line = h.trf("autopanel.status.bar.newer", line)
+	}
+	_ = h.p.Set("App.status", line)
 }
 
 // setRoutes keeps routes as the routes panel's rows. Each row's key is its
