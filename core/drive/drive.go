@@ -150,6 +150,7 @@ type Limits struct {
 	DriveNodes    int64         // folders and files in one drive, the trash included
 	Page          int           // nodes a list answers at once
 	Shares        int           // members one node is shared with
+	Previous      int           // contents a file had that are kept
 }
 
 // DefaultLimits are the bounds a host starts with.
@@ -170,6 +171,7 @@ func DefaultLimits() Limits {
 		DriveNodes:    200000,
 		Page:          200,
 		Shares:        64,
+		Previous:      100,
 	}
 }
 

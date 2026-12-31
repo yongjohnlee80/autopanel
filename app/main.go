@@ -30,6 +30,7 @@ import (
 	hostgate "github.com/yongjohnlee80/autopanel/host/gate"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
 	"github.com/yongjohnlee80/autopanel/internal/module"
+	"golang.org/x/term"
 )
 
 const usage = `usage:
@@ -39,7 +40,8 @@ const usage = `usage:
                                     (configured from AUTOPANEL_* environment variables). It starts the gate
   autopanel --gate                  run the gate: the two listeners, configured by the core
   autopanel --call <verb> [json]    call one verb on the running core and print its JSON answer; asks the user,
-                                    the passphrase and the two-factor code on the terminal
+                                    the passphrase and the two-factor code on the terminal. With - for json it is
+                                    read from stdin, so that a secret in it is on no command line
   autopanel --call --token-file <file> <verb> [json]
                                     the same, logged in with the API token the file holds (0600, the caller's own)
   autopanel --site                  serve the sites' pages, read-only, on a unix socket for the gate
@@ -201,15 +203,36 @@ func LinkDialer(path string) hostgate.Dialer {
 	}
 }
 
+// callParam is a call's param: what the command line gives, or with "-" what
+// stdin holds, since a command line is kept by process listings and the shell's
+// history. The login's questions are asked on the terminal itself, so both can be used.
+func callParam(rest []string, stdin *os.File) (param any, err error) {
+	if len(rest) == 0 {
+		return nil, nil
+	}
+	b := []byte(rest[0])
+	if rest[0] == "-" {
+		if term.IsTerminal(int(stdin.Fd())) {
+			return nil, errors.New("- reads the param from stdin: give it a file (< param.json)")
+		}
+		if b, err = io.ReadAll(stdin); err != nil {
+			return nil, fmt.Errorf("reading the param: %w", err)
+		}
+		defer clear(b)
+	}
+	if err := json.Unmarshal(b, &param); err != nil {
+		return nil, fmt.Errorf("the param is not JSON: %w", err)
+	}
+	return param, nil
+}
+
 func call(verb string, rest []string, tokenFile string, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute) // the login prompt is inside it
 	defer cancel()
-	var param any
-	if len(rest) == 1 {
-		if err := json.Unmarshal([]byte(rest[0]), &param); err != nil {
-			fmt.Fprintf(stderr, "the param is not JSON: %v\n", err)
-			return 2
-		}
+	param, err := callParam(rest, os.Stdin)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
 	}
 	c, err := dial(ctx)
 	if err != nil {

@@ -89,8 +89,7 @@ func (h *host) mailAppPasswordMoved(row int) error {
 
 // selectedAccount is the address of the account at row, or says there is none.
 func (h *host) selectedAccount(row int) (string, bool) {
-	if row < 0 || row >= len(h.mail.accountList) {
-		h.say(h.tr("autopanel.notice.mail.none"))
+	if h.noAccountAt(row) {
 		return "", false
 	}
 	return h.mail.accountList[row].Address, true

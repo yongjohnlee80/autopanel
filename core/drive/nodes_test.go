@@ -692,3 +692,31 @@ func TestATransactionsFirstFailureEndsIt(t *testing.T) {
 		}
 	})
 }
+
+// TestAShareWithADisabledMemberCanBeEnded: it gives nothing while they are
+// disabled, and would again once they are enabled. It is not given or changed
+// meanwhile, and a disabled member with no share is as one who is not there.
+func TestAShareWithADisabledMemberCanBeEnded(t *testing.T) {
+	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+		ann, dir := r.who("ann"), r.mkdir("ann", 0, "dir")
+		r.share("ann", dir, "bob", drive.AccessWrite)
+		r.who("cat")
+		r.disable("bob", true)
+		r.disable("cat", true)
+		for _, access := range []string{drive.AccessRead, drive.AccessWrite} {
+			r.is(r.d.SetShare(r.ctx, ann, dir, "bob", access), drive.ErrNoMember)
+		}
+		r.is(r.d.SetShare(r.ctx, ann, dir, "cat", drive.AccessNone), drive.ErrNoMember)
+		if s, err := r.d.Shares(r.ctx, ann, dir); err != nil || len(s) != 1 || s[0].Access != drive.AccessWrite {
+			t.Fatalf("before it is ended: %+v, %v", s, err)
+		}
+		r.must(r.d.SetShare(r.ctx, ann, dir, "bob", drive.AccessNone))
+		if s, err := r.d.Shares(r.ctx, ann, dir); err != nil || len(s) != 0 {
+			t.Errorf("after it: %+v, %v", s, err)
+		}
+		r.disable("bob", false)
+		if l, err := r.d.List(r.ctx, r.who("bob"), drive.ListShared, 0, ""); err != nil || len(l.Nodes) != 0 {
+			t.Errorf("enabled again, bob has %+v, %v", l.Nodes, err)
+		}
+	})
+}
