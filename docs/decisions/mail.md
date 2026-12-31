@@ -323,8 +323,13 @@ or off.
     forgets nothing: a server answering in part is no word that the key is gone. The day is
     counted in memory, so a core started again counts it anew.
   - The pass says so, among its errors: which key is not listed, and which is retired.
-  - A signing key that is not listed does not stop the next pair from taking over. Should a key
-    retired so be listed again and sign, it is told to stop.
+  - A signing key that is not listed does not stop the next pair from taking over.
+  - **A key retired so may come back,** listed and signing. It signs on, its record published,
+    until a whole pair signs in its place, and is told to stop then; its week begins there.
+  - **A row is deleted only when AutoPanel removed its key.** A retired key that a week of passes
+    never listed is marked gone: its record is withdrawn, and the row stays with the domain, so
+    that the key is known, and stopped, should it ever be listed again. Passes more than six
+    hours apart do not add up to an absence.
   - The same mends rows an older removal left behind, which a domain added again would
     otherwise never sign past.
 

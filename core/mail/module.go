@@ -775,6 +775,7 @@ func (m *Module) setup(ctx context.Context, p SetupAsk) (Setup, error) {
 		if err := m.store.Forget(ctx); err != nil {
 			return Setup{}, err
 		}
+		m.unlisted.forget("")
 		if err := m.vault.Delete(ctx, sealedConfig); err != nil && !errors.Is(err, ErrNoSecret) {
 			return Setup{}, err
 		}
@@ -1314,6 +1315,7 @@ func (m *Module) domainRemove(ctx context.Context, p Name) (struct{}, error) {
 	if err := m.store.RemoveDomain(ctx, name); err != nil {
 		return struct{}{}, err
 	}
+	m.unlisted.forget(name)
 	m.kickSync()
 	return struct{}{}, nil
 }
@@ -2051,6 +2053,8 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (Removed, error) {
 	if err := m.store.Drop(ctx); err != nil {
 		return Removed{}, err
 	}
+	m.unlisted.forget("")
+
 	m.forgotten++ // under dropMu: a pass that began before this is another mail's from here on
 	m.hostName.Store("")
 	// What the last pass saw was this setup's: a later one starts with nothing.

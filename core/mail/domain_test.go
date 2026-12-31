@@ -1095,17 +1095,21 @@ func TestAPairWhoseKeysAreGoneIsMadeAfresh(t *testing.T) {
 		t.Fatalf("the other domain's keys: %v, were %v", got, other)
 	}
 
-	// Its week over, the retired keys' records go, and their rows.
-	later := time.Now().Add(retireAfter + time.Hour)
-	m.now = func() time.Time { return later }
-	m.syncAll(ctx, state)
+	// Its week over, the retired keys' records go. Their rows stay, marked:
+	// AutoPanel removed no such key, so it is known should it come back.
+	clock := time.Now()
+	m.now = func() time.Time { return clock }
+	passes(m, state, &clock, int(retireAfter/time.Hour)+2)
 	for _, sel := range first {
 		if got := zone.has("TXT", sel+"._domainkey.example.org"); len(got) != 0 {
 			t.Fatalf("the retired key %s's record after its week: %v", sel, got)
 		}
 	}
-	if got := rowsOf(); !slices.Equal(got, again) {
-		t.Fatalf("the rows after the week: %v; want the new pair's, %v", got, again)
+	if got := inStep(stepsOf(t, st, "example.org"), stepGone); !slices.Equal(got, first) {
+		t.Fatalf("marked gone after the week: %v; want %v", got, first)
+	}
+	if got := rowsOf(); len(got) != 4 {
+		t.Fatalf("the rows after the week: %v; want the new pair's and the two gone", got)
 	}
 }
 
@@ -1758,7 +1762,7 @@ func TestAFirstPairThatLostAKeySigns(t *testing.T) {
 }
 
 // TestAKeyListedAgainIsKept: a key missed for less than a day and listed again
-// starts its day anew; one retired and listed again, still signing, stops.
+// starts its day anew.
 func TestAKeyListedAgainIsKept(t *testing.T) {
 	var u unlistedKeys
 	t0 := time.Unix(1_000_000, 0)
@@ -1786,17 +1790,165 @@ func TestAKeyListedAgainIsKept(t *testing.T) {
 	if got := m.unlisted.since("example.org", sel, clock); !got.Equal(clock) {
 		t.Errorf("a pass that lists the key keeps its old day: %v", got)
 	}
-	if err := st.PutDKIM(ctx, "example.org", DKIMRow{Selector: sel, Step: stepRetired, Since: clock.Unix()}); err != nil {
-		t.Fatal(err)
-	}
-	passes(m, state, &clock, 1)
-	ks, err := mem(m).DKIMKeys(ctx)
+}
+
+// hiddenKeys is a mail server whose list of DKIM keys leaves some out, which
+// it holds and goes on signing with.
+type hiddenKeys struct {
+	provider.Server
+	hide map[string]bool // by selector
+}
+
+func (h *hiddenKeys) DKIMKeys(ctx context.Context) ([]provider.DKIMKey, error) {
+	ks, err := h.Server.DKIMKeys(ctx)
+	return slices.DeleteFunc(slices.Clone(ks), func(k provider.DKIMKey) bool { return h.hide[k.Selector] }), err
+}
+
+// signingAt are the selectors the server signs a domain's mail with, whatever
+// its list says, sorted.
+func signingAt(t *testing.T, s provider.Server, domainID string) []string {
+	t.Helper()
+	ks, err := s.DKIMKeys(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
+	var out []string
 	for _, k := range ks {
-		if k.Selector == sel && k.DomainID == domainIDOf(t, m, "example.org") && k.Stage == provider.Active {
-			t.Error("a retired key listed again still signs")
+		if k.DomainID == domainID && k.Stage == provider.Active {
+			out = append(out, k.Selector)
 		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// rotateHidden is a domain whose rotation is run by itself, an hour a step,
+// against a server that hides keys. The zone holds every key the server has,
+// and its records resolve when resolving says so.
+func rotateHidden(t *testing.T) (h *hiddenKeys, id string, st *fakeStore, step func(n int) []string, resolving *bool) {
+	t.Helper()
+	m, st, _, _, host, _ := twoDomainsUp(t)
+	clock := time.Now()
+	m.now = func() time.Time { return clock }
+	h = &hiddenKeys{Server: mem(m), hide: map[string]bool{}}
+	id = domainIDOf(t, m, "example.org")
+	yes := true
+	resolving = &yes
+	host.resolve = func(name string) []string {
+		if !*resolving {
+			return nil
+		}
+		return []string{"v=DKIM1; k=x; p=KEY" + strings.TrimSuffix(name, "._domainkey.example.org")}
+	}
+	step = func(n int) (publish []string) {
+		for range n {
+			clock = clock.Add(time.Hour)
+			ks, err := h.Server.DKIMKeys(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var zone []Record
+			for _, k := range ks {
+				zone = append(zone, Record{Name: k.Selector + "._domainkey.example.org", Type: "TXT", Value: "v=DKIM1; k=x; p=KEY" + k.Selector})
+			}
+			if publish, err = m.rotate(context.Background(), h, "example.org", id, zone); err != nil {
+				t.Fatal(err)
+			}
+		}
+		slices.Sort(publish)
+		return publish
+	}
+	return h, id, st, step, resolving
+}
+
+// TestAReturningPairSignsUntilItsReplacementDoes: one empty list retires a
+// pair that signs. It is listed again while the new pair's records do not yet
+// resolve: it signs on, its records published, and stops when the new one
+// signs; its week begins there.
+func TestAReturningPairSignsUntilItsReplacementDoes(t *testing.T) {
+	h, id, st, step, resolving := rotateHidden(t)
+	step(3)
+	old := signingAt(t, h.Server, id)
+	if len(old) != 2 {
+		t.Fatalf("the first pair does not sign: %v", old)
+	}
+	*resolving = false
+	h.hide[old[0]], h.hide[old[1]] = true, true
+	step(1)
+	clear(h.hide)
+	publish := step(48)
+	if got := signingAt(t, h.Server, id); !slices.Equal(got, old) {
+		t.Fatalf("signing while the new pair waits: %v, want %v", got, old)
+	}
+	for _, sel := range old {
+		if !slices.Contains(publish, sel) {
+			t.Errorf("the record of %s, which signs, is let go: %v", sel, publish)
+		}
+	}
+	*resolving = true
+	step(1)
+	now := signingAt(t, h.Server, id)
+	if len(now) != 2 || slices.Contains(now, old[0]) || slices.Contains(now, old[1]) {
+		t.Fatalf("after the new pair resolves the server signs with %v", now)
+	}
+	if publish = step(int(retireAfter/time.Hour) - 2); !slices.Contains(publish, old[0]) || !slices.Contains(publish, old[1]) {
+		t.Errorf("the old records go before a week after the old keys stopped: %v", publish)
+	}
+	step(4)
+	if got := stepsOf(t, st, "example.org"); len(got) != 2 || !slices.Equal(inStep(got, stepSigning), now) {
+		t.Errorf("after the week: %v", got)
+	}
+}
+
+// TestAKeyHiddenPastItsWeekIsStopped: a key that signs is left out of every
+// list through its retirement and its week. When it is listed again it is
+// known: it has its record, stops, and goes a week later.
+func TestAKeyHiddenPastItsWeekIsStopped(t *testing.T) {
+	h, id, st, step, _ := rotateHidden(t)
+	step(3)
+	old := signingAt(t, h.Server, id)
+	h.hide[old[0]] = true
+	publish := step(int((lostAfter+retireAfter)/time.Hour) + 3)
+	if got := stepsOf(t, st, "example.org")[old[0]]; got != stepGone || slices.Contains(publish, old[0]) {
+		t.Fatalf("after a week in no list the key is %q, published %v", got, publish)
+	}
+	if got := signingAt(t, h.Server, id); !slices.Contains(got, old[0]) || len(got) != 3 {
+		t.Fatalf("the test did not make its state: the server signs with %v", got)
+	}
+	clear(h.hide)
+	publish = step(1)
+	if got := signingAt(t, h.Server, id); slices.Contains(got, old[0]) || len(got) != 2 {
+		t.Errorf("the key listed again signs on: %v", got)
+	}
+	if !slices.Contains(publish, old[0]) {
+		t.Errorf("the key listed again has no record for the mail it signed: %v", publish)
+	}
+	step(int(retireAfter/time.Hour) + 1)
+	if _, ok := stepsOf(t, st, "example.org")[old[0]]; ok {
+		t.Error("a week after it stopped the key is not removed")
+	}
+}
+
+// TestAnAbsenceIsCountedPassByPass: passes far apart do not add up, and a
+// domain that is removed leaves nothing noted.
+func TestAnAbsenceIsCountedPassByPass(t *testing.T) {
+	var u unlistedKeys
+	t0 := time.Unix(1_000_000, 0)
+	u.since("d", "a", t0)
+	if got := u.since("d", "a", t0.Add(missGap)); !got.Equal(t0) {
+		t.Error("a pass within the gap begins the absence anew")
+	}
+	late := t0.Add(2*missGap + time.Second)
+	if got := u.since("d", "a", late); !got.Equal(late) {
+		t.Error("passes further apart than the gap add up")
+	}
+	u.since("e", "a", late)
+	u.forget("d")
+	if len(u.at) != 1 {
+		t.Errorf("after one domain is removed: %v", u.at)
+	}
+	u.forget("")
+	if len(u.at) != 0 {
+		t.Errorf("after mail is removed: %v", u.at)
 	}
 }
