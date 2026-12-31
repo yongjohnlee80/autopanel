@@ -39,6 +39,7 @@ jobs:
       # As new as the server: pg_dump refuses one newer than itself.
       - name: PostgreSQL 17's client tools
         run: |
+          sudo apt-get install -y -q postgresql-common >/dev/null
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
           sudo apt-get install -y -q postgresql-client-17 >/dev/null
       - name: schema for the PostgreSQL tests
@@ -97,6 +98,7 @@ jobs:
       # As new as the server: pg_dump refuses one newer than itself.
       - name: PostgreSQL 17's client tools
         run: |
+          sudo apt-get install -y -q postgresql-common >/dev/null
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
           sudo apt-get install -y -q postgresql-client-17 >/dev/null
       - name: schema for the PostgreSQL tests
