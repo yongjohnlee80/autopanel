@@ -31,6 +31,12 @@ func TestAJoinIsOneUsersAndOneMailboxs(t *testing.T) {
 				if err != nil || len(bs) != 1 {
 					t.Fatalf("the joins: %+v, %v; want one", bs, err)
 				}
+				if b, ok, err := ms.BoxOf(ctx, bs[0].UserID); err != nil || !ok || b != bs[0] {
+					t.Fatalf("the user's own join: %+v, %v, %v; want %+v", b, ok, err, bs[0])
+				}
+				if b, ok, err := ms.BoxOf(ctx, bs[0].UserID+1000); err != nil || ok {
+					t.Fatalf("the join of a user who has none: %+v, %v, %v", b, ok, err)
+				}
 				return bs[0]
 			}
 

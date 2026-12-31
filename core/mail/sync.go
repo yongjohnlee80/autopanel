@@ -194,6 +194,7 @@ func (m *Module) syncFor(ctx context.Context, st State, began uint64) Sync {
 	if err := m.sweepAppPasswords(ctx, c); err != nil {
 		fail("expired app passwords", err)
 	}
+	m.passBoxes(ctx, c, fail)
 
 	// The certificate last: obtaining one can take minutes, and the records
 	// must not wait for it (its challenge may even need them).

@@ -292,13 +292,34 @@ func (ms mailStore) Boxes(ctx context.Context) ([]mail.Box, error) {
 	defer rows.Close()
 	out := []mail.Box{}
 	for rows.Next() {
-		var b mail.Box
-		if err := rows.Scan(&b.ID, &b.UserID, &b.UserName, &b.Account, &b.Address, &b.State, &b.Gen, &b.WayID, &b.WayMade, &b.JoinedAt, &b.JoinedBy); err != nil {
+		b, err := scanBox(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, b)
 	}
 	return out, rows.Err()
+}
+
+// BoxOf is the join of a user, if there is one.
+func (ms mailStore) BoxOf(ctx context.Context, userID int64) (mail.Box, bool, error) {
+	rows, err := ms.s.conn.QueryContext(ctx, ms.s.q("SELECT "+boxColumns+" FROM mail_box b JOIN app_user u ON u.id = b.user_id WHERE b.user_id = ?"), userID)
+	if err != nil {
+		return mail.Box{}, false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return mail.Box{}, false, rows.Err()
+	}
+	b, err := scanBox(rows)
+	return b, err == nil, errors.Join(err, rows.Err())
+}
+
+// scanBox reads a row of boxColumns.
+func scanBox(rows interface{ Scan(...any) error }) (mail.Box, error) {
+	var b mail.Box
+	err := rows.Scan(&b.ID, &b.UserID, &b.UserName, &b.Account, &b.Address, &b.State, &b.Gen, &b.WayID, &b.WayMade, &b.JoinedAt, &b.JoinedBy)
+	return b, err
 }
 
 // boxID makes a join's id: 128 random bits. It is the store that names a

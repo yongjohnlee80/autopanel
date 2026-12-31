@@ -68,6 +68,8 @@ type Store interface {
 	UserID(ctx context.Context, name string) (id int64, found bool, err error)
 	// Boxes are the joins, by address.
 	Boxes(ctx context.Context) ([]Box, error)
+	// BoxOf is the join of a user, as its row is now; false when there is none.
+	BoxOf(ctx context.Context, userID int64) (Box, bool, error)
 	// BoxJoin writes a join's row, at its first generation, and answers it
 	// as written: with the id the store gave it, which no join had before and
 	// none will have again. The user must be there, and is kept from being
@@ -384,6 +386,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrAccountJoined, Code: -32232, Name: "mail.account_joined", Message: "that mail account is joined to a user: end the join first (mail.account.unjoin)"},
 		{Err: ErrHasJoins, Code: -32233, Name: "mail.has_joins", Message: "a mailbox is still joined to a user: end every join first (mail.account.joins lists them, mail.account.unjoin ends one)"},
 		{Err: ErrNoSuchUser, Code: -32234, Name: "mail.no_user", Message: "no user of that name"},
+		{Err: ErrBoxEnding, Code: -32281, Name: "mail.box_ending", Message: "the join opens the mailbox no more, and is not yet undone at the mail server, which did not do it: AutoPanel tries again each hour, or ask again"},
 		{Err: ErrBoxWhich, Code: -32235, Name: "mail.box_which", Message: "that address alone does not say which join is meant (more than one was made at it, or the mail server did not answer): name the user as well"},
 		{Err: ErrNotMailPort, Code: -32215, Name: "mail.not_mail_port", Message: "a port to open is not one of mail's (25, 465, 587, 993)"},
 		{Err: ErrNotOurs, Code: -32216, Name: "mail.not_ours", Message: "the mail stack's definition is not AutoPanel's: Mail cannot go on from it"},

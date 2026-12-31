@@ -20,6 +20,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,6 +64,7 @@ type fakeApp struct {
 	id, description, secret string
 	created                 time.Time
 	expires                 *time.Time
+	asked                   map[string]any // the create, as it was sent
 }
 
 func newAccountsStalwart(t *testing.T, now func() time.Time) *accountsStalwart {
@@ -140,7 +142,11 @@ func (f *accountsStalwart) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(method, map[string]any{"list": []any{map[string]any{"id": "dn", "name": "example.net"}}})
 	case "x:Account/get":
 		var list []any
+		ids, some := args["ids"].([]any)
 		for _, a := range f.accounts {
+			if some && !slices.Contains(ids, any(a.id)) {
+				continue
+			}
 			list = append(list, map[string]any{"@type": "User", "id": a.id, "name": a.name, "domainId": a.domainID,
 				"emailAddress": a.name + "@example.net", "quotas": a.quotas, "credentials": f.credentials(a), "roles": map[string]any{"@type": "User"}})
 		}
@@ -201,8 +207,12 @@ func (f *accountsStalwart) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if p.expires != nil {
 				exp = p.expires.UTC().Format(time.RFC3339)
 			}
+			may, from := any(map[string]any{"@type": "Inherit"}), any(map[string]any{})
+			if v, ok := p.asked["permissions"]; ok {
+				may, from = v, p.asked["allowedIps"]
+			}
 			list = append(list, map[string]any{"id": p.id, "description": p.description, "createdAt": p.created.UTC().Format(time.RFC3339),
-				"expiresAt": exp, "secret": "****", "permissions": map[string]any{"@type": "Inherit"}, "allowedIps": map[string]any{}})
+				"expiresAt": exp, "secret": "****", "permissions": may, "allowedIps": from})
 		}
 		answer(method, map[string]any{"accountId": a.id, "list": list})
 	case "x:AppPassword/set":
@@ -215,7 +225,7 @@ func (f *accountsStalwart) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				o := raw.(map[string]any)
-				p := &fakeApp{id: f.id(), description: o["description"].(string), secret: f.gen(f.nextID), created: f.now()}
+				p := &fakeApp{id: f.id(), description: o["description"].(string), secret: f.gen(f.nextID), created: f.now(), asked: o}
 				if s, ok := o["expiresAt"].(string); ok {
 					e, _ := time.Parse(time.RFC3339, s)
 					p.expires = &e
@@ -414,6 +424,47 @@ func TestAnOlderAccountGetsRoom(t *testing.T) {
 }
 
 // TestOverTheLimitIsErrOverLimit: Stalwart's overQuota is the provider's.
+// TestAScopedAppPasswordAsItIsSent: the permissions replace the account's, one
+// network is allowed and the end is said, in Stalwart's own form; and the
+// account is read by its id alone.
+func TestAScopedAppPasswordAsItIsSent(t *testing.T) {
+	fake := newAccountsStalwart(t, time.Now)
+	s := newServer(t, fake)
+	ctx := context.Background()
+	id, err := s.AddAccount(ctx, provider.NewAccount{Local: "ana", DomainID: "dn", Quota: 1 << 20, AppPasswords: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.AddAccount(ctx, provider.NewAccount{Local: "bo", DomainID: "dn", Quota: 1 << 20, AppPasswords: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err := s.Account(ctx, id); err != nil || a.ID != id || a.Local != "ana" {
+		t.Fatalf("the account by its id: %+v, %v", a, err)
+	}
+	if _, err := s.Account(ctx, "none"); !errors.Is(err, provider.ErrNoAccount) {
+		t.Fatalf("an id that is none: %v", err)
+	}
+	end := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
+	p, secret, err := s.AddScopedAppPassword(ctx, id, "AutoPanel webmail ana", provider.Scope{Use: provider.UseWebmail, From: "10.89.0.0/24"}, end, 22)
+	if err != nil || secret == "" || !p.ExpiresAt.Equal(end) {
+		t.Fatalf("%+v, %v", p, err)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	got, _ := json.Marshal(fake.accounts[id].apps[0].asked)
+	want := `{"allowedIps":{"10.89.0.0/24":true},"description":"AutoPanel webmail ana","expiresAt":"2027-01-02T03:04:05Z","permissions":{"@type":"Replace","permissions":{"authenticate":true,"jmapBlobGet":true,"jmapBlobUpload":true,"jmapEmailCreate":true,"jmapEmailDestroy":true,"jmapEmailGet":true,"jmapEmailQuery":true,"jmapEmailSubmissionCreate":true,"jmapEmailUpdate":true,"jmapIdentityGet":true,"jmapMailboxGet":true}}}`
+	if string(got) != want {
+		t.Errorf("sent\n%s\nwant\n%s", got, want)
+	}
+	if n := fake.limit(fake.accounts[id]); n != 22 {
+		t.Errorf("the account has room for %d app passwords; want 22", n)
+	}
+	if n := fake.limit(fake.accounts[other]); n != 2 {
+		t.Errorf("the other account's room was changed to %d", n)
+	}
+}
+
 func TestOverTheLimitIsErrOverLimit(t *testing.T) {
 	fake := newAccountsStalwart(t, time.Now)
 	s := newServer(t, fake)

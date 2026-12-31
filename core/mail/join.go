@@ -11,10 +11,8 @@ import (
 )
 
 // THE JOIN'S VERBS — an administrator joins a user to a mail account, and
-// ends the join. For now a join is its row and nothing more: the mailbox's
-// app password, which the mail page will read and send with, is made in the
-// step after this one, between the row's two writes. So the states a row
-// passes through are already the ones that step needs.
+// ends the join. A join is its row, and the app password the mail page reads
+// and sends with, made between the row's two writes (way.go).
 //
 // A join, its end, the removal of a mail account and the removal of mail are
 // one at a time (boxMu): an account is not removed while it is being joined,
@@ -125,13 +123,8 @@ func (m *Module) join(ctx context.Context, p JoinAsk) (JoinView, error) {
 	if err != nil {
 		return JoinView{}, err
 	}
-	// What a join needs at the mail server is made here, once there is any.
-	moved, err := m.store.BoxStep(ctx, b, BoxJoined, "", 0)
-	if err != nil {
+	if b, err = m.finishJoin(ctx, c, b); err != nil {
 		return JoinView{}, err
-	}
-	if !moved {
-		return JoinView{}, ErrNoBox // ended by another hand between the two writes: nothing is left to finish
 	}
 	return JoinView{ID: b.ID, Address: a.Address, User: user, State: BoxJoined, Checked: true}, nil
 }
@@ -145,8 +138,10 @@ type UnjoinAsk struct {
 	User    string `json:"user,omitempty"`
 }
 
-// unjoin ends a join. It needs nothing of the mail server: a join whose
-// account is gone there, or has another address now, is ended all the same.
+// unjoin ends a join. From its first write the join opens nothing, whether or
+// not the mail server answers; what the join made there is destroyed when it
+// does. A join whose account is gone there, or has another address now, is
+// ended all the same.
 func (m *Module) unjoin(ctx context.Context, p UnjoinAsk) (struct{}, error) {
 	if _, ok, err := m.store.State(ctx); err != nil {
 		return struct{}{}, err
@@ -163,9 +158,9 @@ func (m *Module) unjoin(ctx context.Context, p UnjoinAsk) (struct{}, error) {
 	if err != nil {
 		return struct{}{}, err
 	}
-	// Ending first, and the end after: what the join made at the mail server
-	// is destroyed between the two, once there is any. A row left at "ending"
-	// is ended by asking again.
+	// Ending first: from here the join opens nothing. Then what it made at the
+	// mail server is destroyed, and the row last. A row left at "ending" is
+	// ended by the next pass, or by asking again.
 	if b.State != BoxEnding {
 		moved, err := m.store.BoxStep(ctx, b, BoxEnding, b.WayID, b.WayMade)
 		if err != nil {
@@ -176,10 +171,12 @@ func (m *Module) unjoin(ctx context.Context, p UnjoinAsk) (struct{}, error) {
 		}
 		b.State, b.Gen = BoxEnding, b.Gen+1
 	}
-	if ended, err := m.store.BoxEnd(ctx, b); err != nil {
-		return struct{}{}, err
-	} else if !ended {
-		return struct{}{}, ErrNoBox
+	c, err := m.ready(ctx)
+	if err == nil {
+		err = m.endBox(ctx, c, b)
+	}
+	if err != nil {
+		return struct{}{}, with(ErrBoxEnding, err.Error())
 	}
 	return struct{}{}, nil
 }

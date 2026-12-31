@@ -109,14 +109,30 @@ func (s server) Accounts(ctx context.Context) ([]provider.Account, error) {
 	}
 	out := make([]provider.Account, 0, len(as))
 	for _, a := range as {
-		v := provider.Account{ID: a.ID, Local: a.Name, DomainID: a.DomainID, Address: a.Address,
-			Quota: a.Quota, Used: a.Used, Admin: a.Admin, Disabled: a.Disabled}
-		for _, al := range a.Aliases {
-			v.Aliases = append(v.Aliases, provider.Alias{Local: al.Name, DomainID: al.DomainID})
-		}
-		out = append(out, v)
+		out = append(out, accountOf(a))
 	}
 	return out, nil
+}
+
+func (s server) Account(ctx context.Context, id string) (provider.Account, error) {
+	a, ok, err := s.c.Account(ctx, id)
+	if err != nil {
+		return provider.Account{}, refused(err)
+	}
+	if !ok {
+		return provider.Account{}, provider.ErrNoAccount
+	}
+	return accountOf(a), nil
+}
+
+// accountOf is an account as the provider's interface has it.
+func accountOf(a Account) provider.Account {
+	v := provider.Account{ID: a.ID, Local: a.Name, DomainID: a.DomainID, Address: a.Address,
+		Quota: a.Quota, Used: a.Used, Admin: a.Admin, Disabled: a.Disabled}
+	for _, al := range a.Aliases {
+		v.Aliases = append(v.Aliases, provider.Alias{Local: al.Name, DomainID: al.DomainID})
+	}
+	return v
 }
 
 func (s server) AddAccount(ctx context.Context, a provider.NewAccount) (string, error) {
@@ -181,24 +197,49 @@ func (s server) AppPasswords(ctx context.Context, accountID string) ([]provider.
 	}
 	out := make([]provider.AppPassword, 0, len(ps))
 	for _, p := range ps {
-		out = append(out, provider.AppPassword{ID: p.ID, Device: p.Description, CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt})
+		out = append(out, provider.AppPassword{ID: p.ID, Device: p.Description, CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt, Scoped: p.scoped()})
 	}
 	return out, nil
 }
 
 func (s server) AddAppPassword(ctx context.Context, accountID, device string, expires time.Time, room int) (provider.AppPassword, string, error) {
-	as, err := s.c.Accounts(ctx)
+	return s.addAppPassword(ctx, accountID, room, func() (AppPassword, string, error) {
+		return s.c.AddAppPassword(ctx, accountID, device, expires)
+	})
+}
+
+// webmailAllows is provider.UseWebmail in Stalwart's names. No IMAP name and
+// no emailSend: it signs in to neither IMAP nor SMTP, and still sends through
+// JMAP.
+var webmailAllows = []string{"authenticate",
+	"jmapMailboxGet", "jmapEmailQuery", "jmapEmailGet", // read
+	"jmapEmailCreate", "jmapEmailUpdate", "jmapEmailDestroy", // drafts, move, mark, delete
+	"jmapBlobUpload", "jmapBlobGet", // attachments
+	"jmapIdentityGet", "jmapEmailSubmissionCreate"} // send
+
+func (s server) AddScopedAppPassword(ctx context.Context, accountID, name string, scope provider.Scope, expires time.Time, room int) (provider.AppPassword, string, error) {
+	if err := scope.Valid(); err != nil {
+		return provider.AppPassword{}, "", err
+	}
+	p, secret, err := s.addAppPassword(ctx, accountID, room, func() (AppPassword, string, error) {
+		return s.c.AddScopedAppPassword(ctx, accountID, name, webmailAllows, scope.From, expires) // the one use there is (Valid)
+	})
+	p.Scoped = err == nil
+	return p, secret, err
+}
+
+// addAppPassword makes one by make, the account's limit raised to room first.
+func (s server) addAppPassword(ctx context.Context, accountID string, room int, make func() (AppPassword, string, error)) (provider.AppPassword, string, error) {
+	a, ok, err := s.c.Account(ctx, accountID)
 	if err != nil {
 		return provider.AppPassword{}, "", refused(err)
 	}
-	for _, a := range as {
-		if a.ID == accountID && a.AppPasswordLimit < int64(room) { // 0: unset, Stalwart's 5 applies
-			if err := s.c.SetAppPasswordLimit(ctx, accountID, int64(room)); err != nil {
-				return provider.AppPassword{}, "", refused(err)
-			}
+	if ok && a.AppPasswordLimit < int64(room) { // 0: unset, Stalwart's 5 applies
+		if err := s.c.SetAppPasswordLimit(ctx, accountID, int64(room)); err != nil {
+			return provider.AppPassword{}, "", refused(err)
 		}
 	}
-	p, secret, err := s.c.AddAppPassword(ctx, accountID, device, expires)
+	p, secret, err := make()
 	if err != nil {
 		return provider.AppPassword{}, "", refused(err)
 	}

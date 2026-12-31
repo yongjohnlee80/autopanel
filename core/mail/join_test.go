@@ -42,8 +42,8 @@ func TestAJoinIsOneMailboxAUserAndTheJoinsSayWhose(t *testing.T) {
 	if err != nil || got.ID == "" || got != (JoinView{ID: got.ID, Address: "ana@example.net", User: "mia", State: BoxJoined, Checked: true}) {
 		t.Fatalf("the join: %+v, %v", got, err)
 	}
-	if len(st.boxes) != 1 || st.boxes[0].ID != got.ID || st.boxes[0].UserID != 7 || st.boxes[0].State != BoxJoined || st.boxes[0].Gen != 2 || st.boxes[0].WayID != "" {
-		t.Fatalf("the row: %+v; want mia's, joined, at its second generation, with no app password yet", st.boxes)
+	if len(st.boxes) != 1 || st.boxes[0].ID != got.ID || st.boxes[0].UserID != 7 || st.boxes[0].State != BoxJoined || st.boxes[0].Gen != 2 || st.boxes[0].WayID == "" || st.boxes[0].WayMade == 0 {
+		t.Fatalf("the row: %+v; want mia's, joined, at its second generation, naming its app password", st.boxes)
 	}
 	list, err := m.accountList(ctx, DomainAsk{})
 	if err != nil || len(list) != 2 {
@@ -163,34 +163,39 @@ func TestTheJoinsAreListedWhateverTheMailServerDoes(t *testing.T) {
 		t.Fatalf("removing mail while a join of an account that is gone is left: %v; want ErrHasJoins", err)
 	}
 
-	// The mail server down: the joins are still listed, as not checked, and
-	// each is ended by its user's name with nothing asked of the server.
-	asked := down(m)
+	// The mail server down: the joins are still listed, as not checked. An end
+	// by the user's name closes the join at once; what it made at the server
+	// waits for the server, and a pass ends it then.
+	down(m)
 	js, err = m.joins(ctx, struct{}{})
 	if err != nil || len(js) != 2 || js[0].User != "mia" || js[1].User != "noa" || js[0].Checked || js[0].Gone || js[1].Now != "" || js[1].State != BoxJoined {
 		t.Fatalf("the joins with the mail server down: %+v, %v; want both, as the record has them, not checked", js, err)
 	}
-	asked = len(mem(m).Calls())
 	for _, user := range []string{"mia", "noa"} {
-		if _, err := m.unjoin(ctx, UnjoinAsk{User: user}); err != nil {
-			t.Fatalf("ending %s's join with the mail server down: %v", user, err)
+		if _, err := m.unjoin(ctx, UnjoinAsk{User: user}); !errors.Is(err, ErrBoxEnding) {
+			t.Fatalf("ending %s's join with the mail server down: %v; want ErrBoxEnding", user, err)
+		}
+		if got := m.WayIn(ctx, st.users[user]); got.Status != WayUnavailable || got.Secret != "" {
+			t.Errorf("%s's mailbox while its join is being ended: %+v", user, got)
 		}
 	}
-	if len(st.boxes) != 0 {
-		t.Fatalf("after both ends: %+v", st.boxes)
+	if len(st.boxes) != 2 || st.boxes[0].State != BoxEnding || st.boxes[1].State != BoxEnding {
+		t.Fatalf("after both ends, the server down: %+v", st.boxes)
 	}
-	if n := len(mem(m).Calls()); n != asked {
-		t.Errorf("an end by its user's name asked the mail server %d times: %v", n-asked, mem(m).Calls()[asked:])
+	mem(m).Fail = nil
+	m.passBoxes(ctx, m.client(), func(what string, err error) { t.Errorf("the pass: %s: %v", what, err) })
+	if len(st.boxes) != 0 {
+		t.Fatalf("after the pass: %+v", st.boxes)
 	}
 	if _, err := m.unjoin(ctx, UnjoinAsk{}); !errors.Is(err, ErrNoBox) {
 		t.Errorf("an end that names nothing: %v; want ErrNoBox", err)
 	}
 }
 
-// TestAJoinIsEndedWhateverBecameOfItsAccount: ending a join needs nothing of
-// the mail server. A join whose account is gone there, one left half ended,
-// and one asked for by its address while the server does not answer, are
-// ended all the same.
+// TestAJoinIsEndedWhateverBecameOfItsAccount: a join whose account is gone at
+// the mail server, and one left half ended, are ended all the same. With the
+// server not answering a join is named by its id or its user, closed at once,
+// and undone when the server is back.
 func TestAJoinIsEndedWhateverBecameOfItsAccount(t *testing.T) {
 	m, st := joinable(t)
 	ctx := context.Background()
@@ -225,8 +230,12 @@ func TestAJoinIsEndedWhateverBecameOfItsAccount(t *testing.T) {
 	if _, err := m.unjoin(ctx, UnjoinAsk{Address: "ben@example.net"}); !errors.Is(err, ErrBoxWhich) || len(st.boxes) != 1 {
 		t.Fatalf("ending a join by its address alone with the mail server down: %v, %+v; want it refused, the user asked for", err, st.boxes)
 	}
-	if _, err := m.unjoin(ctx, UnjoinAsk{ID: j.ID}); err != nil || len(st.boxes) != 0 {
+	if _, err := m.unjoin(ctx, UnjoinAsk{ID: j.ID}); !errors.Is(err, ErrBoxEnding) || len(st.boxes) != 1 || st.boxes[0].State != BoxEnding {
 		t.Fatalf("ending a join by its id with the mail server down: %v, %+v", err, st.boxes)
+	}
+	mem(m).Fail = nil
+	if _, err := m.unjoin(ctx, UnjoinAsk{ID: j.ID}); err != nil || len(st.boxes) != 0 {
+		t.Fatalf("asking again with the server back: %v, %+v", err, st.boxes)
 	}
 }
 

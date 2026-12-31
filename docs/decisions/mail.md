@@ -150,8 +150,8 @@ could send Stalwart a forged PROXY header container to container, past the gate 
 rule. Its review refuses a second service (`mail-one-service`), and the bootstrap trusts the subnet
 only when Podman lists Stalwart's container alone on it. Webmail does not join that stack either:
 it is to be a page of AutoPanel's own, served by a process of AutoPanel's that reaches the mail
-server as the core does (decided, not built; a member's mailbox is a join, below, is its first
-part).
+server as the core does (decided, not built; a member's mailbox is a join, and webmail's way in,
+below, are its first parts).
 
 **Sealed under the master key:** mail's settings, Stalwart's administrator and the core's API key,
 in the store's secret table, as the Cloudflare token is. With the vault locked, set-up and the
@@ -624,9 +624,9 @@ way out to port 25, which the provider may block. The hourly pass reads both and
 ## A member's mailbox is a join
 
 **Decided:** `mail.account.join` (`mail.admin`) joins one user of AutoPanel to one mail account,
-and `mail.account.unjoin` ends the join. One mailbox a user, and one user a mailbox. For now a
-join says whose a mailbox is and nothing more: the mail page that will open it for that user, and
-the app password a join will make for that page, are later steps.
+and `mail.account.unjoin` ends the join. One mailbox a user, and one user a mailbox. A
+join says whose a mailbox is, and makes the app password by which the mail page will open it for
+that user (webmail's way in, below). The page itself is a later step.
 
 - **A join is a row** (`mail_box`): an id of its own, the user's id, the mail server's id of the
   account, the address it had when it was joined, the row's state and its generation. The user is
@@ -639,15 +639,14 @@ the app password a join will make for that page, are later steps.
 - **The store and the mail server cannot commit together, so a join is journaled.** Its row says how
   far it got: `joining`, `joined`, `ending`, and `broken`. Every write of a row names the join, by
   its id, and the generation it read, and one that finds another changes nothing. An end left
-  half made is finished by asking for it again.
-- **`broken` is said in this step, and not yet written.** A join whose account has another address
-  now than the one it was joined at is not the mailbox that was joined: the lists say `broken` of
-  it, and it opens nothing. The pass that checks each join, and writes what it finds, comes with
-  the app password.
+  half made is finished by the next pass, or by asking for it again.
+- **A `broken` join opens nothing, and is an administrator's to end.** The lists say it at once of a
+  join whose account has another address now than the one it was joined at; the pass that checks
+  each join writes it (webmail's way in, below).
 - **Three removals wait for a join to be ended first:** a joined user's (`auth.has_mailbox`), a
   joined account's (`mail.account_joined`) and mail's own, while any join exists, whatever its
-  state (`mail.has_joins`). Ending a join will have work to do at the mail server, and none of
-  the three is left to finish it. Mail's removal asks the store and not the mail server, so a
+  state (`mail.has_joins`). Ending a join has work to do at the mail server, and none of
+  the three would be left to finish it. Mail's removal asks the store and not the mail server, so a
   join whose account is already gone there stops it too.
 - **Who reads what.** `mail.account.list` is every role's that reads mail, and says of each account
   only that it is joined (`join`, the state, and `join_id`, the join's id). Whose it is, is
@@ -672,7 +671,10 @@ the app password a join will make for that page, are later steps.
   join that was made at that address meant; two are not chosen between. When the mail server
   does not answer, the end is refused and the user asked for (`mail.box_which`): the same
   request would otherwise end one join with the server up and another with it down.
-- **Ending a join needs nothing of the mail server:** a join whose account is gone there, or has
+- **An end closes the join at once, and undoes it when the mail server answers.** Its first write
+  makes the row `ending`, and from there the join opens nothing. The app password it made is
+  destroyed next, and the row last. With the mail server not answering, the end says so
+  (`mail.box_ending`) and the next pass finishes it. A join whose account is gone there, or has
   another address now, is ended all the same, and the account and its mail are not touched by it.
 - **A join and a removal of its user at the same moment end in words an administrator can act
   on,** on both stores. The join holds the user's row until its own is written, and a removal
@@ -703,6 +705,63 @@ the app password a join will make for that page, are later steps.
 `TestAnEndByAddressDoesNotGuessWhatTheMailServerWouldSay`, `TestAnEndByItsIdEndsThatJoinOrNothing`,
 `TestAJoinAndARemovalAreOneAtATime`, `TestAJoinWithNoMailboxIsARowOfItsOwn`,
 `TestAJoinIsItsAccountsOnlyByItsId`.
+
+## Webmail's way in
+
+**Decided:** a joined mailbox is opened by one app password of its own, made with the join. The
+mail server holds it to what reading and sending need, takes it from this host alone, and ends it a
+day after it was made, whatever AutoPanel does. A pass replaces it from its 18th hour. No page uses
+it yet.
+
+**Why not the person's session:** a session's end cannot be ordered with the mail server's own
+state, and an app password for each session would leave one behind wherever a sign-out was missed.
+One a mailbox has one owner, the join's row, and an end the mail server gives.
+
+- **What it may do** is a use the provider names (`provider.UseWebmail`), and the SDK says in the
+  mail server's own terms. It signs in to neither IMAP nor SMTP, makes no other app password, and
+  reads or changes nothing of the account's settings.
+- **The secret is sealed with the row's generation and the app password's id.** It is handed over
+  only for the row it was made for. A step that is between its writes hands over nothing.
+- **An app password is made in two places only:** in the join's own call, right after the
+  administrator's reading of the account; and in a replacement, right after the proof.
+- **The proof** that an account is still the one that was joined: it has the row's address, is no
+  administrator's, and holds the app password the row names, by the join's own id, ended or not. The mail server keeps an
+  ended one until it is destroyed, so a host that was down for days finds its joins. Without the
+  proof the join is `broken`, and nothing is made for it: an account made again at the same address
+  may be another person's. A mail server that does not answer proves nothing and breaks nothing.
+- **A join whose own call did not finish is `broken`** at the next pass. It is not finished for the
+  administrator, who ends it and joins again. A join made before the app password existed has no
+  proof either, and is treated the same.
+- **A replacement makes the new one beside the old, and destroys the old last,** so the account
+  holds the one the row names wherever it stops. The account's limit is raised to hold the two
+  beside a person's.
+- **One step at a time:** a join, a check with its replacement, an end, and an account's or mail's
+  removal hold one lock, their calls to the mail server included. A hand-over takes no lock. It
+  reads the row first and last, and the last reading decides: a step that wrote the row meanwhile
+  refuses it.
+- **A late replacement is said** in the pass's errors (`mail.status`), with the hours left, and once
+  the app password has ended, that the mailbox's page is unavailable.
+- **Mail › Accounts does not show it:** it is not listed, kept or revoked there, a person's app
+  password may not take its name, and the sweep of ended app passwords passes over it.
+- **It is known by what the mail server holds it to, not by its name alone:** it is scoped, and its
+  description is the way in's words and a join's id. A person could once give a device any name, so
+  an app password that only has the name is a person's: listed, kept and revoked as any other.
+- **A person's twenty are counted by AutoPanel,** without the way in's two. The mail server's own
+  limit has room for all of them, so a person's twenty-first would take the place a replacement
+  needs.
+
+**What this does not do:** a request already handed the secret goes on with it until the mail server
+refuses it, which it does as soon as the app password is destroyed.
+
+**In the code:** `core/mail/way.go`, `core/mail/join.go` (`join`, `unjoin`),
+`core/mail/apppassword.go`, `core/mail/provider/provider.go` (`Use`, `Scope`,
+`AddScopedAppPassword`, `Account`), `sdk/stalwart/server.go` (`webmailAllows`), `store/mail.go`
+(`BoxOf`); `TestAJoinStoppedAnywhere`, `TestAReplacementStoppedAnywhere`, `TestAnEndStoppedAnywhere`,
+`TestTwoStepsThatMeet`, `TestAHandOverMetByAStep`, `TestTheWayInOverADay`,
+`TestALateReplacementIsSaid`, `TestAJoinWithoutItsProofIsBroken`,
+`TestAWayInIsNoPersonsAppPassword`,
+`TestAPersonsAppPasswordByTheWayInsNameIsAPersons`,
+`TestAPersonsAppPasswordsLeaveTheReplacementItsRoom`, and the conformance suite's `AScopedAppPassword`.
 
 ## Removing mail
 
