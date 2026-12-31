@@ -507,3 +507,77 @@ func TestWhatADevicesQuestionsAreAnswered(t *testing.T) {
 	}
 	get("the drive off", again, hostdrive.Unavailable)
 }
+
+// TestWhatADevicesUploadIsAnswered: the questions of an upload to a path, as
+// the core answers them when it can't go on.
+func TestWhatADevicesUploadIsAnswered(t *testing.T) {
+	d := newDriveAsks(t)
+	ctx := context.Background()
+	if _, err := d.m.appSet(ctx, AppSettings{Host: webHost, DavHost: davHost}); err != nil {
+		t.Fatal(err)
+	}
+	_, user, secret, err := d.drive.AddDevice(ctx, d.ids["vera"], coredrive.NewDevice{Name: "laptop", Write: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	who := hostdrive.DeviceAsk{Method: "PUT", Authority: davHost, Client: "203.0.113.9", User: user, Secret: secret, ID: "r1"}
+	stranger := who
+	stranger.Secret = "none"
+	path := []string{"My files", "x"}
+	put := func(what string, q hostdrive.PutAsk, want hostdrive.Status) hostdrive.Claimed {
+		t.Helper()
+		c, st, err := d.ask.Put(ctx, q)
+		if err != nil || st != want || (st == hostdrive.OK) != (c.Content != 0) {
+			t.Errorf("%s: %+v, %q, %v; want %q", what, c, st, err, want)
+		}
+		return c
+	}
+	change := func(what string, q hostdrive.ChangeAsk, want hostdrive.Status) {
+		t.Helper()
+		if _, st, err := d.ask.Change(ctx, q); err != nil || st != want {
+			t.Errorf("%s: %q, %v; want %q", what, st, err, want)
+		}
+	}
+	put("a stranger", hostdrive.PutAsk{Device: stranger, Path: path, Size: 1}, hostdrive.SignIn)
+	put("too large", hostdrive.PutAsk{Device: who, Path: path, Size: 6 << 30}, hostdrive.TooLarge)
+	put("no folder", hostdrive.PutAsk{Device: who, Path: []string{"My files", "none", "x"}, Size: 1}, hostdrive.NoParent)
+	change("a stranger's", hostdrive.ChangeAsk{Device: stranger, Do: hostdrive.ChangeMake, Path: path}, hostdrive.SignIn)
+	change("what is none", hostdrive.ChangeAsk{Device: who, Do: "copy", Path: path}, hostdrive.Unavailable)
+	other := hostdrive.Conditions{Either: []hostdrive.Marks{{Of: hostdrive.OfOther, Path: []string{"My files", "y"}, Any: true}, {Of: hostdrive.OfTo, NoneAny: true}}}
+	change("by another path", hostdrive.ChangeAsk{Device: who, Do: hostdrive.ChangeMove, Path: path, To: []string{"My files", "z"}, If: other}, hostdrive.NotFound)
+
+	c := put("an upload", hostdrive.PutAsk{Device: who, Path: path, Size: -1}, hostdrive.OK)
+	word := hostdrive.AttemptAsk{Content: c.Content, Attempt: c.Attempt}
+	if room, st, err := d.ask.Grow(ctx, hostdrive.GrowAsk{AttemptAsk: word, Size: c.Size + 1}); err != nil || st != hostdrive.OK || room <= c.Size {
+		t.Errorf("room: %d, %q, %v", room, st, err)
+	}
+	if _, st, _ := d.ask.Grow(ctx, hostdrive.GrowAsk{AttemptAsk: hostdrive.AttemptAsk{Content: c.Content, Attempt: make([]byte, 16)}, Size: 1}); st != hostdrive.Stopped {
+		t.Errorf("another sender's room: %q", st)
+	}
+	commit := func(end hostdrive.PutEnd) (hostdrive.File, hostdrive.Status) {
+		t.Helper()
+		f, st, err := d.ask.Commit(ctx, hostdrive.CommitAsk{AttemptAsk: word, Key: make([]byte, coredrive.WrappedKey), KeyGen: 1, At: &end})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f, st
+	}
+	if err := d.sw.Set(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, st, _ := d.ask.Grow(ctx, hostdrive.GrowAsk{AttemptAsk: word, Size: 1}); st != hostdrive.Unavailable {
+		t.Errorf("room with the drive off: %q", st)
+	}
+	put("the drive off", hostdrive.PutAsk{Device: who, Path: path, Size: 1}, hostdrive.Unavailable)
+	if err := d.sw.Set(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if f, st := commit(hostdrive.PutEnd{Path: path, Size: 3}); st != hostdrive.OK || !f.Made || f.Size != 3 || f.Name != "x" {
+		t.Errorf("the commit: %+v, %q", f, st)
+	}
+	c = put("over it", hostdrive.PutAsk{Device: who, Path: path, Size: 1}, hostdrive.OK)
+	word = hostdrive.AttemptAsk{Content: c.Content, Attempt: c.Attempt}
+	if _, st := commit(hostdrive.PutEnd{Path: path, Size: 1, If: hostdrive.Conditions{Must: []hostdrive.Marks{{NoneAny: true}}}}); st != hostdrive.Unmet {
+		t.Errorf("a commit whose condition does not hold: %q", st)
+	}
+}
