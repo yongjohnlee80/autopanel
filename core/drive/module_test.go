@@ -222,8 +222,8 @@ func TestTheDrivesContracts(t *testing.T) {
 			t.Errorf("%s: personal %v", v.Verb, v.Personal)
 		}
 	}
-	if seen != 20 {
-		t.Fatalf("%d verbs, want 20", seen)
+	if seen != 24 {
+		t.Fatalf("%d verbs, want 24", seen)
 	}
 	codes, names := map[int64]bool{}, map[string]bool{}
 	for _, e := range m.Errors() {
@@ -293,7 +293,7 @@ func TestARefusalSaysItsFigure(t *testing.T) {
 func TestAnUploadIsAskedForByAVerb(t *testing.T) {
 	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
 		ann := r.who("ann")
-		m := drive.NewModule(r.d, callers{"ann": {ID: ann, Session: r.session("ann")}, "console": {ID: ann}}, &lever{on: true})
+		m := drive.NewModule(r.d, callers{"ann": {ID: ann, Session: r.session("ann")}, "console": {ID: ann}, "bob": {ID: r.who("bob")}}, &lever{on: true})
 		got, err := call[drive.Ticket](t, m, "ann", "drive.upload.begin", params{"name": "a.txt", "size": 0})
 		r.must(err)
 		c, err := r.d.Claim(r.ctx, got.Ticket, ann, r.session("ann"))
@@ -311,10 +311,25 @@ func TestAnUploadIsAskedForByAVerb(t *testing.T) {
 				t.Errorf("%v: %q, %v", p, got.Ticket, err)
 			}
 		}
-		for _, p := range []params{{"name": "b"}, {"name": "b", "size": -1}, {"file": f.ID, "name": "b", "size": 1}, {"file": f.ID, "folder": 1, "size": 1}, {"file": f.ID, "replace": true, "size": 1}} {
+		for _, p := range []params{{"name": "b"}, {"name": "b", "size": -1}, {"file": f.ID, "name": "b", "size": 1}, {"file": f.ID, "folder": 1, "size": 1}, {"file": f.ID, "replace": true, "size": 1}, {"file": f.ID, "number": true, "size": 1}, {"name": "b", "replace": true, "number": true, "size": 1}} {
 			if _, err := call[drive.Ticket](t, m, "ann", "drive.upload.begin", p); !errors.Is(err, module.ErrInvalidParams) {
 				t.Errorf("%v: %v", p, err)
 			}
+		}
+		if o, err := call[drive.Outcome](t, m, "ann", "drive.upload.get", params{"ticket": got.Ticket}); err != nil || o != (drive.Outcome{State: drive.OutcomeKept, Now: drive.NowFile, ID: f.ID, Name: "a.txt"}) {
+			t.Errorf("drive.upload.get: %+v, %v", o, err)
+		}
+		if o, err := call[drive.Outcome](t, m, "ann", "drive.upload.cancel", params{"ticket": got.Ticket}); err != nil || o.State != drive.OutcomeKept {
+			t.Errorf("drive.upload.cancel: %+v, %v", o, err)
+		}
+		f = r.put("bob", 0, "versions", 1) // ann has as many uploads begun as she may
+		r.save("bob", f.ID, 2)
+		v, err := call[drive.PreviousPage](t, m, "bob", "drive.node.previous.list", params{"id": f.ID})
+		if err != nil || len(v.Versions) != 1 {
+			t.Fatalf("drive.node.previous.list: %+v, %v", v, err)
+		}
+		if e, err := call[drive.Entry](t, m, "bob", "drive.node.previous.restore", params{"id": f.ID, "content": v.Versions[0].Content}); err != nil || e.Size != 1 {
+			t.Errorf("drive.node.previous.restore: %+v, %v", e, err)
 		}
 		if _, err := call[drive.Ticket](t, m, "console", "drive.upload.begin", params{"name": "c", "size": 1}); !errors.Is(err, drive.ErrNotMember) {
 			t.Errorf("a console with no session: %v", err)
