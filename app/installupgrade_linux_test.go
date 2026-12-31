@@ -39,6 +39,7 @@ start() { # as systemd: a unit whose condition does not hold is not started, and
   mode=$(says "$1" ExecStart "$HOST/bin/autopanel --core"); mode=${mode#* }
   other=autopanel-probation; [ "$1" = autopanel-core ] || other=autopanel-core
   [ ! -e "$s/$other.active" ] || { echo "$1 started beside $other" >> "$HOST/wrong"; }
+  [ -z "$(says "$1" ExecStartPre "")$(says "$1" OnFailure "")" ] || echo "$1" >> "$HOST/hooks"
   echo $((RANDOM + 1000)) > "$s/$1.pid"
   if "$HOST/bin/autopanel" $mode; then touch "$s/$1.active"; else rm -f "$s/$1.pid"; return 0; fi
   [ $mode = --probation ] || start autopanel-gate
@@ -60,7 +61,7 @@ case "$cmd" in
       ExecStart) echo "{ path=$HOST/bin/autopanel ; argv[]=$(says "$u" ExecStart "$HOST/bin/autopanel --core") ; ignore_errors=no }" ;;
       StateDirectory) says "$u" StateDirectory state ;;
       RuntimeDirectory) says "$u" RuntimeDirectory "autopanel-core autopanel-link" ;;
-      Restart|BindPaths|User) says "$u" "$p" "" ;;
+      Restart|BindPaths|User|Environment|ExecStartPre|OnFailure|Wants) says "$u" "$p" "" ;;
       EnvironmentFiles) cat "$HOST/envfiles" 2>/dev/null || echo "$HOST/env (ignore_errors=no)" ;;
       DropInPaths) ls "$HOST/etc/autopanel-core.service.d/"* 2>/dev/null ;;
     esac ;;
@@ -578,26 +579,48 @@ func TestACoreConfiguredElsewhereIsRefused(t *testing.T) {
 	}
 }
 
-// TestADropInCannotMakeTheTrialAWorkingCore: one of the core's, whatever its
-// name, comes before the installer's own last word; one for every service may
-// come after it, and then nothing is started.
-func TestADropInCannotMakeTheTrialAWorkingCore(t *testing.T) {
+// TestTheTrialRunsTheNewCoreAndNothingElse: nothing of the core's drop-ins but
+// its environment is in the trial, whatever they say and are called. What the
+// host adds to every service is added to the trial too, and then the upgrade
+// is refused before anything is stopped.
+func TestTheTrialRunsTheNewCoreAndNothingElse(t *testing.T) {
 	needBash(t)
 	h := newUpgradeHost(t, "")
-	core := "[Service]\nExecStart=\nExecStart=" + h.dir + "/bin/autopanel --core\nRestart=always\n"
-	h.write("etc/autopanel-core.service.d/zzzz-mine.conf", core, 0o644)
-	if said, ok := h.run(); !ok {
-		t.Errorf("a drop-in of the core's: %s", said)
-	}
-	h.mustBe(2, "")
-
-	h = newUpgradeHost(t, "")
-	h.write("every/zzzz-all.conf", strings.ReplaceAll(core, core[strings.Index(core, "ExecStart=/"):], "ExecStart="+h.dir+"/bin/autopanel --core\n"), 0o644)
+	command := "[Service]\nExecStart=\nExecStart=" + h.dir + "/bin/autopanel --core\nRestart=always\n"
+	h.write("etc/autopanel-core.service.d/zzzz-mine.conf", command+"ExecStartPre=/bin/tell-someone\nOnFailure=tell.service\nEnvironment=HTTPS_PROXY=http://p\n", 0o644)
 	said, ok := h.run()
-	if ok || !strings.Contains(said, "which was not started") {
-		t.Errorf("a drop-in for every service: %v\n%s", ok, said)
+	if !ok {
+		t.Errorf("drop-ins of the core's: %s", said)
 	}
-	h.mustBe(1, said) // nor did the new version act: mustBe looks
+	h.mustBe(2, said)
+	if ran := h.read("hooks"); strings.Contains(ran, "probation") || !strings.Contains(ran, "core") {
+		t.Errorf("the hooks ran for %q; want the core's own start alone", ran)
+	}
+
+	for name, what := range map[string]string{
+		"a command":     "[Service]\nExecStart=" + h.dir + "/bin/autopanel --core\n",
+		"a hook":        "[Service]\nExecStartPre=/bin/tell-someone\n",
+		"on a failure":  "[Unit]\nOnFailure=tell.service\n",
+		"a service":     "[Unit]\nWants=network-online.target other.service\n",
+		"a restart":     "[Service]\nRestart=always\n",
+		"a bind mount":  "[Service]\nBindPaths=/x:/var/lib/autopanel\n",
+		"a proxy":       "[Service]\nEnvironment=MORE=1\n",
+		"another state": "[Service]\nStateDirectory=elsewhere\n",
+	} {
+		h := newUpgradeHost(t, "")
+		h.write("every/zzzz-all.conf", what, 0o644)
+		if name == "a proxy" { // on the trial alone, where a later one hides the core's
+			h.write("etc/autopanel-core.service.d/zzzzz.conf", "[Service]\nEnvironment=MINE=1\n", 0o644)
+		}
+		said, ok := h.run()
+		if ok || !strings.Contains(strings.ToLower(said), "nothing was changed") {
+			t.Errorf("%s for every service: %v\n%s", name, ok, said)
+		}
+		h.mustBe(1, said)
+		if ran := h.read("hooks"); strings.Contains(ran, "probation") {
+			t.Errorf("%s: a hook ran for the trial", name)
+		}
+	}
 }
 
 func needBash(t *testing.T) {

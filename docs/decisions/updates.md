@@ -103,16 +103,19 @@ too, and what ran is started again.
 ### A new core is first asked what it is, and does nothing else
 
 **Decided:** a new core's first start is `autopanel --probation`, in a unit of its own in `/run`,
-with the core unit's settings and drop-ins. It brings the store's schema up to date, reads the
+made from the release's own core unit and the environment this host gives the core. It brings the store's schema up to date, reads the
 routes and the key as a start does, and answers one verb, `sys.alive`, to root. Every other verb is
 refused by one name, `sys.on_probation`. It settles nothing that was left half done, runs no pass,
 starts no unit, and gives the gate no socket to ask on. It never becomes the working core: it is
 stopped, and the core's own unit is started.
 
-- **The trial cannot become a working core.** The core's drop-ins are copied in their order, with the
-  installer's own after them, and what systemd would then start is read before it is started: one that
-  is for every service may still change it, and then nothing is started. The answer has to say that it
-  is on probation, too.
+- **The trial runs the new core and nothing else.** None of the core's drop-ins is in it: a hook
+  before the start, or a service started with it or when it fails, could tell somebody of a version
+  that is then taken back. What a host adds to every service, systemd adds to the trial too. So the
+  unit is read as systemd has it before anything is stopped, and again before it is started: its one
+  command, no hooks, no other service, the core's store and environment. Anything else refuses the
+  upgrade and says which file it comes from.
+- **The answer has to say that it is on probation,** beside its version.
 
 **Why:** the store is all of AutoPanel that a start changes, as long as the start reaches nothing
 else. A core that had published a DNS record or removed a file from the bucket could not be taken
@@ -145,4 +148,4 @@ a start wrote into tables that were already there.
 
 **In the code:** `store/checkpoint.go`; `TestAPostgreSQLStoreIsPutBackAsItWas`,
 `TestARestoreThatFailsPartWayLeavesTheStore`, `TestARestoreTakesNothingOfOthersWithIt`,
-`TestAStrandedVersionStaysDown`, `TestADropInCannotMakeTheTrialAWorkingCore`.
+`TestAStrandedVersionStaysDown`, `TestTheTrialRunsTheNewCoreAndNothingElse`.

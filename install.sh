@@ -384,6 +384,7 @@ forget_probation() {
 forget_upgrade() {
   rm -f "${JOURNAL:?}" && sync "$STATE_DIR"
   rm -rf "${KEPT:?}" "${TOOL_KEPT:?}"
+  [ ! -f "$RUN_UNITS/$PROBATION.service" ] || forget_probation
   tidy_apps
 }
 start_ran() {
@@ -520,6 +521,7 @@ resume() {
     # copies with no unit in it is an earlier installer's: the store it kept.
     [ ! -f "$KEPT/core.service" ] || rm -rf "${KEPT:?}"
     rm -f "${TOOL_KEPT:?}"
+    [ ! -f "$RUN_UNITS/$PROBATION.service" ] || forget_probation
     tidy_apps
     return 0
   fi
@@ -573,6 +575,53 @@ same_store() {
     ! grep -qE '^[[:space:]]*((AUTOPANEL_STATE_DIR|STATE_DIRECTORY|RUNTIME_DIRECTORY)=|AUTOPANEL_(STORE_ENGINE|POSTGRES_DSN|SOCKET)=.*\\)' "$ENV_FILE"
 }
 
+# only_itself <unit>: starting and stopping the unit runs its one command and
+# nothing else: no hook beside it, and no other service with it or after it.
+only_itself() {
+  for p in ExecCondition ExecStartPre ExecStartPost ExecReload ExecStop ExecStopPost; do
+    [ -z "$(systemctl show -p "$p" --value "$1")" ] || { why="$p"; return 1; }
+  done
+  for p in Wants Requires Requisite BindsTo Upholds OnSuccess OnFailure Conflicts PropagatesStopTo; do
+    for other in $(systemctl show -p "$p" --value "$1"); do
+      case "$p $other" in
+        "Conflicts shutdown.target"|"Wants network-online.target"|"Requires sysinit.target"|"Requires "*.slice|"Requires "*.mount|"Wants "*.mount) ;;
+        *) why="$p=$other"; return 1 ;;
+      esac
+    done
+  done
+}
+
+# is_trial: the trial's unit, as systemd has it, tries the new core and does
+# nothing else. why says what is in the way.
+is_trial() {
+  why="its command"
+  runs "$PROBATION" --probation && [ "$(systemctl show -p Restart --value "$PROBATION")" = no ] || return 1
+  why="where it finds its store"
+  same_store "$PROBATION" || return 1
+  why="its environment, which is not the core's"
+  [ "$(systemctl show -p Environment --value "$PROBATION")" = "$(systemctl show -p Environment --value autopanel-core)" ] || return 1
+  only_itself "$PROBATION"
+}
+
+# make_trial writes the unit the new core is tried in: the release's own, with
+# the environment that the host gives the core and nothing else of the host's.
+# It is in /run, so a boot forgets it, and the fence does not name it. What the
+# host adds to every service systemd adds here too: is_trial then refuses it.
+make_trial() {
+  why="writing it"
+  given=$(systemctl show -p Environment --value autopanel-core | sed 's/%/%%/g')
+  forget_probation
+  d=$RUN_UNITS/$PROBATION.service.d
+  install -d -m 0755 "$d" && cp "$FILES/autopanel-core.service" "$RUN_UNITS/$PROBATION.service" || return 1
+  {
+    printf '[Unit]\nDescription=AutoPanel, a new version being tried by install.sh\n[Service]\n'
+    printf 'ExecStart=\nExecStart=%s --probation\nRestart=no\n' "$PREFIX_BIN/autopanel"
+    printf 'ExecCondition=\nExecStartPre=\nExecStartPost=\nExecReload=\nExecStop=\nExecStopPost=\n'
+    printf 'Environment=\n'
+    [ -z "$given" ] || printf 'Environment=%s\n' "$given"
+  } > "$d/zzz-probation.conf" && systemctl daemon-reload && is_trial
+}
+
 # can_upgrade refuses, before anything is changed, a host whose units or whose
 # store this could not put back. It sets STORE and NEEDS.
 can_upgrade() {
@@ -604,32 +653,11 @@ can_upgrade() {
     NEEDS=$(tool --store-head) && [ -n "$NEEDS" ] || die "the store could not be read; nothing was changed"
     warn "the store is not kept: if the new version changes it and then fails, the old one cannot open it"
   fi
-}
-
-# start_probation starts the new core as its own unit would, drop-ins and all,
-# in a unit that a boot forgets and the fence does not name. The drop-ins keep
-# their order, which their names no longer decide, and the last word is this
-# script's. One that is for every service is not copied and may still have it:
-# so what systemd would start is read before it is started.
-start_probation() {
-  extra=$(systemctl show -p DropInPaths --value autopanel-core)
-  forget_probation
-  d=$RUN_UNITS/$PROBATION.service.d
-  install -d -m 0755 "$d" && cp "$CORE_UNIT" "$RUN_UNITS/$PROBATION.service" || return 1
-  n=100
-  for f in $extra; do
-    case "$f" in */fence.conf) continue ;; esac
-    cp "$f" "$d/$n-${f##*/}" || return 1
-    n=$((n + 1))
-  done
-  printf '[Unit]\nDescription=AutoPanel, a new version being tried by install.sh\n[Service]\nExecStart=\nExecStart=%s --probation\nRestart=no\n' \
-    "$PREFIX_BIN/autopanel" > "$d/zzz-probation.conf" || return 1
-  systemctl daemon-reload || return 1
-  if ! { runs "$PROBATION" --probation && same_store "$PROBATION" && [ "$(systemctl show -p Restart --value "$PROBATION")" = no ]; }; then
-    warn "a drop-in for the core or for every service would run something else than the trial, which was not started: $(systemctl show -p DropInPaths --value "$PROBATION")"
-    return 1
+  if ! make_trial; then
+    added=$(systemctl show -p DropInPaths --value "$PROBATION" | tr ' ' '\n' | grep -v zzz-probation.conf | tr '\n' ' ')
+    forget_probation
+    die "the new version cannot be tried by itself, because of $why. This host's settings for every service change it: ${added:-none was found}. Nothing was changed"
   fi
-  systemctl start "$PROBATION"
 }
 
 upgrade() {
@@ -659,7 +687,8 @@ upgrade() {
   info "kept what is installed, and its store, in $KEPT"
   step probation
   install_files
-  start_probation || die "the new AutoPanel could not be tried"
+  is_trial || die "the new version cannot be tried by itself, because of $why"
+  systemctl start "$PROBATION" || true # the answer says how it went
   # A large store takes a while to bring up to date: it is given an hour as
   # long as it runs, and one that has stopped is not waited for.
   if ! answered "$to" "$PROBATION" 3600 probation; then
