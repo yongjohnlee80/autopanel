@@ -715,7 +715,7 @@ second factor, and make tokens for scripts.
 | operator | run routes, stacks and mail, read their logs and the host's files; not users, certificates' settings or the gate's settings |
 | mail | manage mail domains and accounts; read routes, domains and the server's status; not stacks or certificates |
 | viewer | read what the screen shows, change nothing; never logs, files or who logged in |
-| member | nothing of the server: their own account, and their own mailbox and drive once the browser applications come |
+| member | nothing of the server: their own account, their own drive, and their own mailbox once webmail comes |
 
 Everyone may change their own passphrase, two-factor and tokens. Menus a role cannot use are greyed
 out, and the daemon refuses them regardless. Only admins hold a copy of the master key. The
@@ -762,11 +762,15 @@ ends any login after 12 hours.
 
 ### Signing in from a browser: the application hosts
 
-The browser applications (mail and drive, and later the admin application) are served on host
-names of their own, off until you name them. The applications themselves are still to come; what is
-there now is the sign-in they will use, at `/v1/session` on those hosts.
+The browser applications are served on host names of their own, off until you name them. The drive
+is there (below); mail and the admin application are still to come. The sign-in is at `/v1/session`
+on those hosts.
+
+The name's domain is registered first, as for a site (**Routes → Domains**, or the first line here),
+and its DNS points at this host; the certificate is obtained the same way.
 
 ```sh
+sudo autopanel --call gate.domain.add '{"name": "example.com"}'
 sudo autopanel --call sys.app.set '{"host": "web.example.com"}'
 # the admin application only from addresses you name: with none, from nowhere
 sudo autopanel --call sys.app.set '{"host": "web.example.com", "admin_host": "admin.example.com", "admin_allow": ["203.0.113.0/24"]}'
@@ -778,6 +782,68 @@ A set without `admin_host` turns the admin host off, so name every host you want
 A browser sign-in never opens the vault, is limited to 5 a minute from an address, and counts its
 failures apart from the console's, so nobody on the internet can lock you out at the host.
 `auth.session.list` shows your browser sessions and `auth.session.end` ends any of them.
+
+### Run a drive
+
+Members can keep files on your server's name, send and save them in a browser, and share a folder or
+a file with each other. The files' contents are in a bucket of yours at any S3-compatible provider,
+encrypted on this host before they leave it; their names, folders and shares are in AutoPanel's
+store. The drive is off until you give it a bucket and turn it on.
+
+**You need:**
+
+- an application host (above): the drive is at `/drive` on it;
+- an empty bucket for the drive alone, **with versioning off**: a bucket that keeps old versions of what
+  is removed is refused;
+- a key that may read, write, list and delete in that bucket, and no more.
+
+Put the settings into a file only root can read, and give it to the call, so that the secret is on
+no command line:
+
+```sh
+sudo install -m 0600 /dev/null /root/bucket.json
+sudoedit /root/bucket.json
+# {"endpoint": "https://s3.example.com", "region": "eu-1", "bucket": "my-drive",
+#  "key_id": "...", "secret": "..."}
+sudo sh -c 'autopanel --call drive.bucket.set - < /root/bucket.json' && sudo rm /root/bucket.json
+sudo autopanel --call drive.set '{"on": true}'
+```
+
+The bucket is tried before it is kept: one small object is written, read and removed. Add
+`"path_style": true` if your provider wants the bucket's name in the path. Once the drive holds
+files, only the key can be changed; another bucket needs an empty drive.
+
+**Members.** Everyone with a login has a drive of 5 GiB, whatever their role. See how full each one is (a
+member is listed once they have used it), and give one more:
+
+```sh
+sudo autopanel --call drive.usage
+sudo autopanel --call drive.quota.set '{"name": "ana", "allowed": 53687091200}'   # 50 GiB, in bytes
+```
+
+No verb shows an administrator a member's file, or its name. A member whose drive holds anything can't be
+removed from the users: `drive.remove '{"name": "ana"}'` removes the drive first, for good.
+
+**What a member can do** at `https://web.example.com/drive`:
+
+- **Send files** with the button, or by dropping them on the page: up to 5 GiB each, two at a time.
+  When a name is taken, the page asks: replace that file, keep both, or skip. Whole folders can't be
+  sent yet.
+- **Share** a folder or a file with another member by their login name, to read or to change. What a
+  share holds is its owner's: it counts in the owner's drive, and only the owner can remove it.
+- **Undo.** What is removed is in the trash for 30 days. What a replaced file held before can be
+  brought back by its owner, for up to 30 days: a file keeps its latest hundred. Both count in the
+  drive's size until then; deleting from the trash is for good.
+
+**Back up AutoPanel's store, not only the bucket,** and keep the master passphrase or the server's
+keyfile. The keys of the files are in the store, sealed by the vault: without them nobody can read
+what is in the bucket, you included.
+
+`drive.sweep.get` says how the bucket's clean-up stands. `drive.set '{"on": false}'` turns the drive
+off for everyone and removes nothing.
+
+**Not yet:** the drive as a network folder (WebDAV), a link for someone who has no login, showing a
+file in the browser.
 
 ### Calling AutoPanel from another machine: the HTTPS API
 
@@ -971,6 +1037,7 @@ A deployed service is stopped by `--apply`, and its user and directory are delet
 | Stacks | a compose file, reviewed before it runs, under rootless Podman as a user of its own |
 | Site | a host's pages built from published documents (Markdown, Markdown with its files, or HTML) in a container with no network, and checked before they are served. Four levels: public, protected by a passphrase, members only, or private with a share list. Mermaid diagrams and Vega-Lite charts |
 | Mail | Stalwart behind the gate; DNS records published and kept through Cloudflare, or listed to enter by hand; DKIM keys rotated; app passwords per device. See [MAIL.md](MAIL.md) |
+| Drive | members' files in a browser: folders, sending, sharing, a trash and earlier versions. Contents encrypted on the host, in an S3-compatible bucket |
 | Firewall | the server's own firewall through `ufw`: its rules and who made each, every open port's verdict, a guard against locking yourself out of SSH, an enable that undoes itself unless a new login confirms it, ports opened for mail and for stacks and closed with them |
 | Monitoring | metrics, the audit log, login attempts, open ports and who holds them, and host checks: the server's posture as findings |
 | Panel | a terminal UI over SSH: menus, movable panels, a dashboard, shells in tabs, themes, six languages |
@@ -983,7 +1050,7 @@ A deployed service is stopped by `--apply`, and its user and directory are delet
 **Next:**
 
 1. Publishing to a site straight from AutoDoc, and over the HTTPS API with a token.
-2. Mail, a drive and the admin pages as browser applications (signing in from a browser is built).
+2. Mail and the admin pages as browser applications, and the drive as a network folder.
 3. Health checks per upstream.
 
 ## Design principles
