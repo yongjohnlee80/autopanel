@@ -264,9 +264,30 @@ func TestAKeyIsWithdrawnOnlyWhenARotationThatEndedWellNamesItNoMore(t *testing.T
 	if len(sels) != 2 {
 		t.Fatalf("the domain has %d keys, want a pair", len(sels))
 	}
-	live, retired := sels[0], sels[1]
+	live := sels[0]
 	ks, err := mem(m).DKIMKeys(ctx)
 	if err != nil {
+		t.Fatal(err)
+	}
+	// A key of the pair before, retiring: at the server, its row, and its
+	// record published by a pass.
+	const retired = "ap202608r"
+	domainID := domainIDOf(t, m, "example.org") // by name: both domains hold keys of the same selectors
+	pemKey, err := newKey(provider.RSA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mem(m).AddDKIMKey(ctx, domainID, retired, provider.RSA, pemKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutDKIM(ctx, "example.org", DKIMRow{Selector: retired, Step: stepRetired, Since: m.now().Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	m.syncAll(ctx, state)
+	if got := zone.has("TXT", retired+"._domainkey.example.org"); len(got) != 1 {
+		t.Fatalf("the retiring key %s's record is published %d times before its end: want once", retired, len(got))
+	}
+	if ks, err = mem(m).DKIMKeys(ctx); err != nil {
 		t.Fatal(err)
 	}
 	for _, k := range ks { // retired as a rotation that ended well retires a key: at the server, then its row
@@ -778,6 +799,77 @@ func TestARemovedDomainOfTheHostsNameLeavesTheHostsOwn(t *testing.T) {
 		m.syncAll(ctx, state)
 	}
 	check("after two passes")
+}
+
+// TestAPairLeftHalfMadeIsMadeWhole: a rotation that stops between the two
+// keys of a pair (the mail server refuses the second) leaves one key in
+// flight. A new pair is made only when none is in flight, so no later pass
+// made the missing one, and the domain signed with the one algorithm until
+// the next rotation, 90 days on. The next pass makes the missing key.
+func TestAPairLeftHalfMadeIsMadeWhole(t *testing.T) {
+	m, _, _, state := passFixture(t)
+	ctx := context.Background()
+	added := 0
+	mem(m).Fail = func(method string) error {
+		if method != "AddDKIMKey" {
+			return nil
+		}
+		if added++; added == 2 { // the second key of the first domain's pair
+			return errors.New("the mail server would not take the key")
+		}
+		return nil
+	}
+	m.syncAll(ctx, state)
+	mem(m).Fail = nil
+	half := ""
+	for _, d := range []string{"example.net", "example.org"} {
+		if len(keysAt(t, m, d)) == 1 {
+			half = d
+		}
+	}
+	if half == "" {
+		t.Fatal("no domain was left with half a pair")
+	}
+	out := m.syncAll(ctx, state)
+	if saidOf(out, half+" DKIM") {
+		t.Fatalf("the pass after says of %s's keys: %v", half, out.Errors)
+	}
+	sels := keysAt(t, m, half)
+	letters := map[string]bool{}
+	for _, sel := range sels {
+		letters[algorithmOf(sel)] = true
+	}
+	if len(sels) != 2 || !letters["e"] || !letters["r"] {
+		t.Fatalf("%s's keys after the pass: %v; want one of each algorithm", half, sels)
+	}
+}
+
+// TestAKeyTheStoreDidNotNoteIsNoNameToTakeAgain: the mail server took a key,
+// and the store did not write its row. The next pass made the pair afresh
+// and asked for that key's selector again, as the taken selectors were read
+// from the rows alone: a second key of one name, which a mail server may
+// refuse at every pass. The selectors the server holds are taken too.
+func TestAKeyTheStoreDidNotNoteIsNoNameToTakeAgain(t *testing.T) {
+	m, st, _, state := passFixture(t)
+	ctx := context.Background()
+	st.mu.Lock()
+	st.putOnce = errors.New("the store does not answer")
+	st.mu.Unlock()
+	m.syncAll(ctx, state) // the first domain's first key: made at the server, no row
+	out := m.syncAll(ctx, state)
+	for _, d := range []string{"example.net", "example.org"} {
+		if saidOf(out, d+" DKIM") {
+			t.Fatalf("the pass after says of %s's keys: %v", d, out.Errors)
+		}
+		sels := keysAt(t, m, d)
+		seen := map[string]bool{}
+		for _, sel := range sels {
+			if seen[sel] {
+				t.Fatalf("%s holds two keys named %s: %v", d, sel, sels)
+			}
+			seen[sel] = true
+		}
+	}
 }
 
 // TestARemovalWhoseStateCannotBeReadKeepsTheHostsRecords: whether the domain

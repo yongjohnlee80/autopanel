@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yongjohnlee80/autopanel/core/mail/provider"
 	"github.com/yongjohnlee80/autopanel/core/mail/provider/memory"
 )
 
@@ -414,5 +415,58 @@ func TestTheCertificateIsHandedOver(t *testing.T) {
 	certs.cert = selfSigned(t, "mail.example.net", time.Now().Add(90*24*time.Hour).Truncate(time.Second))
 	if _, err := m.syncCertificate(ctx, c, "mail.example.net"); err != nil || stacks.restarts != 1 || held() != 1 {
 		t.Fatalf("a renewal: restarts %d, certificates %d, %v", stacks.restarts, held(), err)
+	}
+}
+
+// TestAKeyMadeLateSettlesBeforeItsPairSigns: a key published alone (a pair
+// left half made) has its mate made passes later. The pair switches only
+// once the mate's own record has settled, not when the first key's has.
+func TestAKeyMadeLateSettlesBeforeItsPairSigns(t *testing.T) {
+	m, st, _, _, h, _ := newTestModule(t)
+	ctx := context.Background()
+	fake := memory.New()
+	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	m.now = func() time.Time { return now }
+	h.txt = map[string][]string{}
+	pemKey, err := newKey(provider.Ed25519)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fake.AddDKIMKey(ctx, "b", "ap202611e", provider.Ed25519, pemKey); err != nil {
+		t.Fatal(err)
+	}
+	long := now.Add(-24 * time.Hour).Unix()
+	if err := st.PutDKIM(ctx, "example.net", DKIMRow{Selector: "ap202611e", Step: stepPublished, Since: long}); err != nil {
+		t.Fatal(err)
+	}
+	zoneFor := func() []Record {
+		var z []Record
+		for sel := range fake.Stages() {
+			z = append(z, Record{Name: sel + "._domainkey.example.net", Type: "TXT", Value: "v=DKIM1; k=x; p=KEY" + sel})
+			h.txt[sel+"._domainkey.example.net"] = []string{"v=DKIM1; k=x; p=KEY" + sel}
+		}
+		return z
+	}
+	sels, err := m.rotate(ctx, fake, "example.net", "b", zoneFor())
+	if err != nil || len(sels) != 2 {
+		t.Fatalf("the pair made whole: %v, %v", sels, err)
+	}
+	now = now.Add(time.Minute) // the mate's record resolves, and has not settled
+	if _, err := m.rotate(ctx, fake, "example.net", "b", zoneFor()); err != nil {
+		t.Fatal(err)
+	}
+	for sel, stage := range fake.Stages() {
+		if stage != "pending" {
+			t.Fatalf("%s is %s a minute after its mate was made; want pending", sel, stage)
+		}
+	}
+	now = now.Add(settleBefore)
+	if _, err := m.rotate(ctx, fake, "example.net", "b", zoneFor()); err != nil {
+		t.Fatal(err)
+	}
+	for sel, stage := range fake.Stages() {
+		if stage != "active" {
+			t.Fatalf("%s is %s once both have settled: %v", sel, stage, fake.Stages())
+		}
 	}
 }
