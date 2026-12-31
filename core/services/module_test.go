@@ -1367,3 +1367,55 @@ func TestAPreviewMasksSecrets(t *testing.T) {
 		}
 	}
 }
+
+// TestAnApplyAfterOneThatFailedMovesNoTag: a pull that failed leaves a plan
+// with no digests. The next apply still runs what was applied: a service
+// nobody touched keeps its image, though its tag has moved.
+func TestAnApplyAfterOneThatFailedMovesNoTag(t *testing.T) {
+	f := setup(t)
+	f.add("shop")
+	f.h.registry["example.com/web:1"], f.h.registry["example.com/db:1"] = digestB, digestB
+	f.h.defs["shop"]["compose.yaml"] = site + "  new:\n    image: example.com/new:1\n"
+	for range 2 { // and one that failed after one that failed
+		if _, err := f.apply("shop"); err == nil {
+			t.Fatal("an apply of an image that is not there succeeded")
+		}
+	}
+	f.h.registry["example.com/new:1"] = digestA
+	if _, err := f.apply("shop"); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := f.s.Get(context.Background(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"web", "db"} {
+		if u, _ := svc.Applied.unit(name); u.Digest != digestA || !strings.Contains(f.h.units["shop"][unitDir+"shop-"+name+".container"], "@"+digestA+"\n") {
+			t.Errorf("%s moved to %.14s with nobody asking", name, u.Digest)
+		}
+	}
+	for _, c := range f.h.calls("pull") {
+		if strings.Contains(c, "web:1") || strings.Contains(c, "db:1") {
+			t.Errorf("pulled again: %s", c)
+		}
+	}
+}
+
+// TestAnImageThatChangedIsPulledAfterAFailedApply: the definition names another
+// image than the one applied, and the plan that failed had none of it yet.
+func TestAnImageThatChangedIsPulledAfterAFailedApply(t *testing.T) {
+	f := setup(t)
+	f.add("shop")
+	f.h.defs["shop"]["compose.yaml"] = strings.Replace(site, "example.com/web:1", "example.com/web:2", 1)
+	if _, err := f.apply("shop"); err == nil {
+		t.Fatal("an apply of an image that is not there succeeded")
+	}
+	f.h.registry["example.com/web:2"] = digestB
+	if _, err := f.apply("shop"); err != nil {
+		t.Fatal(err)
+	}
+	svc, _ := f.s.Get(context.Background(), "shop")
+	if u, _ := svc.Applied.unit("web"); u.Digest != digestB || u.Image != "example.com/web:2" {
+		t.Errorf("web runs %s at %.14s; want the image the definition names", u.Image, u.Digest)
+	}
+}

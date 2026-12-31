@@ -478,7 +478,7 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 	// tag, and needs no registry for what it has.
 	digests := map[string]string{}
 	for _, s := range rev.stack.Services {
-		if u, ok := before.unit(s.Name); ok && u.Image == s.Image && u.Digest != "" {
+		if u, ok := ranAs(svc.Applied, before, s.Name); ok && u.Image == s.Image && u.Digest != "" {
 			repo, _ := ImageRef(s.Image)
 			if has, err := m.host.HasImage(ctx, p.Name, repo+"@"+u.Digest); err != nil {
 				return fail("pull", err)
@@ -615,6 +615,23 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 	svc.Applied, svc.Pending, svc.State = applied, nil, Deployed
 	m.working(p.Name, false)
 	return m.view(ctx, svc), nil
+}
+
+// ranAs is a service's unit as it was last given an image: before's, which has
+// what an apply that did not finish had pulled; and where that one came to no
+// pull of the same image, the applied one's. A plan is written before its
+// images are pulled, so its units name no digest: taken for what runs, every
+// tag would be pulled again, and a service nobody touched moved to whatever
+// its tag points to now.
+func ranAs(applied, before Applied, service string) (UnitFile, bool) {
+	u, ok := before.unit(service)
+	if ok && u.Digest != "" {
+		return u, true
+	}
+	if was, had := applied.unit(service); had && (!ok || was.Image == u.Image) {
+		return was, true
+	}
+	return u, ok
 }
 
 // reason is the last part of a host error, which says what went wrong: "Error:
