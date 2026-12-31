@@ -169,7 +169,7 @@ func TestWhatIsNoListing(t *testing.T) {
 	if w, _ := c.ask(t, "PROPFIND", "/x", "0", ""); w.Code != http.StatusNotFound || len(c.looks) != 1 {
 		t.Errorf("what is not there: %d", w.Code)
 	}
-	for _, method := range []string{"PUT", "DELETE", "MOVE", "COPY", "MKCOL", "LOCK", "PROPPATCH", "POST"} {
+	for _, method := range []string{"PUT", "COPY", "LOCK", "PROPPATCH", "POST"} {
 		if w, _ := c.ask(t, method, "/x", "", ""); w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != deviceMethods {
 			t.Errorf("%s: %d", method, w.Code)
 		}

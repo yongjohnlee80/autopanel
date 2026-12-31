@@ -345,6 +345,68 @@ func (c driveCore) Get(ctx context.Context, q hostdrive.GetAsk) (hostdrive.Sourc
 		Key: s.Key, KeyGen: s.KeyGen, Member: v.Member, Generation: keep.Generation}, hostdrive.OK
 }
 
+// Change is a change a device makes at a path.
+func (c driveCore) Change(ctx context.Context, q hostdrive.ChangeAsk) (hostdrive.Changed, hostdrive.Status) {
+	v, st := c.Device(ctx, q.Device)
+	if st != hostdrive.OK {
+		return hostdrive.Changed{}, st
+	}
+	marks := func(of []hostdrive.Marks) (out []coredrive.Marks) {
+		for _, m := range of {
+			path := q.Path
+			switch m.Of {
+			case hostdrive.OfTo:
+				path = q.To
+			case hostdrive.OfOther:
+				path = m.Path
+			}
+			out = append(out, coredrive.Marks{Path: path, Match: m.Match, Any: m.Any, None: m.None, NoneAny: m.NoneAny})
+		}
+		return out
+	}
+	by, when := coredrive.Credential{Device: v.ID}, coredrive.Conditions{Must: marks(q.If.Must), Either: marks(q.If.Either)}
+	var done hostdrive.Changed
+	var err error
+	switch q.Do {
+	case hostdrive.ChangeMake:
+		done.Made, err = true, c.drive.MakeAt(ctx, v.Member, by, q.Path, when)
+	case hostdrive.ChangeTrash:
+		err = c.drive.TrashAt(ctx, v.Member, by, q.Path, when)
+	case hostdrive.ChangeMove:
+		done.Made, err = c.drive.MoveTo(ctx, v.Member, by, q.Path, q.To, q.Overwrite, when)
+	default:
+		err = errors.New("no such change")
+	}
+	if err != nil {
+		return hostdrive.Changed{}, c.changeStatus(q.Do, err)
+	}
+	return done, hostdrive.OK
+}
+
+// changeStatus is deviceStatus of a change that was refused.
+func (c driveCore) changeStatus(what string, err error) hostdrive.Status {
+	for _, is := range []struct {
+		err error
+		st  hostdrive.Status
+	}{
+		{coredrive.ErrNotYours, hostdrive.NotYours},
+		{coredrive.ErrNameTaken, hostdrive.Taken},
+		{coredrive.ErrCycle, hostdrive.InTheWay},
+		{coredrive.ErrNoParent, hostdrive.NoParent},
+		{coredrive.ErrCondition, hostdrive.Unmet},
+		{coredrive.ErrBadName, hostdrive.BadName},
+		{coredrive.ErrOtherDrive, hostdrive.OtherDrive},
+		{coredrive.ErrTooDeep, hostdrive.Full},
+		{coredrive.ErrFolderFull, hostdrive.Full},
+		{coredrive.ErrTooManyNodes, hostdrive.Full},
+	} {
+		if errors.Is(err, is.err) {
+			return is.st
+		}
+	}
+	return c.deviceStatus(what, err)
+}
+
 // deviceStatus is status for a device: one that ended between two looks is
 // asked to sign in, and what is in the trash is not there.
 func (c driveCore) deviceStatus(what string, err error) hostdrive.Status {

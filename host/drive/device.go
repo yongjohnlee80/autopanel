@@ -140,13 +140,15 @@ func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 		s.propfind(w, r, ask, path)
 	case http.MethodGet, http.MethodHead:
 		s.get(w, r, ask, path)
+	case "MKCOL", http.MethodDelete, "MOVE":
+		s.change(w, r, ask, path)
 	default:
-		refuse(w, http.StatusMethodNotAllowed, "drive.method", "a device can read here, and change nothing yet")
+		refuse(w, http.StatusMethodNotAllowed, "drive.method", "that is not done here")
 	}
 }
 
 // deviceMethods is what is answered to a device.
-const deviceMethods = "OPTIONS, PROPFIND, GET, HEAD"
+const deviceMethods = "OPTIONS, PROPFIND, GET, HEAD, MKCOL, DELETE, MOVE"
 
 // deviceNames is the most names a path has: the drive's folders nest 16 deep,
 // under two or three names of the path's own, with a file at the end.
@@ -156,7 +158,12 @@ const deviceNames = 20
 // itself: an encoded slash is a byte of a name, and no name has one. ok is
 // false for a path that can name nothing: "..", an empty name in the middle.
 func devicePath(escaped string) (names []string, ok bool) {
-	rest := strings.Trim(strings.TrimPrefix(escaped, DevicePath), "/")
+	return pathNames(strings.TrimPrefix(escaped, DevicePath))
+}
+
+// pathNames is devicePath of a path as the device itself writes it.
+func pathNames(escaped string) (names []string, ok bool) {
+	rest := strings.Trim(escaped, "/")
 	if rest == "" {
 		return nil, true
 	}

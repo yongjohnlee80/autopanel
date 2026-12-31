@@ -120,7 +120,18 @@ const (
 	Trashed     Status = "trashed"     // the caller's own file, in the trash: 409
 	NoUpload    Status = "no_upload"   // a ticket that is good for nothing: 404
 	Stopped     Status = "stopped"     // the upload is over: its sender stops
-	statusBusy  Status = "busy"        // too many questions at once: asked again, never an answer
+
+	// Of a change by path.
+	NotYours   Status = "not_yours"   // no right to, or a device that only reads: 403
+	Taken      Status = "taken"       // something of that name is there: 405 for a folder to make, else 409
+	InTheWay   Status = "in_the_way"  // a folder where a file would go, or a folder inside itself: 409
+	NoParent   Status = "no_parent"   // no folder to put it in: 409
+	Unmet      Status = "unmet"       // a condition of the request's does not hold: 412
+	Full       Status = "full"        // no room: 507
+	BadName    Status = "bad_name"    // 400
+	OtherDrive Status = "other_drive" // it would leave its owner's drive: 502
+
+	statusBusy Status = "busy" // too many questions at once: asked again, never an answer
 )
 
 // Claimed is a content its sender may send.
@@ -207,6 +218,9 @@ type Core interface {
 	// reads there. Each asks the device's credentials again.
 	Look(ctx context.Context, q LookAsk) (Look, Status)
 	Get(ctx context.Context, q GetAsk) (Source, Status)
+	// Change is a folder made, or what is at a path trashed or moved, whole or
+	// not at all.
+	Change(ctx context.Context, q ChangeAsk) (Changed, Status)
 
 	// The sweep's. Owed are the dead; Gone says that the bucket holds nothing
 	// of one. Of the names given, Unsent are those no content being sent has,
@@ -229,6 +243,7 @@ type question struct {
 	Device   *DeviceAsk  `json:"device,omitempty"`
 	Look     *LookAsk    `json:"look,omitempty"`
 	Get      *GetAsk     `json:"get,omitempty"`
+	Change   *ChangeAsk  `json:"change,omitempty"`
 	Owed     *OwedAsk    `json:"owed,omitempty"`
 	Gone     *int64      `json:"gone,omitempty"`
 	Unsent   *NamesAsk   `json:"unsent,omitempty"`
@@ -237,7 +252,7 @@ type question struct {
 }
 
 func (q question) asked() (n int) {
-	for _, is := range []bool{q.Settings != nil, q.Claim != nil, q.Renew != nil, q.Commit != nil, q.Abort != nil, q.Read != nil, q.Device != nil, q.Look != nil, q.Get != nil,
+	for _, is := range []bool{q.Settings != nil, q.Claim != nil, q.Renew != nil, q.Commit != nil, q.Abort != nil, q.Read != nil, q.Device != nil, q.Look != nil, q.Get != nil, q.Change != nil,
 		q.Owed != nil, q.Gone != nil, q.Unsent != nil, q.Unknown != nil, q.Swept != nil} {
 		if is {
 			n++
@@ -255,6 +270,7 @@ type answer struct {
 	Read   *Source  `json:"read,omitempty"`
 	Device *Device  `json:"device,omitempty"`
 	Look   *Look    `json:"look,omitempty"`
+	Change *Changed `json:"change,omitempty"`
 	Owed   *Owed    `json:"owed,omitempty"`
 	Names  []string `json:"names,omitempty"` // of Unsent and Unknown; none is an answer
 
@@ -338,6 +354,11 @@ func answered(ctx context.Context, core Core, q question) (a answer) {
 		var s Source
 		if s, a.Status = core.Get(ctx, *q.Get); a.Status == OK {
 			a.Read = &s
+		}
+	case q.Change != nil:
+		var c Changed
+		if c, a.Status = core.Change(ctx, *q.Change); a.Status == OK {
+			a.Change = &c
 		}
 	case q.Owed != nil:
 		var o Owed
@@ -428,7 +449,7 @@ func (k Client) ask(ctx context.Context, q question) (a answer, err error) {
 	}
 	got, err := readLine(c)
 	if err != nil || json.Unmarshal(got, &a) != nil || a.Status == "" || a.Status == statusBusy ||
-		a.Status == OK && (q.Settings != nil && a.Settings == nil || q.Claim != nil && a.Claim == nil || q.Commit != nil && a.File == nil || q.Read != nil && a.Read == nil || q.Device != nil && a.Device == nil || q.Look != nil && a.Look == nil || q.Get != nil && a.Read == nil || q.Owed != nil && a.Owed == nil) {
+		a.Status == OK && (q.Settings != nil && a.Settings == nil || q.Claim != nil && a.Claim == nil || q.Commit != nil && a.File == nil || q.Read != nil && a.Read == nil || q.Device != nil && a.Device == nil || q.Look != nil && a.Look == nil || q.Get != nil && a.Read == nil || q.Change != nil && a.Change == nil || q.Owed != nil && a.Owed == nil) {
 		return answer{}, ErrCoreDown
 	}
 	return a, nil

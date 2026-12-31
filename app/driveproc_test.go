@@ -1355,3 +1355,69 @@ func TestADeviceReadsTheDrive(t *testing.T) {
 		t.Errorf("a revoked device: %d", resp.StatusCode)
 	}
 }
+
+// TestADeviceChangesTheDrive: over the real core and store: a folder made, a
+// file moved into it, over another, and put in the trash; and what is refused.
+func TestADeviceChangesTheDrive(t *testing.T) {
+	p := newProcess(t, quick(), nil)
+	ctx := context.Background()
+	if _, err := p.m.appSet(ctx, AppSettings{Host: webHost, DavHost: davHost}); err != nil {
+		t.Fatal(err)
+	}
+	vera := p.member("vera")
+	p.kept(vera, "a.txt", []byte("one"))
+	p.kept(vera, "b.txt", []byte("two"))
+	_, user, secret, err := p.drive.AddDevice(ctx, p.ids["vera"], coredrive.NewDevice{Name: "laptop", Write: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, reader, readsOnly, err := p.drive.AddDevice(ctx, p.ids["vera"], coredrive.NewDevice{Name: "phone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := func(path string) string {
+		t.Helper()
+		resp, _ := p.dav("HEAD", path, user, secret, nil)
+		return resp.Header.Get("ETag")
+	}
+	a, b := mark("/My%20files/a.txt"), mark("/My%20files/b.txt")
+	for _, c := range []struct {
+		method, path string
+		head         map[string]string
+		code         int
+	}{
+		{"MKCOL", "/My%20files/Docs/", nil, 201},
+		{"MKCOL", "/My%20files/docs", nil, 405},
+		{"MKCOL", "/My%20files/none/x", nil, 409},
+		{"MKCOL", "/My%20files/a%07b", nil, 400},
+		{"MKCOL", "/new", nil, 403},
+		{"MOVE", "/My%20files/a.txt", map[string]string{"Destination": "https://" + davHost + "/My%20files/Docs/a.txt", "If-Match": b}, 412},
+		{"MOVE", "/My%20files/a.txt", map[string]string{"Destination": "https://" + davHost + "/My%20files/Docs/a.txt", "If-Match": a}, 201},
+		{"MOVE", "/My%20files/b.txt", map[string]string{"Destination": "/My%20files/Docs/a.txt", "Overwrite": "F"}, 412},
+		{"MOVE", "/My%20files/b.txt", map[string]string{"Destination": "/My%20files/Docs/a.txt", "If": "</My%20files/Docs/a.txt> ([" + b + "])"}, 412},
+		{"MOVE", "/My%20files/b.txt", map[string]string{"Destination": "/My%20files/Docs/a.txt", "If": "</My%20files/Docs/a.txt> ([" + a + "])"}, 204},
+		{"MOVE", "/My%20files/b.txt", map[string]string{"Destination": "/My%20files/c.txt"}, 404},
+		{"MOVE", "/My%20files/Docs", map[string]string{"Destination": "/My%20files/Docs/in"}, 409},
+		{"DELETE", "/My%20files", nil, 403},
+		{"DELETE", "/My%20files/Docs", nil, 204},
+		{"DELETE", "/My%20files/Docs", nil, 404},
+	} {
+		if resp, body := p.dav(c.method, c.path, user, secret, c.head); resp.StatusCode != c.code {
+			t.Errorf("%s %s %v: %d %s, want %d", c.method, c.path, c.head, resp.StatusCode, body, c.code)
+		}
+	}
+	if resp, _ := p.dav("MKCOL", "/My%20files/x", reader, readsOnly, nil); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("a device that reads: %d", resp.StatusCode)
+	}
+	l, err := p.drive.List(ctx, p.ids["vera"], "trash", 0, "")
+	if err != nil || len(l.Nodes) != 2 {
+		t.Errorf("the trash: %+v, %v", l.Nodes, err)
+	}
+	c := driveCore{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	for err, want := range map[error]hostdrive.Status{coredrive.ErrTooDeep: hostdrive.Full, coredrive.ErrFolderFull: hostdrive.Full, coredrive.ErrTooManyNodes: hostdrive.Full,
+		coredrive.ErrOtherDrive: hostdrive.OtherDrive, coredrive.ErrNotMember: hostdrive.SignIn, io.ErrUnexpectedEOF: hostdrive.Unavailable} {
+		if st := c.changeStatus("move", err); st != want {
+			t.Errorf("%v is answered %q, want %q", err, st, want)
+		}
+	}
+}

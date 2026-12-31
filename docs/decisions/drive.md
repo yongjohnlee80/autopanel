@@ -220,8 +220,8 @@ request whose device it is.
   without knowing. An empty `dav_host` turns it off. All of the hosts' names and sources are kept in
   one transaction, so none is ever on for other addresses than were asked for.
 
-A device can read so far: `OPTIONS` (with `DAV: 1`, no locks), `PROPFIND`, `GET` and `HEAD`, each only to
-one that signs in. The methods that write come next, and are answered `405` until then.
+Served are `OPTIONS` (with `DAV: 1`, no locks), `PROPFIND`, `GET`, `HEAD`, `MKCOL`, `DELETE` and `MOVE`, each
+only to one that signs in. `PUT` comes next. `COPY` and the locks are answered `405`.
 
 **In the code:** `host/gate/dav.go`, `host/drive/device.go`, `app/driveask.go` (`Device`), their tests.
 
@@ -253,6 +253,28 @@ device kept from before gives it a right.
   device's own credentials, so a revoked device loses a file half way.
 
 **In the code:** `core/drive/path.go`, `host/drive/propfind.go`, `host/drive/device.go`, their tests.
+
+## Changes by path
+
+**Decided:** a device makes a folder, puts something in the trash and moves or renames it by path, under the
+page's own rules. The path, the conditions and the change are one question to the core and one transaction
+there: what is changed is what the path leads to then, and a refusal leaves everything as it was.
+
+- **`DELETE` is the trash,** and its owner's alone, as in the page. A folder shared for writing gives no
+  right to delete what is in it.
+- **A `MOVE` over a file puts that file in the trash,** in the same transaction, so only its owner can do it.
+  One over a folder is refused, whatever `Overwrite` says: a folder is never thrown away by a move.
+- **Nothing leaves its owner's drive** (`502`), and the folders a device's root shows that are no folders of a
+  drive (`My files`, `Shared with me`, a member's name) are nobody's to change (`403`).
+- **A condition is about the path it names.** `If-Match` and `If-None-Match` are the request's own path's. An `If`
+  header's list is that of the path before it: the request's, the destination, or another. A path that leads
+  nowhere, or to another host, is as one where nothing is.
+- **A condition that can't be read is refused,** never passed over: a client that asked for one must not get a
+  change made without it. No lock is ever held, so a list with a lock's token does not hold.
+- **A folder has no mark of its own.** Only "it is there" and "it is not there" can be asked of one.
+- **A new name is kept with its accents composed,** as the page and most clients write it.
+
+**In the code:** `core/drive/pathchange.go`, `host/drive/change.go`, `app/driveask.go` (`Change`), their tests.
 
 ## What the commit does
 
