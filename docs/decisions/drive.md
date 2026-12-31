@@ -168,9 +168,16 @@ alone. Every step of what it does asks the store about the device again.
 - **A device's last use is written once a minute at most:** a client asks for every file it
   shows, and each write would hold the member's drive.
 
-Not here yet: the verbs that make and revoke a device, and the address that devices open.
+- **Making a device asks for the member's passphrase again** (`drive.device.add`), as every verb
+  that makes a credential does. A session left open on a borrowed computer must not become a way in
+  that outlives it. Revoking one asks for nothing: ending a lost laptop's way in has to be quick.
+- **An administrator sees that a member has devices, and can end one** (`drive.member.devices`,
+  `drive.member.device.revoke`), also with the drive off. They see no name and no folder, which are
+  the member's own words, and can make none.
 
-**In the code:** `core/drive/device.go`, `core/drive/device_test.go`, migration 000015.
+Not here yet: the address that devices open.
+
+**In the code:** `core/drive/device.go`, `core/drive/deviceverbs.go`, their tests, migration 000015.
 
 ## What the commit does
 

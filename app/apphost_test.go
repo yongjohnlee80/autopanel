@@ -574,10 +574,10 @@ func TestTheSessionVerbsAreExactlyThese(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "auth.passphrase.change auth.session.end auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.whoami" +
-		" drive.bucket.get drive.folder.add drive.get drive.list drive.node.move drive.node.previous.list drive.node.previous.restore drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.quota.set drive.remove drive.set drive.share.list drive.share.set drive.sweep.get drive.upload.begin drive.upload.cancel drive.upload.get drive.usage"
+		" drive.bucket.get drive.device.add drive.device.list drive.device.revoke drive.folder.add drive.get drive.list drive.member.device.revoke drive.member.devices drive.node.move drive.node.previous.list drive.node.previous.restore drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.quota.set drive.remove drive.set drive.share.list drive.share.set drive.sweep.get drive.upload.begin drive.upload.cancel drive.upload.get drive.usage"
 	// The drive's administration is the admin host's: an app host's session
 	// never reaches it, whatever its role.
-	adminOnly := "drive.bucket.get drive.get drive.quota.set drive.remove drive.set drive.sweep.get drive.usage"
+	adminOnly := "drive.bucket.get drive.get drive.member.device.revoke drive.member.devices drive.quota.set drive.remove drive.set drive.sweep.get drive.usage"
 	var got, kept []string
 	for v := range m.sessionVerbs {
 		got = append(got, v)

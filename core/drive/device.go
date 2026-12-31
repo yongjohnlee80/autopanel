@@ -187,14 +187,51 @@ func (d *Drive) Devices(ctx context.Context, who int64) (out []Device, err error
 // RevokeDevice ends a device of who's. What it is sending or reading ends at
 // its next step; what it uploaded stays.
 func (d *Drive) RevokeDevice(ctx context.Context, who, id int64) error {
-	return d.change(ctx, who, who, func(tx Tx) error {
-		if v, ok := tx.Device(id); !ok || v.Member != who {
+	return d.revoke(ctx, who, who, id, "")
+}
+
+// RevokeMemberDevice is RevokeDevice of a device of the member of that name,
+// by an administrator, on or off as the drive is.
+func (d *Drive) RevokeMemberDevice(ctx context.Context, who int64, member string, id int64) error {
+	of, err := d.memberID(ctx, member)
+	if err != nil {
+		return err
+	}
+	return d.revoke(ctx, who, of, id, "of user "+member)
+}
+
+func (d *Drive) revoke(ctx context.Context, who, of, id int64, detail string) error {
+	return d.change(ctx, who, of, func(tx Tx) error {
+		if v, ok := tx.Device(id); !ok || v.Member != of {
 			return ErrNoDevice
 		}
 		tx.RemoveDevice(id)
-		tx.Audit("drive.device.revoke", "device "+strconv.FormatInt(id, 10), "")
+		tx.Audit("drive.device.revoke", "device "+strconv.FormatInt(id, 10), detail)
 		return nil
 	})
+}
+
+// MemberDevices are the devices of the member of that name.
+func (d *Drive) MemberDevices(ctx context.Context, who int64, member string) (out []Device, err error) {
+	of, err := d.memberID(ctx, member)
+	if err != nil {
+		return nil, err
+	}
+	err = d.view(ctx, who, func(r Reads) error {
+		out = r.Devices(of)
+		return nil
+	})
+	return out, err
+}
+
+// nameOf is a member's name: what their devices sign in as.
+func (d *Drive) nameOf(ctx context.Context, who int64) (name string, err error) {
+	err = d.view(ctx, who, func(r Reads) error {
+		m, _ := r.Member(who)
+		name = m.Name
+		return nil
+	})
+	return name, err
 }
 
 // SignIn is the device a name and a secret are for, and its member. Every

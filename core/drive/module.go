@@ -24,6 +24,9 @@ type People interface {
 	// console. An error for no one, and for an API token: a token reaches no
 	// drive.
 	Caller(ctx context.Context) (Caller, error)
+	// Confirm checks the caller's passphrase, asked again before a device is
+	// made: ErrPassphrase for a wrong one, ErrWait after too many.
+	Confirm(ctx context.Context, passphrase string) error
 }
 
 // Switch is whether the drive is on, on this host. It is off until an
@@ -93,10 +96,18 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrBucketOn, Code: -32426, Name: "drive.bucket_on", Message: "turn the drive off before another bucket is set"},
 		{Err: ErrProbe, Code: -32427, Name: "drive.bucket_failed", Message: "the bucket could not be written, read and cleared with these settings: nothing was changed"},
 		{Err: ErrNotAsKept, Code: -32428, Name: "drive.not_as_kept", Message: "that is not the bucket that is set, or not how many deletes it is owed: read drive.bucket.get again"},
+		{Err: ErrNoDevice, Code: -32429, Name: "drive.no_device", Message: "no such device"},
+		{Err: ErrBadDevice, Code: -32430, Name: "drive.bad_device", Message: "a device has a name of 1 to 64 bytes, a folder you may open or none, and an end to come or none"},
+		{Err: ErrTooManyDevices, Code: -32431, Name: "drive.too_many_devices", Message: "too many devices: revoke one first"},
+		{Err: ErrPassphrase, Code: -32432, Name: "drive.wrong_passphrase", Message: "that is not your passphrase"},
+		{Err: ErrWait, Code: -32433, Name: "drive.wait", Message: "too many wrong passphrases; wait and try again"},
 	}
 }
 
-const since = 13
+const (
+	since        = 13
+	devicesSince = 15
+)
 
 func (m *Module) Verbs() []module.Verb {
 	// A member's verb names their own files: nothing of its param is recorded.
@@ -108,6 +119,7 @@ func (m *Module) Verbs() []module.Verb {
 		c.Area, c.Since, c.Session = "drive.admin", since, true
 		return c
 	}
+	device := func(c module.Contract) module.Contract { c.Since = devicesSince; return c }
 	return []module.Verb{
 		module.Handle(mine(module.Contract{Verb: "drive.list", Param: "{folder?, of?: trash | shared, after?}", Result: "{path: [{id, name}], nodes: [{id, kind, name, size, changed, owner?, added_by?, mine, write}], next?}",
 			Doc: "One page of a folder you may read (none: the root of your drive), of your trash, or of what other members shared with you. after is the next of the page before."}), m.list),
@@ -141,6 +153,13 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(mine(module.Contract{Verb: "drive.node.previous.restore", Mutates: true, Param: "{id, content}", Result: "{id, kind, name, ...}",
 			Doc: "Gives a file of yours a content it held before. The one it has now is kept in its place, so this can be undone the same way."}), m.previousRestore),
 
+		module.Handle(device(mine(module.Contract{Verb: "drive.device.add", Mutates: true, Param: "{passphrase, name, folder?, write?, days?}", Result: "{id, user, secret, name, folder, write, made, seen, ends}",
+			Doc: "Makes a way into your drive for one device, with your passphrase asked again. It signs in as user with secret, which is shown this once. folder: it opens that folder alone (none: all you may open). write: true lets it change what you may change; without it, it reads. days: it stops working after so many (none: until it is revoked)."})), m.deviceAdd),
+		module.Handle(device(mine(module.Contract{Verb: "drive.device.list", Result: "[{id, name, folder, write, made, seen, ends}]",
+			Doc: "Your devices, the oldest first. seen is when one was last used, to the minute (0: never); ends is when it stops working (0: when it is revoked)."})), m.deviceList),
+		module.Handle(device(mine(module.Contract{Verb: "drive.device.revoke", Mutates: true, Param: "{id}",
+			Doc: "Ends a device of yours. What it is sending or reading stops within a minute; what it uploaded stays."})), m.deviceRevoke),
+
 		module.Handle(admin(module.Contract{Verb: "drive.get", Discloses: module.Plain, Result: "{on}",
 			Doc: "Whether the drive is on, on this host."}), m.get),
 		module.Handle(admin(module.Contract{Verb: "drive.set", Mutates: true, Privileged: true, Param: "{on}", Result: "{on}",
@@ -157,6 +176,10 @@ func (m *Module) Verbs() []module.Verb {
 			Doc: "Gives up on what the bucket is still owed (drive.bucket.get), so that another can be set. For a bucket that can't be reached any more: try a new key for it first (drive.bucket.set). The objects, old versions of them and unfinished uploads stay there, may be billed, and nothing removes them later. Needs the drive off and no file left in any drive; endpoint, region, bucket, path_style and owed must be what drive.bucket.get answers."}, m.bucketLeave),
 		module.Handle(admin(module.Contract{Verb: "drive.usage", Discloses: module.Plain, Result: "[{member, allowed, used, reserved, trash, kept, nodes}]",
 			Doc: "Each drive's size, in bytes and in folders and files. No name of a file, and no file."}), m.usage),
+		module.Handle(device(admin(module.Contract{Verb: "drive.member.devices", Discloses: module.Plain, Param: "{name}", Result: "[{id, made, seen, ends}]",
+			Doc: "The devices of the member name. What the member called them, and which folder one is for, are the member's own to see."})), m.memberDevices),
+		module.Handle(device(admin(module.Contract{Verb: "drive.member.device.revoke", Mutates: true, Param: "{name, id}",
+			Doc: "Ends a device of the member name: a lost laptop's, say. What it uploaded stays."})), m.memberDeviceRevoke),
 		module.Handle(admin(module.Contract{Verb: "drive.quota.set", Mutates: true, Param: "{name, allowed}", Result: "{member, allowed, used, reserved}",
 			Doc: "Sets how many bytes the drive of the member name may hold. A figure below what it holds is refused."}), m.quotaSet),
 		module.Handle(admin(module.Contract{Verb: "drive.remove", Mutates: true, Privileged: true, Param: "{name}",
