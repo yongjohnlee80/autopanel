@@ -24,18 +24,21 @@ export function keepFocus(root = document) {
 
   function look() {
     if (!last || (document.activeElement && document.activeElement !== document.body)) return;
-    const dialog = [...document.querySelectorAll('dialog[open]')].at(-1); // the topmost
-    const at = !dialog && last.inside ? page : last;
+    const dialogs = [...document.querySelectorAll('dialog[open]')];
+    const at = !dialogs.length && last.inside ? page : last;
     if (!at) return;
     const row = at.list?.isConnected ? at.list.children[Math.min(at.index, at.list.children.length - 1)] : null;
     for (const el of [at.el.isConnected ? at.el : null, row?.querySelector('a[href], button:not(:disabled)')]) {
       el?.focus();
       if (el && document.activeElement === el) return;
     }
-    const title = dialog ? dialog.querySelector('h2') : document.querySelector('main h1');
-    if (!title) return;
-    title.tabIndex = -1;
-    title.focus({ preventScroll: true });
+    // Of two dialogs only the one on top takes it, whichever comes first in the page.
+    for (const title of dialogs.length ? dialogs.map((d) => d.querySelector('h1, h2')) : [document.querySelector('main h1')]) {
+      if (!title) continue;
+      title.tabIndex = -1;
+      title.focus({ preventScroll: true });
+      if (document.activeElement === title) return;
+    }
   }
 
   const watch = new MutationObserver(look);

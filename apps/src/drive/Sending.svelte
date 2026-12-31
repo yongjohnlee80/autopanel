@@ -37,11 +37,16 @@
   // choosing files is closing until then. How many are left is not counted down.
   let line = $state('');
   let before = 0;
-  let begun = 0;
+  let begun = $state(0);
   $effect(() => {
     if (left > before) begun = left;
     before = left;
-    const text = [files.length ? (left ? t('sending', { n: begun }) : t('sending_over')) : '', news].filter(Boolean).join('. ');
+  });
+  // The words by themselves: the files change with every bit of progress, and a
+  // wait that began anew each time would not end before the sending does.
+  const message = $derived([files.length ? (left ? t('sending', { n: begun || left }) : t('sending_over')) : '', news].filter(Boolean).join('. '));
+  $effect(() => {
+    const text = message;
     const wait = setTimeout(() => (line = text), 700);
     return () => clearTimeout(wait);
   });
