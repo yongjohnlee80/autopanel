@@ -427,6 +427,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	}
 	driveMod.SetTurned(driveKeeper.turned)
 	driveMod.SetHalt(driveKeeper.halt)
+	driveMod.SetDeviceHost(func() string { return apiMod.appHostOf(hostgate.HostDevices) })
 	driveKeeper.follow(ctx) // after its socket is there to be asked
 	mods := []module.Module{am, gm, fm, tm, &certsModule{sw: sw}, sys, firewallModule{fwm}, servicesModule{svcs}, mailMod, apiMod, siteMod, driveMod}
 	if err := apiMod.serve(mods...); err != nil {

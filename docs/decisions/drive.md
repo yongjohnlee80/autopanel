@@ -174,8 +174,17 @@ alone. Every step of what it does asks the store about the device again.
 - **An administrator sees that a member has devices, and can end one** (`drive.member.devices`,
   `drive.member.device.revoke`), also with the drive off. They see no name and no folder, which are
   the member's own words, and can make none.
+- **A member finds their devices in a tab of the drive,** beside the trash, and only while devices have a host:
+  `drive.quota`, which the page asks for as it opens, says its name, so the tab costs no request.
+- **A new device reads and saves, and works until it is removed,** unless its member says otherwise. What it removes
+  or saves over can be brought back; one that could only read would fail at the first save. The list says when
+  each was last used.
+- **The secret is shown until its member says they are done.** Escape does not put it away, and nothing shows it
+  again. Leaving the page, by the browser's back button too, is not stopped, and loses it. After an answer that was lost the list is read again: a device whose secret nobody saw is there to be
+  removed.
 
-**In the code:** `core/drive/device.go`, `core/drive/deviceverbs.go`, their tests, migration 000015.
+**In the code:** `core/drive/device.go`, `core/drive/deviceverbs.go`, `apps/src/drive/Devices.svelte` and what it opens,
+their tests, migration 000015.
 
 ## The devices' host
 
