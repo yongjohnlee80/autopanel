@@ -1261,7 +1261,13 @@ func TestADownloadThatNeverBeganIsAnswered(t *testing.T) {
 // dav is a request of a device's, as the gate passes it on.
 func (p *process) dav(method, path, user, secret string, header map[string]string) (*http.Response, []byte) {
 	p.t.Helper()
-	r, err := http.NewRequest(method, "http://"+davHost+hostdrive.DevicePath+path, nil)
+	return p.davPut(method, path, user, secret, header, nil)
+}
+
+// davPut is dav with a body: its length is said when body is a bytes.Reader.
+func (p *process) davPut(method, path, user, secret string, header map[string]string, body io.Reader) (*http.Response, []byte) {
+	p.t.Helper()
+	r, err := http.NewRequest(method, "http://"+davHost+hostdrive.DevicePath+path, body)
 	if err != nil {
 		p.t.Fatal(err)
 	}
@@ -1354,4 +1360,322 @@ func TestADeviceReadsTheDrive(t *testing.T) {
 	if resp, _ := p.dav("PROPFIND", "/", user, secret, map[string]string{"Depth": "0"}); resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("a revoked device: %d", resp.StatusCode)
 	}
+}
+
+// TestADeviceChangesTheDrive: over the real core and store: a folder made, a
+// file moved into it, over another, and put in the trash; and what is refused.
+func TestADeviceChangesTheDrive(t *testing.T) {
+	p := newProcess(t, quick(), nil)
+	ctx := context.Background()
+	if _, err := p.m.appSet(ctx, AppSettings{Host: webHost, DavHost: davHost}); err != nil {
+		t.Fatal(err)
+	}
+	vera := p.member("vera")
+	p.kept(vera, "a.txt", []byte("one"))
+	p.kept(vera, "b.txt", []byte("two"))
+	_, user, secret, err := p.drive.AddDevice(ctx, p.ids["vera"], coredrive.NewDevice{Name: "laptop", Write: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, reader, readsOnly, err := p.drive.AddDevice(ctx, p.ids["vera"], coredrive.NewDevice{Name: "phone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := func(path string) string {
+		t.Helper()
+		resp, _ := p.dav("HEAD", path, user, secret, nil)
+		return resp.Header.Get("ETag")
+	}
+	a, b := mark("/My%20files/a.txt"), mark("/My%20files/b.txt")
+	for _, c := range []struct {
+		method, path string
+		head         map[string]string
+		code         int
+	}{
+		{"MKCOL", "/My%20files/Docs/", nil, 201},
+		{"MKCOL", "/My%20files/docs", nil, 405},
+		{"MKCOL", "/My%20files/none/x", nil, 409},
+		{"MKCOL", "/My%20files/a%07b", nil, 400},
+		{"MKCOL", "/new", nil, 403},
+		{"MOVE", "/My%20files/a.txt", map[string]string{"Destination": "https://" + davHost + "/My%20files/Docs/a.txt", "If-Match": b}, 412},
+		{"MOVE", "/My%20files/a.txt", map[string]string{"Destination": "https://" + davHost + "/My%20files/Docs/a.txt", "If-Match": a}, 201},
+		{"MOVE", "/My%20files/b.txt", map[string]string{"Destination": "/My%20files/Docs/a.txt", "Overwrite": "F"}, 412},
+		{"MOVE", "/My%20files/b.txt", map[string]string{"Destination": "/My%20files/Docs/a.txt", "If": "</My%20files/Docs/a.txt> ([" + b + "])"}, 412},
+		{"MOVE", "/My%20files/b.txt", map[string]string{"Destination": "/My%20files/Docs/a.txt", "If": "</My%20files/Docs/a.txt> ([" + a + "])"}, 204},
+		{"MOVE", "/My%20files/b.txt", map[string]string{"Destination": "/My%20files/c.txt"}, 404},
+		{"MOVE", "/My%20files/Docs", map[string]string{"Destination": "/My%20files/Docs/in"}, 409},
+		{"DELETE", "/My%20files", nil, 403},
+		{"DELETE", "/My%20files/Docs", nil, 204},
+		{"DELETE", "/My%20files/Docs", nil, 404},
+	} {
+		if resp, body := p.dav(c.method, c.path, user, secret, c.head); resp.StatusCode != c.code {
+			t.Errorf("%s %s %v: %d %s, want %d", c.method, c.path, c.head, resp.StatusCode, body, c.code)
+		}
+	}
+	if resp, _ := p.dav("MKCOL", "/My%20files/x", reader, readsOnly, nil); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("a device that reads: %d", resp.StatusCode)
+	}
+	l, err := p.drive.List(ctx, p.ids["vera"], "trash", 0, "")
+	if err != nil || len(l.Nodes) != 2 {
+		t.Errorf("the trash: %+v, %v", l.Nodes, err)
+	}
+	c := driveCore{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	for err, want := range map[error]hostdrive.Status{coredrive.ErrTooDeep: hostdrive.Full, coredrive.ErrFolderFull: hostdrive.Full, coredrive.ErrTooManyNodes: hostdrive.Full,
+		coredrive.ErrOtherDrive: hostdrive.OtherDrive, coredrive.ErrNotMember: hostdrive.SignIn, io.ErrUnexpectedEOF: hostdrive.Unavailable} {
+		if st := c.changeStatus("move", err); st != want {
+			t.Errorf("%v is answered %q, want %q", err, st, want)
+		}
+	}
+}
+
+// TestADeviceSavesFiles: over the real core, store and bucket: files of every
+// size around a chunk and a part, of a length that is said and not, read back
+// as they were sent; and the clutter of some systems, taken and not there.
+func TestADeviceSavesFiles(t *testing.T) {
+	p := newProcess(t, quick(), nil)
+	ctx := context.Background()
+	if _, err := p.m.appSet(ctx, AppSettings{Host: webHost, DavHost: davHost}); err != nil {
+		t.Fatal(err)
+	}
+	p.member("vera")
+	_, user, secret, err := p.drive.AddDevice(ctx, p.ids["vera"], coredrive.NewDevice{Name: "laptop", Write: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	used, objects := int64(0), 0
+	for _, size := range []int{0, 1, chunk, 2 * chunk, 2*chunk + 1, 5*chunk + 7} {
+		for _, said := range []string{"said", "not", "a mac"} {
+			body := noise(size)
+			var in io.Reader = bytes.NewReader(body)
+			head := map[string]string{}
+			if said != "said" {
+				in = struct{ io.Reader }{in}
+			}
+			if said == "a mac" {
+				head["X-Expected-Entity-Length"] = strconv.Itoa(size)
+			}
+			at := "/My%20files/" + strconv.Itoa(size) + "-" + strings.ReplaceAll(said, " ", "")
+			resp, b := p.davPut("PUT", at, user, secret, head, in)
+			if resp.StatusCode != http.StatusCreated || resp.Header.Get("ETag") == "" {
+				t.Fatalf("%d bytes, %s: %d %s\n%s", size, said, resp.StatusCode, b, p.logs)
+			}
+			got, back := p.dav("GET", at, user, secret, nil)
+			if got.StatusCode != http.StatusOK || !bytes.Equal(back, body) || got.Header.Get("ETag") != resp.Header.Get("ETag") {
+				t.Errorf("%d bytes, %s: read back %d, %d bytes, %s", size, said, got.StatusCode, len(back), got.Header.Get("ETag"))
+			}
+			used, objects = used+int64(size), objects+1
+		}
+	}
+	p.holds("vera", objects, 0, used, 0)
+
+	put := func(what, path string, head map[string]string, body io.Reader, code int) *http.Response {
+		t.Helper()
+		resp, b := p.davPut("PUT", path, user, secret, head, body)
+		if resp.StatusCode != code {
+			t.Errorf("%s: %d %s, want %d", what, resp.StatusCode, b, code)
+		}
+		return resp
+	}
+	one := put("a file", "/My%20files/x", nil, strings.NewReader("one"), 201)
+	put("over it, asked not to", "/My%20files/x", map[string]string{"If-None-Match": "*"}, strings.NewReader("two"), 412)
+	two := put("over it", "/My%20files/x", map[string]string{"If-Match": one.Header.Get("ETag")}, strings.NewReader("two!"), 204)
+	put("over what it is no more", "/My%20files/x", map[string]string{"If-Match": one.Header.Get("ETag")}, strings.NewReader("three"), 412)
+	if resp, b := p.dav("GET", "/My%20files/x", user, secret, nil); string(b) != "two!" || resp.Header.Get("ETag") != two.Header.Get("ETag") {
+		t.Errorf("it holds %q", b)
+	}
+	put("a folder's path", "/My%20files", nil, strings.NewReader("x"), 405)
+	put("no folder", "/My%20files/none/x", nil, strings.NewReader("x"), 409)
+	put("a part of a file", "/My%20files/x", map[string]string{"Content-Range": "bytes 0-1/4"}, strings.NewReader("x"), 400)
+	put("a length that is none", "/My%20files/x", map[string]string{"X-Expected-Entity-Length": "-4"}, struct{ io.Reader }{strings.NewReader("x")}, 400)
+	put("a length that is not its own", "/My%20files/x", map[string]string{"X-Expected-Entity-Length": "9"}, struct{ io.Reader }{strings.NewReader("x")}, 400)
+	used, objects = used+7, objects+2
+	p.holds("vera", objects, 0, used, 0)
+
+	date := one.Header.Get("Date")
+	past := map[string]string{"If-Unmodified-Since": "Thu, 01 Jan 2015 00:00:00 GMT"}
+	put("over what is younger", "/My%20files/x", past, strings.NewReader("three"), 412)
+	for _, method := range []string{"GET", "DELETE", "MOVE"} {
+		head := map[string]string{"If-Unmodified-Since": past["If-Unmodified-Since"], "Destination": "/My%20files/y"}
+		if resp, _ := p.dav(method, "/My%20files/x", user, secret, head); resp.StatusCode != http.StatusPreconditionFailed {
+			t.Errorf("%s of what is younger: %d", method, resp.StatusCode)
+		}
+	}
+	if resp, _ := p.dav("GET", "/My%20files/x", user, secret, map[string]string{"If-Unmodified-Since": date}); date != "" && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPreconditionFailed {
+		t.Errorf("GET by its age: %d", resp.StatusCode)
+	}
+
+	codes := func(at, depth string, want map[string]int) {
+		t.Helper()
+		for _, method := range []string{"GET", "PROPFIND", "MKCOL", "DELETE"} {
+			if resp, _ := p.dav(method, at, user, secret, map[string]string{"Depth": depth}); resp.StatusCode != want[method] {
+				t.Errorf("%s %s: %d, want %d", method, at, resp.StatusCode, want[method])
+			}
+		}
+	}
+	for _, name := range []string{".DS_Store", "._x", "Thumbs.db", "~$letter.docx"} {
+		put(name, "/My%20files/"+name, nil, strings.NewReader("clutter"), 201)
+		codes("/My%20files/"+name, "0", map[string]int{"GET": 404, "PROPFIND": 404, "MKCOL": 403, "DELETE": 204})
+	}
+	put("a Mac's own", "/My%20files/.Trashes/501", nil, strings.NewReader("clutter"), 201)
+	codes("/My%20files/.Trashes/501", "0", map[string]int{"GET": 404, "PROPFIND": 404, "MKCOL": 201, "DELETE": 204})
+	// A folder can have a file's litter name: the page makes one, and what is sent
+	// into it is kept. Where there is none it is refused, never thrown away.
+	put("into a folder that is not there", "/My%20files/~$old/report", nil, strings.NewReader("kept"), 409)
+	if _, err := p.drive.AddFolder(ctx, p.ids["vera"], 0, "~$old"); err != nil {
+		t.Fatal(err)
+	}
+	put("into one that is", "/My%20files/~$old/report", nil, strings.NewReader("kept"), 201)
+	if _, b := p.dav("GET", "/My%20files/~$old/report", user, secret, nil); string(b) != "kept" {
+		t.Errorf("it holds %q", b)
+	}
+	used, objects = used+4, objects+1
+	if resp, _ := p.dav("DELETE", "/My%20files/~$old", user, secret, map[string]string{"Depth": "0"}); resp.StatusCode != http.StatusPreconditionFailed {
+		t.Errorf("a folder without what is in it: %d", resp.StatusCode)
+	}
+	put("too much clutter", "/My%20files/._big", nil, io.LimitReader(zeros{}, 17<<20), 413)
+	if resp, _ := p.dav("MOVE", "/My%20files/x", user, secret, map[string]string{"Destination": "/My%20files/._x"}); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("a file made clutter: %d", resp.StatusCode)
+	}
+	if _, err := p.drive.AddFolder(ctx, p.ids["vera"], 0, ".Trashes"); err != nil { // as the page can
+		t.Fatal(err)
+	}
+	if _, list := p.dav("PROPFIND", "/My%20files/", user, secret, map[string]string{"Depth": "1"}); bytes.Contains(list, []byte("Trashes")) || !bytes.Contains(list, []byte("/My%20files/~$old/")) || !bytes.Contains(list, []byte("/My%20files/x<")) {
+		t.Errorf("the list: %s", list)
+	}
+	p.holds("vera", objects, 0, used, 0)
+}
+
+// zeros never ends.
+type zeros struct{}
+
+func (zeros) Read(b []byte) (int, error) { clear(b); return len(b), nil }
+
+// TestADevicesUploadThatCantGoOn: one that did not say its size and runs past
+// the quota or the largest file, one whose device is revoked while it sends,
+// and one whose folder is another by its commit. Nothing is left of any.
+func TestADevicesUploadThatCantGoOn(t *testing.T) {
+	limits := coredrive.DefaultLimits()
+	limits.Chunk, limits.Quota, limits.File, limits.Ahead = chunk, 20*chunk, 15*chunk, 3*chunk
+	p := newProcessWith(t, limits, quick(), nil)
+	ctx := context.Background()
+	if _, err := p.m.appSet(ctx, AppSettings{Host: webHost, DavHost: davHost}); err != nil {
+		t.Fatal(err)
+	}
+	vera := p.member("vera")
+	id := p.ids["vera"]
+	p.kept(vera, "there", noise(8*chunk))
+	device := func() (coredrive.Device, string, string) {
+		t.Helper()
+		v, user, secret, err := p.drive.AddDevice(ctx, id, coredrive.NewDevice{Name: "laptop", Write: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v, user, secret
+	}
+	v, user, secret := device()
+	send := func(what string, body io.Reader, code int) {
+		t.Helper()
+		if resp, b := p.davPut("PUT", "/My%20files/x", user, secret, nil, struct{ io.Reader }{body}); resp.StatusCode != code {
+			t.Errorf("%s: %d %s, want %d", what, resp.StatusCode, b, code)
+		}
+		p.holds("vera", 1, 0, 8*chunk, 0)
+	}
+	send("past the quota", bytes.NewReader(noise(13*chunk)), 507)
+	if err := p.drive.Purge(ctx, id, func() int64 {
+		l, err := p.drive.List(ctx, id, "", 0, "")
+		if err != nil || len(l.Nodes) != 1 {
+			t.Fatal(l, err)
+		}
+		if err := p.drive.Trash(ctx, id, l.Nodes[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		return l.Nodes[0].ID
+	}(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.srv.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p.holds("vera", 0, 0, 0, 0)
+	if resp, b := p.davPut("PUT", "/My%20files/x", user, secret, nil, struct{ io.Reader }{bytes.NewReader(noise(16 * chunk))}); resp.StatusCode != 413 {
+		t.Errorf("past the largest file: %d %s", resp.StatusCode, b)
+	}
+	p.holds("vera", 0, 0, 0, 0)
+
+	// The body stops half way until its device is revoked: the next renewal
+	// ends it.
+	half := func(do func()) io.Reader {
+		begun := func() {
+			p.until("the upload's begin", func() bool {
+				q, _, err := p.drive.Figures(ctx, id)
+				return err == nil && q.Reserved > 0
+			}, func() string { return "nothing is reserved" })
+			do()
+		}
+		return io.MultiReader(bytes.NewReader(noise(9*chunk)), &pauses{do: begun}, bytes.NewReader(noise(chunk)))
+	}
+	resp, b := p.davPut("PUT", "/My%20files/x", user, secret, nil, half(func() {
+		if err := p.drive.RevokeDevice(ctx, id, v.ID); err != nil {
+			t.Error(err)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}))
+	if resp.StatusCode != http.StatusConflict {
+		t.Errorf("a device that was revoked: %d %s", resp.StatusCode, b)
+	}
+	p.holds("vera", 0, 0, 0, 0)
+
+	_, user, secret = device()
+	d, err := p.drive.AddFolder(ctx, id, 0, "D")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, b = p.davPut("PUT", "/My%20files/D/x", user, secret, nil, half(func() {
+		if err := p.drive.Trash(ctx, id, d.ID); err != nil {
+			t.Error(err)
+		}
+		if _, err := p.drive.AddFolder(ctx, id, 0, "D"); err != nil {
+			t.Error(err)
+		}
+	}))
+	if resp.StatusCode != http.StatusConflict {
+		t.Errorf("another folder at its path: %d %s", resp.StatusCode, b)
+	}
+	p.holds("vera", 0, 0, 0, 0)
+}
+
+// pauses is a part of a body that holds nothing, and does something first.
+type pauses struct{ do func() }
+
+func (p *pauses) Read([]byte) (int, error) {
+	if p.do != nil {
+		p.do()
+		p.do = nil
+	}
+	return 0, io.EOF
+}
+
+// TestADevicesUploadWaitsForAPlace: a third at once waits until one of the
+// first two is done.
+func TestADevicesUploadWaitsForAPlace(t *testing.T) {
+	p := newProcess(t, quick(), nil)
+	ctx := context.Background()
+	if _, err := p.m.appSet(ctx, AppSettings{Host: webHost, DavHost: davHost}); err != nil {
+		t.Fatal(err)
+	}
+	p.member("vera")
+	_, user, secret, err := p.drive.AddDevice(ctx, p.ids["vera"], coredrive.NewDevice{Name: "laptop", Write: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := range 6 {
+		wg.Go(func() {
+			if resp, b := p.davPut("PUT", "/My%20files/"+strconv.Itoa(i), user, secret, nil, bytes.NewReader(noise(3*chunk))); resp.StatusCode != http.StatusCreated {
+				t.Errorf("%d of six: %d %s", i, resp.StatusCode, b)
+			}
+		})
+	}
+	wg.Wait()
+	p.holds("vera", 6, 0, 18*chunk, 0)
 }

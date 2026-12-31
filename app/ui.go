@@ -16,7 +16,6 @@ import (
 	"github.com/yongjohnlee80/autopanel/core/mail"
 	"github.com/yongjohnlee80/autopanel/core/services"
 	coresite "github.com/yongjohnlee80/autopanel/core/site"
-	hostcontrol "github.com/yongjohnlee80/autopanel/host/control"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
 	"github.com/yongjohnlee80/autopanel/internal/sysinfo"
 	"github.com/yongjohnlee80/autopanel/internal/ui"
@@ -25,7 +24,7 @@ import (
 // uiClient is the TUI's Client over the control socket: every call is a verb.
 // The panel's login dialog logs the connection in (Login); until then the
 // service refuses every other verb.
-type uiClient struct{ c *hostcontrol.Client }
+type uiClient struct{ *line }
 
 // publicErrors are the errors the panel tells apart by their wire codes: the
 // stacks', the routes', mail's, the users', the API's and the sites'.
@@ -49,7 +48,7 @@ func known(err error) error {
 
 // call is one verb, its error made known.
 func (u uiClient) call(ctx context.Context, verb string, param, result any) error {
-	return known(u.c.Call(ctx, verb, param, result))
+	return known(u.line.Call(ctx, verb, param, result))
 }
 
 func (u uiClient) Login(ctx context.Context, user, passphrase, code string) (auth.LoggedIn, error) {
@@ -362,13 +361,13 @@ func (u uiClient) SetPrefs(ctx context.Context, p ui.Prefs) error {
 func init() {
 	runUI = func(stderr io.Writer) int {
 		ctx := context.Background()
-		c, err := dial(ctx)
-		if err != nil {
+		l := &line{dial: dial}
+		if err := l.open(ctx); err != nil {
 			fmt.Fprintf(stderr, "connecting to AutoPanel: %v\n", err)
 			return 1
 		}
-		defer c.Close()
-		if err := ui.Run(ctx, uiClient{c}, Version); err != nil {
+		defer l.Close()
+		if err := ui.Run(ctx, uiClient{l}, Version); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}

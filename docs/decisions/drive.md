@@ -174,8 +174,17 @@ alone. Every step of what it does asks the store about the device again.
 - **An administrator sees that a member has devices, and can end one** (`drive.member.devices`,
   `drive.member.device.revoke`), also with the drive off. They see no name and no folder, which are
   the member's own words, and can make none.
+- **A member finds their devices in a tab of the drive,** beside the trash, and only while devices have a host:
+  `drive.quota`, which the page asks for as it opens, says its name, so the tab costs no request.
+- **A new device reads and saves, and works until it is removed,** unless its member says otherwise. What it removes
+  or saves over can be brought back; one that could only read would fail at the first save. The list says when
+  each was last used.
+- **The secret is shown until its member says they are done.** Escape does not put it away, and nothing shows it
+  again. Leaving the page, by the browser's back button too, is not stopped, and loses it. After an answer that was lost the list is read again: a device whose secret nobody saw is there to be
+  removed.
 
-**In the code:** `core/drive/device.go`, `core/drive/deviceverbs.go`, their tests, migration 000015.
+**In the code:** `core/drive/device.go`, `core/drive/deviceverbs.go`, `apps/src/drive/Devices.svelte` and what it opens,
+their tests, migration 000015.
 
 ## The devices' host
 
@@ -220,8 +229,8 @@ request whose device it is.
   without knowing. An empty `dav_host` turns it off. All of the hosts' names and sources are kept in
   one transaction, so none is ever on for other addresses than were asked for.
 
-A device can read so far: `OPTIONS` (with `DAV: 1`, no locks), `PROPFIND`, `GET` and `HEAD`, each only to
-one that signs in. The methods that write come next, and are answered `405` until then.
+Served are `OPTIONS` (with `DAV: 1`, no locks), `PROPFIND`, `GET`, `HEAD`, `PUT`, `MKCOL`, `DELETE` and `MOVE`,
+each only to one that signs in. `COPY` and the locks are answered `405`.
 
 **In the code:** `host/gate/dav.go`, `host/drive/device.go`, `app/driveask.go` (`Device`), their tests.
 
@@ -253,6 +262,64 @@ device kept from before gives it a right.
   device's own credentials, so a revoked device loses a file half way.
 
 **In the code:** `core/drive/path.go`, `host/drive/propfind.go`, `host/drive/device.go`, their tests.
+
+## Changes by path
+
+**Decided:** a device makes a folder, puts something in the trash and moves or renames it by path, under the
+page's own rules. The path, the conditions and the change are one question to the core and one transaction
+there: what is changed is what the path leads to then, and a refusal leaves everything as it was.
+
+- **`DELETE` is the trash,** and its owner's alone, as in the page. A folder shared for writing gives no
+  right to delete what is in it.
+- **A `MOVE` over a file puts that file in the trash,** in the same transaction, so only its owner can do it.
+  One over a folder is refused, whatever `Overwrite` says: a folder is never thrown away by a move.
+- **Nothing leaves its owner's drive** (`502`), and the folders a device's root shows that are no folders of a
+  drive (`My files`, `Shared with me`, a member's name) are nobody's to change (`403`).
+- **A condition is about the path it names.** `If-Match` and `If-None-Match` are the request's own path's. An `If`
+  header's list is that of the path before it: the request's, the destination, or another. A path that leads
+  nowhere, or to another host, is as one where nothing is.
+- **`If-Unmodified-Since` is compared with when the thing was last changed,** in the same transaction, when no
+  `If-Match` is there. What is gone does not hold it.
+- **A `DELETE` with `Depth: 0` does not trash a folder** (`412`): it is not about what is in it.
+- **A condition that can't be read, or has nothing in it, is refused,** never passed over: a client that asked for one must not get a
+  change made without it. No lock is ever held, so a list with a lock's token does not hold.
+- **A folder has no mark of its own.** Only "it is there" and "it is not there" can be asked of one.
+- **A new name is kept with its accents composed,** as the page and most clients write it.
+
+**In the code:** `core/drive/pathchange.go`, `host/drive/change.go`, `app/driveask.go` (`Change`), their tests.
+
+## A file sent to a path
+
+**Decided:** a device's `PUT` is an upload like the page's, from the lease and the parts to the commit. It has no
+ticket, since the request that asks is the one that sends. The path is walked at the begin and again at the commit.
+
+- **The file goes to the path or nowhere.** It never follows one that was moved and never takes another name: the
+  client goes on asking for the path it named. A folder that was moved, or is another one by the commit, refuses the
+  upload (`409`), and nothing is left of it.
+- **Without a condition the last save wins,** and what it replaced is kept for the trash's days, for the owner to
+  bring back. With `If-Match` or `If` the save is refused (`412`) when the file is another one by the commit, too.
+- **A size that was not said is asked for as it comes.** Room for 64 MiB is reserved past what came, or as much as there
+  is; when the quota or the largest file ends it, `507` or `413`, and all of it is given back. A Mac says the size in
+  `X-Expected-Entity-Length`, which is taken for it.
+- **The format of the bytes is the same.** A chunk says only whether it is the last one, which a byte read ahead
+  tells, and the size is bound into the wrapped key, which is made at the end.
+- **An empty file is a file.** Replaced within a minute by the same device it is not kept as something the file
+  held: some clients put one first and the real one after.
+- **A third upload at once waits for its place,** a minute at most. Some clients take a refusal for the end.
+- **The sender says the path and the conditions again at the commit.** The store keeps the folder and the name of
+  the begin, and another is refused. The right is the device's own at that moment, so what the sender says gives it
+  nothing.
+
+**A client's litter is taken and thrown away:** `.DS_Store`, `._*`, `.Spotlight-V100`, `.Trashes`, `.fseventsd`,
+`Thumbs.db`, `desktop.ini`, `~$*`. A `PUT` of such a file is answered as done, for some clients fail the whole save
+otherwise. None is there afterwards, and a listing leaves out one that the page put in a folder.
+
+- **Three are folders a Mac makes for itself** (`.Spotlight-V100`, `.Trashes`, `.fseventsd`), and all that is sent into one is
+  litter too. **The others are files.** A folder of such a name, which the page can make, is a folder like any other: it is
+  listed, and what is sent into it is kept. A device can't make one (`403`), since it would seem to be saved and not be.
+
+**In the code:** `core/drive/pathput.go`, `core/drive/format` (`NewOpen`), `host/drive/put.go`, `app/driveask.go`
+(`Put`, `Grow`, `Commit`), their tests.
 
 ## What the commit does
 

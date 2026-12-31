@@ -1823,6 +1823,10 @@
         <source>error: %1</source>
         <translation>오류: %1</translation>
     </message>
+    <message id="autopanel.notice.app.otherVersion">
+        <source>AutoPanel is %1 now, and this panel is %2: close it and open it again for the new one</source>
+        <translation>AutoPanel은 이제 %1이고 이 패널은 %2입니다. 닫았다가 다시 열면 새 패널이 됩니다</translation>
+    </message>
     <message id="autopanel.notice.browse.cannotRead">
         <source>Cannot read %1: %2</source>
         <translation>%1을(를) 읽을 수 없습니다: %2</translation>
@@ -1918,6 +1922,10 @@
     <message id="autopanel.notice.check.firewallPartial">
         <source>Rules outside the manager also filter: Open ports' verdicts cannot see them.</source>
         <translation>관리자 밖의 규칙도 거릅니다. 열린 포트의 판정은 그것을 보지 못합니다.</translation>
+    </message>
+    <message id="autopanel.notice.check.firewallSetOn">
+        <source>It would come up with whatever rules it has then, and SSH's may not be among them. System → Firewall: turn it on, which lets SSH in first, or turn it off.</source>
+        <translation>그때 있는 규칙 그대로 켜지며 SSH 규칙이 없을 수 있습니다. 시스템 → 방화벽에서 켜거나(먼저 SSH를 허용합니다) 끄십시오.</translation>
     </message>
     <message id="autopanel.notice.check.firewallStale">
         <source>If nothing is meant to listen there, revoke the rule in System → Firewall.</source>
@@ -2130,6 +2138,10 @@
     <message id="autopanel.notice.login.idle">
         <source>signed out after 30 minutes idle; sign in again</source>
         <translation>30분 동안 사용하지 않아 로그아웃했습니다. 다시 로그인하세요</translation>
+    </message>
+    <message id="autopanel.notice.login.lost">
+        <source>AutoPanel stopped or started again, and that ended the sign-in: sign in again</source>
+        <translation>AutoPanel이 중지되거나 다시 시작되어 로그인이 끝났습니다. 다시 로그인하십시오</translation>
     </message>
     <message id="autopanel.notice.login.running">
         <source>another sign-in is still running; try again in a moment</source>
@@ -3378,6 +3390,10 @@
     <message id="autopanel.value.check.firewallPartial">
         <source>Something filters that this view cannot read: %1</source>
         <translation>이 화면이 읽을 수 없는 것이 거르고 있습니다: %1</translation>
+    </message>
+    <message id="autopanel.value.check.firewallSetOn">
+        <source>The firewall is set to on and is not running: it comes up at the next boot</source>
+        <translation>방화벽이 켜짐으로 설정되어 있지만 실행 중이 아닙니다. 다음 부팅 때 켜집니다</translation>
     </message>
     <message id="autopanel.value.check.firewallStale">
         <source>Firewall rules nothing listens behind: %1</source>

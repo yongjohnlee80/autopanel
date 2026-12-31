@@ -7,6 +7,7 @@
   import { Queue, State } from './queue.js';
   import words from './words/index.js';
   import Ask from './Ask.svelte';
+  import Devices from './Devices.svelte';
   import MoveTo from './MoveTo.svelte';
   import Sending from './Sending.svelte';
   import Share from './Share.svelte';
@@ -22,6 +23,7 @@
   const folder = new Folder(call, () => seen++);
   const list = $derived((seen, { at: folder.at, path: folder.path, nodes: folder.nodes, next: folder.next, state: folder.state, error: folder.error }));
   const at = $derived(where(path));
+  const devices = $derived(path === '/drive/devices'); // no list of the drive's, but a page beside them
 
   let moved = $state(0); // the same for the queue
   let shown = 0; // how many files of the queue the list has been read for
@@ -33,6 +35,7 @@
   let picker = $state(null);
   let over = $state(false); // files are held over the page
   let quota = $state(null);
+  let deviceHost = $state(null); // where devices open the drive, as last heard; '': nowhere
   let ask = $state.raw(null); // the question that is open: {act, entry, folder, done, close}
   let told = $state(''); // what was done, for a person who can't see it
   let news = $state(''); // the same, while a dialog is open: a reader is told of nothing behind one
@@ -139,6 +142,7 @@
   async function figures() {
     try {
       quota = await call('drive.quota', {});
+      deviceHost = quota.device_host ?? '';
     } catch {
       quota = null; // the list says what is wrong; the figures are only left out
     }
@@ -210,8 +214,12 @@
   <a href="/drive" onclick={router.click} aria-current={path === '/drive' ? 'page' : undefined}>{t('my_files')}</a>
   <a href="/drive/shared" onclick={router.click} aria-current={at?.of === 'shared' ? 'page' : undefined}>{t('shared')}</a>
   <a href="/drive/trash" onclick={router.click} aria-current={at?.of === 'trash' ? 'page' : undefined}>{t('trash')}</a>
+  {#if devices || deviceHost}<a href="/drive/devices" onclick={router.click} aria-current={devices ? 'page' : undefined}>{t('devices')}</a>{/if}
 </nav>
 <main class={['wide', over && 'over-it']} ondragover={held} ondragleave={left} ondrop={drop}>
+  {#if devices}
+    <Devices {session} speech={own} {call} host={deviceHost} />
+  {:else}
   {#if at?.folder && list.path.length > 1}
     <nav aria-label={t('way')}>
       <ol class="way">
@@ -239,10 +247,13 @@
   {#if undo}
     <p class="done"><span>{t('trashed', { name: undo.name })}</span> <button class="quiet" onclick={() => putBack(undo)}>{t('undo')}</button></p>
   {/if}
+  {/if}
 
   <Sending speech={own} {queue} {files} there={(where, name) => fileNamed(call, where, name).catch(() => null)} />
 
-  {#if !at}
+  {#if devices}
+    <!-- its list is its own -->
+  {:else if !at}
     <p><a href="/drive" onclick={router.click}>{t('my_files')}</a></p>
   {:else}
     {#if list.state === 'failed'}

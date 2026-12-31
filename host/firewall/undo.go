@@ -87,6 +87,9 @@ func ufwLines(c corefw.Change) []string {
 	if c.Enable {
 		out = append(out, "sudo ufw enable")
 	}
+	if c.Disable {
+		out = append(out, "sudo ufw disable")
+	}
 	return out
 }
 
@@ -109,6 +112,9 @@ func firewalldLines(c corefw.Change) []string {
 	}
 	if c.Enable {
 		out = append(out, "sudo systemctl enable --now firewalld")
+	}
+	if c.Disable {
+		out = append(out, "sudo systemctl disable --now firewalld")
 	}
 	return out
 }

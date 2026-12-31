@@ -759,7 +759,8 @@ demoted owner's tokens are demoted, a removed owner's stop), and is named on the
 `token <name> of <user>`. **Revoke** ends one at once.
 
 **Sessions.** The panel asks for the login again after 30 minutes without a key, and the daemon
-ends any login after 12 hours.
+ends any login after 12 hours. An upgrade starts the daemon again and ends every login: an open
+panel says so, waits for the daemon and asks for the login again.
 
 ### Signing in from a browser: the application hosts
 
@@ -836,6 +837,25 @@ removed from the users: `drive.remove '{"name": "ana"}'` removes the drive first
   brought back by its owner, for up to 30 days: a file keeps its latest hundred. Both count in the
   drive's size until then; deleting from the trash is for good.
 
+**Open the drive in a computer's or a phone's own file app** (WebDAV). It is off until you give devices a host
+name of their own, whose DNS record points at this server like the application host's. The call sets
+all of the application hosts, so name yours again:
+
+```sh
+sudo autopanel --call sys.app.set '{"host": "web.example.com", "dav_host": "files.example.com"}'
+```
+
+Then each member has a tab **Devices** in their drive. **Add a device** asks for its name, what it may open and
+do, and the member's passphrase, and shows an address, a user name and a secret for that device
+alone, once. **Remove** ends a lost phone or laptop at once; `drive.member.devices` and
+`drive.member.device.revoke` do it for a member who can't.
+
+- **What a device removes or saves over** goes where the page puts it: to the trash, or to the earlier versions.
+- **Tried with** GNOME's file tools, rclone, davfs2 and cadaver. A Mac's Finder, the Windows Explorer and a phone's apps have
+  not been tried yet. Files are not locked while a program has them open, so some programs may open them to
+  read only.
+- **A copy within the drive** is made by the device: it reads the file and sends it again.
+
 **Back up AutoPanel's store, not only the bucket,** and keep the master passphrase or the server's
 keyfile. The keys of the files are in the store, sealed by the vault: without them nobody can read
 what is in the bucket, you included.
@@ -843,7 +863,7 @@ what is in the bucket, you included.
 `drive.sweep.get` says how the bucket's clean-up stands. `drive.set '{"on": false}'` turns the drive
 off for everyone and removes nothing.
 
-**Not yet:** the drive as a network folder (WebDAV), a link for someone who has no login, showing a
+**Not yet:** a link for someone who has no login, showing a
 file in the browser.
 
 ### Calling AutoPanel from another machine: the HTTPS API
@@ -1051,7 +1071,7 @@ A deployed service is stopped by `--apply`, and its user and directory are delet
 **Next:**
 
 1. Publishing to a site straight from AutoDoc, and over the HTTPS API with a token.
-2. Mail and the admin pages as browser applications, and the drive as a network folder.
+2. Mail and the admin pages as browser applications.
 3. Health checks per upstream.
 
 ## Design principles

@@ -32,6 +32,8 @@ func (firewallModule) Name() string { return "firewall" }
 
 func (firewallModule) Errors() []module.PublicError {
 	return []module.PublicError{
+		// Before every error it can wrap: the first that matches is the one said.
+		{Err: corefw.ErrHalfOn, Code: -32290, Name: "firewall.half_on", Message: "turning the firewall on failed, and AutoPanel could not turn it off again: keep the session you have. The rules it added stay, SSH's among them, and it is turned off within two minutes of the attempt if the host can"},
 		{Err: corefw.ErrLockout, Code: -32200, Name: "firewall.lockout", Message: "the change would stop new SSH logins from your address"},
 		{Err: corefw.ErrLockoutUnknown, Code: -32201, Name: "firewall.lockout_unknown", Message: "whether SSH logins would still reach this host after the change cannot be told; do it by hand if you are sure"},
 		{Err: corefw.ErrUnmanaged, Code: -32202, Name: "firewall.unmanaged", Message: "this host's firewall is not one AutoPanel can change"},
@@ -45,8 +47,12 @@ func (firewallModule) Errors() []module.PublicError {
 		{Err: corefw.ErrBadAllow, Code: -32210, Name: "firewall.bad_allow", Message: "a rule needs tcp or udp, a port from 1 to 65535, and addresses of one family"},
 		{Err: corefw.ErrUndoArmed, Code: -32211, Name: "firewall.undo_armed", Message: "an enable is already waiting to be confirmed"},
 		{Err: corefw.ErrActive, Code: -32212, Name: "firewall.active", Message: "the firewall is already on"},
+		{Err: corefw.ErrSetOn, Code: -32292, Name: "firewall.set_on", Message: "the firewall's own settings say it is on, and it is not running, so it takes no change: turn it on here, or turn it off with sudo ufw disable"},
+		{Err: hostfirewall.ErrTool, Code: -32289, Name: "firewall.tool", Message: "the firewall manager's own tool failed, and said"},
 		{Err: hostfirewall.ErrUnsupported, Code: -32213, Name: "firewall.unsupported", Message: "this host's firewall manager is not one AutoPanel can change yet"},
 		{Err: hostfirewall.ErrNotModelled, Code: -32214, Name: "firewall.not_modelled", Message: "the rule is not one AutoPanel can write; change it with the manager's own tool"},
+		// Last: a cause that is declared says more. A time limit is none.
+		{Err: corefw.ErrUndone, Code: -32291, Name: "firewall.undone", Message: "turning the firewall on failed or took too long, and was undone: the firewall is off"},
 	}
 }
 
@@ -68,7 +74,7 @@ func (f firewallModule) Verbs() []module.Verb {
 	}
 	return []module.Verb{
 		module.Handle(admin(module.Contract{Verb: "sys.firewall.get", Public: true, Discloses: module.Plain,
-			Result: "{manager, active, default, rules: [{id, action, family, proto, from, to, source, dest, scope, service, raw, by, …}], limits}",
+			Result: "{manager, active, set_on?, default, rules: [{id, action, family, proto, from, to, source, dest, scope, service, raw, by, …}], limits}",
 			Doc:    "The host's firewall as its manager reports it, each rule with the owner AutoPanel made it for, or none."}), none(f.fw.Read)),
 		module.Handle(admin(module.Contract{Verb: "sys.firewall.allow", Mutates: true, Param: "{proto, from, to?, source?, dest?, family?, zone?}", Result: "the firewall",
 			Doc: "Allows incoming tcp or udp to a port or range, from anywhere or a source, to any address or one. The rule is the administrator's: no owner removes it."}), f.fw.Allow),

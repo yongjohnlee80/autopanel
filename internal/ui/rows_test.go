@@ -199,6 +199,16 @@ func TestActivityMakesRoom(t *testing.T) {
 	}
 }
 
+// toldOfMail waits until the session has begun and its own first read of mail's
+// state is in, so that what a test then says of mail is the last word: the
+// next read is a minute later.
+func toldOfMail(t *testing.T, h *host, s *decltest.Screen) {
+	t.Helper()
+	s.WaitFor(t, "the first word of mail", func(string) bool {
+		return onLoop(h, func() bool { return h.signedIn && !h.polling && !h.pollAgain && !h.mailAskedAt.IsZero() })
+	})
+}
+
 // TestTheMailWidgetShowsOnceMailIsSetUp: it stays in the dock without mail,
 // shows by itself once mail is set up, and stays hidden for a person who hid
 // it, until Reset the layout.
@@ -209,6 +219,7 @@ func TestTheMailWidgetShowsOnceMailIsSetUp(t *testing.T) {
 
 	h, s := openHost(t, newFakeClient(), 160, 42)
 	signIn(t, s)
+	toldOfMail(t, h, s)
 	waitRows(t, s, one, two, without)
 	up := mail.Status{SetUp: true, Bootstrapped: 1}
 	ready := func() error { h.mailSaid(up); return nil }
@@ -229,6 +240,7 @@ func TestTheMailWidgetShowsOnceMailIsSetUp(t *testing.T) {
 
 	h, s = openHost(t, newFakeClient(), 160, 42) // shown and hidden by hand before mail was there
 	signIn(t, s)
+	toldOfMail(t, h, s)
 	waitRows(t, s, one, two, without)
 	for range 2 {
 		run(t, h, func() error { return h.toggleWidgetNamed("mailWidget") })
@@ -240,6 +252,7 @@ func TestTheMailWidgetShowsOnceMailIsSetUp(t *testing.T) {
 	f := newFakeClient()
 	h, s = openHost(t, f, 160, 42)
 	signIn(t, s)
+	toldOfMail(t, h, s)
 	waitRows(t, s, one, two, without)
 	f.mu.Lock()
 	f.mail = withMail().mail
@@ -251,7 +264,11 @@ func TestTheMailWidgetShowsOnceMailIsSetUp(t *testing.T) {
 	// daemon told the first is not known of the second.
 	run(t, h, func() error { return h.toggleWidgetNamed("mailWidget") })
 	waitRows(t, s, one, two, without)
-	run(t, h, func() error { h.newSession("ana"); h.me.User = "ana"; return nil })
+	f.mu.Lock()
+	f.mail = newFakeClient().mail // the second's own poll finds no mail
+	f.mu.Unlock()
+	run(t, h, func() error { h.newSession("ana"); h.me.User = "ana"; h.pollNow(); return nil })
+	toldOfMail(t, h, s)
 	run(t, h, h.resetLayout)
 	waitRows(t, s, one, two, without)
 	run(t, h, func() error { h.mailSaid(up); return nil })

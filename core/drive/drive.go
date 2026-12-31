@@ -138,6 +138,7 @@ type Session struct {
 // Decision: docs/decisions/drive.md#the-bounds
 type Limits struct {
 	File          int64         // the largest file
+	Ahead         int64         // what is reserved past what came of an upload that did not say its size
 	Quota         int64         // what a new drive is allowed
 	Chunk         int           // plaintext bytes a chunk
 	UploadsMember int           // uploads at once, a member
@@ -160,6 +161,7 @@ type Limits struct {
 func DefaultLimits() Limits {
 	return Limits{
 		File:          5 << 30,
+		Ahead:         64 << 20,
 		Quota:         5 << 30,
 		Chunk:         format.Chunk,
 		UploadsMember: 2,
@@ -204,7 +206,7 @@ var (
 	ErrQuotaInUse     = errors.New("drive: the drive holds more than that")
 	ErrOff            = errors.New("drive: the drive is off on this host")
 	ErrNoDevice       = errors.New("drive: no such device")
-	ErrBadDevice      = errors.New("drive: a device has a name of 1 to 64 bytes, a folder you may open or none, and an end to come or none")
+	ErrBadDevice      = errors.New("drive: a device has a name of 1 to 64 letters, a folder you may open or none, and an end to come or none")
 	ErrTooManyDevices = errors.New("drive: too many devices")
 	ErrPassphrase     = errors.New("drive: that is not the passphrase")
 	ErrWait           = errors.New("drive: too many wrong passphrases; wait and try again")

@@ -23,6 +23,11 @@ type fakeHost struct {
 	previous string
 	skip     map[int]bool // ports whose allow the manager silently skips
 	failOn   string       // "allow", "default", "arm", "enable"
+	half     bool         // an enable that fails has begun to drop what no rule allows
+	stuck    bool         // turning it off fails
+	blind    bool         // it can't be read
+	dropping bool         // what no rule allows is dropped, whatever ufw says of itself
+	lockouts []string     // the steps after which no one could get in, with no timer to end it
 	calls    []string
 }
 
@@ -53,7 +58,22 @@ func (h *fakeHost) renumber() {
 	}
 }
 
+// step looks, after a change, whether someone could still get in or a timer
+// waits that turns the firewall off.
+func (h *fakeHost) step(what string) {
+	ssh := false
+	for _, r := range h.fw.Rules {
+		ssh = ssh || r.From <= 22 && 22 <= r.To
+	}
+	if h.dropping && !ssh && !h.armed {
+		h.lockouts = append(h.lockouts, what)
+	}
+}
+
 func (h *fakeHost) Read(context.Context) (sysinfo.Firewall, error) {
+	if h.blind && h.dropping {
+		return sysinfo.Firewall{}, errors.New("ufw status: exit status 1")
+	}
 	h.renumber()
 	out := h.fw
 	out.Rules = append([]sysinfo.Rule(nil), h.fw.Rules...)
@@ -62,7 +82,7 @@ func (h *fakeHost) Read(context.Context) (sysinfo.Firewall, error) {
 
 func (h *fakeHost) Allow(_ context.Context, _ sysinfo.Firewall, r sysinfo.Rule) error {
 	h.calls = append(h.calls, "allow")
-	if h.failOn == "allow" {
+	if h.failOn == "allow" || h.fw.SetOn {
 		return errors.New("exit status 1")
 	}
 	if h.skip[r.From] {
@@ -81,6 +101,7 @@ func (h *fakeHost) Allow(_ context.Context, _ sysinfo.Firewall, r sysinfo.Rule) 
 }
 
 func (h *fakeHost) Revoke(_ context.Context, _ sysinfo.Firewall, r sysinfo.Rule) error {
+	defer h.step("revoke")
 	h.calls = append(h.calls, "revoke")
 	var out []sysinfo.Rule
 	for _, x := range h.fw.Rules {
@@ -103,9 +124,14 @@ func (h *fakeHost) Default(_ context.Context, _ sysinfo.Firewall, p string) (str
 
 func (h *fakeHost) Enable(_ context.Context, _ sysinfo.Firewall, on bool) error {
 	if h.failOn == "enable" && on {
+		h.dropping = h.half
 		return errors.New("exit status 1")
 	}
-	h.fw.Active = on
+	if h.stuck && !on {
+		return errors.New("exit status 1")
+	}
+	h.fw.Active, h.dropping, h.fw.SetOn = on, on, false
+	h.step("enable")
 	return nil
 }
 
@@ -119,8 +145,13 @@ func (h *fakeHost) ArmUndo(_ context.Context, _ sysinfo.Firewall, prev string, _
 	return nil
 }
 
-func (h *fakeHost) DisarmUndo(context.Context) error { h.armed = false; return nil }
-func (h *fakeHost) UndoArmed(context.Context) bool   { return h.armed }
+func (h *fakeHost) DisarmUndo(context.Context) error {
+	h.armed = false
+	h.step("disarm")
+	return nil
+}
+
+func (h *fakeHost) UndoArmed(context.Context) bool { return h.armed }
 func (h *fakeHost) Commands(_ sysinfo.Firewall, c Change) []string {
 	var out []string
 	for range c.Allow {
@@ -134,7 +165,7 @@ func (h *fakeHost) Commands(_ sysinfo.Firewall, c Change) []string {
 
 // fire is the undo timer firing.
 func (h *fakeHost) fire() {
-	h.armed, h.fw.Active, h.fw.Default = false, false, h.previous
+	h.armed, h.fw.Active, h.fw.Default, h.dropping = false, false, h.previous, false
 }
 
 type fakeStore struct{ rows map[string]Row }
@@ -434,6 +465,83 @@ func TestAnEnableThatFailsLeavesNothing(t *testing.T) {
 		if h.fw.Active || h.fw.Default != "allow" || h.armed || len(h.fw.Rules) != 0 || len(st.rows) != 0 {
 			t.Fatalf("%s: left %+v, armed %v, rows %d", step, h.fw, h.armed, len(st.rows))
 		}
+	}
+}
+
+// TestAnEnableThatFailsHalfWayLocksNoOneOut: ufw exits with an error once it
+// has begun to drop. It is turned off before the rules and the timer go; and
+// when it can't be, or can't be seen to be off, they stay.
+func TestAnEnableThatFailsHalfWayLocksNoOneOut(t *testing.T) {
+	for what, set := range map[string]func(*fakeHost){
+		"turned off again":   func(*fakeHost) {},
+		"not turned off":     func(h *fakeHost) { h.stuck = true },
+		"not seen to be off": func(h *fakeHost) { h.stuck, h.blind = true, true },
+	} {
+		t.Run(what, func(t *testing.T) {
+			h := newFake(false)
+			h.fw.Default, h.half, h.failOn = "allow", true, "enable"
+			set(h)
+			m, _ := newModule(h, nil, nil)
+			plan, err := m.Plan(asAdmin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = m.Enable(asAdmin, EnableAsk{Plan: plan.SHA256})
+			if err == nil {
+				t.Fatal("no error")
+			}
+			if len(h.lockouts) != 0 {
+				t.Errorf("no one could get in after: %v", h.lockouts)
+			}
+			if !h.stuck {
+				if !errors.Is(err, ErrUndone) || errors.Is(err, ErrHalfOn) || h.dropping || h.armed || len(h.fw.Rules) != 0 || h.fw.Default != "allow" {
+					t.Errorf("left %+v, armed %v, dropping %v: %v", h.fw, h.armed, h.dropping, err)
+				}
+				return
+			}
+			var told *Instructed
+			if !errors.Is(err, ErrHalfOn) || !errors.As(err, &told) {
+				t.Errorf("the error = %v; want it to say the firewall may be on", err)
+			}
+			if !h.armed || len(h.fw.Rules) != 1 {
+				t.Errorf("the timer %v and %d rules; want both to stay", h.armed, len(h.fw.Rules))
+			}
+			// Turning it off by hand tries again, and stops the timer only then.
+			if _, err := m.Disable(asAdmin); err == nil || !h.armed {
+				t.Errorf("a disable that failed = %v, the timer %v; want it to stay", err, h.armed)
+			}
+			h.stuck, h.blind = false, false
+			if _, err := m.Disable(asAdmin); err != nil || h.armed || h.dropping || len(h.lockouts) != 0 {
+				t.Errorf("a disable that worked = %v, armed %v, dropping %v, %v", err, h.armed, h.dropping, h.lockouts)
+			}
+		})
+	}
+}
+
+// TestAnEnableOfOneThatIsSetToOn: its settings say on and it is not running, so
+// it takes no rule. Turning it on goes through off.
+func TestAnEnableOfOneThatIsSetToOn(t *testing.T) {
+	h := newFake(false)
+	h.fw.SetOn = true
+	m, _ := newModule(h, nil, nil)
+	plan, err := m.Plan(asAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	armed, err := m.Enable(asAdmin, EnableAsk{Plan: plan.SHA256})
+	if err != nil || !armed.Firewall.Active || armed.Firewall.SetOn || len(h.fw.Rules) != 1 || !h.armed {
+		t.Fatalf("enable = %+v, %v", armed, err)
+	}
+}
+
+// TestTurningOffOneThatIsSetToOn: it is not running, and would come up at the
+// next boot with whatever rules it has and no timer.
+func TestTurningOffOneThatIsSetToOn(t *testing.T) {
+	h := newFake(false)
+	h.fw.SetOn = true
+	m, _ := newModule(h, nil, nil)
+	if fw, err := m.Disable(asAdmin); err != nil || fw.SetOn || fw.Active {
+		t.Errorf("disable = %+v, %v; want its settings to say off", fw, err)
 	}
 }
 

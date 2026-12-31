@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"testing"
+	"testing/iotest"
 
 	"github.com/yongjohnlee80/autopanel/core/drive/format"
 )
@@ -882,5 +883,112 @@ func BenchmarkSHA256(b *testing.B) {
 	b.SetBytes(int64(len(part)))
 	for b.Loop() {
 		sha256.Sum256(part)
+	}
+}
+
+// A content whose size is known only at its end is the same format: it reads
+// back whole, by the size that came, at every edge of a chunk and a part.
+func TestAnOpenContentIsTheSameFormat(t *testing.T) {
+	for size := range 5*small + 2 {
+		plain := bytesOf(size, 3)
+		s := shape(9, 0)
+		w, err := format.NewOpen(key(1), s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Wrap(); err == nil || w.Done() {
+			t.Fatalf("%d bytes: a key before the end", size)
+		}
+		object, lengths, err := parts(w, iotest.OneByteReader(bytes.NewReader(plain)))
+		if err != nil || !w.Done() || w.Size() != int64(size) {
+			t.Fatalf("%d bytes: %v, done %v, size %d", size, err, w.Done(), w.Size())
+		}
+		s.Size = int64(size)
+		if int64(len(object)) != s.Length() {
+			t.Fatalf("%d bytes: an object of %d, want %d", size, len(object), s.Length())
+		}
+		for i, n := range lengths[:len(lengths)-1] {
+			if n != s.Part() {
+				t.Fatalf("%d bytes: part %d of %d", size, i, n)
+			}
+		}
+		wrapped, err := w.Wrap()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := format.Open(key(1), s, wrapped)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got bytes.Buffer
+		src := func(at, end int64) (io.ReadCloser, int64, error) {
+			return io.NopCloser(bytes.NewReader(object[at:end])), int64(len(object)), nil
+		}
+		if _, err := r.Copy(&got, src, 0, s.Size); err != nil || !bytes.Equal(got.Bytes(), plain) {
+			t.Fatalf("%d bytes: read back %d, %v", size, got.Len(), err)
+		}
+		s.Size++
+		if _, err := format.Open(key(1), s, wrapped); !errors.Is(err, format.ErrKey) {
+			t.Fatalf("%d bytes: opened as %d: %v", size, s.Size, err)
+		}
+	}
+	// A body that breaks seals nothing more, and gets no key.
+	broken := errors.New("the line went")
+	w, err := format.NewOpen(key(1), shape(9, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := parts(w, io.MultiReader(bytes.NewReader(bytesOf(2*small, 1)), iotest.ErrReader(broken))); !errors.Is(err, broken) {
+		t.Fatalf("a broken body: %v", err)
+	}
+	if _, err := w.Wrap(); err == nil || w.Done() {
+		t.Error("a broken body was given a key")
+	}
+}
+
+// What an open writer refuses, and what both kinds say of themselves.
+func TestWhatAWriterSaysOfItself(t *testing.T) {
+	if _, err := format.NewOpen(key(1)[:5], shape(9, 0)); !errors.Is(err, format.ErrKey) {
+		t.Errorf("a short key: %v", err)
+	}
+	if _, err := format.NewOpen(key(1), format.Shape{Format: format.Version, Content: 9}); !errors.Is(err, format.ErrShape) {
+		t.Errorf("no chunk's size: %v", err)
+	}
+	w, _, err := format.New(key(1), shape(9, small+1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Done() || w.Size() != small+1 {
+		t.Errorf("before its bytes: done %v, size %d", w.Done(), w.Size())
+	}
+	if _, _, err := parts(w, bytes.NewReader(bytesOf(small+1, 1))); err != nil || !w.Done() {
+		t.Errorf("after them: done %v, %v", w.Done(), err)
+	}
+	if _, err := w.Wrap(); !errors.Is(err, format.ErrShape) {
+		t.Errorf("its key was made at the begin: %v", err)
+	}
+	// A body that breaks inside a chunk, and just after a whole one: the same
+	// answer from then on.
+	broken := errors.New("the line went")
+	for _, n := range []int{3, small} {
+		w, err := format.NewOpen(key(1), shape(9, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := io.MultiReader(bytes.NewReader(bytesOf(n, 1)), iotest.ErrReader(broken))
+		for range 2 {
+			if _, err := w.Part(nil, body); !errors.Is(err, broken) {
+				t.Errorf("broken after %d: %v", n, err)
+			}
+		}
+	}
+	w, err = format.NewOpen(key(1), shape(9, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []error{nil, io.EOF, io.EOF} {
+		if _, err := w.Part(nil, bytes.NewReader(nil)); !errors.Is(err, want) {
+			t.Errorf("an empty body: %v, want %v", err, want)
+		}
 	}
 }

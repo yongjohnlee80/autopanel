@@ -1823,6 +1823,10 @@
         <source>error: %1</source>
         <translation>erro: %1</translation>
     </message>
+    <message id="autopanel.notice.app.otherVersion">
+        <source>AutoPanel is %1 now, and this panel is %2: close it and open it again for the new one</source>
+        <translation>O AutoPanel agora é %1, e este painel é %2: feche-o e abra de novo para ter o novo</translation>
+    </message>
     <message id="autopanel.notice.browse.cannotRead">
         <source>Cannot read %1: %2</source>
         <translation>Não foi possível ler %1: %2</translation>
@@ -1918,6 +1922,10 @@
     <message id="autopanel.notice.check.firewallPartial">
         <source>Rules outside the manager also filter: Open ports' verdicts cannot see them.</source>
         <translation>Regras fora do gerenciador também filtram: os veredictos de Portas abertas não as veem.</translation>
+    </message>
+    <message id="autopanel.notice.check.firewallSetOn">
+        <source>It would come up with whatever rules it has then, and SSH's may not be among them. System → Firewall: turn it on, which lets SSH in first, or turn it off.</source>
+        <translation>Ele subiria com as regras que tiver então, e a do SSH pode não estar entre elas. Sistema → Firewall: ligue-o, o que primeiro deixa o SSH entrar, ou desligue-o.</translation>
     </message>
     <message id="autopanel.notice.check.firewallStale">
         <source>If nothing is meant to listen there, revoke the rule in System → Firewall.</source>
@@ -2130,6 +2138,10 @@
     <message id="autopanel.notice.login.idle">
         <source>signed out after 30 minutes idle; sign in again</source>
         <translation>sessão encerrada após 30 minutos parada; entre de novo</translation>
+    </message>
+    <message id="autopanel.notice.login.lost">
+        <source>AutoPanel stopped or started again, and that ended the sign-in: sign in again</source>
+        <translation>O AutoPanel parou ou reiniciou, e isso encerrou a sessão: entre de novo</translation>
     </message>
     <message id="autopanel.notice.login.running">
         <source>another sign-in is still running; try again in a moment</source>
@@ -3378,6 +3390,10 @@
     <message id="autopanel.value.check.firewallPartial">
         <source>Something filters that this view cannot read: %1</source>
         <translation>Algo filtra que esta visão não consegue ler: %1</translation>
+    </message>
+    <message id="autopanel.value.check.firewallSetOn">
+        <source>The firewall is set to on and is not running: it comes up at the next boot</source>
+        <translation>O firewall está configurado como ligado e não está rodando: ele sobe na próxima inicialização</translation>
     </message>
     <message id="autopanel.value.check.firewallStale">
         <source>Firewall rules nothing listens behind: %1</source>

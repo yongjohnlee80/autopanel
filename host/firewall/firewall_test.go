@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -329,6 +330,10 @@ func TestCommandsForTheAdministrator(t *testing.T) {
 	if got := h.Commands(sysinfo.Firewall{Manager: "unknown"}, corefw.Change{Allow: c.Allow[:1]}); len(got) != 3 ||
 		got[0] != "with ufw: sudo ufw allow proto tcp from any to any port 993" || got[1] != "with firewalld: sudo firewall-cmd --permanent --add-port=993/tcp" {
 		t.Fatalf("unknown: %q", got)
+	}
+	off := []string{"with ufw: sudo ufw disable", "with firewalld: sudo systemctl disable --now firewalld"}
+	if got := h.Commands(sysinfo.Firewall{Manager: "unknown"}, corefw.Change{Disable: true}); !slices.Equal(got, off) {
+		t.Errorf("turning it off: %q, want %q", got, off)
 	}
 	if got := h.Commands(sysinfo.Firewall{Manager: "none"}, c); got != nil {
 		t.Fatalf("none: %q", got)

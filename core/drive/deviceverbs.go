@@ -21,6 +21,7 @@ type DeviceView struct {
 	ID     int64  `json:"id"`
 	Name   string `json:"name"`
 	Folder int64  `json:"folder"`
+	In     string `json:"folder_name,omitempty"`
 	Write  bool   `json:"write"`
 	Made   int64  `json:"made"`
 	Seen   int64  `json:"seen"`
@@ -45,7 +46,7 @@ type MemberDevice struct {
 }
 
 func (v Device) view() DeviceView {
-	return DeviceView{ID: v.ID, Name: v.Name, Folder: v.Folder, Write: v.Write, Made: v.Made, Seen: v.Seen, Ends: v.Ends}
+	return DeviceView{ID: v.ID, Name: v.Name, Folder: v.Folder, In: v.In, Write: v.Write, Made: v.Made, Seen: v.Seen, Ends: v.Ends}
 }
 
 // deviceDays is the longest a device may be given an end for: ten years.

@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	tuidecl "github.com/yongjohnlee80/golib/tui/decl"
 	"time"
 
 	"github.com/yongjohnlee80/golib/tui"
@@ -61,7 +62,7 @@ func (h *host) login(user, pass, code string) error {
 		h.refuseLogin(h.tr("autopanel.notice.login.running"))
 		return nil
 	}
-	h.signingIn = true
+	h.signingIn, h.lost = true, false
 	var me auth.Whoami
 	h.background(func(ctx context.Context) error {
 		if _, err := h.client.Login(ctx, user, pass, code); err != nil {
@@ -74,6 +75,10 @@ func (h *host) login(user, pass, code string) error {
 		h.signingIn = false
 		if err != nil {
 			h.refuseLogin(h.trf("autopanel.notice.app.error", err.Error()))
+			return
+		}
+		if h.lost { // signed in to a connection that is gone
+			h.refuseLogin(h.tr("autopanel.notice.login.lost"))
 			return
 		}
 		h.newSession(me.User)
@@ -133,13 +138,72 @@ func (h *host) checkIdle() {
 	}
 }
 
-// endSession has every answer still on its way dropped (background), and
-// what was read of mail forgotten. A change the daemon has begun goes on
-// there, and is in the audit log.
+// endSession ends what the session leaves behind. Every answer still on its
+// way is dropped (background). The dialogs and the panels close, and what they
+// and the widgets were read into is as at the start (cleanSlate): the next
+// person, or the same one in another role, begins at an empty main screen. A
+// change the daemon has begun goes on there, and is in the audit log. The
+// terminal's shells are this process's own and run on, hidden in the dock.
 func (h *host) endSession() {
 	h.session++
 	h.busy, h.polling, h.pollAgain = false, false, false
-	h.forgetMail()
+	h.clearAppPassword() // off the clipboard too, if Copy put it there; not kept, it expires at the daemon
+	h.confirmed, h.other, h.prompted, h.secreted, h.secretShort = nil, nil, nil, nil, ""
+	for _, d := range sessionDialogs {
+		_ = h.p.Call(d, "close")
+	}
+	for _, s := range panelSpecs {
+		switch {
+		case !h.panelOpen[s.key]:
+		case s.key == "terminal":
+			if !h.hidden(s.id) {
+				_ = h.p.Call(s.id, "minimize")
+			}
+		default:
+			_ = h.p.Call(s.id, "close")
+		}
+	}
+	h.cleanSlate()
+}
+
+// sessionDialogs are the dialogs that show or ask for something of a session's:
+// all but the login's own, the keys and About.
+var sessionDialogs = []string{"routeDialog", "browseDialog", "reviewDialog", "planDialog", "promptDialog",
+	"secretDialog", "totpDialog", "onceDialog", "appPasswordDialog", "dnsDialog", "confirmDialog"}
+
+// cleanSlate puts what the panels and the widgets were read into back to its
+// start. The lists are the models on screen, so they are emptied and kept.
+func (h *host) cleanSlate() {
+	mon, stk, fw, wid, brw := newMonitors(), newStacks(), newFirewallView(), newWidgets(), newBrowser()
+	form, m, acct, sit := newRouteForm(), newMailPanes(), newAccountPanes(), newSitesState()
+	fwd, tun := newForwardsState(), newTunnelsState()
+	mon.metrics, mon.audit, mon.logins, mon.ports, mon.certs = h.mon.metrics, h.mon.audit, h.mon.logins, h.mon.ports, h.mon.certs
+	stk.model, stk.logs, stk.review = h.stk.model, h.stk.logs, h.stk.review
+	fw.rules, fw.checks, fw.planM = h.fw.rules, h.fw.checks, h.fw.planM
+	wid.network, wid.stacks, wid.domains, wid.hosts, wid.ports, wid.activity, wid.mailQueue =
+		h.wid.network, h.wid.stacks, h.wid.domains, h.wid.hosts, h.wid.ports, h.wid.activity, h.wid.mailQueue
+	// the counts go on, so an older answer stays older; where it opens is the process's
+	brw.model, brw.start, brw.seq, brw.preview = h.brw.model, h.brw.start, h.brw.seq, h.brw.preview
+	form.domains, form.ports = h.form.domains, h.form.ports
+	m.domains, m.records, m.accounts, m.apps, m.server, m.dns = h.mail.domains, h.mail.records, h.mail.accounts, h.mail.apps, h.mail.server, h.mail.dns
+	acct.users, acct.tokens = h.acct.users, h.acct.tokens
+	sit.model, sit.docs = h.sit.model, h.sit.docs
+	fwd.model, tun.model = h.fwd.model, h.tun.model
+	h.mon, h.stk, h.fw, h.wid, h.brw, h.form, h.mail, h.acct, h.sit, h.fwd, h.tun = mon, stk, fw, wid, brw, form, m, acct, sit, fwd, tun
+	h.routes, h.domains, h.domainsRead, h.status = nil, nil, false, nil
+	h.mailWidgetDue, h.mailAskedAt = false, time.Time{}
+
+	vals := map[string]any{}
+	for name, v := range h.sessionState() {
+		if model, ok := v.(*tuidecl.ListModel); ok {
+			model.Reset(nil)
+			continue
+		}
+		vals[name] = v
+	}
+	_ = h.p.SetMany(vals)
+	h.renderNews()       // it is no session's
+	h.renderMailWidget() // its labels
 }
 
 // newSession begins user's session. An answer asked for in an earlier one is
@@ -150,6 +214,7 @@ func (h *host) endSession() {
 // person signing in again.
 func (h *host) newSession(user string) {
 	h.endSession()
+	h.olderSaid = false
 	h.mailWidgetOffered = false
 	h.mailWidgetByHand = h.mailWidgetByHand && user == h.me.User
 	if !h.mailWidgetByHand && !h.hidden(mailWidgetID) && h.p.Call(mailWidgetID, "toggle") == nil {
@@ -163,11 +228,18 @@ func (h *host) newSession(user string) {
 func (h *host) signOut(why string) {
 	h.signedIn = false
 	h.endSession()
-	// a secret shown once leaves the screen with its person
-	_ = h.p.Call("totpDialog", "close")
-	_ = h.p.Call("onceDialog", "close")
-	_ = h.p.SetMany(map[string]any{"App.loginError": why, "App.loginErrorShown": true, "App.totpText": "", "App.onceText": ""})
+	_ = h.p.SetMany(map[string]any{"App.loginError": why, "App.loginErrorShown": true})
 	h.promptLogin()
+}
+
+// connectionEnded signs the panel out when the service has gone: the session was
+// the connection's. What it showed leaves the screen, and the login waits for
+// the service to be back (promptLogin asks it about the vault first).
+func (h *host) connectionEnded() {
+	h.lost = h.signingIn
+	if h.signedIn {
+		h.signOut(h.tr("autopanel.notice.login.lost"))
+	}
 }
 
 // expired reports a daemon's answer that the login has ended.

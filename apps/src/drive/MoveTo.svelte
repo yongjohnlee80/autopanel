@@ -3,6 +3,7 @@
   // entry of another member's stays under the folder that was shared.
   import { onMount, untrack } from 'svelte';
   import { Folder } from './folder.js';
+  import Folders from './Folders.svelte';
 
   let { session, speech, call, question, from } = $props();
   // Its own question, taken once: a property is read anew each time, and the page
@@ -43,21 +44,7 @@
 
 <dialog {@attach open} onclose={close} aria-labelledby="move-title">
   <h2 id="move-title">{t('move_it', { name: entry.name })}</h2>
-  <ol class="way">
-    {#if entry.mine}<li><button class="link" onclick={() => folder.open({ of: '', folder: 0 })}>{t('my_files')}</button></li>{/if}
-    {#each list.path as step (step.id)}
-      <li><button class="link" onclick={() => folder.open({ of: '', folder: step.id })}><bdi>{step.name}</bdi></button></li>
-    {/each}
-  </ol>
-  {#if list.state === 'failed'}<p class="bad" role="alert">{say(list.error)}</p>{/if}
-  <ul class="rows pick">
-    {#each list.folders as f (f.id)}
-      <li><button class="link" onclick={() => folder.open({ of: '', folder: f.id })}><bdi>{f.name}</bdi></button></li>
-    {/each}
-  </ul>
-  {#if list.state === 'reading' || list.state === 'more'}<p class="hint" aria-live="polite">{t('reading')}</p>
-  {:else if list.next}<p><button class="quiet" onclick={() => folder.more()}>{t('more')}</button></p>
-  {:else if list.state === 'read' && !list.folders.length}<p class="hint">{t('no_folders')}</p>{/if}
+  <Folders {speech} {folder} {list} own={entry.mine} />
   {#if failed}<p class="bad" role="alert">{failed}</p>{/if}
   <p class="acts">
     <button class="quiet" onclick={close}>{t('cancel')}</button>

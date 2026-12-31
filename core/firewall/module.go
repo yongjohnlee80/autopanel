@@ -22,6 +22,9 @@ import (
 // The module's declared errors.
 var (
 	ErrUnmanaged    = errors.New("firewall: this host's firewall is not one AutoPanel can change; the commands to run are given")
+	ErrHalfOn       = errors.New("firewall: turning it on failed, and it could not be turned off again")
+	ErrSetOn        = errors.New("firewall: its settings say on, and it is not running")
+	ErrUndone       = errors.New("firewall: turning it on failed, and it was turned off again")
 	ErrNotApplied   = errors.New("firewall: the manager did not make the change (read back, it is not there)")
 	ErrNoSuchRule   = errors.New("firewall: no rule has that id")
 	ErrChanged      = errors.New("firewall: the host changed since the plan was made; review the new plan")
@@ -58,9 +61,10 @@ type Host interface {
 // Change is a change, as commands for the administrator: rules to allow and
 // to revoke, and whether the firewall is then turned on.
 type Change struct {
-	Allow  []sysinfo.Rule
-	Revoke []sysinfo.Rule
-	Enable bool
+	Allow   []sysinfo.Rule
+	Revoke  []sysinfo.Rule
+	Enable  bool
+	Disable bool // turn it off
 }
 
 // Use is what a port is for, as the rest of the core knows it.
@@ -787,7 +791,8 @@ type Armed struct {
 
 // Enable turns the firewall on as the plan said: the missing SSH allows, the
 // ticked ones (an owner's as its rows), the default deny, the undo timer, and
-// the enable. A step that fails undoes the ones before it.
+// the enable. A step that fails undoes the ones before it; from the enable on,
+// only once the firewall is known to be off (takeDown).
 //
 // Decision: docs/decisions/firewall.md#enabling
 func (m *Module) Enable(ctx context.Context, a EnableAsk) (Armed, error) {
@@ -853,6 +858,15 @@ func (m *Module) Enable(ctx context.Context, a EnableAsk) (Armed, error) {
 		return Armed{}, &Instructed{Err: err, Commands: m.host.Commands(fw, Change{Allow: extra, Enable: true})}
 	}
 
+	// Set to on and not running, the manager takes no rule. It is off as it is:
+	// its settings are made to say so, and it is turned on from there.
+	if fw.SetOn {
+		if err := m.host.Enable(ctx, fw, false); err != nil {
+			return Armed{}, err
+		}
+		fw.SetOn = false
+	}
+
 	var undo []func(context.Context) error
 	fail := func(err error) (Armed, error) {
 		bg := context.WithoutCancel(ctx)
@@ -900,20 +914,40 @@ func (m *Module) Enable(ctx context.Context, a EnableAsk) (Armed, error) {
 		previous = prev
 		undo = append(undo, func(ctx context.Context) error { _, err := m.host.Default(ctx, fw, prev); return err })
 	}
+	// Before the arming: one whose answer was lost can have armed it.
+	undo = append(undo, func(ctx context.Context) error {
+		if !m.host.UndoArmed(ctx) {
+			return nil
+		}
+		return m.host.DisarmUndo(ctx)
+	})
 	if err := m.host.ArmUndo(ctx, fw, previous, UndoAfter); err != nil {
 		return fail(err)
 	}
-	undo = append(undo, m.host.DisarmUndo)
+	// An enable that failed can have done a part of its work, or be at it still
+	// after a time limit: the manager may drop what no rule allows. So the
+	// firewall is turned off first, and the rules, SSH's among them, and the
+	// timer go only once it is seen to be off. If it is not, they are what is
+	// left to get in by.
+	takeDown := func(err error) (Armed, error) {
+		bg := context.WithoutCancel(ctx)
+		off := m.host.Enable(bg, fw, false)
+		now, rerr := m.host.Read(bg)
+		if off != nil || rerr != nil || now.Active {
+			m.log.Error("firewall: an enable failed, and turning it off again did too; the rules and the undo timer stay", "err", err, "off", off, "read", rerr)
+			return Armed{}, &Instructed{Err: fmt.Errorf("%w: %w", ErrHalfOn, err), Commands: m.host.Commands(fw, Change{Disable: true})}
+		}
+		return fail(fmt.Errorf("%w: %w", ErrUndone, err))
+	}
 	if err := m.host.Enable(ctx, fw, true); err != nil {
-		return fail(err)
+		return takeDown(err)
 	}
 	on, err := m.host.Read(ctx)
 	if err != nil || !on.Active {
-		_ = m.host.Enable(context.WithoutCancel(ctx), fw, false)
 		if err == nil {
 			err = ErrNotApplied
 		}
-		return fail(err)
+		return takeDown(err)
 	}
 	m.enabledBy, m.armedAt = module.LoginOf(ctx), m.now()
 	if m.enabledBy == (module.Login{}) {
@@ -968,16 +1002,20 @@ func (m *Module) Disable(ctx context.Context) (sysinfo.Firewall, error) {
 	if !managed(fw) {
 		return fw, m.unmanaged(fw, nil)
 	}
-	if m.host.UndoArmed(ctx) {
+	// Off first, the timer after: while this fails the timer is what turns it
+	// off. With one waiting it is turned off whatever the read says: an enable
+	// that failed can have left a part of itself.
+	armed := m.host.UndoArmed(ctx)
+	if fw.Active || armed || fw.SetOn { // set to on, it would come up at the next boot
+		if err := m.host.Enable(ctx, fw, false); err != nil {
+			return fw, err
+		}
+	}
+	if armed {
 		if err := m.host.DisarmUndo(ctx); err != nil {
 			return fw, err
 		}
 		m.enabledBy = module.Login{}
-	}
-	if fw.Active {
-		if err := m.host.Enable(ctx, fw, false); err != nil {
-			return fw, err
-		}
 	}
 	return m.Read(ctx)
 }
