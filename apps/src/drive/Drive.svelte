@@ -73,7 +73,7 @@
     if (done < shown) shown = done; // the list of them was cleared
     if (done === shown || (done - shown < 10 && queue.files.some((f) => f.state === State.sending || f.state === State.waiting))) return;
     shown = done;
-    if (at) folder.again();
+    if (at) folder.again(); // a long list is left as it is: a file that was sent may have been moved by now
     figures();
   }
 
@@ -131,20 +131,29 @@
     }
   }
 
-  /** Makes a change, then reads the list again. A refusal is
-   *  thrown to the question that asked, or said over the list. */
+  // What a change leaves in the list that is shown.
+  function leaves(verb, param, entry) {
+    const gone = ['drive.node.trash', 'drive.node.purge'].includes(verb) || (verb === 'drive.node.move' && (param.to ?? 0) !== at?.folder) || at?.of === 'trash';
+    return gone ? { drop: param.id } : { put: [entry] };
+  }
+
+  /** Makes a change, then shows it in the list. A refusal is thrown to the question
+   *  that asked, or said over the list. One that is answered when another list is
+   *  shown is not told of there. */
   async function change(verb, param, words, thrown = false) {
     failed = '';
+    const from = at;
+    let entry;
     try {
-      await call(verb, param);
+      entry = await call(verb, param);
     } catch (e) {
       if (thrown) throw e;
       failed = say(e);
       return false;
     }
-    told = words;
-    await Promise.all([folder.again(), ...(verb === 'drive.node.purge' ? [figures()] : [])]);
-    return true;
+    if (at === from) told = words;
+    await Promise.all([folder.again(at === from ? leaves(verb, param, entry) : {}), ...(verb === 'drive.node.purge' ? [figures()] : [])]);
+    return at === from;
   }
 
   async function trash(entry) {
