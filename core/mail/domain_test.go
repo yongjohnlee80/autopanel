@@ -1797,6 +1797,26 @@ func TestAKeyListedAgainIsKept(t *testing.T) {
 type hiddenKeys struct {
 	provider.Server
 	hide map[string]bool // by selector
+	// onStage, when set, is asked before a key's stage is changed and after:
+	// an error is what the core is answered.
+	onStage func(to provider.DKIMStage, done bool) error
+	faults  int // the passes that failed, when a test makes them
+	faulty  bool
+}
+
+func (h *hiddenKeys) SetDKIMStage(ctx context.Context, id string, to provider.DKIMStage) error {
+	if h.onStage != nil {
+		if err := h.onStage(to, false); err != nil {
+			return err
+		}
+	}
+	if err := h.Server.SetDKIMStage(ctx, id, to); err != nil {
+		return err
+	}
+	if h.onStage != nil {
+		return h.onStage(to, true)
+	}
+	return nil
 }
 
 func (h *hiddenKeys) DKIMKeys(ctx context.Context) ([]provider.DKIMKey, error) {
@@ -1851,8 +1871,14 @@ func rotateHidden(t *testing.T) (h *hiddenKeys, id string, st *fakeStore, step f
 			for _, k := range ks {
 				zone = append(zone, Record{Name: k.Selector + "._domainkey.example.org", Type: "TXT", Value: "v=DKIM1; k=x; p=KEY" + k.Selector})
 			}
-			if publish, err = m.rotate(context.Background(), h, "example.org", id, zone); err != nil {
+			got, err := m.rotate(context.Background(), h, "example.org", id, zone)
+			switch {
+			case err != nil && h.faulty: // the pass keeps every record as it was
+				h.faults++
+			case err != nil:
 				t.Fatal(err)
+			default:
+				publish = got
 			}
 		}
 		slices.Sort(publish)
@@ -1950,5 +1976,79 @@ func TestAnAbsenceIsCountedPassByPass(t *testing.T) {
 	u.forget("")
 	if len(u.at) != 0 {
 		t.Errorf("after mail is removed: %v", u.at)
+	}
+}
+
+// TestAFaultAtTheStopKeepsTheRecordItsWeek: the pass that stops a returned key
+// is broken off, by the store or by the server, before the change or after.
+// Whichever it is, the key's record is published for a week from the last hour
+// the key signed, though it was first retired long before; and it stops.
+func TestAFaultAtTheStopKeepsTheRecordItsWeek(t *testing.T) {
+	broken := errors.New("broken off")
+	for _, at := range []string{"the store refuses the week", "the server refuses", "the server's answer is lost"} {
+		t.Run(at, func(t *testing.T) {
+			h, id, st, step, resolving := rotateHidden(t)
+			step(3)
+			old := signingAt(t, h.Server, id)
+			*resolving = false
+			h.hide[old[0]], h.hide[old[1]] = true, true
+			step(1)
+			clear(h.hide)
+			step(int(retireAfter/time.Hour) + 24) // retired for longer than a week, and signing
+			if got := signingAt(t, h.Server, id); !slices.Equal(got, old) {
+				t.Fatalf("the test did not make its state: the server signs with %v", got)
+			}
+
+			h.faulty = true
+			once := func() error {
+				if h.faults > 0 {
+					return nil
+				}
+				return broken
+			}
+			switch at {
+			case "the store refuses the week":
+				st.putHook = func(_ string, r DKIMRow) error {
+					if r.Selector == old[0] {
+						return once()
+					}
+					return nil
+				}
+			default:
+				h.onStage = func(to provider.DKIMStage, done bool) error {
+					if to == provider.Retiring && done == (at == "the server's answer is lost") {
+						return once()
+					}
+					return nil
+				}
+			}
+			*resolving = true
+			published := old
+			sinceStop := -1 // hours since the first pass that found old[0] stopped
+			for hour := range 2 * int(retireAfter/time.Hour) {
+				if got := step(1); got != nil {
+					published = got
+				}
+				if slices.Contains(signingAt(t, h.Server, id), old[0]) {
+					if !slices.Contains(published, old[0]) {
+						t.Fatalf("hour %d: the key signs and its record is let go", hour)
+					}
+					continue
+				}
+				sinceStop++
+				if sinceStop < int(retireAfter/time.Hour)-1 && !slices.Contains(published, old[0]) {
+					t.Fatalf("its record is let go %d hours after it stopped", sinceStop)
+				}
+			}
+			if h.faults != 1 {
+				t.Fatalf("%d passes failed; the test makes one", h.faults)
+			}
+			if sinceStop < 0 || slices.Contains(published, old[0]) {
+				t.Errorf("at the end: stopped %v, published %v", sinceStop >= 0, published)
+			}
+			if got := signingAt(t, h.Server, id); len(got) != 2 {
+				t.Errorf("at the end the server signs with %v", got)
+			}
+		})
 	}
 }

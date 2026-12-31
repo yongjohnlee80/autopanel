@@ -374,11 +374,14 @@ func (m *Module) rotateSaying(ctx context.Context, c provider.Server, domain, do
 			if !wholePair(signs) {
 				continue
 			}
-			if err := stage(r.Selector, provider.Retiring); err != nil {
-				return nil, err
-			}
+			// The week is written before the server is told: a store that
+			// refuses it leaves the key signing, to be told by the next pass,
+			// and a server that refuses has its week written anew then.
 			r.Since = now.Unix()
 			if err := m.store.PutDKIM(ctx, domain, r); err != nil {
+				return nil, err
+			}
+			if err := stage(r.Selector, provider.Retiring); err != nil {
 				return nil, err
 			}
 			continue
