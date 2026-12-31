@@ -246,6 +246,7 @@ row: a container's row on that service, a stack's row on the whole stack.
 | Restart | `e` | restart it |
 | Logs | `o` | its newest log lines |
 | Pull and deploy | `u` | pull its images again, bring up what changed, and take it back if it does not come up |
+| Registry | `i` | set or forget the user and the secret its images are pulled from a private registry with |
 | Update from source | `s` | review its folder as it is now; confirmed, it is copied over the definition and applied |
 | Remove… | `r` | remove the stack, after asking: keep its directory and data, as root's, or delete them |
 

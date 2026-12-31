@@ -371,6 +371,30 @@ is a second one. And data the new image changed is not changed back.
 **In the code:** `core/services/deploy.go`, `store/services.go` (`EndDeploy`), `host/services/host.go`
 (`Seen`, `Keep`); `core/services/deploy_test.go`.
 
+## A private registry's credential is the stack's
+
+**Decided:** `services.registry.set` keeps the user and the secret a stack's images are pulled from
+a private registry with. They are sealed in the vault under the stack's name, given to that stack's
+pulls of that registry and to nothing else, and gone when the stack is removed. No verb answers the
+secret, the review names the registry only, and no definition can refer to it.
+
+**It can be set as soon as the definition is there,** before the stack is added: its first apply
+pulls.
+
+**How Podman is given it:** as a file for that one pull, in the runtime directory of the stack's
+user, which is memory. Only that user reads it. The pull is a unit of that user's systemd, and the
+unit takes the file away as it ends, so it goes also when the core stopped in the pull. Nothing is
+written into Podman's own configuration.
+
+**With the vault locked nothing private is pulled,** and a deploy says so and changes nothing. The
+containers need no credential to start: they run images that are there.
+
+**From the command line the secret comes on stdin,** `autopanel --call services.registry.set - <
+param.json`, as a command line is kept by process listings and the shell's history.
+
+**In the code:** `core/services/registry.go`, `app/registry.go`, `host/services/host.go` (`pull`,
+`authFile`).
+
 ## A stop is remembered
 
 **Decided:** a service stopped through AutoPanel stays stopped across a boot, whatever its

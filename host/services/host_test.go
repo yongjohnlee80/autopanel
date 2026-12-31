@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -673,5 +675,22 @@ func TestInstalledTakesPlainFilesOnly(t *testing.T) {
 	got, err := h.Installed(context.Background(), "shop", []string{"units/plain", "units/fifo", "units/link", "units/large", "units/none"})
 	if err != nil || !reflect.DeepEqual(got, map[string]string{"units/plain": "[Unit]\n"}) {
 		t.Errorf("Installed = %v, %v; want the plain file alone", got, err)
+	}
+}
+
+func TestAuthJSON(t *testing.T) {
+	b, err := authJSON("localhost:5000", services.Credential{User: "bob", Secret: `s"3:c`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Auths map[string]struct{ Auth string }
+	}
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(got.Auths["localhost:5000"].Auth)
+	if err != nil || string(raw) != `bob:s"3:c` || len(got.Auths) != 1 {
+		t.Errorf("the file = %q, %v", raw, err)
 	}
 }

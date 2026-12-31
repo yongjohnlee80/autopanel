@@ -125,13 +125,14 @@ type host struct {
 	pollAgain bool          // a widget was shown while a poll was under way: another follows it
 	polled    bool          // the poller runs
 
-	confirmed   func() error       // what Yes in the confirmation runs
-	other       func() error       // what its third button runs, when it has one
-	prompted    func(string) error // what OK in the prompt runs, with the text
-	secreted    func(string)       // what OK in the password dialog runs, with the password
-	secretShort string             // the message for a text too short to be it
-	appShown    *shownAppPassword  // the app password whose dialog is open: Done keeps it, Cancel revokes it
-	busy        bool               // a change is in flight
+	confirmed            func() error       // what Yes in the confirmation runs
+	other                func() error       // what its third button runs, when it has one
+	prompted             func(string) error // what OK in the prompt runs, with the text
+	secreted             func(string)       // what OK in the password dialog runs, with the password
+	secretShort          string             // the message for a text too short to be it
+	secretMin, secretMax int                // the lengths the password dialog takes
+	appShown             *shownAppPassword  // the app password whose dialog is open: Done keeps it, Cancel revokes it
+	busy                 bool               // a change is in flight
 
 	me         auth.Whoami // who is logged in
 	lastAction time.Time   // the person's last command, for the idle limit

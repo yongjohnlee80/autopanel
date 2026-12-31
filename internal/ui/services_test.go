@@ -233,6 +233,25 @@ func (f *fakeClient) ResolveDeploy(_ context.Context, name string, keep bool) (s
 	return services.DeployView{Name: strings.TrimSuffix(name, " keep"), ID: "d1", Outcome: services.DeployRunning}, nil
 }
 
+func (f *fakeClient) SetRegistry(_ context.Context, stack, registry, user, secret string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.resolves = append(f.resolves, strings.Join([]string{"set", stack, registry, user, secret}, " "))
+	for i := range f.stacks {
+		if f.stacks[i].Name == stack {
+			f.stacks[i].Registries = []string{registry}
+		}
+	}
+	return nil
+}
+
+func (f *fakeClient) RemoveRegistry(_ context.Context, stack, registry string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.resolves = append(f.resolves, strings.Join([]string{"forget", stack, registry}, " "))
+	return nil
+}
+
 func (f *fakeClient) StackUnit(_ context.Context, action, name, service string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -604,6 +623,50 @@ func TestADeploysEndIsShown(t *testing.T) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	same(t, "resolves", f.resolves, []string{"web keep"})
+}
+
+// TestARegistrysCredentialIsAskedFor: the registry, the user and the secret,
+// which is never on the screen; and one that is kept can be forgotten.
+func TestARegistrysCredentialIsAskedFor(t *testing.T) {
+	f := withStacks()
+	s := start(t, f)
+	openStacks(t, s, "prepared, not started")
+	s.Keys(t, decltest.Rune('j'), decltest.Rune('j')) // web
+	waitFact(t, s, "Stack", "web")
+	s.Keys(t, decltest.Rune('i'))
+	s.WaitForText(t, "The registry, as the image names it")
+	for range 40 {
+		s.Keys(t, backspace)
+	}
+	s.Keys(t, decltest.Type("https://ghcr.io")...)
+	s.Keys(t, enter)
+	s.WaitForText(t, "a registry is a host")
+	for range 40 {
+		s.Keys(t, backspace)
+	}
+	s.Keys(t, decltest.Type("GHCR.io")...)
+	s.Keys(t, enter)
+	s.WaitForText(t, "The user it is pulled as")
+	s.Keys(t, decltest.Type("bob")...)
+	s.Keys(t, enter)
+	s.WaitForText(t, "The secret of bob at ghcr.io")
+	s.Keys(t, decltest.Type("s3cret")...)
+	if strings.Contains(s.String(), "s3cret") {
+		t.Fatal("the secret is on the screen")
+	}
+	s.Keys(t, enter)
+	s.WaitForText(t, "the credential for ghcr.io is kept")
+	waitFact(t, s, "Registries", "ghcr.io")
+
+	s.Keys(t, decltest.Rune('i'))
+	s.WaitForText(t, "The registry, as the image names it")
+	s.Keys(t, enter)
+	s.WaitForText(t, "web has a credential for ghcr.io")
+	s.Keys(t, decltest.Rune('f'))
+	s.WaitForText(t, "the credential for ghcr.io is forgotten")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	same(t, "asks", f.resolves, []string{"set web ghcr.io bob s3cret", "forget web ghcr.io"})
 }
 
 // TestUpdateFromSource: a stack whose source changed is marked, and Update

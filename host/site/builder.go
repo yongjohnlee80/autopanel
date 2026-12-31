@@ -34,7 +34,7 @@ const (
 type Runner interface {
 	EnsureUser(ctx context.Context, name string) error
 	HasImage(ctx context.Context, name, ref string) (bool, error)
-	Pull(ctx context.Context, name, ref string) (string, error)
+	Pull(ctx context.Context, name, ref string, c *services.Credential) (string, error)
 	Transient(ctx context.Context, name string, props []string, argv ...string) ([]byte, error)
 }
 
@@ -65,7 +65,7 @@ func (b Builder) Prepare(ctx context.Context) error {
 	if err != nil || has {
 		return err
 	}
-	got, err := b.Host.Pull(ctx, BuilderStack, b.Image)
+	got, err := b.Host.Pull(ctx, BuilderStack, b.Image, nil)
 	if err != nil {
 		return err
 	}

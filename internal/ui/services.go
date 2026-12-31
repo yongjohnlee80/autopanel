@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -306,6 +307,9 @@ func stackDetail(w wording, v services.View, service string) string {
 		deploy := lastDeploy(w, v)
 		if v.Deploy != nil && v.Deploy.Why != "" {
 			deploy += ": " + v.Deploy.Why
+		}
+		if len(v.Registries) > 0 {
+			lines = append(lines, [2]string{"autopanel.label.stack.registries", strings.Join(v.Registries, ", ")})
 		}
 		lines = append(lines, sourceLines(w, v)...)
 		return facts(w, append(lines, [2]string{"autopanel.label.stack.deploy", deploy})...)
@@ -1074,6 +1078,66 @@ func lastDeploy(w wording, v services.View) string {
 		return "-"
 	}
 	return w.tr("autopanel.value.stacks." + deployKey(*v.Deploy))
+}
+
+// registryOf asks for the credential the images of the stack at row are pulled
+// from a private registry with: the registry, the user, and the secret in the
+// dialog that shows none of it. One it has already can be taken away instead.
+func (h *host) registryOf(row int) error {
+	v, _, ok := h.stackAt(row)
+	if !ok {
+		return nil
+	}
+	name, first := v.Name, ""
+	for _, c := range v.Containers {
+		if r, _, found := strings.Cut(c.Image, "/"); found && (first == "" || first == "docker.io") {
+			first = r
+		}
+	}
+	if len(v.Registries) > 0 {
+		first = v.Registries[0]
+	}
+	return h.prompt("autopanel.title.prompt.registry", "autopanel.label.prompt.registry", first, func(text string) error {
+		registry := strings.ToLower(strings.TrimSpace(text))
+		if !services.ValidRegistry(registry) {
+			h.promptRefused(h.tr("autopanel.notice.stacks.badRegistry"))
+			return nil
+		}
+		h.promptDone()
+		if !slices.Contains(v.Registries, registry) {
+			return h.registryUser(name, registry)
+		}
+		return h.askOr("autopanel.title.prompt.registry", h.trf("autopanel.question.stacks.registry", name, registry), "autopanel.button.confirm.forget",
+			func() error {
+				h.stackChange("autopanel.notice.stacks.registryGone", registry, func(ctx context.Context) error {
+					return h.client.RemoveRegistry(ctx, name, registry)
+				})
+				return nil
+			}, func() error { return h.registryUser(name, registry) })
+	})
+}
+
+func (h *host) registryUser(name, registry string) error {
+	return h.prompt("autopanel.title.prompt.registry", "autopanel.label.prompt.registryUser", "", func(text string) error {
+		user := strings.TrimSpace(text)
+		if user == "" || strings.Contains(user, ":") {
+			h.promptRefused(h.tr("autopanel.notice.stacks.badRegistryUser"))
+			return nil
+		}
+		h.promptDone()
+		err := h.askSecret(h.tr("autopanel.title.prompt.registry"), h.trf("autopanel.label.prompt.registrySecret", user, registry), func(secret string) {
+			h.background(func(ctx context.Context) error { return h.client.SetRegistry(ctx, name, registry, user, secret) }, func(err error) {
+				h.busy = false
+				h.secretAnswered(err, func() {
+					h.say(h.trf("autopanel.notice.stacks.registrySet", registry, name))
+					h.loadStacks()
+				})
+			})
+		})
+		// It is the registry's to say what its secrets are like.
+		h.secretShort, h.secretMin, h.secretMax = "autopanel.notice.stacks.badRegistrySecret", 1, 8192
+		return err
+	})
 }
 
 // removeStack asks before removing the stack at row: No, Remove, or Remove

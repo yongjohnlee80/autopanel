@@ -15,6 +15,10 @@
         <source>&amp;Up</source>
         <translation>위로(&amp;u)</translation>
     </message>
+    <message id="autopanel.button.confirm.forget">
+        <source>&amp;Forget it</source>
+        <translation>잊기(&amp;f)</translation>
+    </message>
     <message id="autopanel.button.confirm.keepUnits">
         <source>&amp;Keep as installed</source>
         <translation>설치된 대로 유지(&amp;k)</translation>
@@ -222,6 +226,10 @@
     <message id="autopanel.button.stacks.pull">
         <source>P&amp;ull and deploy</source>
         <translation>가져와서 배포(&amp;u)</translation>
+    </message>
+    <message id="autopanel.button.stacks.registry">
+        <source>Reg&amp;istry…</source>
+        <translation>레지스트리(&amp;i)…</translation>
     </message>
     <message id="autopanel.button.stacks.remove">
         <source>&amp;Remove…</source>
@@ -634,6 +642,10 @@
     <message id="autopanel.key.stacks.pull">
         <source>pull its images and deploy what moved</source>
         <translation>이미지를 가져와 바뀐 것을 배포</translation>
+    </message>
+    <message id="autopanel.key.stacks.registry">
+        <source>the user and the secret of a private registry</source>
+        <translation>비공개 레지스트리의 사용자와 비밀값</translation>
     </message>
     <message id="autopanel.key.stacks.remove">
         <source>remove the stack, after asking</source>
@@ -1247,6 +1259,18 @@
         <source>Your passphrase now</source>
         <translation>현재 암호 문구</translation>
     </message>
+    <message id="autopanel.label.prompt.registry">
+        <source>The registry, as the image names it:</source>
+        <translation>이미지 이름에 있는 레지스트리:</translation>
+    </message>
+    <message id="autopanel.label.prompt.registrySecret">
+        <source>The secret of %1 at %2: a token that may only read, when the registry has them:</source>
+        <translation>%2에서 %1의 비밀값(있다면 읽기 전용 토큰):</translation>
+    </message>
+    <message id="autopanel.label.prompt.registryUser">
+        <source>The user it is pulled as:</source>
+        <translation>가져올 때 쓰는 사용자:</translation>
+    </message>
     <message id="autopanel.label.prompt.stackName">
         <source>The stack's name: a lower-case letter, then letters, digits and hyphens.</source>
         <translation>스택 이름: 소문자로 시작하고, 문자·숫자·하이픈을 씁니다.</translation>
@@ -1410,6 +1434,10 @@
     <message id="autopanel.label.stack.ports">
         <source>Ports</source>
         <translation>포트</translation>
+    </message>
+    <message id="autopanel.label.stack.registries">
+        <source>Registries</source>
+        <translation>레지스트리</translation>
     </message>
     <message id="autopanel.label.stack.restarts">
         <source>Restarts</source>
@@ -2375,6 +2403,18 @@
         <source>%1 is applied</source>
         <translation>%1을(를) 적용했습니다</translation>
     </message>
+    <message id="autopanel.notice.stacks.badRegistry">
+        <source>a registry is a host, with its port when it has one, such as ghcr.io</source>
+        <translation>레지스트리는 호스트이며 필요하면 포트를 붙입니다. 예: ghcr.io</translation>
+    </message>
+    <message id="autopanel.notice.stacks.badRegistrySecret">
+        <source>enter the secret, 8192 characters at most</source>
+        <translation>비밀값을 입력하십시오. 8192자까지입니다</translation>
+    </message>
+    <message id="autopanel.notice.stacks.badRegistryUser">
+        <source>enter the user's name; it has no colon</source>
+        <translation>사용자 이름을 입력하십시오. 콜론은 쓸 수 없습니다</translation>
+    </message>
     <message id="autopanel.notice.stacks.deployBack">
         <source>%1 was taken back, and the images before run again: %2</source>
         <translation>%1을(를) 되돌려 이전 이미지가 다시 실행 중입니다: %2</translation>
@@ -2422,6 +2462,14 @@
     <message id="autopanel.notice.stacks.purgeDone">
         <source>%1 removed, with its directory</source>
         <translation>%1을(를) 디렉터리까지 제거했습니다</translation>
+    </message>
+    <message id="autopanel.notice.stacks.registryGone">
+        <source>the credential for %1 is forgotten</source>
+        <translation>%1의 자격 증명을 잊었습니다</translation>
+    </message>
+    <message id="autopanel.notice.stacks.registrySet">
+        <source>the credential for %1 is kept, sealed, for %2</source>
+        <translation>%1의 자격 증명을 %2용으로 봉인해 보관했습니다</translation>
     </message>
     <message id="autopanel.notice.stacks.reimported">
         <source>%1: its source is read again. Nothing is copied yet. Review it to apply it.</source>
@@ -2558,6 +2606,10 @@
     <message id="autopanel.question.routes.remove">
         <source>Remove route %1?</source>
         <translation>라우트 %1을(를) 제거할까요?</translation>
+    </message>
+    <message id="autopanel.question.stacks.registry">
+        <source>%1 has a credential for %2. Yes sets another in its place. Forget it takes it away: images there are then pulled as nobody.</source>
+        <translation>%1에는 %2의 자격 증명이 있습니다. 예는 다른 것으로 바꿉니다. 잊기는 없애며, 그 뒤로는 익명으로 이미지를 가져옵니다.</translation>
     </message>
     <message id="autopanel.question.stacks.remove">
         <source>Remove %1? Its containers stop, and its units and its user %2 are deleted. Remove keeps its directory, with its data, owned by root; Remove with its directory deletes that too. The folder it was imported from is not touched.</source>
@@ -2830,6 +2882,10 @@
     <message id="autopanel.tip.stacks.pull">
         <source>Pull the images again and bring up what changed; what does not come up is taken back</source>
         <translation>이미지를 다시 가져와 바뀐 것을 올리고, 올라오지 않으면 이전 이미지로 되돌립니다</translation>
+    </message>
+    <message id="autopanel.tip.stacks.registry">
+        <source>Set or forget the user and the secret its images are pulled from a private registry with</source>
+        <translation>비공개 레지스트리에서 이미지를 가져올 사용자와 비밀값을 정하거나 잊습니다</translation>
     </message>
     <message id="autopanel.tip.stacks.remove">
         <source>Remove the selected stack</source>
@@ -3274,6 +3330,10 @@
     <message id="autopanel.title.prompt.passphrase">
         <source>Change your passphrase</source>
         <translation>암호 문구 바꾸기</translation>
+    </message>
+    <message id="autopanel.title.prompt.registry">
+        <source>Private registry</source>
+        <translation>비공개 레지스트리</translation>
     </message>
     <message id="autopanel.title.prompt.tokenDays">
         <source>Token lifetime</source>

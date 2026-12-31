@@ -158,7 +158,7 @@ type Host interface {
 	// HasImage reports whether the stack's user holds the image ref.
 	HasImage(ctx context.Context, name, ref string) (bool, error)
 	// Pull pulls ref as the stack's user and answers the digest it resolved.
-	Pull(ctx context.Context, name, ref string) (digest string, err error)
+	Pull(ctx context.Context, name, ref string, c *Credential) (digest string, err error)
 	Start(ctx context.Context, name string, units []string) error
 	Stop(ctx context.Context, name string, units []string) error
 	Restart(ctx context.Context, name string, units []string) error
@@ -182,7 +182,7 @@ type Host interface {
 	// a name of AutoPanel's, so that they are found there when their tag has
 	// moved and a prune leaves them; the images kept before and not among them
 	// are let go.
-	Keep(ctx context.Context, name string, images []string) error
+	Keep(ctx context.Context, name string, images []string, creds Creds) error
 	// Listening are the host's listening sockets that the stack's own user,
 	// and the ids under it, do not hold.
 	Listening(ctx context.Context, name string) ([]PortUse, error)
@@ -294,7 +294,9 @@ type Module struct {
 	pace    pace
 	audit   Auditor
 	limits  Limits
-	log     *slog.Logger
+
+	registries Registries // the credentials of private registries; nil: none
+	log        *slog.Logger
 }
 
 // Firewall is the core's firewall as an owner of rules uses it.
@@ -355,6 +357,9 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrDeploying, Code: -32282, Name: "services.deploying", Message: "a deploy of the stack is under way, or was not put back: services.deploy.get says which, and services.deploy.resolve ends the second"},
 		{Err: ErrNoDeploy, Code: -32283, Name: "services.no_deploy", Message: "the stack has no such deploy"},
 		{Err: ErrBadWait, Code: -32284, Name: "services.bad_wait", Message: "a deploy waits for a service between 30 and 600 seconds"},
+		{Err: ErrBadCredential, Code: -32286, Name: "services.bad_credential", Message: "a registry is a host, with its port when it has one, such as ghcr.io; its credential is a user's name with no colon, and a secret"},
+		{Err: ErrNoCredential, Code: -32287, Name: "services.no_credential", Message: "the stack has no credential for that registry"},
+		{Err: ErrVaultLocked, Code: -32288, Name: "services.vault_locked", Message: "the vault is locked: log in with the master passphrase first"},
 		{Err: ErrSealed, Code: -32220, Name: "services.sealed", Message: "a sealed value the definition names cannot be read: the vault is locked, or it holds no such value"},
 	}
 }
@@ -377,6 +382,7 @@ type View struct {
 	Source     *SourceView `json:"source,omitempty"` // where it was imported from, and whether that changed since
 	Containers []Container `json:"containers"`
 	Deploy     *DeployView `json:"deploy,omitempty"`        // the deploy under way, or the last
+	Registries []string    `json:"registries,omitempty"`    // the private registries it has a credential for
 	Tokens     int         `json:"deploy_tokens,omitempty"` // the tokens that may deploy it alone, and go when it is removed
 }
 
@@ -455,7 +461,7 @@ type Folder struct {
 }
 
 const (
-	viewShape   = "{name, state, step, user, sha256, changed, source?: {path, imported_at, state}, containers: [{service, image, digest, ports: [{proto, from, to}], stopped, health, active, sub, memory_bytes, restarts, since, cpu_nanos}], deploy?: " + deployShape + ", deploy_tokens?}"
+	viewShape   = "{name, state, step, user, sha256, changed, source?: {path, imported_at, state}, containers: [{service, image, digest, ports: [{proto, from, to}], stopped, health, active, sub, memory_bytes, restarts, since, cpu_nanos}], deploy?: " + deployShape + ", deploy_tokens?, registries?: [string]}"
 	deployShape = "{name, id, outcome, services?: [{service, image, was, now}], why?}"
 	deploy      = "services.deploy"
 	// reviewShape is a review, as services.check and services.source.check answer it.
@@ -489,6 +495,12 @@ func (m *Module) Verbs() []module.Verb {
 			Doc: "Ends a deploy that was not put back: tries the way back again, or with keep records the units that are installed as the stack's."}, m.resolve),
 		module.Handle(module.Contract{Verb: "services.pull", Since: 4, Param: "{name, service?}", Result: deployShape, Mutates: true, Privileged: true, Right: deploy,
 			Doc: "services.deploy by its older name. Before protocol 17 it answered the stack, once its containers had been told to restart."}, m.pull),
+		module.Handle(module.Contract{Verb: "services.registry.set", Since: 17, Param: "{name, registry, user, secret}", Mutates: true, Privileged: true, Right: deploy,
+			Doc: "Keeps, sealed, the user and the secret a stack's images are pulled from a private registry with, in place of the one it had. From the command line give the param on stdin (autopanel --call services.registry.set - < param.json), so that the secret is on no command line. It goes when the stack is removed."}, m.registrySet),
+		module.Handle(module.Contract{Verb: "services.registry.list", Since: 17, Param: "{name}", Result: "[{registry, user?}]",
+			Doc: "The registries a stack has a credential for, and as which user; never a secret. The user is left out while the vault is locked."}, m.registryList),
+		module.Handle(module.Contract{Verb: "services.registry.remove", Since: 17, Param: "{name, registry}", Mutates: true, Privileged: true, Right: deploy,
+			Doc: "Forgets a stack's credential for a registry."}, m.registryRemove),
 		module.Handle(module.Contract{Verb: "services.browse", Since: 5, Param: "{path}", Result: "{path, stack, entries: [{name, kind, size, stack}], truncated}",
 			Doc: "A folder of the host, for the file browser: its entries, folders first, each folder saying whether it holds a compose.yaml. A link is listed, never followed."}, m.browse),
 		module.Handle(module.Contract{Verb: "services.preview", Since: 5, Param: "{path}", Result: "{path, text, masked, cut}",
@@ -568,6 +580,11 @@ func (m *Module) available(ctx context.Context, _ struct{}) ([]Folder, error) {
 // container "unknown": the row is still worth showing.
 func (m *Module) view(ctx context.Context, s Service) View {
 	v := View{Name: s.Name, State: string(s.State), User: UserOf(s.Name), SHA256: s.Applied.Manifest.SHA256, Containers: []Container{}, Deploy: s.deployed(), Tokens: s.Tokens}
+	if m.registries != nil {
+		if of, err := m.registries.Of(ctx); err == nil {
+			v.Registries = of[s.Name]
+		}
+	}
 	m.mu.Lock()
 	busy := m.busy[s.Name]
 	m.mu.Unlock()
@@ -883,6 +900,9 @@ func (m *Module) removeStack(ctx context.Context, p Remove) error {
 	}
 	if err := m.host.Uninstall(ctx, svc.Name, p.Purge); err != nil {
 		return fmt.Errorf("services: removing %s: %w", svc.Name, err)
+	}
+	if err := m.dropCredentials(ctx, svc.Name); err != nil {
+		return err
 	}
 	return m.store.Remove(ctx, svc.Name)
 }

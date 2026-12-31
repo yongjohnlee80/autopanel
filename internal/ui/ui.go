@@ -285,6 +285,10 @@ type Client interface {
 	DeployStack(ctx context.Context, name, service string) (services.DeployView, error)
 	StackDeploy(ctx context.Context, name, id string) (services.DeployView, error)
 	ResolveDeploy(ctx context.Context, name string, keep bool) (services.DeployView, error)
+	// SetRegistry keeps the user and the secret a stack's images are pulled
+	// from a private registry with; RemoveRegistry forgets them.
+	SetRegistry(ctx context.Context, stack, registry, user, secret string) error
+	RemoveRegistry(ctx context.Context, stack, registry string) error
 	// StackUnit starts, stops or restarts a stack, or one service of it:
 	// action is "start", "stop" or "restart", and service is "" for all.
 	StackUnit(ctx context.Context, action, name, service string) error

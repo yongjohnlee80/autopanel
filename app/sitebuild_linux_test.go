@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yongjohnlee80/autopanel/core/services"
 	coresite "github.com/yongjohnlee80/autopanel/core/site"
 	hostsite "github.com/yongjohnlee80/autopanel/host/site"
 )
@@ -71,7 +72,9 @@ func (h *onceBrokenHost) HasImage(context.Context, string, string) (bool, error)
 	}
 	return true, nil
 }
-func (h *onceBrokenHost) Pull(context.Context, string, string) (string, error) { return "", nil }
+func (h *onceBrokenHost) Pull(context.Context, string, string, *services.Credential) (string, error) {
+	return "", nil
+}
 func (h *onceBrokenHost) Transient(context.Context, string, []string, ...string) ([]byte, error) {
 	return nil, nil
 }

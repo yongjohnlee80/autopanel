@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yongjohnlee80/autopanel/core/services"
 	hostservices "github.com/yongjohnlee80/autopanel/host/services"
 )
 
@@ -33,7 +34,7 @@ func (f *fakeHost) EnsureUser(_ context.Context, name string) error {
 	return nil
 }
 func (f *fakeHost) HasImage(context.Context, string, string) (bool, error) { return f.has, nil }
-func (f *fakeHost) Pull(_ context.Context, _, ref string) (string, error) {
+func (f *fakeHost) Pull(_ context.Context, _, ref string, _ *services.Credential) (string, error) {
 	f.pulled = ref
 	return f.digest, nil
 }

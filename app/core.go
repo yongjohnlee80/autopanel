@@ -120,14 +120,16 @@ func (notRoot) Commit(context.Context, string, services.Commit) error           
 func (notRoot) Install(context.Context, services.Unit) error                       { return errNotRoot }
 func (notRoot) DeleteUnits(context.Context, string, []string) error                { return errNotRoot }
 func (notRoot) HasImage(context.Context, string, string) (bool, error)             { return false, errNotRoot }
-func (notRoot) Pull(context.Context, string, string) (string, error)               { return "", errNotRoot }
-func (notRoot) Start(context.Context, string, []string) error                      { return errNotRoot }
-func (notRoot) Stop(context.Context, string, []string) error                       { return errNotRoot }
-func (notRoot) Restart(context.Context, string, []string) error                    { return errNotRoot }
-func (notRoot) Uninstall(context.Context, string, bool) error                      { return errNotRoot }
-func (notRoot) Logs(context.Context, string, string, int) ([]string, error)        { return nil, errNotRoot }
-func (notRoot) Health(context.Context, string) (map[string]string, error)          { return nil, nil }
-func (notRoot) Listening(context.Context, string) ([]services.PortUse, error)      { return nil, nil }
+func (notRoot) Pull(context.Context, string, string, *services.Credential) (string, error) {
+	return "", errNotRoot
+}
+func (notRoot) Start(context.Context, string, []string) error                 { return errNotRoot }
+func (notRoot) Stop(context.Context, string, []string) error                  { return errNotRoot }
+func (notRoot) Restart(context.Context, string, []string) error               { return errNotRoot }
+func (notRoot) Uninstall(context.Context, string, bool) error                 { return errNotRoot }
+func (notRoot) Logs(context.Context, string, string, int) ([]string, error)   { return nil, errNotRoot }
+func (notRoot) Health(context.Context, string) (map[string]string, error)     { return nil, nil }
+func (notRoot) Listening(context.Context, string) ([]services.PortUse, error) { return nil, nil }
 func (notRoot) Browse(context.Context, string) (services.Listing, error) {
 	return services.Listing{}, errNotRoot
 }
@@ -137,8 +139,8 @@ func (notRoot) Seen(context.Context, string, map[string]string) (map[string]serv
 func (notRoot) Installed(context.Context, string, []string) (map[string]string, error) {
 	return nil, errNotRoot
 }
-func (notRoot) Keep(context.Context, string, []string) error          { return errNotRoot }
-func (notRoot) Preview(context.Context, string) ([]byte, bool, error) { return nil, false, errNotRoot }
+func (notRoot) Keep(context.Context, string, []string, services.Creds) error { return errNotRoot }
+func (notRoot) Preview(context.Context, string) ([]byte, bool, error)        { return nil, false, errNotRoot }
 func (notRoot) ReadSource(context.Context, string) ([]byte, []byte, error) {
 	return nil, nil, errNotRoot
 }
@@ -319,6 +321,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 		}
 		return mailVault{st: st, vault: vault}.Get(ctx, name)
 	})
+	svcs.SetRegistries(stackRegistries{st: st, vault: vault})
 	// The HTTPS API: off until sys.api.set names its host. The gate serves it;
 	// its calls come back over the link.
 	// The API's hosts, the applications' and the sites' are AutoPanel's own:

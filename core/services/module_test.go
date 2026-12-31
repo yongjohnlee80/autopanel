@@ -44,6 +44,8 @@ type machine struct {
 	images    map[string]string            // how an image behaves, by digest
 	starts    int                          // the starts so far
 	turn      int                          // the looks a restarted unit waits for its turn, "failed" from its stop
+	private   map[string]*Credential       // a registry → who it lets pull
+	known     []*Credential                // the credential of each pull that was let through
 	unseen    error                        // what Seen answers
 	slow      func(context.Context) error  // runs in each Seen
 	failLater map[string]int               // a method's name → the call from now that fails
@@ -280,12 +282,16 @@ func (h *machine) HasImage(_ context.Context, name, ref string) (bool, error) {
 	return h.held[name][ref], nil
 }
 
-func (h *machine) Pull(_ context.Context, name, ref string) (string, error) {
+func (h *machine) Pull(_ context.Context, name, ref string, c *Credential) (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := h.failing("Pull"); err != nil {
 		return "", err
 	}
+	if want := h.private[registryOf(ref)]; want != nil && (c == nil || *c != *want) {
+		return "", errors.New("Error: authentication required")
+	}
+	h.known = append(h.known, c)
 	d, ok := h.registry[ref]
 	if h.offline || !ok {
 		return "", errors.New("the registry did not answer")
