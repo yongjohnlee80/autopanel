@@ -405,6 +405,11 @@ func TestAJoinWithoutItsProofIsBroken(t *testing.T) {
 			b.st.boxes[0].WayID, b.st.boxes[0].WayMade = "", 0
 			b.st.mu.Unlock()
 		},
+		"another join's app password": func(b *wayBench, r Box) {
+			b.st.mu.Lock()
+			b.st.boxes[0].ID = fmt.Sprintf("%032x", 99)
+			b.st.mu.Unlock()
+		},
 		"another address": func(b *wayBench, r Box) {
 			b.st.mu.Lock()
 			b.st.boxes[0].Address = "other@example.net"
@@ -418,7 +423,7 @@ func TestAJoinWithoutItsProofIsBroken(t *testing.T) {
 			}
 			r, _ := b.row()
 			change(b, r)
-			if got := b.m.WayIn(ctx, mia); got.Status == WayOK && name != "its app password gone" {
+			if got := b.m.WayIn(ctx, mia); got.Status == WayOK && name != "its app password gone" && name != "another join's app password" {
 				t.Errorf("it is entered at once: %+v", got.Status)
 			}
 			had := len(b.ways())
@@ -704,4 +709,97 @@ func TestAHandOverMetByAStep(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestAPersonsAppPasswordByTheWayInsNameIsAPersons: before the name was kept
+// for the way in, a person could give a device any. One that begins as the way
+// in's does, or is a join's own to the letter, is listed, kept and revoked as
+// any other, and no join, check, end or sweep takes it away.
+func TestAPersonsAppPasswordByTheWayInsNameIsAPersons(t *testing.T) {
+	ctx := context.Background()
+	b := newWayBench(t)
+	as, _ := b.srv.Accounts(ctx)
+	id := as[slices.IndexFunc(as, func(a provider.Account) bool { return a.Address == ana })].ID
+	var theirs []string
+	for _, name := range []string{wayPrefix + "at home", wayPrefix + fmt.Sprintf("%032x", 1)} {
+		p, _, err := b.srv.AddAppPassword(ctx, id, name, b.clock.Add(365*24*time.Hour), AppPasswordLimit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		theirs = append(theirs, p.ID)
+	}
+	there := func(when string) {
+		t.Helper()
+		list, err := b.m.appPasswordList(ctx, AppPasswordAsk{Address: ana})
+		if err != nil || len(list) != 2 || !slices.Contains(theirs, list[0].ID) || !slices.Contains(theirs, list[1].ID) {
+			t.Fatalf("%s: %+v, %v; want the person's two", when, list, err)
+		}
+	}
+	there("at first")
+	if err := b.join(); err != nil {
+		t.Fatal(err)
+	}
+	there("joined")
+	b.whole(t, "joined")
+	b.clock = b.clock.Add(wayRenew)
+	b.pass()
+	there("replaced")
+	b.whole(t, "replaced")
+	if err := b.unjoin(); err != nil {
+		t.Fatal(err)
+	}
+	there("ended")
+	if _, err := b.m.appPasswordRevoke(ctx, AppPasswordAsk{Address: ana, ID: theirs[0]}); err != nil {
+		t.Errorf("its person revoking it: %v", err)
+	}
+}
+
+// TestAPersonsAppPasswordsLeaveTheReplacementItsRoom: a person has twenty app
+// passwords and no more, joined or not, though the mail server has room for
+// the way in's two beside them; and the way in is replaced beside twenty, and
+// beside more, given by another hand.
+func TestAPersonsAppPasswordsLeaveTheReplacementItsRoom(t *testing.T) {
+	ctx := context.Background()
+	b := newWayBench(t)
+	add := func() error {
+		got, err := b.m.appPasswordAdd(ctx, AppPasswordAsk{Address: ana, Description: "device"})
+		if err == nil {
+			_, err = b.m.appPasswordKeep(ctx, AppPasswordAsk{Address: ana, ID: got.ID})
+		}
+		return err
+	}
+	for i := range AppPasswordLimit - 1 {
+		if err := add(); err != nil {
+			t.Fatalf("app password %d: %v", i+1, err)
+		}
+	}
+	if err := b.join(); err != nil {
+		t.Fatal(err)
+	}
+	if err := add(); err != nil {
+		t.Fatalf("the twentieth, after the join: %v", err)
+	}
+	replaced := func(when string) {
+		t.Helper()
+		was, _ := b.row()
+		b.clock = b.clock.Add(wayRenew)
+		said := b.pass()
+		if now, _ := b.row(); len(said) != 0 || now.WayID == was.WayID {
+			t.Errorf("%s: replaced %v, the pass says %v", when, now.WayID != was.WayID, said)
+		}
+		b.whole(t, when)
+	}
+	for range 2 {
+		if err := add(); !errors.Is(err, ErrServer) {
+			t.Errorf("one more than a person's twenty: %v; want it refused", err)
+		}
+		replaced("beside twenty")
+	}
+	r, _ := b.row()
+	for range 5 {
+		if _, _, err := b.srv.AddAppPassword(ctx, r.Account, "by another hand", b.clock.Add(365*24*time.Hour), AppPasswordLimit+5); err != nil {
+			break // as many as the server has room for
+		}
+	}
+	replaced("beside more than twenty")
 }

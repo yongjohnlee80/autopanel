@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -93,8 +93,8 @@ func (f *fakeStore) BoxJoin(_ context.Context, b Box) (Box, error) {
 			return Box{}, ErrBoxTaken
 		}
 	}
-	f.boxSeq++
-	b.ID, b.Gen, b.WayID, b.WayMade = "box-"+strconv.Itoa(f.boxSeq), 1, "", 0
+	f.boxSeq++ // an id of the shape the store gives
+	b.ID, b.Gen, b.WayID, b.WayMade = fmt.Sprintf("%032x", f.boxSeq), 1, "", 0
 	f.boxes = append(f.boxes, b)
 	return b, nil
 }

@@ -321,6 +321,9 @@ type AppPassword struct {
 	Device    string
 	CreatedAt time.Time
 	ExpiresAt *time.Time // nil: it never expires
+	// Scoped: the server holds it to less than its account may do, and to a
+	// network: one AddScopedAppPassword made. AddAppPassword's never is.
+	Scoped bool
 }
 
 // Use is what an app password of AutoPanel's own is for. The provider knows

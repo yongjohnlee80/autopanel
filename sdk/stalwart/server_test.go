@@ -207,8 +207,12 @@ func (f *accountsStalwart) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if p.expires != nil {
 				exp = p.expires.UTC().Format(time.RFC3339)
 			}
+			may, from := any(map[string]any{"@type": "Inherit"}), any(map[string]any{})
+			if v, ok := p.asked["permissions"]; ok {
+				may, from = v, p.asked["allowedIps"]
+			}
 			list = append(list, map[string]any{"id": p.id, "description": p.description, "createdAt": p.created.UTC().Format(time.RFC3339),
-				"expiresAt": exp, "secret": "****", "permissions": map[string]any{"@type": "Inherit"}, "allowedIps": map[string]any{}})
+				"expiresAt": exp, "secret": "****", "permissions": may, "allowedIps": from})
 		}
 		answer(method, map[string]any{"accountId": a.id, "list": list})
 	case "x:AppPassword/set":

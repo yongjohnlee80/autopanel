@@ -467,12 +467,12 @@ func Run(t *testing.T, tg Target) {
 		scope := provider.Scope{Use: provider.UseWebmail, From: "127.0.0.0/8"}
 		end := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Second)
 		p, secret, err := s.AddScopedAppPassword(ctx, id, "scoped", scope, end, 20)
-		if err != nil || p.ID == "" || p.ID == own.ID || secret == "" || p.ExpiresAt == nil || !p.ExpiresAt.Equal(end) {
+		if err != nil || p.ID == "" || p.ID == own.ID || secret == "" || p.ExpiresAt == nil || !p.ExpiresAt.Equal(end) || !p.Scoped || own.Scoped {
 			t.Fatalf("AddScopedAppPassword answered %+v, %d characters of secret, %v", p, len(secret), err)
 		}
 		if ps := list(t, s, id); len(ps) != 2 || !slices.ContainsFunc(ps, func(x provider.AppPassword) bool {
-			return x.ID == p.ID && x.Device == "scoped" && x.ExpiresAt != nil && x.ExpiresAt.Equal(end)
-		}) {
+			return x.ID == p.ID && x.Device == "scoped" && x.ExpiresAt != nil && x.ExpiresAt.Equal(end) && x.Scoped
+		}) || !slices.ContainsFunc(ps, func(x provider.AppPassword) bool { return x.ID == own.ID && !x.Scoped }) {
 			t.Fatalf("the app passwords: %+v", ps)
 		}
 		signIn(t, tg, user, secret, false, "a mail app with an app password scoped to less")

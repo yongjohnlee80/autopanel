@@ -508,7 +508,7 @@ func (s *Server) addApp(accountID, device string, scope *provider.Scope, expires
 		return provider.AppPassword{}, "", provider.ErrOverLimit
 	}
 	e := expires.UTC()
-	p := &app{AppPassword: provider.AppPassword{ID: s.id(), Device: device, CreatedAt: s.Now().UTC().Truncate(time.Second), ExpiresAt: &e},
+	p := &app{AppPassword: provider.AppPassword{ID: s.id(), Device: device, CreatedAt: s.Now().UTC().Truncate(time.Second), ExpiresAt: &e, Scoped: scope != nil},
 		secret: s.Secret(s.seq), scope: scope}
 	a.apps = append(a.apps, p)
 	return p.AppPassword, p.secret, nil

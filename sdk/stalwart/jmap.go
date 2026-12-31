@@ -682,7 +682,14 @@ type AppPassword struct {
 	Description string     `json:"description"`
 	CreatedAt   time.Time  `json:"createdAt"`
 	ExpiresAt   *time.Time `json:"expiresAt"` // nil: it never expires
+	Permissions struct {
+		Type string `json:"@type"` // "Inherit": all its account may do; "Replace": what is listed and no more
+	} `json:"permissions"`
+	AllowedIPs map[string]bool `json:"allowedIps"` // none: from anywhere
 }
+
+// scoped is one held to a list of permissions of its own, and to a network.
+func (p AppPassword) scoped() bool { return p.Permissions.Type == "Replace" && len(p.AllowedIPs) > 0 }
 
 // AppPasswords are an account's app passwords, oldest first.
 func (c *Client) AppPasswords(ctx context.Context, accountID string) ([]AppPassword, error) {
@@ -690,7 +697,7 @@ func (c *Client) AppPasswords(ctx context.Context, accountID string) ([]AppPassw
 		List []AppPassword `json:"list"`
 	}
 	if err := c.call(ctx, "x:AppPassword/get", map[string]any{"accountId": accountID, "ids": nil,
-		"properties": []string{"description", "createdAt", "expiresAt"}}, &got); err != nil {
+		"properties": []string{"description", "createdAt", "expiresAt", "permissions", "allowedIps"}}, &got); err != nil {
 		return nil, err
 	}
 	sort.Slice(got.List, func(i, j int) bool {

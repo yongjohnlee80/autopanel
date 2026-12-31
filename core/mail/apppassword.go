@@ -19,7 +19,7 @@ import (
 //
 // Decision: docs/decisions/mail.md#mail-apps-sign-in-with-app-passwords
 
-// AppPasswordLimit is how many app passwords an account may hold: a device
+// AppPasswordLimit is how many app passwords a person may have for an account: a device
 // each, with room for ones left pending until the hourly pass destroys them.
 const AppPasswordLimit = 20
 
@@ -198,8 +198,20 @@ func (m *Module) appPasswordAdd(ctx context.Context, p AppPasswordAsk) (NewAppPa
 	if err != nil {
 		return NewAppPassword{}, err
 	}
+	// The limit is a person's, counted here: the mail server's own has room
+	// for a joined mailbox's two beside them, which a person's may not take.
+	// Under the lock, so that two asked at once do not both see the last place.
+	m.boxMu.Lock()
+	defer m.boxMu.Unlock()
+	ps, err := c.AppPasswords(ctx, a.ID)
+	if err != nil {
+		return NewAppPassword{}, serverErr(err)
+	}
+	if persons(ps) >= AppPasswordLimit {
+		return NewAppPassword{}, serverErr(provider.ErrOverLimit)
+	}
 	expires := m.now().Add(pendingFor).Truncate(time.Second)
-	made, secret, err := c.AddAppPassword(ctx, a.ID, desc, expires, AppPasswordLimit)
+	made, secret, err := c.AddAppPassword(ctx, a.ID, desc, expires, AppPasswordLimit+len(ps)-persons(ps))
 	if err != nil {
 		return NewAppPassword{}, serverErr(err)
 	}

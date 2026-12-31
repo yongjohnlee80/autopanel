@@ -2,6 +2,7 @@ package mail
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,12 +33,12 @@ import (
 // Decision: docs/decisions/mail.md#webmails-way-in
 
 const (
-	// wayPrefix begins the description of every app password made here. A
-	// person's may not begin so, and nothing but these steps touches one.
+	// wayPrefix begins the description of every app password made here, and
+	// the join's id follows. A person's may not begin so (isWay).
 	wayPrefix = "AutoPanel webmail "
 	wayLife   = 24 * time.Hour // from its making to its end at the mail server
 	wayRenew  = 18 * time.Hour // from this age a pass replaces it: six hourly passes before its end
-	wayRoom   = AppPasswordLimit + 2
+	wayRoom   = 2              // beside a person's: the one in use, and the next while it is made
 )
 
 // ErrBoxEnding: a join is ended for its user, and not yet undone at the mail
@@ -55,36 +56,60 @@ type sealedWay struct {
 // waySecret is the vault's name for the way in of a user's mailbox.
 func waySecret(userID int64) string { return "way/" + strconv.FormatInt(userID, 10) }
 
-// isWay reports whether an app password is one made here.
-func isWay(p provider.AppPassword) bool { return strings.HasPrefix(p.Device, wayPrefix) }
+// wayName is the description of the app password made for a join.
+func wayName(b Box) string { return wayPrefix + b.ID }
+
+// isWay reports whether an app password is one made here, for any join. A
+// description alone does not say so, since a person could once give any: the
+// mail server also holds it to a scope, which no person's here has, and the
+// prefix is followed by a join's id.
+func isWay(p provider.AppPassword) bool {
+	id, ok := strings.CutPrefix(p.Device, wayPrefix)
+	if raw, err := hex.DecodeString(id); !ok || err != nil || len(raw) != 16 {
+		return false
+	}
+	return p.Scoped
+}
+
+// persons is how many of an account's app passwords are not made here.
+func persons(ps []provider.AppPassword) (n int) {
+	for _, p := range ps {
+		if !isWay(p) {
+			n++
+		}
+	}
+	return n
+}
 
 // destroyWays destroys the account's app passwords made here, but the one
-// kept. One the mail server does not say it destroyed is not taken as done.
-func destroyWays(ctx context.Context, c provider.Server, account, kept string) error {
+// kept, and answers how many it has of a person's. One the mail server does
+// not say it destroyed is not taken as done.
+func destroyWays(ctx context.Context, c provider.Server, account, kept string) (others int, err error) {
 	ps, err := c.AppPasswords(ctx, account)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	for _, p := range ps {
 		if isWay(p) && p.ID != kept {
 			if err := c.RevokeAppPassword(ctx, account, p.ID); err != nil {
-				return err
+				return 0, err
 			}
 		}
 	}
-	return nil
+	return persons(ps), nil
 }
 
 // makeWay makes the app password of the join b for the row's generation gen,
 // seals it, and answers its id and when it was made. The caller has just read
-// the account, or has the proof that it is the join's.
-func (m *Module) makeWay(ctx context.Context, c provider.Server, b Box, gen int64) (id string, made int64, err error) {
+// the account, or has the proof that it is the join's; others is how many app
+// passwords of a person's it has, which take none of the room made here.
+func (m *Module) makeWay(ctx context.Context, c provider.Server, b Box, gen int64, others int) (id string, made int64, err error) {
 	from, err := m.host.Forwarder(ctx, Stack+"-"+m.product.Service())
 	if err != nil {
 		return "", 0, err
 	}
 	now := m.now().Truncate(time.Second)
-	p, secret, err := c.AddScopedAppPassword(ctx, b.Account, wayPrefix+b.ID, provider.Scope{Use: provider.UseWebmail, From: from}, now.Add(wayLife), wayRoom)
+	p, secret, err := c.AddScopedAppPassword(ctx, b.Account, wayName(b), provider.Scope{Use: provider.UseWebmail, From: from}, now.Add(wayLife), max(others, AppPasswordLimit)+wayRoom)
 	if err != nil {
 		return "", 0, serverErr(err)
 	}
@@ -119,10 +144,11 @@ func (m *Module) moveBox(ctx context.Context, b Box, state, wayID string, wayMad
 // it fails the row stays joining: nothing takes it up again, the pass marks
 // it broken, and an administrator ends it.
 func (m *Module) finishJoin(ctx context.Context, c provider.Server, b Box) (Box, error) {
-	if err := destroyWays(ctx, c, b.Account, ""); err != nil { // left by a join before this one
+	others, err := destroyWays(ctx, c, b.Account, "") // left by a join before this one
+	if err != nil {
 		return b, serverErr(err)
 	}
-	id, made, err := m.makeWay(ctx, c, b, b.Gen+1)
+	id, made, err := m.makeWay(ctx, c, b, b.Gen+1, others)
 	if err != nil {
 		return b, err
 	}
@@ -151,14 +177,15 @@ func (m *Module) checkBox(ctx context.Context, c provider.Server, b Box) error {
 			return err
 		}
 		p, held := pick(ps, b.WayID)
-		proven = held && isWay(p)
+		proven = held && isWay(p) && p.Device == wayName(b)
 	}
 	if !proven {
 		_, _, err := m.moveBox(ctx, b, BoxBroken, b.WayID, b.WayMade)
 		return err
 	}
 	// The one before, or one a replacement made and never recorded.
-	if err := destroyWays(ctx, c, b.Account, b.WayID); err != nil {
+	others, err := destroyWays(ctx, c, b.Account, b.WayID)
+	if err != nil {
 		return err
 	}
 	due := !m.now().Before(time.Unix(b.WayMade, 0).Add(wayRenew))
@@ -175,7 +202,7 @@ func (m *Module) checkBox(ctx context.Context, c provider.Server, b Box) error {
 	// The new one beside the old, which is destroyed last: wherever this
 	// stops, the account holds the one the row names.
 	old := b.WayID
-	id, made, err := m.makeWay(ctx, c, b, b.Gen+1)
+	id, made, err := m.makeWay(ctx, c, b, b.Gen+1, others)
 	if err != nil {
 		return err
 	}
@@ -209,7 +236,7 @@ func (m *Module) endBox(ctx context.Context, c provider.Server, b Box) error {
 	case err != nil:
 		return err
 	default:
-		if err := destroyWays(ctx, c, b.Account, ""); err != nil {
+		if _, err := destroyWays(ctx, c, b.Account, ""); err != nil {
 			return err
 		}
 	}

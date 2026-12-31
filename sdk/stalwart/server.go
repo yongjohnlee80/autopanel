@@ -197,7 +197,7 @@ func (s server) AppPasswords(ctx context.Context, accountID string) ([]provider.
 	}
 	out := make([]provider.AppPassword, 0, len(ps))
 	for _, p := range ps {
-		out = append(out, provider.AppPassword{ID: p.ID, Device: p.Description, CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt})
+		out = append(out, provider.AppPassword{ID: p.ID, Device: p.Description, CreatedAt: p.CreatedAt, ExpiresAt: p.ExpiresAt, Scoped: p.scoped()})
 	}
 	return out, nil
 }
@@ -221,9 +221,11 @@ func (s server) AddScopedAppPassword(ctx context.Context, accountID, name string
 	if err := scope.Valid(); err != nil {
 		return provider.AppPassword{}, "", err
 	}
-	return s.addAppPassword(ctx, accountID, room, func() (AppPassword, string, error) {
+	p, secret, err := s.addAppPassword(ctx, accountID, room, func() (AppPassword, string, error) {
 		return s.c.AddScopedAppPassword(ctx, accountID, name, webmailAllows, scope.From, expires) // the one use there is (Valid)
 	})
+	p.Scoped = err == nil
+	return p, secret, err
 }
 
 // addAppPassword makes one by make, the account's limit raised to room first.

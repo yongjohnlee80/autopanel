@@ -725,7 +725,7 @@ One a mailbox has one owner, the join's row, and an end the mail server gives.
 - **An app password is made in two places only:** in the join's own call, right after the
   administrator's reading of the account; and in a replacement, right after the proof.
 - **The proof** that an account is still the one that was joined: it has the row's address, is no
-  administrator's, and holds the app password the row names, ended or not. The mail server keeps an
+  administrator's, and holds the app password the row names, by the join's own id, ended or not. The mail server keeps an
   ended one until it is destroyed, so a host that was down for days finds its joins. Without the
   proof the join is `broken`, and nothing is made for it: an account made again at the same address
   may be another person's. A mail server that does not answer proves nothing and breaks nothing.
@@ -733,8 +733,8 @@ One a mailbox has one owner, the join's row, and an end the mail server gives.
   administrator, who ends it and joins again. A join made before the app password existed has no
   proof either, and is treated the same.
 - **A replacement makes the new one beside the old, and destroys the old last,** so the account
-  holds the one the row names wherever it stops. The account's limit has room for the two beside a
-  person's twenty.
+  holds the one the row names wherever it stops. The account's limit is raised to hold the two
+  beside a person's.
 - **One step at a time:** a join, a check with its replacement, an end, and an account's or mail's
   removal hold one lock, their calls to the mail server included. A hand-over takes no lock. It
   reads the row first and last, and the last reading decides: a step that wrote the row meanwhile
@@ -743,6 +743,12 @@ One a mailbox has one owner, the join's row, and an end the mail server gives.
   the app password has ended, that the mailbox's page is unavailable.
 - **Mail › Accounts does not show it:** it is not listed, kept or revoked there, a person's app
   password may not take its name, and the sweep of ended app passwords passes over it.
+- **It is known by what the mail server holds it to, not by its name alone:** it is scoped, and its
+  description is the way in's words and a join's id. A person could once give a device any name, so
+  an app password that only has the name is a person's: listed, kept and revoked as any other.
+- **A person's twenty are counted by AutoPanel,** without the way in's two. The mail server's own
+  limit has room for all of them, so a person's twenty-first would take the place a replacement
+  needs.
 
 **What this does not do:** a request already handed the secret goes on with it until the mail server
 refuses it, which it does as soon as the app password is destroyed.
@@ -753,7 +759,9 @@ refuses it, which it does as soon as the app password is destroyed.
 (`BoxOf`); `TestAJoinStoppedAnywhere`, `TestAReplacementStoppedAnywhere`, `TestAnEndStoppedAnywhere`,
 `TestTwoStepsThatMeet`, `TestAHandOverMetByAStep`, `TestTheWayInOverADay`,
 `TestALateReplacementIsSaid`, `TestAJoinWithoutItsProofIsBroken`,
-`TestAWayInIsNoPersonsAppPassword`, and the conformance suite's `AScopedAppPassword`.
+`TestAWayInIsNoPersonsAppPassword`,
+`TestAPersonsAppPasswordByTheWayInsNameIsAPersons`,
+`TestAPersonsAppPasswordsLeaveTheReplacementItsRoom`, and the conformance suite's `AScopedAppPassword`.
 
 ## Removing mail
 
