@@ -358,7 +358,9 @@ func (h *Host) authFile(name, ref string, c services.Credential) (string, error)
 	if _, err := rand.Read(r[:]); err != nil {
 		return "", err
 	}
-	file := h.runtimeDir(uid) + "/autopanel-pull-" + hex.EncodeToString(r[:]) + ".json"
+	dir := h.runtimeDir(uid)
+	dropAuthFiles(dir) // one a core left that stopped before the pull's unit was there
+	file := filepath.Join(dir, authPrefix+hex.EncodeToString(r[:])+".json")
 	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return "", err
@@ -378,6 +380,17 @@ func (h *Host) authFile(name, ref string, c services.Credential) (string, error)
 }
 
 func (h *Host) runtimeDir(uid int) string { return "/run/user/" + strconv.Itoa(uid) }
+
+const authPrefix = "autopanel-pull-"
+
+// dropAuthFiles removes the credentials' files in dir. A stack has one pull at
+// a time, so none is in use when the next one begins.
+func dropAuthFiles(dir string) {
+	old, _ := filepath.Glob(filepath.Join(dir, authPrefix+"*.json"))
+	for _, f := range old {
+		_ = os.Remove(f)
+	}
+}
 
 func authJSON(registry string, c services.Credential) ([]byte, error) {
 	type auth struct {

@@ -694,3 +694,17 @@ func TestAuthJSON(t *testing.T) {
 		t.Errorf("the file = %q, %v", raw, err)
 	}
 }
+
+func TestDropAuthFiles(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{authPrefix + "0a.json", authPrefix + "1b.json", "other.json"} {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dropAuthFiles(dir)
+	left, err := os.ReadDir(dir)
+	if err != nil || len(left) != 1 || left[0].Name() != "other.json" {
+		t.Errorf("left = %v, %v; want the other file alone", left, err)
+	}
+}

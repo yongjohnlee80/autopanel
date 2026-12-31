@@ -253,6 +253,22 @@ row: a container's row on that service, a stack's row on the whole stack.
 A stack whose definition changed is marked `*`; one whose source folder changed says so, and
 **Update from source** brings the change in.
 
+**A private image** needs its registry's user and secret first: **Registry…**, or, as soon as the
+definition is in the stacks' directory, from the command line. The secret comes on stdin, so that it
+is on no command line:
+
+```sh
+sudo install -m 0600 /dev/null /root/param.json   # then write {"name":"shop","registry":"ghcr.io","user":"bot","secret":"…"} into it
+sudo sh -c 'autopanel --call services.registry.set - < /root/param.json'; sudo rm /root/param.json
+sudo autopanel --call services.registry.list '{"name":"shop"}'
+```
+
+- **Use a token that may only read,** where the registry has them. The stack's own user reads the
+  secret while an image is pulled, so whoever takes a stack over can have it too.
+- It is given to that stack's pulls alone, and goes when the stack is removed. **For a stack you
+  never add, remove it yourself** (`services.registry.remove`): a stack added later under that name
+  would have it.
+
 The same from the command line:
 
 ```sh
