@@ -23,6 +23,7 @@ import (
 var (
 	ErrUnmanaged    = errors.New("firewall: this host's firewall is not one AutoPanel can change; the commands to run are given")
 	ErrHalfOn       = errors.New("firewall: turning it on failed, and it could not be turned off again")
+	ErrUndone       = errors.New("firewall: turning it on failed, and it was turned off again")
 	ErrNotApplied   = errors.New("firewall: the manager did not make the change (read back, it is not there)")
 	ErrNoSuchRule   = errors.New("firewall: no rule has that id")
 	ErrChanged      = errors.New("firewall: the host changed since the plan was made; review the new plan")
@@ -926,7 +927,7 @@ func (m *Module) Enable(ctx context.Context, a EnableAsk) (Armed, error) {
 			m.log.Error("firewall: an enable failed, and turning it off again did too; the rules and the undo timer stay", "err", err, "off", off, "read", rerr)
 			return Armed{}, &Instructed{Err: fmt.Errorf("%w: %w", ErrHalfOn, err), Commands: m.host.Commands(fw, Change{Disable: true})}
 		}
-		return fail(err)
+		return fail(fmt.Errorf("%w: %w", ErrUndone, err))
 	}
 	if err := m.host.Enable(ctx, fw, true); err != nil {
 		return takeDown(err)

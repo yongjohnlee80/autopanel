@@ -494,7 +494,7 @@ func TestAnEnableThatFailsHalfWayLocksNoOneOut(t *testing.T) {
 				t.Errorf("no one could get in after: %v", h.lockouts)
 			}
 			if !h.stuck {
-				if errors.Is(err, ErrHalfOn) || h.dropping || h.armed || len(h.fw.Rules) != 0 || h.fw.Default != "allow" {
+				if !errors.Is(err, ErrUndone) || errors.Is(err, ErrHalfOn) || h.dropping || h.armed || len(h.fw.Rules) != 0 || h.fw.Default != "allow" {
 					t.Errorf("left %+v, armed %v, dropping %v: %v", h.fw, h.armed, h.dropping, err)
 				}
 				return

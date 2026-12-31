@@ -50,6 +50,8 @@ func (firewallModule) Errors() []module.PublicError {
 		{Err: hostfirewall.ErrTool, Code: -32289, Name: "firewall.tool", Message: "the firewall manager's own tool failed, and said"},
 		{Err: hostfirewall.ErrUnsupported, Code: -32213, Name: "firewall.unsupported", Message: "this host's firewall manager is not one AutoPanel can change yet"},
 		{Err: hostfirewall.ErrNotModelled, Code: -32214, Name: "firewall.not_modelled", Message: "the rule is not one AutoPanel can write; change it with the manager's own tool"},
+		// Last: a cause that is declared says more. A time limit is none.
+		{Err: corefw.ErrUndone, Code: -32291, Name: "firewall.undone", Message: "turning the firewall on failed or took too long, and was undone: the firewall is off"},
 	}
 }
 
