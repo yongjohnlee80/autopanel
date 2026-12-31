@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/mail/provider"
@@ -29,6 +30,7 @@ var (
 	rotateAfter  = 90 * 24 * time.Hour // a key signs this long before the next is made
 	retireAfter  = 7 * 24 * time.Hour  // an old key's record stays published this long
 	settleBefore = 10 * time.Minute    // a new record is published this long before it is trusted to resolve
+	lostAfter    = 24 * time.Hour      // a key no pass has listed for this long is gone
 )
 
 // The steps of a key's rotation, as mail_dkim keeps them.
@@ -140,32 +142,46 @@ func (m *Module) rotateSaying(ctx context.Context, c provider.Server, domain, do
 	}
 	now := m.now()
 	by := map[string][]DKIMRow{}
-	// A row whose key the mail server does not hold. Only a list with none
-	// of the domain's keys says with authority that they are gone (a removal
-	// that destroyed them and then failed, or rows an older removal left); a
-	// list with some of them may be short of one, and forgets nothing.
-	// Forgetting is no withdrawal: each such row is retired, as a rotation
-	// retires a key, so its record stays published for retireAfter and then
-	// goes, and the domain gets a pair afresh, under names not used before.
-	// An intent's row, and one retired already, are left as they are.
-	if len(held) == 0 {
-		for i, r := range rows {
-			if r.Step == stepIntended || r.Step == stepRetired {
-				continue
+	// A row whose key the mail server does not list. A list with none of the
+	// domain's keys says with authority that they are gone (a removal that
+	// destroyed them and then failed, or rows an older removal left). A list
+	// with some of them may be short of one: it forgets nothing by itself,
+	// but a key no pass has listed for lostAfter is gone too (a removal that
+	// stopped between the two). Forgetting is no withdrawal: such a row is
+	// retired, as a rotation retires a key, so its record stays published for
+	// retireAfter and then goes, and the domain gets a pair afresh, or the
+	// pair in flight its mate, under names not used before. An intent's row,
+	// and one retired already, are left as they are.
+	for i, r := range rows {
+		k, listed := held[r.Selector]
+		if listed {
+			m.unlisted.seen(domain, r.Selector)
+			// A key retired while it was not listed may be signing still.
+			if r.Step == stepRetired && k.Stage == provider.Active {
+				if err := c.SetDKIMStage(ctx, k.ID, provider.Retiring); err != nil {
+					return nil, err
+				}
 			}
-			r.Step, r.Since = stepRetired, now.Unix()
-			if err := m.store.PutDKIM(ctx, domain, r); err != nil {
-				return nil, err
-			}
-			rows[i] = r
+			continue
+		}
+		if r.Step == stepIntended || r.Step == stepRetired {
+			continue
+		}
+		switch {
+		case len(held) == 0:
 			say(fmt.Errorf("the mail server holds none of the domain's keys: the key %s is retired, its record kept for %s, and a new pair is made", r.Selector, retireAfter))
+		case now.Sub(m.unlisted.since(domain, r.Selector, now)) >= lostAfter:
+			say(fmt.Errorf("the mail server has not listed the key %s for %s: it is retired, its record kept for %s, and a new key is made", r.Selector, lostAfter, retireAfter))
+		default:
+			say(fmt.Errorf("the mail server does not list the key %s; it is kept for now, as the server lists the domain's other keys", r.Selector))
+			continue
 		}
-	} else {
-		for _, r := range rows {
-			if _, ok := held[r.Selector]; !ok && r.Step != stepIntended && r.Step != stepRetired {
-				say(fmt.Errorf("the mail server does not list the key %s; it is kept, as the server lists the domain's other keys", r.Selector))
-			}
+		r.Step, r.Since = stepRetired, now.Unix()
+		if err := m.store.PutDKIM(ctx, domain, r); err != nil {
+			return nil, err
 		}
+		rows[i] = r
+		m.unlisted.seen(domain, r.Selector)
 	}
 	for _, r := range rows {
 		by[r.Step] = append(by[r.Step], r)
@@ -181,8 +197,8 @@ func (m *Module) rotateSaying(ctx context.Context, c provider.Server, domain, do
 		return t
 	}
 
-	// A new pair: for a domain with none, and for one whose signing pair is
-	// due. And a pair left half made, by a rotation that stopped between its
+	// A new pair: for a domain with none, for one whose signing pair is due,
+	// and for one whose signing pair has lost a key. And a pair left half made, by a rotation that stopped between its
 	// two keys, is made whole: with one key in flight and its mate never
 	// made, no later pass would make a pair, and the one key would sign
 	// alone until the next rotation.
@@ -244,7 +260,7 @@ func (m *Module) rotateSaying(ctx context.Context, c provider.Server, domain, do
 	inFlight := append(append([]DKIMRow{}, by[stepCreated]...), by[stepPublished]...)
 	var missing []dkimAlgorithm
 	switch {
-	case len(inFlight) == 0 && (len(by[stepSigning]) == 0 || now.Sub(oldest(by[stepSigning])) >= rotateAfter):
+	case len(inFlight) == 0 && (!wholePair(by[stepSigning]) || now.Sub(oldest(by[stepSigning])) >= rotateAfter):
 		missing = algorithms
 	case len(inFlight) > 0:
 		for _, a := range algorithms {
@@ -288,7 +304,7 @@ func (m *Module) rotateSaying(ctx context.Context, c provider.Server, domain, do
 				break
 			}
 			want := dkimFromZone(zone, domain, []string{r.Selector})
-			if len(want) != 1 || !m.resolves(ctx, want[0]) {
+			if keyID[r.Selector] == "" || len(want) != 1 || !m.resolves(ctx, want[0]) {
 				ready = false
 				break
 			}
@@ -300,8 +316,12 @@ func (m *Module) rotateSaying(ctx context.Context, c provider.Server, domain, do
 				}
 			}
 			for _, r := range by[stepSigning] {
-				if err := c.SetDKIMStage(ctx, keyID[r.Selector], provider.Retiring); err != nil {
-					return nil, err
+				// A key the server does not list signs nothing it can be told
+				// to stop; should it be listed again, it is told then.
+				if id := keyID[r.Selector]; id != "" {
+					if err := c.SetDKIMStage(ctx, id, provider.Retiring); err != nil {
+						return nil, err
+					}
 				}
 				r.Step, r.Since = stepRetired, now.Unix()
 				if err := m.store.PutDKIM(ctx, domain, r); err != nil {
@@ -342,6 +362,46 @@ func (m *Module) rotateSaying(ctx context.Context, c provider.Server, domain, do
 		publish = append(publish, r.Selector)
 	}
 	return publish, nil
+}
+
+// wholePair reports whether rows hold a key of each algorithm.
+func wholePair(rows []DKIMRow) bool {
+	for _, a := range algorithms {
+		if !slices.ContainsFunc(rows, func(r DKIMRow) bool { return algorithmOf(r.Selector) == a.suffix }) {
+			return false
+		}
+	}
+	return true
+}
+
+// unlistedKeys is since when each key of a row has been in no list of the
+// mail server's. It is in memory only: a core started again counts the day
+// anew, which keeps a key longer and never forgets one sooner.
+type unlistedKeys struct {
+	mu sync.Mutex
+	at map[[2]string]time.Time // by domain and selector
+}
+
+// since is when the key was first missed, now for one missed first now.
+func (u *unlistedKeys) since(domain, selector string, now time.Time) time.Time {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	k := [2]string{domain, selector}
+	if t, ok := u.at[k]; ok {
+		return t
+	}
+	if u.at == nil {
+		u.at = map[[2]string]time.Time{}
+	}
+	u.at[k] = now
+	return now
+}
+
+// seen forgets that a key was missed: it is listed again, or retired.
+func (u *unlistedKeys) seen(domain, selector string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	delete(u.at, [2]string{domain, selector})
 }
 
 // keyRows are the rows of keys there are: an intent's row names a key the

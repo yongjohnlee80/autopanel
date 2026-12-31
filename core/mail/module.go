@@ -277,8 +277,9 @@ type Module struct {
 
 	mu       sync.Mutex
 	progress Progress
-	setupMu  sync.Mutex // one bootstrap at a time
-	boxMu    sync.Mutex // one join, end of a join, removal of an account or removal of mail at a time (join.go)
+	setupMu  sync.Mutex   // one bootstrap at a time
+	unlisted unlistedKeys // the DKIM keys the mail server does not list (dkim.go)
+	boxMu    sync.Mutex   // one join, end of a join, removal of an account or removal of mail at a time (join.go)
 
 	// ownersMu orders a domain's coming back to mail with the withdrawal of
 	// the records its removal left. A pass withdraws them only while the

@@ -1593,3 +1593,210 @@ func TestAListShortOfAKeyForgetsNothing(t *testing.T) {
 		t.Fatalf("the record of the key not listed: %v; want it kept", got)
 	}
 }
+
+// loseKey takes one of domain's keys from the mail server, as a removal that
+// stopped between a pair's two keys does.
+func loseKey(t *testing.T, m *Module, domain, selector string) {
+	t.Helper()
+	id := domainIDOf(t, m, domain)
+	ks, err := mem(m).DKIMKeys(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range ks {
+		if k.DomainID == id && k.Selector == selector {
+			if err := mem(m).RemoveDKIMKey(context.Background(), k.ID); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+	}
+	t.Fatalf("the server has no key %s", selector)
+}
+
+// stepsOf is each key of domain's step, by selector.
+func stepsOf(t *testing.T, st Store, domain string) map[string]string {
+	t.Helper()
+	rows, err := st.DKIM(context.Background(), domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, r := range rows {
+		out[r.Selector] = r.Step
+	}
+	return out
+}
+
+// inStep are the selectors at step, sorted.
+func inStep(steps map[string]string, step string) []string {
+	var out []string
+	for sel, s := range steps {
+		if s == step {
+			out = append(out, sel)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// passes runs a pass an hour, n of them, and answers the last one's errors.
+func passes(m *Module, state State, clock *time.Time, n int) []string {
+	var errs []string
+	for range n {
+		*clock = clock.Add(time.Hour)
+		errs = m.syncAll(context.Background(), state).Errors
+	}
+	return errs
+}
+
+// TestASigningPairThatLostAKeyIsReplaced: one key of a signing pair goes, as
+// by a removal stopped between the two. For a day nothing is forgotten; then
+// its row is retired, a whole pair is made and signs, the key that was left
+// stops, and every record has its week.
+func TestASigningPairThatLostAKeyIsReplaced(t *testing.T) {
+	m, st, zone, state, h, _ := twoDomainsUp(t)
+	clock := m.now()
+	m.now = func() time.Time { return clock }
+	h.resolve = func(name string) []string { return zone.has("TXT", name) } // each record resolves as it is published
+	m.syncAll(context.Background(), state)
+	passes(m, state, &clock, 2)
+	first := inStep(stepsOf(t, st, "example.org"), stepSigning)
+	if len(first) != 2 {
+		t.Fatalf("the first pair does not sign: %v", stepsOf(t, st, "example.org"))
+	}
+	lost, left := first[0], first[1]
+	loseKey(t, m, "example.org", lost)
+
+	passes(m, state, &clock, 24)
+	if got := inStep(stepsOf(t, st, "example.org"), stepSigning); !slices.Equal(got, first) {
+		t.Fatalf("signing within the day: %v, want %v", got, first)
+	}
+	errs := passes(m, state, &clock, 1)
+	if !slices.ContainsFunc(errs, func(e string) bool { return strings.Contains(e, "has not listed the key "+lost) }) {
+		t.Fatalf("the pass did not say the key is retired: %v", errs)
+	}
+	if got := stepsOf(t, st, "example.org")[lost]; got != stepRetired {
+		t.Fatalf("after a day the lost key's row is %q", got)
+	}
+	passes(m, state, &clock, 3)
+	steps := stepsOf(t, st, "example.org")
+	now := inStep(steps, stepSigning)
+	if len(now) != 2 || slices.Contains(now, lost) || slices.Contains(now, left) || steps[left] != stepRetired {
+		t.Fatalf("after the switch: %v", steps)
+	}
+	ks, err := mem(m).DKIMKeys(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range ks {
+		if k.Selector == left && k.DomainID == domainIDOf(t, m, "example.org") && k.Stage == provider.Active {
+			t.Error("the key that was left still signs")
+		}
+	}
+	for _, sel := range first {
+		if got := zone.has("TXT", sel+"._domainkey.example.org"); len(got) != 1 {
+			t.Errorf("the record of %s within its week: %v", sel, got)
+		}
+	}
+	errs = passes(m, state, &clock, 8*24)
+	if slices.ContainsFunc(errs, func(e string) bool { return strings.Contains(e, "DKIM") }) {
+		t.Fatalf("a pass after the week: %v", errs)
+	}
+	for _, sel := range first {
+		if got := zone.has("TXT", sel+"._domainkey.example.org"); len(got) != 0 {
+			t.Errorf("the record of %s after its week: %v", sel, got)
+		}
+	}
+	if got := inStep(stepsOf(t, st, "example.org"), stepSigning); !slices.Equal(got, now) {
+		t.Errorf("signing after the week: %v, want %v", got, now)
+	}
+}
+
+// TestALostKeyDoesNotStopTheRotation: a key of the signing pair goes just as
+// the next pair is ready. The next pair signs all the same.
+func TestALostKeyDoesNotStopTheRotation(t *testing.T) {
+	m, st, zone, state, h, _ := twoDomainsUp(t)
+	clock := m.now()
+	m.now = func() time.Time { return clock }
+	h.resolve = func(name string) []string { return zone.has("TXT", name) } // each record resolves as it is published
+	m.syncAll(context.Background(), state)
+	passes(m, state, &clock, 2)
+	first := inStep(stepsOf(t, st, "example.org"), stepSigning)
+	clock = clock.Add(rotateAfter)
+	passes(m, state, &clock, 1) // the next pair is made
+	loseKey(t, m, "example.org", first[0])
+	passes(m, state, &clock, 3)
+	steps := stepsOf(t, st, "example.org")
+	if got := inStep(steps, stepSigning); len(got) != 2 || slices.Contains(got, first[0]) || slices.Contains(got, first[1]) {
+		t.Fatalf("the next pair does not sign: %v", steps)
+	}
+}
+
+// TestAFirstPairThatLostAKeySigns: a published key goes before its pair ever
+// signed. After a day it is retired and its mate made, and the domain signs.
+func TestAFirstPairThatLostAKeySigns(t *testing.T) {
+	m, st, zone, state, h, _ := twoDomainsUp(t)
+	clock := m.now()
+	m.now = func() time.Time { return clock }
+	h.resolve = func(name string) []string { return zone.has("TXT", name) } // each record resolves as it is published
+	m.syncAll(context.Background(), state)
+	first := inStep(stepsOf(t, st, "example.org"), stepPublished)
+	if len(first) != 2 {
+		t.Fatalf("the first pair is not published: %v", stepsOf(t, st, "example.org"))
+	}
+	loseKey(t, m, "example.org", first[0])
+	passes(m, state, &clock, 24)
+	if got := inStep(stepsOf(t, st, "example.org"), stepSigning); len(got) != 0 {
+		t.Fatalf("half a pair signs: %v", got)
+	}
+	passes(m, state, &clock, 5)
+	steps := stepsOf(t, st, "example.org")
+	if got := inStep(steps, stepSigning); len(got) != 2 || !slices.Contains(got, first[1]) || steps[first[0]] != stepRetired {
+		t.Fatalf("the pair mended: %v", steps)
+	}
+}
+
+// TestAKeyListedAgainIsKept: a key missed for less than a day and listed again
+// starts its day anew; one retired and listed again, still signing, stops.
+func TestAKeyListedAgainIsKept(t *testing.T) {
+	var u unlistedKeys
+	t0 := time.Unix(1_000_000, 0)
+	if got := u.since("d", "a", t0); !got.Equal(t0) {
+		t.Fatal(got)
+	}
+	if got := u.since("d", "a", t0.Add(time.Hour)); !got.Equal(t0) {
+		t.Fatal("the first miss is not kept")
+	}
+	u.seen("d", "a")
+	if got := u.since("d", "a", t0.Add(2*time.Hour)); !got.Equal(t0.Add(2 * time.Hour)) {
+		t.Fatal("a key listed again keeps its old day")
+	}
+
+	m, st, zone, state, h, _ := twoDomainsUp(t)
+	clock := m.now()
+	m.now = func() time.Time { return clock }
+	h.resolve = func(name string) []string { return zone.has("TXT", name) } // each record resolves as it is published
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	passes(m, state, &clock, 2)
+	sel := inStep(stepsOf(t, st, "example.org"), stepSigning)[0]
+	m.unlisted.since("example.org", sel, clock.Add(-23*time.Hour)) // missed by the passes of a day but one hour
+	passes(m, state, &clock, 1)                                    // which lists it
+	if got := m.unlisted.since("example.org", sel, clock); !got.Equal(clock) {
+		t.Errorf("a pass that lists the key keeps its old day: %v", got)
+	}
+	if err := st.PutDKIM(ctx, "example.org", DKIMRow{Selector: sel, Step: stepRetired, Since: clock.Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	passes(m, state, &clock, 1)
+	ks, err := mem(m).DKIMKeys(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range ks {
+		if k.Selector == sel && k.DomainID == domainIDOf(t, m, "example.org") && k.Stage == provider.Active {
+			t.Error("a retired key listed again still signs")
+		}
+	}
+}

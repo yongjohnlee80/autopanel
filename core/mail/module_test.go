@@ -436,8 +436,9 @@ type fakeHost struct {
 	ensured    atomic.Int32
 	reload     bool
 	mu         sync.Mutex
-	txt        map[string][]string // what public resolvers answer
-	reverse    []string            // what the host's address resolves back to
+	txt        map[string][]string        // what public resolvers answer
+	resolve    func(name string) []string // when set, what they answer in place of txt
+	reverse    []string                   // what the host's address resolves back to
 	reverseErr error
 	smtpErr    error // what a connection out to port 25 meets
 	smtpTries  int
@@ -486,6 +487,9 @@ func (h *fakeHost) SMTPOut(context.Context) error {
 func (h *fakeHost) ResolveTXT(_ context.Context, name string) ([]string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.resolve != nil {
+		return h.resolve(name), nil
+	}
 	return h.txt[name], nil
 }
 func (h *fakeHost) InstallLoopback(context.Context, int) error { h.loopback++; return nil }

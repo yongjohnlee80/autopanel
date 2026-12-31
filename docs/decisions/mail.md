@@ -314,9 +314,17 @@ or off.
   pair, the pass withdrew the keys' records, and the domain sent mail unsigned for the ninety
   days a pair lasts, with nothing saying so. Asking the removal again finished it; nobody was
   told to.
-  - **The rotation now forgets a row whose key the server does not hold,** and the domain gets a
-    pair afresh in that pass, under selectors not used before (a resolver may still hold the old
-    key under the old one). The core's log says which key was forgotten.
+  - **The rotation retires a row whose key is gone,** and the domain gets a pair afresh, under
+    selectors not used before (a resolver may still hold the old key under the old one). A pair
+    in flight that lost one key gets its mate. Retired as a rotation retires a key: its record
+    stays published for a week, for mail it signed that is still on its way.
+  - **When a key is gone:** at once, when the server lists none of the domain's keys; after a
+    day, when it lists the domain's others and no pass has seen this one. One list short of a key
+    forgets nothing: a server answering in part is no word that the key is gone. The day is
+    counted in memory, so a core started again counts it anew.
+  - The pass says so, among its errors: which key is not listed, and which is retired.
+  - A signing key that is not listed does not stop the next pair from taking over. Should a key
+    retired so be listed again and sign, it is told to stop.
   - The same mends rows an older removal left behind, which a domain added again would
     otherwise never sign past.
 
