@@ -31,15 +31,29 @@
 
   // For who can't see it: which files wait for an answer, and which came to nothing.
   const news = $derived(files.map((f) => (f.state === State.asking ? t('taken', { name: f.name }) : f.state === State.failed || f.state === State.unknown ? `${f.name}: ${words(f)}` : '')).filter(Boolean).join(' '));
+
+  // It is there from the start, since a reader is told of what changes in it and not
+  // of what comes with it, and speaks a moment later: the browser's window for
+  // choosing files is closing until then. How many are left is not counted down.
+  let line = $state('');
+  let before = 0;
+  let begun = 0;
+  $effect(() => {
+    if (left > before) begun = left;
+    before = left;
+    const text = [files.length ? (left ? t('sending', { n: begun }) : t('sending_over')) : '', news].filter(Boolean).join('. ');
+    const wait = setTimeout(() => (line = text), 700);
+    return () => clearTimeout(wait);
+  });
 </script>
 
+<p class="gone" aria-live="polite">{line}</p>
 {#if files.length}
   <section class="sending" aria-labelledby="sending-title">
     <div class="top">
-      <h2 id="sending-title" aria-live="polite">{left ? t('sending', { n: left }) : t('sending_over')}</h2>
+      <h2 id="sending-title">{left ? t('sending', { n: left }) : t('sending_over')}</h2>
       {#if files.some(over)}<button class="quiet" onclick={() => queue.clear()}>{t('clear')}</button>{/if}
     </div>
-    <p class="gone" aria-live="polite">{news}</p>
     <ul class="rows">
       {#each files as f (f.key)}
         <li>
