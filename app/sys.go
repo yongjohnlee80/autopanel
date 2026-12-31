@@ -58,6 +58,8 @@ type sysModule struct {
 	// tunnelChecks is the check of the tunnels that routes and forwards
 	// depend on. It does not wait on the firewall being readable.
 	tunnelChecks func(ctx context.Context) []Check
+	// deployChecks are the checks of the stacks' deploys that did not stay.
+	deployChecks func(ctx context.Context) []Check
 	// driveChecks are the checks of the drive's bucket and its figures.
 	driveChecks func(ctx context.Context) []Check
 	// busyChecks is the check of what the gate refused at its limits.

@@ -1999,6 +1999,14 @@
         <source>Use keys: set PasswordAuthentication no in sshd's configuration and reload sshd.</source>
         <translation>Usa claves: pon PasswordAuthentication no en la configuración de sshd y recarga sshd.</translation>
     </message>
+    <message id="autopanel.notice.check.stackDeployFailed">
+        <source>Services → Stacks shows why. Correct the image and deploy again: this goes when a deploy stays.</source>
+        <translation>Servicios → Stacks muestra por qué. Corrija la imagen y despliegue de nuevo: esto desaparece cuando un despliegue se queda.</translation>
+    </message>
+    <message id="autopanel.notice.check.stackDeployNotPutBack">
+        <source>The stack takes no other change until this is ended. In Services → Stacks, Pull and deploy asks how: the way back again, or keep what is installed.</source>
+        <translation>El stack no acepta otro cambio hasta terminarlo. En Servicios → Stacks, Descargar y desplegar pregunta cómo: volver atrás otra vez, o conservar lo instalado.</translation>
+    </message>
     <message id="autopanel.notice.check.stackPortBlocked">
         <source>Apply the stack again with its ports ticked, or allow them in System → Firewall.</source>
         <translation>Aplica la pila otra vez con sus puertos marcados, o permítelos en Sistema → Cortafuegos.</translation>
@@ -3514,6 +3522,14 @@
     <message id="autopanel.value.check.sshPassword">
         <source>SSH takes passwords</source>
         <translation>SSH acepta contraseñas</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployFailed">
+        <source>A stack's new image did not come up, and the one before runs again: %1</source>
+        <translation>La imagen nueva de un stack no arrancó, y la anterior vuelve a funcionar: %1</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployNotPutBack">
+        <source>Neither a stack's new image came up nor the one before: %1</source>
+        <translation>Ni la imagen nueva de un stack arrancó ni la anterior: %1</translation>
     </message>
     <message id="autopanel.value.check.stackPortBlocked">
         <source>The firewall blocks ports a stack opened: %1</source>

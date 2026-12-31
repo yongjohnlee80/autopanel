@@ -394,6 +394,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	// Tunnel agents: the gate is told when a key appears or goes.
 	agentsRev := newRevision(time.Now().Unix())
 	tm := coretunnel.NewModule(st.Tunnels(), func(context.Context) error { agentsRev.bump(); return nil }, counts.tunnelStatus)
+	sys.deployChecks = deployChecks(st.Services())
 	sys.tunnelChecks = tunnelChecks(st.Routes(), st.Forwards(), counts.tunnelStatus)
 	sys.busyChecks = busyChecks(counts)
 	// The site: public documents are built when a kit is named; held ones are
@@ -498,10 +499,10 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	// The deploys are the core's, not a call's: they end with it, and what one
 	// that stopped left under way is brought to an end now.
 	svcs.SetLife(ctx)
+	if err := svcs.SettleDeploys(ctx); err != nil { // before a verb is served
+		log.Error("services: settling the deploys the last core left", "err", err)
+	}
 	run("deploys", func(ctx context.Context) error {
-		if err := svcs.SettleDeploys(ctx); err != nil {
-			log.Error("services: settling the deploys the last core left", "err", err)
-		}
 		<-ctx.Done()
 		svcs.DeploysEnd() // before the store closes
 		return nil

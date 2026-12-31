@@ -991,6 +991,10 @@ func (h *host) pullStack(row int) error {
 // deployLook is the time between two looks at a deploy under way.
 var deployLook = time.Second
 
+// deployFails are the reads in a row that may fail before the panel stops
+// watching a deploy.
+const deployFails = 30
+
 // deployStack begins a deploy and says how it ended. The panel is held only
 // until it is admitted: from there it is the core's, and the list says how it
 // stands.
@@ -1013,6 +1017,7 @@ func (h *host) deployStack(what string, begin func(ctx context.Context) (service
 			return
 		}
 		h.background(func(ctx context.Context) (err error) {
+			failed := 0
 			tick := time.NewTicker(deployLook)
 			defer tick.Stop()
 			for d.Outcome == services.DeployRunning {
@@ -1021,7 +1026,12 @@ func (h *host) deployStack(what string, begin func(ctx context.Context) (service
 					return ctx.Err()
 				case <-tick.C:
 				}
-				if d, err = h.client.StackDeploy(ctx, d.Name, d.ID); err != nil {
+				// The deploy goes on without the panel: a read that fails, as
+				// while the core starts again, is tried again for a while.
+				now, err := h.client.StackDeploy(ctx, d.Name, d.ID)
+				if err == nil {
+					d, failed = now, 0
+				} else if failed++; failed >= deployFails {
 					return err
 				}
 			}

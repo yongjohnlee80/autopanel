@@ -43,6 +43,7 @@ type machine struct {
 	kept      map[string][]string          // the images kept under a name, by stack
 	images    map[string]string            // how an image behaves, by digest
 	starts    int                          // the starts so far
+	turn      int                          // the looks a restarted unit waits for its turn, "failed" from its stop
 	unseen    error                        // what Seen answers
 	slow      func(context.Context) error  // runs in each Seen
 	failLater map[string]int               // a method's name → the call from now that fails

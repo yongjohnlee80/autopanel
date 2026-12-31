@@ -357,6 +357,14 @@ several digests, and a container names one of them.
 **A stack has an id of its own,** random and never given twice. Every write of a deploy names it,
 so a deploy of a stack that was removed changes nothing of another added under its name.
 
+**A start is told from the one before by its id.** A service behind one it needs waits for its turn
+in a restart, and shows how its old start ended meanwhile: `failed`, for a program that ends with a
+status of its own when it is told to stop. That says nothing of the new image.
+
+**Two host checks say it:** `stack-deploy-failed` names a stack whose deploy was taken back, until
+one stays; `stack-deploy-not-put-back` one whose way back failed too. The audit log has each
+deploy's end, with the images it moved.
+
 **What is not promised:** no moment without the service. The restart is a restart, and a way back
 is a second one. And data the new image changed is not changed back.
 

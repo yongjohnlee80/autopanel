@@ -644,3 +644,34 @@ func TestKeptName(t *testing.T) {
 		}
 	}
 }
+
+func TestAUnitWithAStartQueued(t *testing.T) {
+	got := parseShow("Id=a.service\nActiveState=failed\nInvocationID=0f\nJob=812\n\nId=b.service\nActiveState=active\nInvocationID=1f\nJob=\n\nId=c.service\nJob=0\n")
+	if a := got["a.service"]; !a.Queued || a.Invocation != "0f" || got["b.service"].Queued || got["c.service"].Queued {
+		t.Errorf("parseShow = %+v", got)
+	}
+}
+
+// TestInstalledTakesPlainFilesOnly: the home is the stack user's, and a FIFO or
+// a link in a unit's place is neither read nor waited for.
+func TestInstalledTakesPlainFilesOnly(t *testing.T) {
+	h := &Host{root: t.TempDir()}
+	dir := filepath.Join(h.home("shop"), "units")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, put := range map[string]func(string) error{
+		"plain": func(p string) error { return os.WriteFile(p, []byte("[Unit]\n"), 0o600) },
+		"fifo":  func(p string) error { return syscall.Mkfifo(p, 0o600) },
+		"link":  func(p string) error { return os.Symlink("/etc/hostname", p) },
+		"large": func(p string) error { return os.WriteFile(p, make([]byte, unitMax+1), 0o600) },
+	} {
+		if err := put(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := h.Installed(context.Background(), "shop", []string{"units/plain", "units/fifo", "units/link", "units/large", "units/none"})
+	if err != nil || !reflect.DeepEqual(got, map[string]string{"units/plain": "[Unit]\n"}) {
+		t.Errorf("Installed = %v, %v; want the plain file alone", got, err)
+	}
+}

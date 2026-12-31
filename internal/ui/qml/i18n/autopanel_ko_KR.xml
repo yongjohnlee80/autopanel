@@ -1999,6 +1999,14 @@
         <source>Use keys: set PasswordAuthentication no in sshd's configuration and reload sshd.</source>
         <translation>키를 쓰세요. sshd 설정에서 PasswordAuthentication no로 하고 sshd를 다시 읽으세요.</translation>
     </message>
+    <message id="autopanel.notice.check.stackDeployFailed">
+        <source>Services → Stacks shows why. Correct the image and deploy again: this goes when a deploy stays.</source>
+        <translation>이유는 서비스 → 스택에서 볼 수 있습니다. 이미지를 고쳐 다시 배포하십시오. 배포가 유지되면 사라집니다.</translation>
+    </message>
+    <message id="autopanel.notice.check.stackDeployNotPutBack">
+        <source>The stack takes no other change until this is ended. In Services → Stacks, Pull and deploy asks how: the way back again, or keep what is installed.</source>
+        <translation>끝낼 때까지 스택은 다른 변경을 받지 않습니다. 서비스 → 스택의 가져와서 배포에서 다시 되돌릴지, 설치된 대로 둘지 고릅니다.</translation>
+    </message>
     <message id="autopanel.notice.check.stackPortBlocked">
         <source>Apply the stack again with its ports ticked, or allow them in System → Firewall.</source>
         <translation>포트를 체크하고 스택을 다시 적용하거나 시스템 → 방화벽에서 허용하세요.</translation>
@@ -3514,6 +3522,14 @@
     <message id="autopanel.value.check.sshPassword">
         <source>SSH takes passwords</source>
         <translation>SSH가 비밀번호를 받습니다</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployFailed">
+        <source>A stack's new image did not come up, and the one before runs again: %1</source>
+        <translation>스택의 새 이미지가 올라오지 않아 이전 이미지가 다시 실행 중입니다: %1</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployNotPutBack">
+        <source>Neither a stack's new image came up nor the one before: %1</source>
+        <translation>스택의 새 이미지도 이전 이미지도 올라오지 않았습니다: %1</translation>
     </message>
     <message id="autopanel.value.check.stackPortBlocked">
         <source>The firewall blocks ports a stack opened: %1</source>

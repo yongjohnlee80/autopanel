@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -46,6 +47,9 @@ type LastDeploy struct {
 	Outcome  string         `json:"outcome"`
 	Why      string         `json:"why,omitempty"`
 	Services []DeployedUnit `json:"services,omitempty"`
+	// TakenBack: this deploy was taken back, or one before it was and the new
+	// image has not come up since. It is what the host's check asks.
+	TakenBack bool `json:"taken_back,omitempty"`
 }
 
 // How a deploy stands.
@@ -383,17 +387,20 @@ func (m *Module) watch(life context.Context, svc Service, units []UnitFile, whic
 			u, _ := Applied{Units: units}.unit(s)
 			r, c := running[u.systemdName()], seen[svc.Name+"-"+s]
 			now := start{r.Invocation, r.Restarts}
-			if last[s] != now || r.Active != "active" {
+			if last[s] != now || r.Active != "active" || r.Queued {
 				last[s], since[s] = now, m.now()
 			}
 			w := ""
 			switch old, known := before[u.systemdName()]; {
+			// The start first: a unit that waits for its turn, behind one it
+			// needs, shows how its old start ended, "failed" for a program that
+			// ends with a status of its own when it is told to stop.
+			case r.Queued, r.Invocation == "", known && r.Invocation == old.Invocation:
+				w = "was not started again yet"
 			case r.Active == "failed":
 				return fmt.Errorf("%s failed: systemd gave up on it after %d restarts", s, r.Restarts)
 			case r.Active != "active":
 				w = "is " + r.Active
-			case r.Invocation == "" || known && r.Invocation == old.Invocation:
-				w = "was not started again yet"
 			case !c.Asked:
 				w = "does not run the image yet"
 			case c.Check && c.Health != "healthy":
@@ -428,11 +435,12 @@ func orUnknown(s string) string {
 
 // ended is what is applied once a deploy came to outcome.
 func (a Applied) ended(d Deploy, outcome string, at int64, why string) Applied {
+	back := outcome == DeployBack || outcome == DeployKept || outcome == DeployUnchanged && why != "" && a.Last != nil && a.Last.TakenBack
 	a.Units = d.Was
 	if outcome == DeployStayed {
 		a.Units = d.Now
 	}
-	a.Last = &LastDeploy{ID: d.ID, By: d.By, At: d.At, Ended: at, Outcome: outcome, Why: why, Services: d.services()}
+	a.Last = &LastDeploy{ID: d.ID, By: d.By, At: d.At, Ended: at, Outcome: outcome, Why: why, Services: d.services(), TakenBack: back}
 	return a
 }
 
@@ -507,9 +515,27 @@ func (m *Module) said(ctx context.Context, svc Service, d Deploy, outcome, why s
 	if by == "" {
 		by = "autopanel"
 	}
-	if err := m.audit.Audit(ctx, by, "services.deploy.ended", "stack "+svc.Name, strings.TrimSuffix(outcome+": "+why, ": ")); err != nil {
+	if err := m.audit.Audit(ctx, by, "services.deploy.ended", "stack "+svc.Name, d.told(outcome, why)); err != nil {
 		m.log.Warn("services: a deploy's audit entry", "stack", svc.Name, "err", err)
 	}
+}
+
+// told is a deploy's end for the audit log: its id, how it ended, each image
+// that moved, and why.
+func (d Deploy) told(outcome, why string) string {
+	s := outcome
+	for _, u := range d.services() {
+		s += fmt.Sprintf(", %s %s to %s", u.Service, shortDigest(u.Was), shortDigest(u.Now))
+	}
+	if why != "" {
+		s += ": " + why
+	}
+	return s + " (deploy " + d.ID + ")"
+}
+
+func shortDigest(d string) string {
+	d = strings.TrimPrefix(d, "sha256:")
+	return d[:min(12, len(d))]
 }
 
 // deployGet reads the store and nothing else.
@@ -617,31 +643,48 @@ func (m *Module) installed(ctx context.Context, svc Service, d Deploy) (now bool
 // again those that were not put back. Each is judged by what is installed and
 // what runs: a deploy that had stayed, and lacked only its last write, is not
 // taken back. It takes as long as a stack takes to be seen running, so it runs
-// beside the core's start; the stack refuses other changes until then.
-func (m *Module) SettleDeploys(life context.Context) error {
-	left, err := m.store.Deploying(life)
+// beside the core's start; the stack refuses other changes until then. Call it
+// before the first verb is served: every deploy it finds then is a left one.
+func (m *Module) SettleDeploys(ctx context.Context) error {
+	left, err := m.store.Deploying(ctx)
 	if err != nil {
 		return err
 	}
 	for _, svc := range left {
-		m.goes(func(context.Context) {
-			unlock := m.lock(svc.Name) // whoever read the row before this core's deploys were settled is done
-			unlock()
-			m.settleDeploy(life, svc, *svc.Deploying)
+		m.goes(func(life context.Context) {
+			if d, ok := m.takeUp(life, svc); ok {
+				m.settleDeploy(life, svc, d, svc.Deploying.Why)
+			}
 		})
 	}
 	return nil
 }
 
-func (m *Module) settleDeploy(life context.Context, svc Service, d Deploy) {
-	before := d.Why
-	if d.Why != "" { // it is under way again: nothing else changes the stack meanwhile
+// takeUp makes the deploy of svc, as it was listed, this goroutine's to end,
+// under the stack's lock. One that was not put back can be resolved, or its
+// stack removed, by a call that came first: then it is that call's. After
+// takeUp it is under way again, and nothing else changes the stack.
+func (m *Module) takeUp(life context.Context, svc Service) (Deploy, bool) {
+	defer m.lock(svc.Name)()
+	now, err := m.store.Get(life, svc.Name)
+	if err != nil || now.ID != svc.ID || now.State == Removing || !reflect.DeepEqual(now.Deploying, svc.Deploying) {
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			m.log.Error("services: a deploy could not be taken up; the next start tries", "stack", svc.Name, "err", err)
+		}
+		return Deploy{}, false
+	}
+	d := *now.Deploying
+	if d.Why != "" {
 		d.Why = ""
 		if err := m.store.FailDeploy(life, svc.ID, d); err != nil {
 			m.log.Error("services: a deploy could not be taken up again; the next start tries", "stack", svc.Name, "deploy", d.ID, "err", err)
-			return
+			return Deploy{}, false
 		}
 	}
+	return d, true
+}
+
+func (m *Module) settleDeploy(life context.Context, svc Service, d Deploy, before string) {
 	if len(d.Now) == 0 {
 		m.end(life, svc, d, DeployUnchanged, errors.New("the core stopped before anything was changed"))
 		return

@@ -1999,6 +1999,14 @@
         <source>Use keys: set PasswordAuthentication no in sshd's configuration and reload sshd.</source>
         <translation>Use chaves: defina PasswordAuthentication no na configuração do sshd e recarregue o sshd.</translation>
     </message>
+    <message id="autopanel.notice.check.stackDeployFailed">
+        <source>Services → Stacks shows why. Correct the image and deploy again: this goes when a deploy stays.</source>
+        <translation>Serviços → Stacks mostra por quê. Corrija a imagem e implante de novo: isto some quando uma implantação fica.</translation>
+    </message>
+    <message id="autopanel.notice.check.stackDeployNotPutBack">
+        <source>The stack takes no other change until this is ended. In Services → Stacks, Pull and deploy asks how: the way back again, or keep what is installed.</source>
+        <translation>O stack não aceita outra mudança até isto ser encerrado. Em Serviços → Stacks, Baixar e implantar pergunta como: voltar de novo, ou manter o que está instalado.</translation>
+    </message>
     <message id="autopanel.notice.check.stackPortBlocked">
         <source>Apply the stack again with its ports ticked, or allow them in System → Firewall.</source>
         <translation>Aplique a pilha de novo com as portas marcadas, ou permita em Sistema → Firewall.</translation>
@@ -3514,6 +3522,14 @@
     <message id="autopanel.value.check.sshPassword">
         <source>SSH takes passwords</source>
         <translation>O SSH aceita senhas</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployFailed">
+        <source>A stack's new image did not come up, and the one before runs again: %1</source>
+        <translation>A imagem nova de um stack não subiu, e a anterior voltou a rodar: %1</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployNotPutBack">
+        <source>Neither a stack's new image came up nor the one before: %1</source>
+        <translation>Nem a imagem nova de um stack subiu nem a anterior: %1</translation>
     </message>
     <message id="autopanel.value.check.stackPortBlocked">
         <source>The firewall blocks ports a stack opened: %1</source>

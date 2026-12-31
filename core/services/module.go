@@ -87,6 +87,7 @@ type Running struct {
 	Since       int64  `json:"since"`     // when it last became active, Unix seconds; 0 when never
 	CPUNanos    uint64 `json:"cpu_nanos"` // the processor time it has used
 	Invocation  string `json:"-"`         // systemd's id of this start of it
+	Queued      bool   `json:"-"`         // systemd has a start or a stop of it still to do
 }
 
 // Commit is what an apply moves into a stack's own folder.

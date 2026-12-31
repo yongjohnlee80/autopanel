@@ -203,6 +203,10 @@ func (f *fakeClient) DeployStack(_ context.Context, name, service string) (servi
 func (f *fakeClient) StackDeploy(_ context.Context, name, id string) (services.DeployView, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.deployErr > 0 {
+		f.deployErr--
+		return services.DeployView{}, errors.New("the core does not answer")
+	}
 	if len(f.deploys) == 0 {
 		return services.DeployView{Name: name, ID: id, Outcome: services.DeployStayed}, nil
 	}
@@ -576,6 +580,7 @@ func TestADeploysEndIsShown(t *testing.T) {
 	defer func() { deployLook = was }()
 	f := withStacks()
 	running := services.DeployView{Outcome: services.DeployRunning}
+	f.deployErr = 5 // the core starts again under it: the panel goes on watching
 	f.deploys = []services.DeployView{running, running, {Outcome: services.DeployNotBack, Why: "web failed; and the way back: no room"}}
 	s := start(t, f)
 	openStacks(t, s, "prepared, not started")

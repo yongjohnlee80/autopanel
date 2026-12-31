@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/user"
 	"path"
@@ -676,7 +675,7 @@ func (h *Host) Running(ctx context.Context, name string, units []string) (map[st
 	if len(units) == 0 {
 		return out, nil
 	}
-	args := append([]string{"show", "--timestamp=unix", "-p", "Id,ActiveState,SubState,MemoryCurrent,NRestarts,ActiveEnterTimestamp,CPUUsageNSec,InvocationID"}, units...)
+	args := append([]string{"show", "--timestamp=unix", "-p", "Id,ActiveState,SubState,MemoryCurrent,NRestarts,ActiveEnterTimestamp,CPUUsageNSec,InvocationID,Job"}, units...)
 	text, err := userSystemctl(ctx, usr, uid, args...)
 	if err != nil {
 		return nil, err
@@ -705,6 +704,8 @@ func parseShow(out string) map[string]services.Running {
 				r.MemoryBytes, _ = strconv.ParseUint(v, 10, 64)
 			case "InvocationID":
 				r.Invocation = v
+			case "Job": // the job's number, and nothing or 0 with none
+				r.Queued = v != "" && v != "0"
 			case "NRestarts":
 				r.Restarts, _ = strconv.Atoi(v)
 			case "ActiveEnterTimestamp":
@@ -838,30 +839,16 @@ func parseSeen(out string, images, ids map[string]string) map[string]services.Se
 	return seen
 }
 
-// Installed reads unit files as they are in the stack user's home.
+// Installed reads unit files as they are in the stack user's home; one that is
+// not there, or is no plain file, is left out.
 func (h *Host) Installed(_ context.Context, name string, paths []string) (map[string]string, error) {
-	root, err := os.OpenRoot(h.home(name))
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
 	out := map[string]string{}
 	for _, p := range paths {
-		f, err := root.Open(p)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		} else if err != nil {
-			return nil, err
+		// The home is the stack user's to write: what is not a plain file in a
+		// unit's place is no unit, and is not waited for.
+		if b, ok := readOwn(h.home(name), unitMax, strings.Split(p, "/")...); ok {
+			out[p] = string(b)
 		}
-		b, err := io.ReadAll(io.LimitReader(f, unitMax+1))
-		f.Close()
-		if err != nil {
-			return nil, err
-		}
-		if len(b) > unitMax {
-			return nil, fmt.Errorf("services: the unit file %s of %s is too large to be one of AutoPanel's", p, name)
-		}
-		out[p] = string(b)
 	}
 	return out, nil
 }

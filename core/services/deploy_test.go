@@ -19,6 +19,7 @@ type runs struct {
 	start  int
 	looks  int
 	gone   bool
+	was    int // the start before
 }
 
 // How an image behaves, by its digest (machine.images); one with no entry
@@ -52,7 +53,11 @@ func (h *machine) Restart(_ context.Context, n string, u []string) error {
 		if h.run == nil {
 			h.run = map[string]*runs{}
 		}
-		h.run[c] = &runs{digest: m[1], start: h.starts}
+		was := 0
+		if old := h.run[c]; old != nil {
+			was = old.start
+		}
+		h.run[c] = &runs{digest: m[1], start: h.starts, was: was}
 		ref := strings.TrimPrefix(m[0], "Image=")
 		h.run[c].gone = !h.held[n][ref] // nothing to run: the unit fails
 	}
@@ -66,6 +71,16 @@ func (h *machine) Running(_ context.Context, name string, units []string) (map[s
 	out := map[string]Running{}
 	for _, u := range units {
 		r := Running{Active: "active", Sub: "running", MemoryBytes: 1 << 20, Invocation: "first"}
+		// A unit behind one it needs shows how its old start ended.
+		if c := h.run[strings.TrimSuffix(u, ".service")]; c != nil && c.looks < h.turn {
+			c.looks++
+			r = Running{Active: "failed", Sub: "failed", Invocation: "first", Queued: true}
+			if c.was != 0 {
+				r.Invocation = fmt.Sprint(c.was)
+			}
+			out[u] = r
+			continue
+		}
 		if c := h.run[strings.TrimSuffix(u, ".service")]; c != nil {
 			c.looks++
 			r.Invocation = fmt.Sprint(c.start)
@@ -773,7 +788,96 @@ func TestADeploysEndIsAudited(t *testing.T) {
 	a := &audits{}
 	f.m.SetAudit(a)
 	f.ended(f.deploy("").ID)
-	if len(a.entries) != 1 || !strings.HasPrefix(a.entries[0], "autopanel|services.deploy.ended|stack shop|taken back: web failed") {
+	if len(a.entries) != 1 || !strings.HasPrefix(a.entries[0], "autopanel|services.deploy.ended|stack shop|taken back, web aaaaaaaaaaaa to bbbbbbbbbbbb: web failed") {
 		t.Errorf("the audit log = %q", a.entries)
+	}
+}
+
+// TestAUnitThatWaitsForItsTurn: it shows "failed", in its old start, while the
+// one it needs stops and starts. That is no end of the new one: not of a
+// deploy, not of a way back, and not when the core started in between.
+func TestAUnitThatWaitsForItsTurn(t *testing.T) {
+	for behaves, want := range map[string]string{"": DeployStayed, sick: DeployBack} {
+		f := moved(t, behaves)
+		f.h.turn = 6
+		if got := f.ended(f.deploy("").ID); got.Outcome != want {
+			t.Errorf("an image that %q ended %+v; want %s", behaves, got, want)
+		}
+	}
+	f := moved(t, "")
+	f.h.turn = 6
+	svc, _ := f.s.Get(context.Background(), "shop")
+	d := Deploy{ID: "d1", Was: slices.Clone(svc.Applied.Units)}
+	if err := f.s.AdmitDeploy(context.Background(), svc.ID, d); err != nil {
+		t.Fatal(err)
+	}
+	f.h.die = "Restart:after"
+	if got := stopped(func() { f.m.carry(context.Background(), svc, "", d) }); got != "Restart:after" {
+		t.Fatalf("the core stopped at %q", got)
+	}
+	f = f.again()
+	f.h.calls("")
+	f.settle()
+	if got := f.ended("d1"); got.Outcome != DeployStayed || len(f.h.calls("restart")) != 0 {
+		t.Errorf("after the core's start it ended %+v; want stayed, with no restart", got)
+	}
+}
+
+// TestTheStartTakesUpWhatIsStillThere: between the start's list and the lock, a
+// person's resolve or a removal can have come first. Then it is theirs.
+func TestTheStartTakesUpWhatIsStillThere(t *testing.T) {
+	ctx := context.Background()
+	for what, first := range map[string]func(f fixture) error{
+		"a resolve": func(f fixture) error { _, err := f.m.resolve(ctx, ResolveAsk{Name: "shop"}); return err },
+		"a removal": func(f fixture) error { _, err := f.m.remove(ctx, Remove{Name: "shop"}); return err },
+	} {
+		t.Run(what, func(t *testing.T) {
+			f, _ := notBack(t)
+			delete(f.h.images, digestA)
+			listed, _ := f.s.Get(ctx, "shop")
+			f = f.again()
+			if err := first(f); err != nil {
+				t.Fatal(err)
+			}
+			if d, ok := f.m.takeUp(ctx, listed); ok {
+				t.Errorf("the start took up %+v as well", d)
+			}
+		})
+	}
+	// Taken up, it is under way: neither may come between.
+	f, _ := notBack(t)
+	listed, _ := f.s.Get(ctx, "shop")
+	if _, ok := f.m.takeUp(ctx, listed); !ok {
+		t.Fatal("the deploy was not taken up")
+	}
+	if _, err := f.m.remove(ctx, Remove{Name: "shop"}); !errors.Is(err, ErrDeploying) {
+		t.Errorf("a removal under it = %v", err)
+	}
+	if _, err := f.m.resolve(ctx, ResolveAsk{Name: "shop"}); !errors.Is(err, ErrDeploying) {
+		t.Errorf("a resolve under it = %v", err)
+	}
+}
+
+// TestATakenBackDeployIsRememberedUntilOneStays.
+func TestATakenBackDeployIsRememberedUntilOneStays(t *testing.T) {
+	f := moved(t, exits)
+	takenBack := func() bool {
+		svc, _ := f.s.Get(context.Background(), "shop")
+		return svc.Applied.Last.TakenBack
+	}
+	f.ended(f.deploy("").ID)
+	if !takenBack() {
+		t.Error("a deploy that was taken back is not remembered")
+	}
+	f.h.offline = true
+	f.ended(f.deploy("").ID)
+	if !takenBack() {
+		t.Error("one that could not pull made it forgotten")
+	}
+	f.h.offline = false
+	delete(f.h.images, digestB)
+	f.ended(f.deploy("").ID)
+	if takenBack() {
+		t.Error("one that stayed did not end it")
 	}
 }
