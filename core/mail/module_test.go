@@ -23,17 +23,19 @@ import (
 // --- fakes ---------------------------------------------------------------------
 
 type fakeStore struct {
-	mu      sync.Mutex
-	state   *State
-	domains []string
-	owned   map[string]map[string]Owned
-	dkim    map[string]map[string]DKIMRow
-	dkimErr error            // what DKIM answers, when set
-	domsErr error            // what Domains answers, when set
-	ownErr  error            // what Owned answers, when set
-	users   map[string]int64 // the users a join may name, by name
-	boxes   []Box
-	boxSeq  int // the next join's id: never given twice, as the store's are not
+	mu       sync.Mutex
+	state    *State
+	domains  []string
+	owned    map[string]map[string]Owned
+	dkim     map[string]map[string]DKIMRow
+	dkimErr  error            // what DKIM answers, when set
+	domsErr  error            // what Domains answers, when set
+	stateErr func() error     // what State answers, when set and not nil
+	removed  bool             // RemoveDomain was called
+	ownErr   error            // what Owned answers, when set
+	users    map[string]int64 // the users a join may name, by name
+	boxes    []Box
+	boxSeq   int // the next join's id: never given twice, as the store's are not
 	// onUserID, when set, is called as UserID is asked, before it answers: a
 	// test holds a join there, between its look at the account and its row.
 	onUserID func()
@@ -105,6 +107,11 @@ func (f *fakeStore) BoxEnd(_ context.Context, was Box) (bool, error) {
 func (f *fakeStore) State(context.Context) (State, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.stateErr != nil {
+		if err := f.stateErr(); err != nil {
+			return State{}, false, err
+		}
+	}
 	if f.state == nil {
 		return State{}, false, nil
 	}
@@ -159,6 +166,7 @@ func (f *fakeStore) RemoveDomain(_ context.Context, n string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.domains = slices.DeleteFunc(f.domains, func(d string) bool { return d == n })
+	f.removed = true
 	return nil
 }
 
