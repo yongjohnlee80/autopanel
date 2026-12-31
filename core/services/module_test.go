@@ -1435,6 +1435,7 @@ func TestAnApplyAfterOneThatFailedMovesNoTag(t *testing.T) {
 			t.Errorf("pulled again: %s", c)
 		}
 	}
+	f.keepsWhatItRuns()
 }
 
 // TestAnImageThatChangedIsPulledAfterAFailedApply: the definition names another

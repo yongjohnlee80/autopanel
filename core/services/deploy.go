@@ -271,8 +271,8 @@ func (m *Module) keep(ctx context.Context, name string, units []UnitFile) error 
 	defer cancel()
 	var refs []string
 	for _, u := range units {
-		if u.Kind == KindContainer {
-			refs = append(refs, u.imageRef())
+		if ref := u.imageRef(); u.Kind == KindContainer && u.Digest != "" && !slices.Contains(refs, ref) {
+			refs = append(refs, ref)
 		}
 	}
 	return m.host.Keep(ctx, name, refs)
