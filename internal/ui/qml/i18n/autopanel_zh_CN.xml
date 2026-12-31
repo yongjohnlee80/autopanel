@@ -1823,6 +1823,10 @@
         <source>error: %1</source>
         <translation>错误: %1</translation>
     </message>
+    <message id="autopanel.notice.app.otherVersion">
+        <source>AutoPanel is %1 now, and this panel is %2: close it and open it again for the new one</source>
+        <translation>AutoPanel 现在是 %1，此面板是 %2：关闭后重新打开即可使用新面板</translation>
+    </message>
     <message id="autopanel.notice.browse.cannotRead">
         <source>Cannot read %1: %2</source>
         <translation>无法读取 %1：%2</translation>
@@ -2130,6 +2134,10 @@
     <message id="autopanel.notice.login.idle">
         <source>signed out after 30 minutes idle; sign in again</source>
         <translation>闲置 30 分钟后已退出；请重新登录</translation>
+    </message>
+    <message id="autopanel.notice.login.lost">
+        <source>AutoPanel stopped or started again, and that ended the sign-in: sign in again</source>
+        <translation>AutoPanel 已停止或重新启动，登录已结束：请重新登录</translation>
     </message>
     <message id="autopanel.notice.login.running">
         <source>another sign-in is still running; try again in a moment</source>

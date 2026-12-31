@@ -1823,6 +1823,10 @@
         <source>error: %1</source>
         <translation>erro: %1</translation>
     </message>
+    <message id="autopanel.notice.app.otherVersion">
+        <source>AutoPanel is %1 now, and this panel is %2: close it and open it again for the new one</source>
+        <translation>O AutoPanel agora é %1, e este painel é %2: feche-o e abra de novo para ter o novo</translation>
+    </message>
     <message id="autopanel.notice.browse.cannotRead">
         <source>Cannot read %1: %2</source>
         <translation>Não foi possível ler %1: %2</translation>
@@ -2130,6 +2134,10 @@
     <message id="autopanel.notice.login.idle">
         <source>signed out after 30 minutes idle; sign in again</source>
         <translation>sessão encerrada após 30 minutos parada; entre de novo</translation>
+    </message>
+    <message id="autopanel.notice.login.lost">
+        <source>AutoPanel stopped or started again, and that ended the sign-in: sign in again</source>
+        <translation>O AutoPanel parou ou reiniciou, e isso encerrou a sessão: entre de novo</translation>
     </message>
     <message id="autopanel.notice.login.running">
         <source>another sign-in is still running; try again in a moment</source>

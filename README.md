@@ -759,7 +759,8 @@ demoted owner's tokens are demoted, a removed owner's stop), and is named on the
 `token <name> of <user>`. **Revoke** ends one at once.
 
 **Sessions.** The panel asks for the login again after 30 minutes without a key, and the daemon
-ends any login after 12 hours.
+ends any login after 12 hours. An upgrade starts the daemon again and ends every login: an open
+panel says so, waits for the daemon and asks for the login again.
 
 ### Signing in from a browser: the application hosts
 

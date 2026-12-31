@@ -161,6 +161,11 @@ type Prefs struct {
 
 // Client is everything the TUI may do.
 type Client interface {
+	// OnEnd has fn told, off the panel's loop, that the connection has ended:
+	// the service stopped, or started again. The next call makes another, which
+	// no one is signed in to.
+	OnEnd(fn func())
+
 	// Login logs the connection in as a panel user, with its two-factor code
 	// ("" without one). Every other call is refused until one has succeeded.
 	Login(ctx context.Context, user, passphrase, code string) (auth.LoggedIn, error)

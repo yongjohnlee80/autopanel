@@ -62,7 +62,7 @@ func (h *host) login(user, pass, code string) error {
 		h.refuseLogin(h.tr("autopanel.notice.login.running"))
 		return nil
 	}
-	h.signingIn = true
+	h.signingIn, h.lost = true, false
 	var me auth.Whoami
 	h.background(func(ctx context.Context) error {
 		if _, err := h.client.Login(ctx, user, pass, code); err != nil {
@@ -75,6 +75,10 @@ func (h *host) login(user, pass, code string) error {
 		h.signingIn = false
 		if err != nil {
 			h.refuseLogin(h.trf("autopanel.notice.app.error", err.Error()))
+			return
+		}
+		if h.lost { // signed in to a connection that is gone
+			h.refuseLogin(h.tr("autopanel.notice.login.lost"))
 			return
 		}
 		h.newSession(me.User)
@@ -210,6 +214,7 @@ func (h *host) cleanSlate() {
 // person signing in again.
 func (h *host) newSession(user string) {
 	h.endSession()
+	h.olderSaid = false
 	h.mailWidgetOffered = false
 	h.mailWidgetByHand = h.mailWidgetByHand && user == h.me.User
 	if !h.mailWidgetByHand && !h.hidden(mailWidgetID) && h.p.Call(mailWidgetID, "toggle") == nil {
@@ -225,6 +230,16 @@ func (h *host) signOut(why string) {
 	h.endSession()
 	_ = h.p.SetMany(map[string]any{"App.loginError": why, "App.loginErrorShown": true})
 	h.promptLogin()
+}
+
+// connectionEnded signs the panel out when the service has gone: the session was
+// the connection's. What it showed leaves the screen, and the login waits for
+// the service to be back (promptLogin asks it about the vault first).
+func (h *host) connectionEnded() {
+	h.lost = h.signingIn
+	if h.signedIn {
+		h.signOut(h.tr("autopanel.notice.login.lost"))
+	}
 }
 
 // expired reports a daemon's answer that the login has ended.
