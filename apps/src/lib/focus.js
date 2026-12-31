@@ -24,7 +24,7 @@ export function keepFocus(root = document) {
 
   function look() {
     if (!last || (document.activeElement && document.activeElement !== document.body)) return;
-    const dialog = document.querySelector('dialog[open]');
+    const dialog = [...document.querySelectorAll('dialog[open]')].at(-1); // the topmost
     const at = !dialog && last.inside ? page : last;
     if (!at) return;
     const row = at.list?.isConnected ? at.list.children[Math.min(at.index, at.list.children.length - 1)] : null;
