@@ -482,6 +482,11 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 	// Only an image whose reference is new or changed is pulled. One that is
 	// as it was runs the digest already recorded: an apply does not move a
 	// tag, and needs no registry for what it has.
+	// The images that run are kept before one is pulled: a new service of the
+	// same repository and tag moves the tag, and the digest that runs would then
+	// be found under no name (deploy.go). An apply goes on without it: it needs
+	// no registry for what it has, and keeping an image that is gone would.
+	m.keepRunning(ctx, p.Name, before.Units)
 	digests := map[string]string{}
 	for _, s := range rev.stack.Services {
 		if d := digestOf(svc.Applied, before, s.Name, s.Image); d != "" {
@@ -630,6 +635,7 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 		return fail("record", err)
 	}
 	svc.Applied, svc.Pending, svc.State = applied, nil, Deployed
+	m.keepRunning(ctx, p.Name, next)
 	m.working(p.Name, false)
 	return m.view(ctx, svc), nil
 }
@@ -688,6 +694,27 @@ func sameInputs(old, now UnitFile, was, is Manifest) bool {
 		}
 	}
 	return true
+}
+
+// keepRunning keeps the images units name; one that can't be is said in the log.
+func (m *Module) keepRunning(ctx context.Context, name string, units []UnitFile) {
+	if len(units) == 0 {
+		return
+	}
+	if err := m.keep(ctx, name, units); err != nil {
+		m.log.Warn("services: the images a stack keeps are not those it runs", "stack", name, "err", err)
+	}
+}
+
+// otherImages reports whether next names another image than was for a service.
+func otherImages(was, next []UnitFile) bool {
+	for _, u := range next {
+		old, ok := Applied{Units: was}.unit(u.Service)
+		if u.Kind == KindContainer && ok && old.Image != u.Image {
+			return true
+		}
+	}
+	return false
 }
 
 // pull is a deploy by its older name.

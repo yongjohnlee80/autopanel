@@ -164,6 +164,7 @@ func (h *machine) EnsureUser(_ context.Context, name string) error {
 	return nil
 }
 func (h *machine) HasImage(context.Context, string, string) (bool, error) { return false, nil }
+func (h *machine) Keep(context.Context, string, []string) error           { return nil }
 func (h *machine) Pull(context.Context, string, string) (string, error) {
 	return "sha256:" + hex.EncodeToString(make([]byte, 32)), nil
 }

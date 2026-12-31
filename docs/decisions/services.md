@@ -345,7 +345,7 @@ its next start, and judges it by the units that are installed and by what runs. 
 the stack takes no other change (`services.deploying`).
 
 **The images a stack runs are kept under a name of AutoPanel's own,** `<repository>:autopanel-kept-…`,
-given before anything is pulled. An image is found by its digest only in a repository it has a
+given before anything is pulled, by an apply too. An image is found by its digest only in a repository it has a
 name in, and a pull that moves its tag takes that name away: without another one the unit before
 could not start again with no registry, and a prune would delete its image. The name is in the
 image's own repository, because under any other one the digest does not find it. `podman image

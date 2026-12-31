@@ -881,3 +881,29 @@ func TestATakenBackDeployIsRememberedUntilOneStays(t *testing.T) {
 		t.Error("one that stayed did not end it")
 	}
 }
+
+// TestAnApplyKeepsWhatRuns: a second service of one repository and tag pulls the
+// tag anew, and the first one's image is still found.
+func TestAnApplyKeepsWhatRuns(t *testing.T) {
+	f := setup(t)
+	f.add("shop")
+	f.keepsWhatItRuns()
+	f.h.registry["example.com/web:1"] = digestB
+	f.h.defs["shop"]["compose.yaml"] = site + "  web2:\n    image: example.com/web:1\n"
+	if _, err := f.apply("shop"); err != nil {
+		t.Fatal(err)
+	}
+	f.runsOn(digestA) // an apply moves no tag for a service that has its image
+	for _, d := range []string{digestA, digestB} {
+		if !f.h.held["shop"]["example.com/web@"+d] {
+			t.Errorf("%.14s is not found any more", d)
+		}
+	}
+	f.keepsWhatItRuns()
+	// An image that can't be kept stops no apply.
+	f.h.fail["Keep"] = errors.New("no room")
+	f.h.defs["shop"][".env"] = "TOKEN=other\n"
+	if _, err := f.apply("shop"); err != nil {
+		t.Errorf("an apply that could not keep an image = %v", err)
+	}
+}
