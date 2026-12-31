@@ -3,10 +3,13 @@ package drive
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +20,7 @@ import (
 type lookCore struct {
 	deviceCore
 	look  func(q LookAsk) (Look, Status, error)
+	get   func(q GetAsk) (Source, Status, error)
 	looks []LookAsk
 }
 
@@ -24,6 +28,8 @@ func (c *lookCore) Look(_ context.Context, q LookAsk) (Look, Status, error) {
 	c.looks = append(c.looks, q)
 	return c.look(q)
 }
+
+func (c *lookCore) Get(_ context.Context, q GetAsk) (Source, Status, error) { return c.get(q) }
 
 func (c *lookCore) ask(t *testing.T, method, path, depth, body string) (w *httptest.ResponseRecorder, cut bool) {
 	t.Helper()
@@ -248,4 +254,68 @@ func TestAnAnswerIsBoundedAsItIsMade(t *testing.T) {
 	if w, cut := c.ask(t, "PROPFIND", "/", "1", body); !cut || w.Body.Len() > propfindAnswer || w.Code != http.StatusMultiStatus {
 		t.Errorf("%d, cut %v, %d bytes", w.Code, cut, w.Body.Len())
 	}
+}
+
+// TestWhatTheCoreRefusesADevice: every way a listing and a file are refused
+// before a byte of an answer.
+func TestWhatTheCoreRefusesADevice(t *testing.T) {
+	for what, r := range map[string]struct {
+		st   Status
+		err  error
+		code int
+	}{
+		"revoked meanwhile": {SignIn, nil, http.StatusUnauthorized},
+		"not there":         {NotFound, nil, http.StatusNotFound},
+		"the drive off":     {Unavailable, nil, http.StatusServiceUnavailable},
+		"no core":           {"", ErrCoreDown, http.StatusServiceUnavailable},
+	} {
+		c := &lookCore{look: func(LookAsk) (Look, Status, error) { return Look{}, r.st, r.err }}
+		c.get = func(GetAsk) (Source, Status, error) { return Source{}, r.st, r.err }
+		for _, method := range []string{"PROPFIND", "GET", "HEAD"} {
+			w, cut := c.ask(t, method, "/x", "0", "")
+			if w.Code != r.code || cut || (w.Header().Get("WWW-Authenticate") != "") != (r.st == SignIn) {
+				t.Errorf("%s, %s: %d, %v", what, method, w.Code, w.Header())
+			}
+		}
+	}
+}
+
+// TestALineThatIsTooLongIsNotSaid: neither a question nor an answer, and the
+// one who waits for it is told that the core does not answer.
+func TestALineThatIsTooLongIsNotSaid(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "core.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	long := strings.Repeat("x", AskMessage)
+	go func() { _ = ServeCore(l, wordy{long: long}) }()
+	k := NewClient(sock)
+	if _, _, err := k.Look(context.Background(), LookAsk{After: long}); !errors.Is(err, ErrCoreDown) {
+		t.Errorf("a long question: %v", err)
+	}
+	if _, _, err := k.Look(context.Background(), LookAsk{}); !errors.Is(err, ErrCoreDown) {
+		t.Errorf("a long answer: %v", err)
+	}
+	if s, st, err := k.Get(context.Background(), GetAsk{File: 4}); err != nil || st != OK || s.File != 4 {
+		t.Errorf("one that fits: %+v, %q, %v", s, st, err)
+	}
+	if _, st, err := k.Get(context.Background(), GetAsk{}); err != nil || st != NotFound {
+		t.Errorf("a refusal: %q, %v", st, err)
+	}
+}
+
+// wordy is a core whose looks are too long to say.
+type wordy struct {
+	Core
+	long string
+}
+
+func (c wordy) Look(context.Context, LookAsk) (Look, Status) { return Look{Next: c.long}, OK }
+func (c wordy) Get(_ context.Context, q GetAsk) (Source, Status) {
+	if q.File == 0 {
+		return Source{}, NotFound
+	}
+	return Source{File: q.File}, OK
 }
