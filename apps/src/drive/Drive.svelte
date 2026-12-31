@@ -35,6 +35,7 @@
   let quota = $state(null);
   let ask = $state.raw(null); // the question that is open: {act, entry, folder, done, close}
   let told = $state(''); // what was done, for a person who can't see it
+  let news = $state(''); // the same, while a dialog is open: a reader is told of nothing behind one
   let failed = $state('');
   let undo = $state(null); // the entry that was put in the trash last
 
@@ -43,7 +44,7 @@
     untrack(() => {
       ask = null; // it was about the list that was left
       undo = null;
-      told = failed = '';
+      told = news = failed = '';
       if (to) folder.open(to);
     });
   });
@@ -56,6 +57,16 @@
       if (at) folder.again();
       queue.back();
     });
+  });
+  // A moment after the dialog has gone, for the page is there again for a reader only then.
+  $effect(() => {
+    if (ask || !news) return;
+    const words = news;
+    const wait = setTimeout(() => {
+      told = words;
+      news = '';
+    }, 200);
+    return () => clearTimeout(wait);
   });
   onMount(() => keepFocus());
   onDestroy(() => queue.files.forEach((f) => queue.stop(f))); // signed out: nobody is there to be told
@@ -143,7 +154,7 @@
    *  that asked, or said over the list. One that is answered when another list is
    *  shown is not told of there. */
   async function change(verb, param, words, thrown = false) {
-    failed = '';
+    failed = told = news = ''; // the same words twice would be told once
     const from = at;
     let entry;
     try {
@@ -153,7 +164,7 @@
       failed = say(e);
       return false;
     }
-    if (at === from) told = words;
+    if (at === from) news = words;
     await Promise.all([folder.again(at === from ? leaves(verb, param, entry) : {}), ...(verb === 'drive.node.purge' ? [figures()] : [])]);
     return at === from;
   }
