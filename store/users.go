@@ -122,6 +122,20 @@ func (us userStore) lockAdmins(ctx context.Context, tx dao.TxConn) error {
 	return rows.Close()
 }
 
+// takeUser takes one user's row for the rest of the transaction, waiting for
+// whoever holds it (holdUser). No row is no error here: the caller's read of
+// the user says so. SQLite's write lock serialises the transactions instead.
+func (us userStore) takeUser(ctx context.Context, tx dao.TxConn, id int64) error {
+	if us.s.Engine() != dao.DialectPostgres {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, us.s.q("SELECT 1 FROM app_user WHERE id = ? FOR UPDATE"), id)
+	if err != nil {
+		return err
+	}
+	return rows.Close()
+}
+
 // othersLeft counts the enabled admins other than id.
 func (us userStore) othersLeft(ctx context.Context, tx dao.TxConn, id int64) (int, error) {
 	rows, err := tx.QueryContext(ctx, us.s.q("SELECT COUNT(*) FROM app_user WHERE role = 'admin' AND disabled_at = 0 AND id <> ?"), id)
@@ -134,15 +148,18 @@ func (us userStore) othersLeft(ctx context.Context, tx dao.TxConn, id int64) (in
 	return n, rows.Scan(&n)
 }
 
-// ownsNothing refuses to remove a user whose files or documents are still
-// there. The tables refuse it too, whatever happens between this read and the
-// delete; their refusal says nothing an administrator could act on.
+// ownsNothing refuses to remove a user whose files, documents or mailbox are
+// still there. The tables refuse it too, whatever happens between this read
+// and the delete; their refusal says nothing an administrator could act on.
+// A join to a mailbox is ended first because ending it has work to do at the
+// mail server, which a removal of a user must never be left to finish.
 func (us userStore) ownsNothing(ctx context.Context, tx dao.TxConn, id int64) error {
 	for _, owned := range []struct {
-		table string
-		held  error
-	}{{"drive_node", auth.ErrHasDrive}, {"drive_content", auth.ErrHasDrive}, {"site_node", auth.ErrHasDocs}} {
-		rows, err := tx.QueryContext(ctx, us.s.q("SELECT 1 FROM "+owned.table+" WHERE owner_id = ? LIMIT 1"), id)
+		table, by string
+		held      error
+	}{{"drive_node", "owner_id", auth.ErrHasDrive}, {"drive_content", "owner_id", auth.ErrHasDrive}, {"site_node", "owner_id", auth.ErrHasDocs},
+		{"mail_box", "user_id", auth.ErrHasMailbox}} {
+		rows, err := tx.QueryContext(ctx, us.s.q("SELECT 1 FROM "+owned.table+" WHERE "+owned.by+" = ? LIMIT 1"), id)
 		if err != nil {
 			return err
 		}
@@ -282,10 +299,18 @@ func (us userStore) SetDisabled(ctx context.Context, id int64, disabled bool) er
 
 func (us userStore) RemoveUser(ctx context.Context, id int64) error {
 	return us.s.tx(ctx, func(tx dao.TxConn) error {
-		// A write of one of the user's secrets holds the user's row; the
-		// DELETE below waits for it, and the secrets' deletes after it see
-		// what that write committed (PutUserSecret, Store.tx).
+		// The user's own row is taken before anything of the user's is read.
+		// A write that needs the user to stay holds that row until it commits
+		// (holdUser: a secret of the user's, a join to a mailbox), so the
+		// removal waits here for it and then acts on what it wrote: the look at
+		// what the user owns finds a join, and the secrets' deletes remove a
+		// secret (Store.tx). Taken only at the DELETE, the look would pass
+		// before a join committed and the delete would end on the table's own
+		// refusal. The admins' rows first, as every change of an admin takes them.
 		if err := us.lockAdmins(ctx, tx); err != nil {
+			return err
+		}
+		if err := us.takeUser(ctx, tx, id); err != nil {
 			return err
 		}
 		u, err := us.one(ctx, tx, "WHERE id = ?", id)

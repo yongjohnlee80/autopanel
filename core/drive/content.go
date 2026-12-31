@@ -66,6 +66,7 @@ type Upload struct {
 	Name    string
 	Replace bool  // put it in the place of the file of that name, when there is one
 	File    int64 // instead of a folder and a name: the file whose content it replaces
+	Number  bool  // when the name is taken, take the next free one: "report (2).pdf"
 	Size    int64 // its bytes, exactly
 }
 
@@ -122,7 +123,7 @@ func (d *Drive) Begin(ctx context.Context, who int64, session []byte, ask Upload
 
 // asked is where an upload asks to go, checked as things are at its begin:
 // the caller may write there, and the name is free, or it is a file's and the
-// caller asked to replace it.
+// caller asked to replace it, or to have another name.
 func (d *Drive) asked(tx Tx, who, owner int64, ask Upload) (Target, error) {
 	if ask.File != 0 {
 		at, err := find(tx, who, ask.File)
@@ -147,6 +148,13 @@ func (d *Drive) asked(tx Tx, who, owner int64, ask Upload) (Target, error) {
 	there, taken := tx.Child(owner, ask.Folder, Fold(ask.Name))
 	switch {
 	case !taken:
+		return Target{Parent: ask.Folder, Name: ask.Name}, d.room(tx, owner, ask.Folder)
+	case ask.Number:
+		// The commit takes the number, as for a name that is taken meanwhile. Here
+		// it is only found that there is one.
+		if _, free := FreeName(ask.Name, func(fold string) bool { _, is := tx.Child(owner, ask.Folder, fold); return is }); !free {
+			return Target{}, ErrNameTaken
+		}
 		return Target{Parent: ask.Folder, Name: ask.Name}, d.room(tx, owner, ask.Folder)
 	case !ask.Replace || there.IsFolder():
 		return Target{}, ErrNameTaken
@@ -311,7 +319,7 @@ func (d *Drive) Commit(ctx context.Context, id int64, attempt, wrapped []byte, k
 			refused = true // the transaction is kept: the content is dead
 			return nil
 		}
-		now := d.at()
+		now, replaced := d.at(), false
 		q := tx.Quota()
 		if file.ID != 0 {
 			// The content the file had is kept before the new one is whole:
@@ -322,6 +330,7 @@ func (d *Drive) Commit(ctx context.Context, id int64, attempt, wrapped []byte, k
 			}
 			file.Changed = now
 			tx.SetNode(file)
+			replaced = true
 		} else {
 			file, _ = tx.AddNode(Node{Owner: c.Owner, Parent: parent, Kind: KindFile, Name: name, AddedBy: c.By, Created: now, Changed: now})
 			q.Nodes++
@@ -331,6 +340,9 @@ func (d *Drive) Commit(ctx context.Context, id int64, attempt, wrapped []byte, k
 		q.Reserved -= c.Size
 		q.Used += c.Size
 		tx.SetQuota(q)
+		if replaced {
+			d.trimmed(tx, file.ID)
+		}
 		out = File{ID: file.ID, Name: file.Name, Size: c.Size}
 		return nil
 	})

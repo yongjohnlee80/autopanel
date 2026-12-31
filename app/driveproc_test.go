@@ -35,13 +35,14 @@ const chunk = 1 << 10
 type wire struct {
 	hostdrive.Client
 	mu      sync.Mutex
-	down    bool   // no question is answered
-	lost    int    // the commits still to be made whose answer is lost
-	commits int    // how many were asked
-	before  func() // runs before the next commit is asked
-	mute    bool   // renewals alone are not answered
-	renews  int    // how many were
-	unsaid  bool   // whose an upload is, is not answered
+	down    bool          // no question is answered
+	lost    int           // the commits still to be made whose answer is lost
+	commits int           // how many were asked
+	late    time.Duration // how long the core's answer to a commit is on its way
+	before  func()        // runs before the next commit is asked
+	mute    bool          // renewals alone are not answered
+	renews  int           // how many were
+	unsaid  bool          // whose an upload is, is not answered
 }
 
 func (l *wire) Unsent(ctx context.Context, objects []string) ([]string, hostdrive.Status, error) {
@@ -87,7 +88,7 @@ func (l *wire) Renew(ctx context.Context, q hostdrive.AttemptAsk) (int64, hostdr
 func (l *wire) Commit(ctx context.Context, q hostdrive.CommitAsk) (hostdrive.File, hostdrive.Status, error) {
 	l.mu.Lock()
 	l.commits++
-	before, lost := l.before, l.lost > 0
+	before, lost, late := l.before, l.lost > 0, l.late
 	l.before = nil
 	if lost {
 		l.lost--
@@ -100,6 +101,11 @@ func (l *wire) Commit(ctx context.Context, q hostdrive.CommitAsk) (hostdrive.Fil
 		return hostdrive.File{}, "", hostdrive.ErrCoreDown
 	}
 	f, st, err := l.Client.Commit(ctx, q)
+	select {
+	case <-time.After(late):
+	case <-ctx.Done(): // the process waits for it no more
+		return hostdrive.File{}, "", hostdrive.ErrCoreDown
+	}
 	if lost {
 		return hostdrive.File{}, "", hostdrive.ErrCoreDown
 	}
@@ -627,7 +633,9 @@ func TestABucketThatFails(t *testing.T) {
 // TestACommitWithNoAnswer: said again with the same attempt, it is one file,
 // counted once. When no answer ever comes, nothing is removed on a guess.
 func TestACommitWithNoAnswer(t *testing.T) {
-	p := newProcess(t, quick(), nil)
+	steady := quick()
+	steady.Lease = 20 * time.Second // the lease is not what this part is about
+	p := newProcess(t, steady, nil)
 	vera, body := p.member("vera"), noise(5*chunk)
 	p.line.lost = 2
 	id := p.kept(vera, "f", body)
@@ -638,6 +646,7 @@ func TestACommitWithNoAnswer(t *testing.T) {
 	if a := p.do(p.get(vera, id)); !bytes.Equal(a.body, body) {
 		t.Error("the file is not what was sent")
 	}
+	p = p.again() // with the short lease, which is what ends it
 	p.line.mu.Lock()
 	p.line.before = func() { p.line.cut(true) }
 	p.line.mu.Unlock()
@@ -647,6 +656,29 @@ func TestACommitWithNoAnswer(t *testing.T) {
 	}
 	p.line.cut(false)
 	p.holds("vera", 2, 0, int64(len(body)), int64(len(body))) // the object stays, for the core to settle
+}
+
+// TestACommitWhoseAnswerIsLate: longer on its way than several renewals are
+// apart, for a file of one part and of several. It is waited for: no renewal
+// comes between, which the core would refuse, since the content is whole.
+func TestACommitWhoseAnswerIsLate(t *testing.T) {
+	for name, size := range map[string]int{"whole": 10, "in parts": 5 * chunk} {
+		t.Run(name, func(t *testing.T) {
+			times := quick()
+			times.Lease, times.Renew = 20*time.Second, 5*time.Millisecond
+			p := newProcess(t, times, nil)
+			vera, body := p.member("vera"), noise(size)
+			p.line.late = 20 * times.Renew
+			for i := range 5 {
+				if a := p.send(vera, coredrive.Upload{Name: fmt.Sprint("f", i)}, body); a.status != 200 {
+					t.Fatalf("upload %d: %d %s", i, a.status, a.body)
+				}
+			}
+			if p.line.commits != 5 {
+				t.Errorf("%d commits were asked for 5 files", p.line.commits)
+			}
+		})
+	}
 }
 
 // TestARightThatEndsBeforeTheCommit: the object is made, the commit refused,
@@ -1105,11 +1137,13 @@ func TestANewKeyOfTheBuckets(t *testing.T) {
 func TestUploadsAtOnceInTheProcess(t *testing.T) {
 	limits := coredrive.DefaultLimits()
 	limits.Chunk, limits.UploadsMember, limits.UploadsAll = chunk, 20, 20
-	p := newProcessWith(t, limits, quick(), nil)
+	times := quick()
+	times.Lease, times.Stall = 20*time.Second, 20*time.Second // what is held stays held, however slow the machine
+	p := newProcessWith(t, limits, times, nil)
 	vera, neo, ada := p.member("vera"), p.member("neo"), p.member("ada")
 	var bodies []*slowBody
 	hold := func(m member) {
-		slow := &slowBody{first: noise(10), sent: make(chan struct{}), more: make(chan struct{})}
+		slow := &slowBody{first: noise(3 * chunk), sent: make(chan struct{}), more: make(chan struct{})}
 		r := p.put(context.Background(), m, p.ticket(m, coredrive.Upload{Name: fmt.Sprint("f", len(bodies)), Size: 5 * chunk}), slow, 5*chunk)
 		go func() {
 			if res, err := p.client.Do(r); err == nil {
@@ -1118,18 +1152,18 @@ func TestUploadsAtOnceInTheProcess(t *testing.T) {
 		}()
 		<-slow.sent
 		bodies = append(bodies, slow)
+		// Its place is taken before the bucket hears of it.
+		p.until("the upload begun", func() bool { return len(p.uploads()) == len(bodies) }, func() string { return fmt.Sprint(len(p.uploads())) })
 	}
 	one := func(m member) answered { return p.send(m, coredrive.Upload{Name: "one"}, []byte("x")) }
 	hold(vera)
 	hold(vera)
-	time.Sleep(20 * time.Millisecond)
 	if a := one(vera); a.status != 503 || a.name() != "drive.busy" {
 		t.Errorf("a member's third: %d %s", a.status, a.body)
 	}
 	p.holdsReserved("vera", 10*chunk) // the third gave back what it had reserved
 	hold(neo)
 	hold(neo)
-	time.Sleep(20 * time.Millisecond)
 	if a := one(ada); a.status != 503 {
 		t.Errorf("the fifth in all: %d %s", a.status, a.body)
 	}

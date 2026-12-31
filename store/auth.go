@@ -177,8 +177,9 @@ func (s *Store) PutUserSecret(ctx context.Context, v *keyslot.Vault, userID int6
 
 // holdUser answers auth.ErrNoUser when the user is gone, and otherwise keeps
 // the user's row from being removed until tx ends. PostgreSQL holds the row
-// (FOR SHARE: a removal's DELETE waits for it). SQLite needs no more than the
-// read: each of its transactions is the only writer from its begin.
+// (FOR SHARE: a removal takes that row before it reads anything of the
+// user's, and waits for this). SQLite needs no more than the read: each of
+// its transactions is the only writer from its begin.
 func (s *Store) holdUser(ctx context.Context, tx dao.TxConn, userID int64) error {
 	q := "SELECT 1 FROM app_user WHERE id = ?"
 	if s.Engine() == dao.DialectPostgres {
