@@ -44,7 +44,12 @@ func newDeployCore(t *testing.T) *deployCore {
 	}
 	cheap := keyslot.Params{Time: 1, MemKiB: 64, Threads: 1}
 	f := &deployCore{t: t, st: st, aud: &fakeAudit{}, ids: map[string]int64{}}
-	for name, role := range map[string]auth.Role{"ada": auth.RoleAdmin, "eve": auth.RoleAdmin, "vera": auth.RoleViewer} {
+	// In this order: the first user of a store is its root, who is never demoted.
+	for _, who := range []struct {
+		name string
+		role auth.Role
+	}{{"ada", auth.RoleAdmin}, {"eve", auth.RoleAdmin}, {"vera", auth.RoleViewer}} {
+		name, role := who.name, who.role
 		var slot *keyslot.PassphraseSlot
 		verifier := "v"
 		if role == auth.RoleAdmin {
