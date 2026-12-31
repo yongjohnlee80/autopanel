@@ -2131,6 +2131,10 @@
         <source>signed out after 30 minutes idle; sign in again</source>
         <translation>sesión cerrada tras 30 minutos inactiva; vuelva a entrar</translation>
     </message>
+    <message id="autopanel.notice.login.lost">
+        <source>AutoPanel stopped or started again, and that ended the sign-in: sign in again</source>
+        <translation>AutoPanel se detuvo o se reinició, y eso terminó la sesión: inicie sesión de nuevo</translation>
+    </message>
     <message id="autopanel.notice.login.running">
         <source>another sign-in is still running; try again in a moment</source>
         <translation>otro inicio de sesión sigue en curso; inténtelo de nuevo en un momento</translation>

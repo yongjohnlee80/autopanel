@@ -2131,6 +2131,10 @@
         <source>signed out after 30 minutes idle; sign in again</source>
         <translation>闲置 30 分钟后已退出；请重新登录</translation>
     </message>
+    <message id="autopanel.notice.login.lost">
+        <source>AutoPanel stopped or started again, and that ended the sign-in: sign in again</source>
+        <translation>AutoPanel 已停止或重新启动，登录已结束：请重新登录</translation>
+    </message>
     <message id="autopanel.notice.login.running">
         <source>another sign-in is still running; try again in a moment</source>
         <translation>另一次登录仍在进行，请稍后再试</translation>

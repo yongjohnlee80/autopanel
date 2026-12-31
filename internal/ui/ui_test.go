@@ -26,6 +26,7 @@ import (
 
 // fakeClient is a Client over a daemon in memory, recording what it was asked.
 type fakeClient struct {
+	ended   func() // what the panel wants told of a connection that ends
 	mu      sync.Mutex
 	routes  []gate.RouteView
 	domains []gate.DomainView
@@ -74,6 +75,12 @@ type fakeClient struct {
 	reimports []string                   // what ReimportStack was asked for
 	folders   map[string]services.Listing
 	files     map[string]services.PreviewText
+}
+
+func (f *fakeClient) OnEnd(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ended = fn
 }
 
 func newFakeClient() *fakeClient {

@@ -227,5 +227,14 @@ func (h *host) signOut(why string) {
 	h.promptLogin()
 }
 
+// connectionEnded signs the panel out when the service has gone: the session was
+// the connection's. What it showed leaves the screen, and the login waits for
+// the service to be back (promptLogin asks it about the vault first).
+func (h *host) connectionEnded() {
+	if h.signedIn {
+		h.signOut(h.tr("autopanel.notice.login.lost"))
+	}
+}
+
 // expired reports a daemon's answer that the login has ended.
 func expired(err error) bool { return errors.Is(err, auth.ErrExpired) }

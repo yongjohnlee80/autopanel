@@ -466,6 +466,34 @@ func TestIdleSignsOut(t *testing.T) {
 	s.WaitForText(t, "signed in as root")
 }
 
+// TestAConnectionThatEndsSignsOut: the service started again under an open
+// panel. What the session showed leaves the screen, the login says why, and
+// signing in goes on from there; an end while signed out changes nothing.
+func TestAConnectionThatEndsSignsOut(t *testing.T) {
+	f := newFakeClient()
+	h, s := startHost(t, f)
+	s.WaitForText(t, "CA LE staging")
+	end := func() {
+		f.mu.Lock()
+		fn := f.ended
+		f.mu.Unlock()
+		fn()
+	}
+	run(t, h, h.openTokens)
+	s.WaitForText(t, "A token is for scripts")
+	end()
+	s.WaitForText(t, "AutoPanel stopped or started again")
+	if strings.Contains(s.String(), "A token is for scripts") {
+		t.Fatal("a panel of the ended session stayed on the screen")
+	}
+	end()
+	signIn(t, s)
+	s.WaitForText(t, "signed in as root")
+	if !onLoop(h, func() bool { return h.signedIn }) {
+		t.Fatal("the second sign-in did not hold")
+	}
+}
+
 // TestAnExpiredSessionSignsOut: the daemon's auth.expired asks for the login.
 func TestAnExpiredSessionSignsOut(t *testing.T) {
 	f := newFakeClient()

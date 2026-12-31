@@ -2131,6 +2131,10 @@
         <source>signed out after 30 minutes idle; sign in again</source>
         <translation>signed out after 30 minutes idle; sign in again</translation>
     </message>
+    <message id="autopanel.notice.login.lost">
+        <source>AutoPanel stopped or started again, and that ended the sign-in: sign in again</source>
+        <translation>AutoPanel stopped or started again, and that ended the sign-in: sign in again</translation>
+    </message>
     <message id="autopanel.notice.login.running">
         <source>another sign-in is still running; try again in a moment</source>
         <translation>another sign-in is still running; try again in a moment</translation>

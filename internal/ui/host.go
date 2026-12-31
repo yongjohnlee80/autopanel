@@ -208,6 +208,7 @@ func (h *host) attach(p *tuidecl.Program) {
 		h.hideAway()
 		h.refreshDock()
 	})
+	h.client.OnEnd(func() { p.Post(h.connectionEnded) })
 	h.promptLogin()
 }
 

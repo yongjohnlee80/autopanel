@@ -388,5 +388,8 @@ func (c *Client) Call(ctx context.Context, verb string, param any, out any) erro
 	return module.Decode(res, out)
 }
 
+// Done is closed when the connection has ended, by either side.
+func (c *Client) Done() <-chan struct{} { return c.c.Done() }
+
 // Close closes the connection.
 func (c *Client) Close() error { return c.c.Close() }
