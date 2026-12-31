@@ -442,7 +442,8 @@ func TestTheLoopsPassIsForTheMailItRead(t *testing.T) {
 		_ = m.Run(ctx)
 		close(ended)
 	}()
-	defer func() {
+	defer func() { // on every way out: the held read let go first, then the loop ended and joined
+		let()
 		cancel()
 		<-ended
 	}()
