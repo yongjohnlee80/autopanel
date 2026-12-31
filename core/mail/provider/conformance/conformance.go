@@ -435,6 +435,61 @@ func Run(t *testing.T, tg Target) {
 		}
 	})
 
+	t.Run("AnAccountByItsID", func(t *testing.T) {
+		id, err := s.AddAccount(ctx, provider.NewAccount{Local: "conformance6", DomainID: d.ID, Quota: 3 << 20, AppPasswords: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.RemoveAccount(context.Background(), id) })
+		if err := s.SetAliases(ctx, id, []provider.Alias{{Local: "conformance6b", DomainID: d.ID}}); err != nil {
+			t.Fatal(err)
+		}
+		a, err := s.Account(ctx, id)
+		if err != nil || a.ID != id || a.Address != "conformance6@"+tg.Domain || a.Quota != 3<<20 || a.Admin || a.Disabled || len(a.Aliases) != 1 {
+			t.Fatalf("the account by its id: %+v, %v", a, err)
+		}
+		if err := s.RemoveAccount(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		if a, err := s.Account(ctx, id); !errors.Is(err, provider.ErrNoAccount) {
+			t.Fatalf("a removed account by its id: %+v, %v; want ErrNoAccount", a, err)
+		}
+	})
+
+	t.Run("AScopedAppPassword", func(t *testing.T) {
+		id, err := s.AddAccount(ctx, provider.NewAccount{Local: "conformance7", DomainID: d.ID, Quota: 1 << 20, AppPasswords: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.RemoveAccount(context.Background(), id) })
+		user := "conformance7@" + tg.Domain
+		own, ownSecret := add(t, s, id, "a person's", time.Now().Add(time.Hour))
+		scope := provider.Scope{Allow: []string{"authenticate", "jmapEmailGet"}, From: "127.0.0.0/8"}
+		end := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Second)
+		p, secret, err := s.AddScopedAppPassword(ctx, id, "scoped", scope, end, 20)
+		if err != nil || p.ID == "" || p.ID == own.ID || secret == "" || p.ExpiresAt == nil || !p.ExpiresAt.Equal(end) {
+			t.Fatalf("AddScopedAppPassword answered %+v, %d characters of secret, %v", p, len(secret), err)
+		}
+		if ps := list(t, s, id); len(ps) != 2 || !slices.ContainsFunc(ps, func(x provider.AppPassword) bool {
+			return x.ID == p.ID && x.Device == "scoped" && x.ExpiresAt != nil && x.ExpiresAt.Equal(end)
+		}) {
+			t.Fatalf("the app passwords: %+v", ps)
+		}
+		signIn(t, tg, user, secret, false, "a mail app with an app password scoped to less")
+		signIn(t, tg, user, ownSecret, true, "a mail app with the person's own beside it")
+		for _, bad := range []provider.Scope{{}, {From: scope.From}, {Allow: scope.Allow}, {Allow: []string{""}, From: scope.From}, {Allow: scope.Allow, From: "here"}} {
+			if _, _, err := s.AddScopedAppPassword(ctx, id, "bad", bad, end, 20); err == nil {
+				t.Errorf("a scope that holds it to nothing was taken: %+v", bad)
+			}
+		}
+		if err := s.RevokeAppPassword(ctx, id, p.ID); err != nil {
+			t.Fatal(err)
+		}
+		if ps := list(t, s, id); len(ps) != 1 || ps[0].ID != own.ID {
+			t.Fatalf("after it is revoked: %+v", ps)
+		}
+	})
+
 	t.Run("RemovingADomainTakesItsDKIMKeys", func(t *testing.T) {
 		gone, err := s.AddDomain(ctx, "gone."+tg.Domain)
 		if err != nil {

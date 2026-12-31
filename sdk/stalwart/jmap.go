@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"sort"
 	"strconv"
@@ -474,7 +475,25 @@ type Alias struct {
 }
 
 // Accounts are every user account.
-func (c *Client) Accounts(ctx context.Context) ([]Account, error) {
+func (c *Client) Accounts(ctx context.Context) ([]Account, error) { return c.accounts(ctx, nil) }
+
+// Account is one user account by its id, asked for by itself; false when
+// Stalwart holds none.
+func (c *Client) Account(ctx context.Context, id string) (Account, bool, error) {
+	as, err := c.accounts(ctx, []string{id})
+	if err != nil {
+		return Account{}, false, err
+	}
+	for _, a := range as {
+		if a.ID == id {
+			return a, true, nil
+		}
+	}
+	return Account{}, false, nil
+}
+
+// accounts are the user accounts of ids, every one for nil.
+func (c *Client) accounts(ctx context.Context, ids []string) ([]Account, error) {
 	var got struct {
 		List []struct {
 			Account
@@ -491,7 +510,7 @@ func (c *Client) Accounts(ctx context.Context) ([]Account, error) {
 			Permissions permissions `json:"permissions"`
 		} `json:"list"`
 	}
-	if err := c.call(ctx, "x:Account/get", map[string]any{"ids": nil}, &got); err != nil {
+	if err := c.call(ctx, "x:Account/get", map[string]any{"ids": ids}, &got); err != nil {
 		return nil, err
 	}
 	out := make([]Account, 0, len(got.List))
@@ -687,8 +706,28 @@ func (c *Client) AppPasswords(ctx context.Context, accountID string) ([]AppPassw
 // and answers it with its secret: Stalwart generates the secret, and gives it
 // this once.
 func (c *Client) AddAppPassword(ctx context.Context, accountID, description string, expires time.Time) (AppPassword, string, error) {
-	a, err := c.set(ctx, "AppPassword", map[string]any{"accountId": accountID, "create": map[string]any{"p": map[string]any{
-		"description": description, "expiresAt": expires.UTC().Format(time.RFC3339)}}})
+	return c.addAppPassword(ctx, accountID, description, expires, nil)
+}
+
+// AddScopedAppPassword is AddAppPassword for one that may do what allow names
+// and nothing else the account may, and is taken from one network, a CIDR.
+// Stalwart refuses a name it does not know.
+func (c *Client) AddScopedAppPassword(ctx context.Context, accountID, description string, allow []string, from string, expires time.Time) (AppPassword, string, error) {
+	names := map[string]bool{}
+	for _, n := range allow {
+		names[n] = true
+	}
+	return c.addAppPassword(ctx, accountID, description, expires, map[string]any{
+		"permissions": map[string]any{"@type": "Replace", "permissions": names},
+		"allowedIps":  map[string]bool{from: true},
+	})
+}
+
+// addAppPassword makes one, with what more says of it beside its name and end.
+func (c *Client) addAppPassword(ctx context.Context, accountID, description string, expires time.Time, more map[string]any) (AppPassword, string, error) {
+	p := map[string]any{"description": description, "expiresAt": expires.UTC().Format(time.RFC3339)}
+	maps.Copy(p, more)
+	a, err := c.set(ctx, "AppPassword", map[string]any{"accountId": accountID, "create": map[string]any{"p": p}})
 	if err != nil {
 		return AppPassword{}, "", err
 	}

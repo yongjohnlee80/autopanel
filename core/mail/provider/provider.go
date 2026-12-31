@@ -13,6 +13,9 @@ package provider
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
 	"time"
 )
 
@@ -37,6 +40,9 @@ type Server interface {
 
 	// Accounts are the user accounts, the server's administrator marked.
 	Accounts(ctx context.Context) ([]Account, error)
+	// Account is one account by its id, as the server has it now, read by
+	// itself; ErrNoAccount when the server holds none of that id.
+	Account(ctx context.Context, id string) (Account, error)
 	// AddAccount makes an account with a password nobody knows: at least 256
 	// random bits, made by the provider, stored as its server stores a
 	// password, and kept nowhere else. Mail apps sign in with app passwords.
@@ -77,6 +83,11 @@ type Server interface {
 	// this once. The provider neither keeps nor logs the secret. The account
 	// may hold at least room app passwords: a provider raises a lower limit.
 	AddAppPassword(ctx context.Context, accountID, device string, expires time.Time, room int) (AppPassword, string, error)
+	// AddScopedAppPassword is AddAppPassword for one that AutoPanel uses
+	// itself: it may do what scope allows and nothing else the account may,
+	// from scope's network alone. A server that cannot hold it to all of
+	// that, and to its end, refuses.
+	AddScopedAppPassword(ctx context.Context, accountID, name string, scope Scope, expires time.Time, room int) (AppPassword, string, error)
 	// KeepAppPassword clears an app password's expiry. A server may bring an
 	// expired one back this way: the caller never keeps one that expired.
 	KeepAppPassword(ctx context.Context, accountID, id string) error
@@ -313,6 +324,24 @@ type AppPassword struct {
 	ExpiresAt *time.Time // nil: it never expires
 }
 
+// Scope is what an app password of AutoPanel's own may be used for.
+type Scope struct {
+	Allow []string // the server's names for what it may do, in place of the account's
+	From  string   // the one network it is taken from, CIDR
+}
+
+// Valid is an error for a scope that would hold an app password to nothing:
+// left out, a server would take it for "whatever the account may".
+func (s Scope) Valid() error {
+	if len(s.Allow) == 0 || slices.Contains(s.Allow, "") {
+		return errors.New("mail: an app password's scope names what it may do")
+	}
+	if _, err := netip.ParsePrefix(s.From); err != nil {
+		return fmt.Errorf("mail: an app password's scope names a network: %w", err)
+	}
+	return nil
+}
+
 // DKIMAlg is a DKIM key's algorithm.
 type DKIMAlg string
 
@@ -352,6 +381,8 @@ type Certificate struct {
 var (
 	// ErrRefused is a change the server refused: Refusal says why.
 	ErrRefused = errors.New("the mail server refused")
+	// ErrNoAccount is an id the server holds no account of.
+	ErrNoAccount = errors.New("the mail server has no such account")
 	// ErrOverLimit is an app password beyond what the account may hold.
 	ErrOverLimit = errors.New("the account holds as many app passwords as it may")
 	// ErrTooManyForwards is more forwarding addresses than the server sends

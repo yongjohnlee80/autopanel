@@ -69,6 +69,7 @@ type account struct {
 type app struct {
 	provider.AppPassword
 	secret string
+	scope  *provider.Scope // nil: whatever the account may do
 }
 
 // New is an empty server on the wall clock.
@@ -220,6 +221,19 @@ func (s *Server) Accounts(context.Context) ([]provider.Account, error) {
 	}
 	slices.SortFunc(out, func(a, b provider.Account) int { return strings.Compare(a.Address, b.Address) })
 	return out, nil
+}
+
+func (s *Server) Account(_ context.Context, id string) (provider.Account, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.enter("Account"); err != nil {
+		return provider.Account{}, err
+	}
+	a, ok := s.accounts[id]
+	if !ok {
+		return provider.Account{}, provider.ErrNoAccount
+	}
+	return a.Account, nil
 }
 
 func (s *Server) AddAccount(_ context.Context, n provider.NewAccount) (string, error) {
@@ -468,6 +482,24 @@ func (s *Server) AddAppPassword(_ context.Context, accountID, device string, exp
 	if err := s.enter("AddAppPassword"); err != nil {
 		return provider.AppPassword{}, "", err
 	}
+	return s.addApp(accountID, device, nil, expires, room)
+}
+
+func (s *Server) AddScopedAppPassword(_ context.Context, accountID, name string, scope provider.Scope, expires time.Time, room int) (provider.AppPassword, string, error) {
+	if err := scope.Valid(); err != nil {
+		return provider.AppPassword{}, "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.enter("AddScopedAppPassword"); err != nil {
+		return provider.AppPassword{}, "", err
+	}
+	scope.Allow = slices.Clone(scope.Allow)
+	return s.addApp(accountID, name, &scope, expires, room)
+}
+
+// addApp makes an app password. The lock is held.
+func (s *Server) addApp(accountID, device string, scope *provider.Scope, expires time.Time, room int) (provider.AppPassword, string, error) {
 	a, err := s.account(accountID)
 	if err != nil {
 		return provider.AppPassword{}, "", err
@@ -478,7 +510,7 @@ func (s *Server) AddAppPassword(_ context.Context, accountID, device string, exp
 	}
 	e := expires.UTC()
 	p := &app{AppPassword: provider.AppPassword{ID: s.id(), Device: device, CreatedAt: s.Now().UTC().Truncate(time.Second), ExpiresAt: &e},
-		secret: s.Secret(s.seq)}
+		secret: s.Secret(s.seq), scope: scope}
 	a.apps = append(a.apps, p)
 	return p.AppPassword, p.secret, nil
 }
@@ -532,8 +564,10 @@ func (s *Server) SignIn(user, secret string) bool {
 			continue
 		}
 		for _, p := range a.apps {
+			// SignIn is a mail app's, over IMAP: a scoped one is let in only if
+			// its scope says so.
 			if p.secret == secret && (p.ExpiresAt == nil || p.ExpiresAt.After(s.Now())) {
-				return true
+				return p.scope == nil || slices.Contains(p.scope.Allow, "imapAuthenticate")
 			}
 		}
 	}
@@ -882,6 +916,18 @@ func (k keyed) AppPasswords(ctx context.Context, id string) ([]provider.AppPassw
 		return nil, err
 	}
 	return k.s.AppPasswords(ctx, id)
+}
+func (k keyed) Account(ctx context.Context, id string) (provider.Account, error) {
+	if err := k.check(ctx); err != nil {
+		return provider.Account{}, err
+	}
+	return k.s.Account(ctx, id)
+}
+func (k keyed) AddScopedAppPassword(ctx context.Context, id, n string, scope provider.Scope, e time.Time, room int) (provider.AppPassword, string, error) {
+	if err := k.check(ctx); err != nil {
+		return provider.AppPassword{}, "", err
+	}
+	return k.s.AddScopedAppPassword(ctx, id, n, scope, e, room)
 }
 func (k keyed) AddAppPassword(ctx context.Context, id, d string, e time.Time, room int) (provider.AppPassword, string, error) {
 	if err := k.check(ctx); err != nil {
