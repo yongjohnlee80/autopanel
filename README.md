@@ -766,7 +766,11 @@ The browser applications are served on host names of their own, off until you na
 is there (below); mail and the admin application are still to come. The sign-in is at `/v1/session`
 on those hosts.
 
+The name's domain is registered first, as for a site (**Routes → Domains**, or the first line here),
+and its DNS points at this host; the certificate is obtained the same way.
+
 ```sh
+sudo autopanel --call gate.domain.add '{"name": "example.com"}'
 sudo autopanel --call sys.app.set '{"host": "web.example.com"}'
 # the admin application only from addresses you name: with none, from nowhere
 sudo autopanel --call sys.app.set '{"host": "web.example.com", "admin_host": "admin.example.com", "admin_allow": ["203.0.113.0/24"]}'
