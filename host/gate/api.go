@@ -67,6 +67,7 @@ type apiServer struct {
 	apps    atomic.Pointer[map[string]appHost] // the applications' hosts (apps.go); nil when both are off
 	site    http.Handler                       // the sites' serving process, for /s/ on the app host; nil: none
 	drive   http.Handler                       // the drive's, for drivePrefix there; nil: none
+	mail    http.Handler                       // the mail page's, for mailPrefix there; nil: none
 	slots   chan struct{}                      // every call in flight, on every host
 	large   chan struct{}                      // those with a larger body
 	rate    *rateTable

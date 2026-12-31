@@ -197,7 +197,7 @@ func fileNumber(s string) (int, bool) {
 // enter asks the core whose mailbox a request is for, and counts it. It has
 // answered when ok is false.
 func (s *Server) enter(w http.ResponseWriter, r *http.Request, call bool) (_ provider.Mailbox, who session, ok bool) {
-	q := Ask{CSRF: r.Header.Get("X-AP-CSRF"), Origin: r.Header.Get("Origin"), FetchSite: r.Header.Get("Sec-Fetch-Site"), Authority: r.Host, Call: call}
+	q := Ask{CSRF: r.Header.Get("X-AP-CSRF"), Origin: r.Header.Get("Origin"), FetchSite: r.Header.Get("Sec-Fetch-Site"), Authority: r.Host, Client: r.Header.Get("X-Forwarded-For"), Call: call}
 	c, err := r.Cookie(sessionCookie)
 	if err != nil {
 		s.refused(w, Unauthorised)

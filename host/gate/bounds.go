@@ -63,6 +63,7 @@ const (
 	upstreamIdleConns   = 32       // idle connections kept to upstreams, and 4 to one
 	siteIdleConns       = 8        // idle connections kept to the sites' serving process
 	driveIdleConns      = 4        // and to the drive's
+	mailIdleConns       = 4        // and to the mail page's
 
 	h2Streams      = 16        // streams a connection may have open
 	h2StreamWindow = 128 << 10 // unread upload held of one stream
@@ -138,7 +139,7 @@ const (
 
 // worstKernelBytes is what the kernel may hold for the gate's sockets.
 func worstKernelBytes() int {
-	return (httpsConns+plainConns)*costSocket + (proxyInFlight+upstreamIdleConns+siteIdleConns+driveIdleConns)*costUpstream + wideGrants*costWide +
+	return (httpsConns+plainConns)*costSocket + (proxyInFlight+upstreamIdleConns+siteIdleConns+driveIdleConns+mailIdleConns)*costUpstream + wideGrants*costWide +
 		tunnelStreamsTotal*(costTunnelStream-costTunnelHeap) + forwardedConns*costForwarded +
 		udpPairings*costPairing + udpForwards*costUDPPublic +
 		costRetiring
@@ -719,6 +720,10 @@ var siteTransport = newSocketTransport(errNoSite, siteIdleConns, 90*time.Second,
 // would close it (a minute): an upload sent on a connection that is just
 // being closed can't be sent again, for its body is gone.
 var driveTransport = newSocketTransport(errNoDrive, driveIdleConns, 30*time.Second, 0)
+
+// mailTransport dials the mail page's process. It answers within a minute, or
+// says that it can't: the mail server has 15 seconds for each of its calls.
+var mailTransport = newSocketTransport(errNoMail, mailIdleConns, 30*time.Second, time.Minute)
 
 // socketTransport carries requests to the socket the core has named last. A
 // connection is kept under the word it was dialled on, so one made before the

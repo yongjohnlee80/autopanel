@@ -35,7 +35,7 @@ apps:
 # side, with the checksum install.sh verifies.
 dist: build-linux
 	install -m 0755 install.sh uninstall.sh $(DIST)/
-	install -m 0644 deploy/autopanel-core.service deploy/autopanel-gate.service deploy/autopanel-site.service deploy/autopanel-drive.service deploy/autopanel.env.example $(DIST)/
+	install -m 0644 deploy/autopanel-core.service deploy/autopanel-gate.service deploy/autopanel-site.service deploy/autopanel-drive.service deploy/autopanel-mail.service deploy/autopanel.env.example $(DIST)/
 	if [ -f apps/dist/app/index.html ]; then mkdir -p $(DIST)/apps && cp -R apps/dist/. $(DIST)/apps/; \
 	  else echo "no pages: run 'make apps' first to have them in the tarball" >&2; fi
 	tar -C bin -czf $(DIST).tar.gz $(notdir $(DIST))

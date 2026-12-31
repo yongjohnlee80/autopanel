@@ -38,6 +38,7 @@ type Ask struct {
 	Origin    string `json:"origin"`
 	FetchSite string `json:"fetch_site"`
 	Authority string `json:"authority"` // the host the request was sent to
+	Client    string `json:"client"`    // the address the gate named
 	Call      bool   `json:"call"`      // a POST, which must carry the page's own origin and the second token
 }
 

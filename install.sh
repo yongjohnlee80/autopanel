@@ -58,6 +58,8 @@ SITE_UNIT=$UNIT_DIR/autopanel-site.service   # the sites' serving process: the c
 SITE_USER=autopanel-site
 DRIVE_UNIT=$UNIT_DIR/autopanel-drive.service # the drive's process: the core starts it while the drive is on
 DRIVE_USER=autopanel-drive
+MAIL_UNIT=$UNIT_DIR/autopanel-mail.service   # the mail page's process: the core starts it once mail and an application host are set
+MAIL_USER=autopanel-mail
 SITE_DIR=/var/lib/autopanel-site
 SHARE_DIR=/usr/local/share/autopanel
 APPS_DIR=$SHARE_DIR/apps                     # the browser applications' files, the release's own
@@ -350,7 +352,7 @@ build_source() {
   ( cd "$TMP/src" && CGO_ENABLED=0 go build -trimpath \
       -ldflags "-s -w -X github.com/$REPO/app.Version=$WANT_VERSION" \
       -o "$TMP/build/autopanel" ./cmd/autopanel ) || die "the build failed; nothing was installed"
-  cp "$TMP/src/uninstall.sh" "$TMP/src/deploy/autopanel-core.service" "$TMP/src/deploy/autopanel-gate.service" "$TMP/src/deploy/autopanel-site.service" "$TMP/src/deploy/autopanel-drive.service" "$TMP/build/" \
+  cp "$TMP/src/uninstall.sh" "$TMP/src/deploy/autopanel-core.service" "$TMP/src/deploy/autopanel-gate.service" "$TMP/src/deploy/autopanel-site.service" "$TMP/src/deploy/autopanel-drive.service" "$TMP/src/deploy/autopanel-mail.service" "$TMP/build/" \
     || die "the source has no uninstall.sh or units"
   FILES=$TMP/build
   BINARY=$FILES/autopanel
@@ -386,6 +388,7 @@ fi
 [ -f "$FILES/autopanel-gate.service" ] || die "autopanel-gate.service is missing from $FILES"
 [ -f "$FILES/autopanel-site.service" ] || die "autopanel-site.service is missing from $FILES"
 [ -f "$FILES/autopanel-drive.service" ] || die "autopanel-drive.service is missing from $FILES"
+[ -f "$FILES/autopanel-mail.service" ] || die "autopanel-mail.service is missing from $FILES"
 [ -f "$FILES/uninstall.sh" ] || die "uninstall.sh is missing from $FILES"
 VERSION=$("$BINARY" --version 2>/dev/null) || die "$BINARY does not run on this host"
 # The binary must be the one asked for: compare the version token exactly.
@@ -424,6 +427,14 @@ else
   useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin "$DRIVE_USER"
   info "created system user $DRIVE_USER"
 fi
+# The mail page's process: a user of its own, never in the gate's group. The
+# mail server's management port admits it beside root (the loopback rule).
+if id "$MAIL_USER" >/dev/null 2>&1; then
+  info "user $MAIL_USER exists"
+else
+  useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin "$MAIL_USER"
+  info "created system user $MAIL_USER"
+fi
 
 # --- 2. the binary and the units ---------------------------------------------
 
@@ -438,6 +449,7 @@ install -m 0644 "$FILES/autopanel-core.service" "$CORE_UNIT"
 install -m 0644 "$FILES/autopanel-gate.service" "$GATE_UNIT"
 install -m 0644 "$FILES/autopanel-site.service" "$SITE_UNIT"
 install -m 0644 "$FILES/autopanel-drive.service" "$DRIVE_UNIT"
+install -m 0644 "$FILES/autopanel-mail.service" "$MAIL_UNIT"
 # The browser applications' files, the release's own: root's, read-only for
 # everyone else. Each release's are a directory of their own, and $APPS_DIR is
 # a link to one that is whole: it goes from the old to the new in one step, and
@@ -676,7 +688,8 @@ put_back() {
   systemctl stop autopanel-gate >/dev/null 2>&1 || true
   systemctl stop autopanel-site >/dev/null 2>&1 || true
   systemctl stop autopanel-drive >/dev/null 2>&1 || true
-  rm -f "$CORE_UNIT" "$GATE_UNIT" "$SITE_UNIT" "$DRIVE_UNIT"
+  systemctl stop autopanel-mail >/dev/null 2>&1 || true
+  rm -f "$CORE_UNIT" "$GATE_UNIT" "$SITE_UNIT" "$DRIVE_UNIT" "$MAIL_UNIT"
   rm -rf "$UNIT_DIR/autopanel-core.service.d"
   restore_store
   own_by_service
@@ -711,6 +724,7 @@ else
     # them again on the new binary. A site is down from here until then.
     systemctl stop autopanel-gate >/dev/null 2>&1 || true
     systemctl stop autopanel-site >/dev/null 2>&1 || true
+    systemctl stop autopanel-mail >/dev/null 2>&1 || true
     # Before the core: an upload that is given up says so to it.
     systemctl stop autopanel-drive >/dev/null 2>&1 || true
     # The core stops before its store is copied: a copy of a store in use

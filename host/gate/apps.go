@@ -171,6 +171,54 @@ func driveDown(w http.ResponseWriter, _ *http.Request, _ error) {
 	apiError(w, http.StatusServiceUnavailable, 0, "drive.unavailable", "the drive can't answer now; try again")
 }
 
+// mailPrefix is where the application's host serves a member's mailbox, and
+// mailBody the most a request there may send.
+const (
+	mailPrefix = "/v1/mail/"
+	mailBody   = 256 << 10
+)
+
+// serveMail passes a request for a member's mailbox to the mail page's
+// process, which asks the core whose mailbox it is, as serveDrive does with a
+// file's bytes. What a browser sends is small: an operation's JSON.
+func (a *apiServer) serveMail(w http.ResponseWriter, r *http.Request, id string) {
+	if a.mail == nil {
+		apiError(w, http.StatusNotFound, 0, "app.not_found", "not found")
+		return
+	}
+	if r.ContentLength > mailBody { // one that says no length, the process counts
+		brief(w, r)
+		apiError(w, http.StatusRequestEntityTooLarge, 0, "mail.too_large", "the request is too large")
+		return
+	}
+	h := w.Header()
+	for _, k := range []string{"Cache-Control", "X-Content-Type-Options", "Referrer-Policy", "Content-Security-Policy"} {
+		h.Del(k) // the process sets its own
+	}
+	r = r.Clone(r.Context())
+	r.Header.Set("X-Request-Id", id)
+	a.mail.ServeHTTP(w, r)
+}
+
+// mailBox passes a request to the mail page's process, at the socket the core
+// named: its URL's host is never resolved.
+func mailBox(trusted func() Trusted) http.Handler {
+	up := &url.URL{Scheme: "http", Host: "mail.local"}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forward(up, toldTransport{mailTransport}, mailDown, trusted()).ServeHTTP(w, r)
+	})
+}
+
+// mailDown answers when the mail page's process does not: mail is not set up,
+// or it stopped in the middle. Nothing more is said.
+func mailDown(w http.ResponseWriter, _ *http.Request, _ error) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Retry-After", "5")
+	apiError(w, http.StatusServiceUnavailable, 0, "mail.unavailable", "the mailbox can't be read now; try again")
+}
+
 func (h appHost) admits(ip netip.Addr) bool {
 	return h.open || allowed(h.allow, ip)
 }
@@ -258,6 +306,10 @@ func (a *apiServer) serveApp(w http.ResponseWriter, r *http.Request, app appHost
 	}
 	if app.kind == HostApp && strings.HasPrefix(path, drivePrefix) {
 		a.serveDrive(w, r, id)
+		return
+	}
+	if app.kind == HostApp && strings.HasPrefix(path, mailPrefix) {
+		a.serveMail(w, r, id)
 		return
 	}
 	ask := SessionAsk{Host: app.kind, Authority: r.Host, Session: cookie, CSRF: r.Header.Get("X-AP-CSRF"), Origin: r.Header.Get("Origin"),

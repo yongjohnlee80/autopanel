@@ -2,6 +2,7 @@ package mail
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -141,6 +142,15 @@ func TestOnThisHost(t *testing.T) {
 	if found, reloaded, err := l.Ensure(ctx); err != nil || !reloaded || found != StateMissing {
 		t.Fatalf("ensure after a flush: found %s, reloaded %v, %v", found, reloaded, err)
 	}
+	// A host set up before the mail page: its file and its kernel hold the rule
+	// without the second user, and the first check gives both the new one.
+	l.PageUser, l.PageUID = "daemon", 1
+	if found, reloaded, err := l.Ensure(ctx); err != nil || !reloaded || found != StateDifferent {
+		t.Fatalf("ensure over the rule of a version before: found %s, reloaded %v, %v", found, reloaded, err)
+	}
+	if st, err := l.Check(ctx); err != nil || st != StateOK {
+		t.Fatalf("after it: %s, %v", st, err)
+	}
 }
 
 // TestForwarderOnThisHost reads the mail stack network's subnet from a host
@@ -157,5 +167,51 @@ func TestForwarderOnThisHost(t *testing.T) {
 	t.Logf("the mail stack network: %s", got)
 	if !strings.HasSuffix(got, "/24") && !strings.HasSuffix(got, "/16") {
 		t.Fatalf("not a private subnet: %s", got)
+	}
+}
+
+// TestTheMailPageIsTheManagementPortsSecondUser: with the mail page's user on
+// the host the rule names it beside root, by name in the file and by id in the
+// kernel's listing; the forwarded ports stay the gate's alone. A rule of the
+// version before, without it, is not this one.
+func TestTheMailPageIsTheManagementPortsSecondUser(t *testing.T) {
+	l := testRule(t.TempDir())
+	before := l.Rules()
+	l.PageUser, l.PageUID = PageUser, 992
+	if err := l.valid(); err != nil {
+		t.Fatal(err)
+	}
+	got := l.Rules()
+	if !strings.Contains(got, `tcp dport 18480 meta skuid != { 0, "autopanel-mail" } drop`) || !strings.Contains(got, `} meta skuid != "autopanel" drop`) || !strings.Contains(before, "tcp dport 18480 meta skuid != 0 drop") {
+		t.Errorf("the rules:\n%s", got)
+	}
+	exprs := func(uids string) []map[string]json.RawMessage {
+		var e []map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(`[{"match":{"op":"==","left":{"meta":{"key":"oifname"}},"right":"lo"}},
+{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":18480}},
+{"match":{"op":"!=","left":{"meta":{"key":"skuid"}},"right":`+uids+`}},{"drop":null}]`), &e); err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	_, listed := l.managers()
+	want := "oifname==lo dport==18480 skuid!=" + listed + " drop"
+	if f := fingerprint(exprs(`{"set":[992,0]}`)); f != want {
+		t.Errorf("the kernel's listing reads %q; want %q", f, want)
+	}
+	for _, other := range []string{"0", `{"set":[0,993]}`, `{"set":[0,992,1000]}`} {
+		if f := fingerprint(exprs(other)); f == want {
+			t.Errorf("skuid != %s is taken for the rule", other)
+		}
+	}
+	for name, bad := range map[string]func(*Loopback){
+		"a name without an id": func(l *Loopback) { l.PageUID = 0 }, "an id without a name": func(l *Loopback) { l.PageUser = "" },
+		"a name that ends the set": func(l *Loopback) { l.PageUser = `x", "y` }, "the gate's own": func(l *Loopback) { l.PageUID = l.GateUID },
+	} {
+		b := l
+		bad(&b)
+		if b.valid() == nil {
+			t.Errorf("%s is taken", name)
+		}
 	}
 }

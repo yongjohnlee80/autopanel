@@ -42,10 +42,11 @@ transfer; a peer that stops reading is ended by the idle limit, which closes bot
 
 **Decided:** an nftables table of AutoPanel's, `inet autopanel_loopback`, drops every loopback
 connection to the mail stack's forwarded ports that the gate's user did not make, and every one to
-its management port that root did not make. A oneshot unit loads it at boot, ordered after the
+its management port that neither root nor the mail page's process (`autopanel-mail`) made. A oneshot unit loads it at boot, ordered after the
 distribution's nftables and before the mail stack user's systemd, and loads it again whenever
 nftables restarts. The core checks it at its start and at every reconcile, and loads it again when
-it is missing or changed.
+it is missing or changed. A host set up by a version whose rule was another gets this one at that
+check, its file too.
 
 **Why:** rootless port forwarding delivers every connection to the stack from the same address,
 whoever made it. Stalwart trusts PROXY headers from that address, so without the rule any local user
@@ -64,7 +65,11 @@ first thing at its start.
 **A set of ports, not a range:** the table lists the forwarded ports one by one, so a stack that
 publishes another loopback port between them is not caught by it.
 
-**In the code:** `host/mail/loopback.go` (`Rules`, `Unit`, `DropIn`, `Install`, `Check`,
+**The management port's second user** signs in there as one joined mailbox, with an app password the
+core handed it for a request (the mail page's process, below). It holds no key of the server's, and
+opens none of the forwarded ports. A host that lacks the user has a rule that names root alone.
+
+**In the code:** `host/mail/loopback.go` (`Rules`, `managers`, `Unit`, `DropIn`, `Install`, `Check`,
 `Ensure`, `Remove`), `internal/hostcmd` (`Nft`).
 
 ## The mail stack is AutoPanel's
@@ -762,6 +767,53 @@ refuses it, which it does as soon as the app password is destroyed.
 `TestAWayInIsNoPersonsAppPassword`,
 `TestAPersonsAppPasswordByTheWayInsNameIsAPersons`,
 `TestAPersonsAppPasswordsLeaveTheReplacementItsRoom`, and the conformance suite's `AScopedAppPassword`.
+
+## The mail page's process
+
+**Decided:** a member's mailbox is read for the browser by a process of its own, `autopanel --mail`,
+as a user of its own. The gate passes it `/v1/mail/` of the application host. For every request it
+asks the core whose mailbox the request is for, on a socket only its user reaches, and is handed that
+mailbox's app password for that request alone. The page itself is a later step: today the process
+answers its reading calls and nothing shows them.
+
+**Why a process of its own:** it reads what strangers send. The gate holds every connection of the
+host, and the core every key; neither should parse a message.
+
+- **It decides nothing.** The core checks a request as it checks a session's call: this host and an
+  address it admits, a live session, a user who need not change a passphrase first, and for an
+  operation the page's own origin and the second token. Then it hands over that user's mailbox. No
+  request names an account, and one that tries is refused.
+- **It keeps nothing:** no session, no credential, no mail; only the counts of its limits, by a hash
+  of the session's cookie.
+- **An operation is a POST** with the second token, reads included. Two things are a GET with the
+  cookie alone, because a frame and a download carry no header: a message's HTML, and a file or the
+  message as received. They change nothing, and are refused when the browser says that another site
+  asks, or for the HTML that no frame does.
+- **A message's HTML is cleaned and framed.** What `CleanHTML` keeps is kept, but no image and no
+  style that names an address: nothing is fetched by itself. A link opens a tab with no opener and no
+  referrer. The answer's own policy runs and loads nothing, whatever the cleaner missed.
+- **A file is a download,** under its sender's name with every byte that could end a header or name a
+  path taken out, and never of a type a browser would show.
+- **It can reach** the mail server on loopback, the gate's socket and the core's, and nothing else:
+  its unit denies every other address, and the store, the keys and the other sockets are out of its
+  sight.
+- **Bounds:** a request 256 KiB; 120 requests a minute a session; two transfers at once a session and
+  eight in all, each ended when no byte moves for 30 seconds; four operations at once that hold an
+  answer of the mail server's, each at most 2 MiB; 256 KiB of a message's text and 1 MiB of its HTML,
+  from eight parts; a download 50 MiB; the process 64 MiB.
+- **The core runs it** once mail is set up, while the applications have a host, and stops it
+  otherwise.
+
+**What a process that was taken over could do:** read and send as the members whose requests it
+answers meanwhile, from this host, until each app password ends, a day after it was made. It can make
+no other, and signs in to neither IMAP nor SMTP.
+
+**In the code:** `host/webmail` (`ask.go`, `server.go`), `app/mailauth.go`, `app/mailunit.go`,
+`core/mail/provider/mailbox.go`, `sdk/stalwart/mailbox.go`, `core/site/clean.go` (`CleanMail`),
+`host/gate/apps.go` (`serveMail`), `deploy/autopanel-mail.service`; `TestAMailboxIsItsSessionsUsers`,
+`TestAGetIsThisPagesOwn`, `TestWhatAStrangerSentIsNeverThisHostsPage`, `TestCleanMail`,
+`TestTheBoundsOfASession`, `TestEveryCallIsOfTheMailboxsOwnAccount`,
+`TestTheMailboxsPathsGoToTheMailPage`, `TestTheMailPagesUnit`.
 
 ## Removing mail
 

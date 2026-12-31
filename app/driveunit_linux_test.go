@@ -11,6 +11,7 @@ import (
 
 	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
 	hostdrive "github.com/yongjohnlee80/autopanel/host/drive"
+	hostmail "github.com/yongjohnlee80/autopanel/host/mail"
 )
 
 // TestATryOfABucketRunsAsTheDrive: the drive's user, confined, with nothing
@@ -103,6 +104,41 @@ func TestARequestThatIsGoneAsksNothingOfTheHost(t *testing.T) {
 	} {
 		if err := ask(); !errors.Is(err, context.Canceled) {
 			t.Errorf("%s: %v, want the context's end", what, err)
+		}
+	}
+}
+
+// TestTheMailPagesUnit: the unit, the installer and the code name the same
+// sockets and user; it reaches loopback alone; and it is never in the gate's
+// group.
+func TestTheMailPagesUnit(t *testing.T) {
+	b, err := os.ReadFile("../deploy/autopanel-mail.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit := string(b)
+	for _, want := range []string{"\nUser=" + hostmail.PageUser + "\n", "\nGroup=" + hostmail.PageUser + "\n", "AUTOPANEL_MAIL_SOCKET=" + systemMailSocket + "\n",
+		"AUTOPANEL_MAIL_AUTH_SOCKET=" + systemMailAuthSocket + "\n", "\nMemoryMax=64M\n", "\nNoNewPrivileges=yes\n", "\nCapabilityBoundingSet=\n", "\nLimitCORE=0\n",
+		"\nIPAddressDeny=any\nIPAddressAllow=127.0.0.1\n", "\nRestrictAddressFamilies=AF_UNIX AF_INET\n", "/usr/local/bin/autopanel --mail\n"} {
+		if !strings.Contains(unit, want) {
+			t.Errorf("the unit lacks %q", want)
+		}
+	}
+	if strings.Contains(unit, "SupplementaryGroups") || strings.Contains(unit, "[Install]") {
+		t.Error("the unit joins a group, or starts by itself")
+	}
+	for f, more := range map[string]string{"../install.sh": "useradd --system --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin \"$MAIL_USER\"", "../uninstall.sh": "\"$MAIL_UNIT\"", "../Makefile": ""} {
+		s, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"autopanel-mail.service", more} {
+			if !strings.Contains(string(s), want) {
+				t.Errorf("%s lacks %q", f, want)
+			}
+		}
+		if f != "../Makefile" && !strings.Contains(string(s), "MAIL_USER="+hostmail.PageUser+"\n") {
+			t.Errorf("%s names another user", f)
 		}
 	}
 }

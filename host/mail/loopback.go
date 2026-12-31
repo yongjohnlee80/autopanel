@@ -52,7 +52,9 @@ type Loopback struct {
 	GateUID   int    // the same user's id, for the check (nftables lists ids)
 	StackUID  int    // the mail stack user's id: its user@.service is ordered after the rule
 	Forwarded []int  // the loopback ports only the gate may open: 10025, 10465, 10587, 10993
-	Manage    int    // the management port only root may open: 18480
+	Manage    int    // the management port only root, and the mail page's process, may open: 18480
+	PageUser  string // the mail page's process's user, by name; "" on a host that has none
+	PageUID   int    // and its id, for the check
 }
 
 func (l Loopback) path(rel string) string { return filepath.Join(l.Root, rel) }
@@ -67,6 +69,10 @@ func (l Loopback) valid() error {
 		return errors.New("mail: the gate's user is not a plain name")
 	case l.GateUID <= 0 || l.StackUID <= 0:
 		return errors.New("mail: the gate's and the stack's users must be ordinary users")
+	case (l.PageUser == "") != (l.PageUID == 0) || l.PageUID < 0 || strings.ContainsAny(l.PageUser, "\"\\\n {};,"):
+		return errors.New("mail: the mail page's user is not an ordinary user")
+	case l.PageUID != 0 && (l.PageUID == l.GateUID || l.PageUID == l.StackUID):
+		return errors.New("mail: the mail page's user is another of AutoPanel's")
 	case len(l.Forwarded) == 0 || l.Manage <= 0:
 		return errors.New("mail: the loopback rule needs its ports")
 	}
@@ -88,18 +94,29 @@ func (l Loopback) ports() string {
 	return strings.Join(s, ", ")
 }
 
+// managers are who may open the management port, as the rule names them and as
+// nftables lists them: root alone, or root and the mail page's user, who sign
+// in there as a joined mailbox and hold no other credential.
+func (l Loopback) managers() (named, listed string) {
+	if l.PageUser == "" {
+		return "0", "0"
+	}
+	return "{ 0, \"" + l.PageUser + "\" }", "{0," + strconv.Itoa(l.PageUID) + "}"
+}
+
 // Rules is the file nft loads. Its first two lines make it idempotent: the
 // table is made if missing, then deleted, then made whole, in one transaction.
 func (l Loopback) Rules() string {
+	managers, _ := l.managers()
 	return "# AutoPanel mail: only the gate reaches the mail stack's forwarded ports,\n" +
-		"# only root its management port. Written by AutoPanel; loaded by " + UnitName + ".\n" +
+		"# only root and the mail page its management port. Written by AutoPanel; loaded by " + UnitName + ".\n" +
 		"table inet " + Table + "\n" +
 		"delete table inet " + Table + "\n" +
 		"table inet " + Table + " {\n" +
 		"\tchain output {\n" +
 		"\t\ttype filter hook output priority 0; policy accept;\n" +
 		"\t\toifname \"lo\" tcp dport { " + l.ports() + " } meta skuid != \"" + l.GateUser + "\" drop\n" +
-		"\t\toifname \"lo\" tcp dport " + strconv.Itoa(l.Manage) + " meta skuid != 0 drop\n" +
+		"\t\toifname \"lo\" tcp dport " + strconv.Itoa(l.Manage) + " meta skuid != " + managers + " drop\n" +
 		"\t}\n" +
 		"}\n"
 }
@@ -234,7 +251,9 @@ func (l Loopback) Ensure(ctx context.Context) (found State, reloaded bool, err e
 	if err != nil || found == StateOK {
 		return found, false, err
 	}
-	if _, err := os.Stat(l.path(RulesFile)); err != nil {
+	// The file is written again when it is gone, and when it is another
+	// version's: the kernel is given the rule as it is now.
+	if have, err := os.ReadFile(l.path(RulesFile)); err != nil || string(have) != l.Rules() {
 		if err := l.WriteFiles(); err != nil {
 			return found, false, err
 		}
@@ -282,9 +301,10 @@ func (l Loopback) compare(listing []byte) (State, error) {
 	if c["name"] != "output" || c["type"] != "filter" || c["hook"] != "output" || c["policy"] != "accept" || num(c["prio"]) != "0" {
 		return StateDifferent, nil
 	}
+	_, managers := l.managers()
 	want := []string{
 		"oifname==lo dport=={" + strings.ReplaceAll(l.ports(), " ", "") + "} skuid!=" + strconv.Itoa(l.GateUID) + " drop",
-		"oifname==lo dport==" + strconv.Itoa(l.Manage) + " skuid!=0 drop",
+		"oifname==lo dport==" + strconv.Itoa(l.Manage) + " skuid!=" + managers + " drop",
 	}
 	if !slices.Equal(rules, want) {
 		return StateDifferent, nil
