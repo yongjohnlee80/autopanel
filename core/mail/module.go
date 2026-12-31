@@ -1170,6 +1170,14 @@ func (m *Module) domainRemove(ctx context.Context, p Name) (struct{}, error) {
 		return struct{}{}, err
 	}
 	name, _ := gate.CanonicalHost(p.Name)
+	// Whose name this is, read before anything is removed: whether it is the
+	// mail host's decides what goes with it. A read that fails refuses the
+	// removal here, with nothing changed; read after it, a failure could
+	// only guess, and the wrong guess withdrew the host's own records.
+	st, hasState, err := m.store.State(ctx)
+	if err != nil {
+		return struct{}{}, err
+	}
 	have, err := m.store.Domains(ctx)
 	if err != nil {
 		return struct{}{}, err
@@ -1209,7 +1217,7 @@ func (m *Module) domainRemove(ctx context.Context, p Name) (struct{}, error) {
 	}
 	// Its records go with it: only the ones AutoPanel published. A domain
 	// that is the mail host's name leaves the host's own two under it.
-	if st, ok, err := m.store.State(ctx); err == nil && ok && name == st.Host {
+	if hasState && name == st.Host {
 		ip, ipErr := m.host.PublicIPv4(ctx)
 		m.keepHost(ctx, name, ip, ipErr, func(what string, err error) {
 			m.log.Warn("mail: removing a domain's records", "what", what, "err", err)

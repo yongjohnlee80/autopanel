@@ -779,3 +779,74 @@ func TestARemovedDomainOfTheHostsNameLeavesTheHostsOwn(t *testing.T) {
 	}
 	check("after two passes")
 }
+
+// TestARemovalWhoseStateCannotBeReadKeepsTheHostsRecords: whether the domain
+// removed is the mail host's name is read before anything is removed. A read
+// after the removal that failed took the domain for no host's, and withdrew
+// the host's A and SPF with the domain's records.
+func TestARemovalWhoseStateCannotBeReadKeepsTheHostsRecords(t *testing.T) {
+	setup := func(t *testing.T) (*Module, *fakeStore, *fakeDNS) {
+		m, st, zone, _ := passFixture(t)
+		state := State{Host: "example.org", CreatedAt: 1, Bootstrapped: 1}
+		st.mu.Lock()
+		st.state = &state
+		st.mu.Unlock()
+		m.syncAll(context.Background(), state)
+		return m, st, zone
+	}
+	hostKept := func(t *testing.T, zone *fakeDNS) {
+		t.Helper()
+		if got := zone.has("A", "example.org"); len(got) != 1 {
+			t.Fatalf("the host's A: %v", got)
+		}
+		if got := spfAt(zone, "example.org"); len(got) != 1 {
+			t.Fatalf("the SPF at the host's name: %v", got)
+		}
+	}
+	t.Run("every read after the removal fails", func(t *testing.T) {
+		m, st, zone := setup(t)
+		st.mu.Lock()
+		st.stateErr = func() error {
+			if st.removed {
+				return errors.New("the store does not answer")
+			}
+			return nil
+		}
+		st.mu.Unlock()
+		if _, err := m.domainRemove(context.Background(), Name{Name: "example.org"}); err != nil {
+			t.Fatal(err)
+		}
+		hostKept(t, zone)
+		if got := zone.has("MX", "example.org"); len(got) != 0 {
+			t.Fatalf("the removed domain's MX: %v", got)
+		}
+	})
+	t.Run("the read before the removal fails once", func(t *testing.T) {
+		m, st, zone := setup(t)
+		mx := zone.has("MX", "example.org")
+		reads := 0
+		st.mu.Lock()
+		st.stateErr = func() error { // the first read is ready's; the second is the removal's own
+			if reads++; reads == 2 {
+				return errors.New("the store does not answer")
+			}
+			return nil
+		}
+		st.mu.Unlock()
+		ctx := context.Background()
+		if _, err := m.domainRemove(ctx, Name{Name: "example.org"}); err == nil {
+			t.Fatal("a removal whose state could not be read went on")
+		}
+		hostKept(t, zone)
+		if got := zone.has("MX", "example.org"); !slices.Equal(got, mx) {
+			t.Fatalf("the domain's MX after a refused removal: %v, want %v", got, mx)
+		}
+		if _, err := m.domainRemove(ctx, Name{Name: "example.org"}); err != nil {
+			t.Fatalf("the removal asked again: %v", err)
+		}
+		hostKept(t, zone)
+		if got := zone.has("MX", "example.org"); len(got) != 0 {
+			t.Fatalf("the removed domain's MX: %v", got)
+		}
+	})
+}
