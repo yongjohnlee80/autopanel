@@ -572,3 +572,71 @@ func TestARotationThatStopsHalfWayWithdrawsNothing(t *testing.T) {
 		t.Fatalf("the pass answers %d keys of %s, want the one row", len(out.DKIM[half]), half)
 	}
 }
+
+// TestWantedKeepsEveryKindItWasNotToldToWithdraw: the rule over every kind
+// of record a pass keeps for an owner, with no mail server: what AutoPanel
+// published and this pass did not give is kept, but for a key a rotation
+// that ended well no longer names, and a kind this build no longer
+// publishes. The stand-in mail server lists no SRV and no TLS report record;
+// this is where those kinds are held to the rule.
+func TestWantedKeepsEveryKindItWasNotToldToWithdraw(t *testing.T) {
+	const d = "example.org"
+	published := []Record{
+		{Name: d, Type: "MX", Value: "10 mail.example.net"},
+		{Name: d, Type: "TXT", Value: "v=spf1 a:mail.example.net -all"},
+		{Name: "_dmarc." + d, Type: "TXT", Value: "v=DMARC1; p=quarantine"},
+		{Name: "_imaps._tcp." + d, Type: "SRV", Value: "0 1 993 mail.example.net"},
+		{Name: "_submissions._tcp." + d, Type: "SRV", Value: "0 1 465 mail.example.net"},
+		{Name: "_submission._tcp." + d, Type: "SRV", Value: "0 1 587 mail.example.net"},
+		{Name: "_smtp._tls." + d, Type: "TXT", Value: "v=TLSRPTv1; rua=mailto:postmaster@" + d},
+		{Name: d, Type: "A", Value: "192.0.2.10"},
+		{Name: "live._domainkey." + d, Type: "TXT", Value: "v=DKIM1; k=ed25519; p=LIVE"},
+		{Name: "gone._domainkey." + d, Type: "TXT", Value: "v=DKIM1; k=rsa; p=GONE"},
+	}
+	var owned []Owned
+	for _, r := range published {
+		owned = append(owned, Owned{Record: r, RemoteID: "id-" + r.Name + "-" + r.Type})
+	}
+	has := func(want []Record, r Record) bool {
+		return slices.ContainsFunc(want, func(w Record) bool { return fqdn(w.Name) == fqdn(r.Name) && kind(w) == kind(r) })
+	}
+	for _, c := range []struct {
+		name  string
+		named []string
+		sure  bool
+		zone  []Record
+		gone  []string // names of the records withdrawn; every other published one is kept
+	}{
+		{"nothing given, a rotation that ended well naming the live key", []string{"live"}, true, nil, []string{"gone._domainkey." + d}},
+		{"nothing given, a rotation that failed", nil, false, nil, nil},
+		{"nothing given, the host's keep (no word on keys)", nil, false, nil, nil},
+		{"a note at the live key's name in the zone", []string{"live"}, true,
+			[]Record{{Name: "live._domainkey." + d, Type: "TXT", Value: "a note another program left here"}}, []string{"gone._domainkey." + d}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			want, kept := wanted(d, nil, c.zone, c.named, c.sure, owned)
+			for _, r := range published {
+				withdrawn := slices.Contains(c.gone, r.Name)
+				if has(want, r) == withdrawn {
+					t.Errorf("%s %s: wanted %v, want %v", r.Type, r.Name, has(want, r), !withdrawn)
+				}
+			}
+			if len(kept) != len(published)-len(c.gone) {
+				t.Errorf("%d records said kept, want %d", len(kept), len(published)-len(c.gone))
+			}
+			if slices.ContainsFunc(want, func(w Record) bool { return strings.HasPrefix(w.Value, "a note") }) {
+				t.Error("another program's note is wanted as if it were AutoPanel's")
+			}
+		})
+	}
+	t.Run("a kind this build no longer publishes", func(t *testing.T) {
+		noLongerPublished["SRV"] = true
+		defer delete(noLongerPublished, "SRV")
+		want, _ := wanted(d, nil, nil, []string{"live", "gone"}, true, owned)
+		for _, r := range published {
+			if has(want, r) == (r.Type == "SRV") {
+				t.Errorf("%s %s: wanted %v", r.Type, r.Name, has(want, r))
+			}
+		}
+	})
+}
