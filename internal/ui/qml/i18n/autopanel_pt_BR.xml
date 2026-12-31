@@ -4580,8 +4580,8 @@
         <translation>Remover este dispositivo?</translation>
     </message>
     <message id="autopanel.label.prompt.driveQuota">
-        <source>A size with its unit, such as 50 GB</source>
-        <translation>Um tamanho com a unidade, como 50 GB</translation>
+        <source>A size with its unit, such as 50 GiB</source>
+        <translation>Um tamanho com a unidade, como 50 GiB</translation>
     </message>
     <message id="autopanel.label.prompt.driveRemove">
         <source>Every file and folder in it goes, and cannot be brought back. Type the member’s name</source>
@@ -4728,8 +4728,8 @@
         <translation>Selecione antes uma unidade</translation>
     </message>
     <message id="autopanel.notice.drives.size">
-        <source>Give a size with its unit, such as 50 GB or 1.5 TB</source>
-        <translation>Informe um tamanho com a unidade, como 50 GB ou 1.5 TB</translation>
+        <source>Give a size with its unit, such as 50 GiB or 1.5 TiB</source>
+        <translation>Informe um tamanho com a unidade, como 50 GiB ou 1.5 TiB</translation>
     </message>
     <message id="autopanel.notice.drives.inUse">
         <source>The drive already holds more than that</source>
@@ -4756,8 +4756,8 @@
         <translation>O dispositivo de %1 perdeu o acesso</translation>
     </message>
     <message id="autopanel.question.drives.device">
-        <source>A device of %1, added %2. It is signed out at once, also half way through a file. The files stay.</source>
-        <translation>Um dispositivo de %1, adicionado em %2. Ele perde o acesso na hora, mesmo no meio de um arquivo. Os arquivos ficam.</translation>
+        <source>A device of %1, added %2. It is signed out at once; a file on its way may go on for up to a minute. The files stay.</source>
+        <translation>Um dispositivo de %1, adicionado em %2. Ele perde o acesso na hora; um arquivo em transferência pode continuar por até um minuto. Os arquivos ficam.</translation>
     </message>
     <message id="autopanel.label.drives.endpoint">
         <source>At</source>

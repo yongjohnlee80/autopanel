@@ -4580,8 +4580,8 @@
         <translation>¿Quitar este dispositivo?</translation>
     </message>
     <message id="autopanel.label.prompt.driveQuota">
-        <source>A size with its unit, such as 50 GB</source>
-        <translation>Un tamaño con su unidad, como 50 GB</translation>
+        <source>A size with its unit, such as 50 GiB</source>
+        <translation>Un tamaño con su unidad, como 50 GiB</translation>
     </message>
     <message id="autopanel.label.prompt.driveRemove">
         <source>Every file and folder in it goes, and cannot be brought back. Type the member’s name</source>
@@ -4728,8 +4728,8 @@
         <translation>Selecciona antes una unidad</translation>
     </message>
     <message id="autopanel.notice.drives.size">
-        <source>Give a size with its unit, such as 50 GB or 1.5 TB</source>
-        <translation>Da un tamaño con su unidad, como 50 GB o 1.5 TB</translation>
+        <source>Give a size with its unit, such as 50 GiB or 1.5 TiB</source>
+        <translation>Da un tamaño con su unidad, como 50 GiB o 1.5 TiB</translation>
     </message>
     <message id="autopanel.notice.drives.inUse">
         <source>The drive already holds more than that</source>
@@ -4756,8 +4756,8 @@
         <translation>El dispositivo de %1 ya no tiene acceso</translation>
     </message>
     <message id="autopanel.question.drives.device">
-        <source>A device of %1, added %2. It is signed out at once, also half way through a file. The files stay.</source>
-        <translation>Un dispositivo de %1, añadido el %2. Pierde el acceso al momento, también a mitad de un archivo. Los archivos se quedan.</translation>
+        <source>A device of %1, added %2. It is signed out at once; a file on its way may go on for up to a minute. The files stay.</source>
+        <translation>Un dispositivo de %1, añadido el %2. Pierde el acceso al momento; un archivo a medio transferir puede seguir hasta un minuto. Los archivos se quedan.</translation>
     </message>
     <message id="autopanel.label.drives.endpoint">
         <source>At</source>

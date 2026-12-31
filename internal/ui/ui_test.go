@@ -57,7 +57,8 @@ type fakeClient struct {
 	drives       Drives         // the members' drives
 	driveDevs    map[string][]drive.MemberDevice
 	driveAsks    []string
-	agents       []tunnel.View // the tunnel agents
+	driveHold    map[string]chan struct{} // a member's list of devices, or "end", waits for it
+	agents       []tunnel.View            // the tunnel agents
 	forwardAdds  []forward.Apply
 	blocked      bool // the firewall blocks a forward's port, and AutoPanel can open it
 
@@ -257,13 +258,28 @@ func (f *fakeClient) RemoveDrive(_ context.Context, member string) error {
 	return nil
 }
 
-func (f *fakeClient) DriveDevices(_ context.Context, member string) ([]drive.MemberDevice, error) {
+// driveWait waits until what is held is let go.
+func (f *fakeClient) driveWait(ctx context.Context, what string) {
+	f.mu.Lock()
+	held := f.driveHold[what]
+	f.mu.Unlock()
+	if held != nil {
+		select {
+		case <-held:
+		case <-ctx.Done():
+		}
+	}
+}
+
+func (f *fakeClient) DriveDevices(ctx context.Context, member string) ([]drive.MemberDevice, error) {
+	f.driveWait(ctx, member)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.driveDevs[member]), nil
 }
 
-func (f *fakeClient) RemoveDriveDevice(_ context.Context, member string, id int64) error {
+func (f *fakeClient) RemoveDriveDevice(ctx context.Context, member string, id int64) error {
+	f.driveWait(ctx, "end")
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.driveAsks = append(f.driveAsks, fmt.Sprint("device ", member, " ", id))

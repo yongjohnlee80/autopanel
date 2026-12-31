@@ -4580,8 +4580,8 @@
         <translation>移除此设备？</translation>
     </message>
     <message id="autopanel.label.prompt.driveQuota">
-        <source>A size with its unit, such as 50 GB</source>
-        <translation>带单位的大小，例如 50 GB</translation>
+        <source>A size with its unit, such as 50 GiB</source>
+        <translation>带单位的大小，例如 50 GiB</translation>
     </message>
     <message id="autopanel.label.prompt.driveRemove">
         <source>Every file and folder in it goes, and cannot be brought back. Type the member’s name</source>
@@ -4728,8 +4728,8 @@
         <translation>请先选择一个云盘</translation>
     </message>
     <message id="autopanel.notice.drives.size">
-        <source>Give a size with its unit, such as 50 GB or 1.5 TB</source>
-        <translation>请输入带单位的大小，例如 50 GB 或 1.5 TB</translation>
+        <source>Give a size with its unit, such as 50 GiB or 1.5 TiB</source>
+        <translation>请输入带单位的大小，例如 50 GiB 或 1.5 TiB</translation>
     </message>
     <message id="autopanel.notice.drives.inUse">
         <source>The drive already holds more than that</source>
@@ -4756,8 +4756,8 @@
         <translation>%1 的设备已退出登录</translation>
     </message>
     <message id="autopanel.question.drives.device">
-        <source>A device of %1, added %2. It is signed out at once, also half way through a file. The files stay.</source>
-        <translation>%1 的设备，添加于 %2。它会立即退出登录，即使文件传到一半。文件会保留。</translation>
+        <source>A device of %1, added %2. It is signed out at once; a file on its way may go on for up to a minute. The files stay.</source>
+        <translation>%1 的设备，添加于 %2。它会立即退出登录；正在传输的文件最多可能再持续一分钟。文件会保留。</translation>
     </message>
     <message id="autopanel.label.drives.endpoint">
         <source>At</source>

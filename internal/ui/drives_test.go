@@ -89,6 +89,62 @@ func TestTheDrivesPanel(t *testing.T) {
 	asks("quota ana 21474836480", "device ana 7", "remove ana")
 }
 
+// TestADeviceRemovedLate: a removal that ends once another dialog was asked for
+// leaves that one alone, whether its list is there or still on its way; asked
+// for again meanwhile, the same member's still opens, without the device.
+func TestADeviceRemovedLate(t *testing.T) {
+	for _, c := range []struct {
+		name, next, want string
+		row              int
+		held             bool
+	}{
+		{"another member's is open", "min", "Devices of min · 1", 1, false},
+		{"another member's is on its way", "min", "Devices of min · 1", 1, true},
+		{"the same member's is on its way", "ana", "Devices of ana · 1", 0, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := withDrives()
+			f.driveDevs["min"] = []drive.MemberDevice{{ID: 11, Made: 1_800_000_000}}
+			end, list := make(chan struct{}), make(chan struct{})
+			f.driveHold = map[string]chan struct{}{"end": end}
+			h, s := startHost(t, f)
+			s.WaitForText(t, "CA LE staging")
+			run(t, h, h.openDrives)
+			s.WaitForText(t, "412")
+			s.Keys(t, decltest.Rune('v'))
+			s.WaitForText(t, "Devices of ana · 2")
+			s.Keys(t, decltest.Rune('r'))
+			s.WaitForText(t, "Remove this device?")
+			s.Keys(t, decltest.Type("y")...)
+			gone(t, s, "Remove this device?")
+			s.Keys(t, escape)
+			gone(t, s, "Devices of ana")
+
+			if c.held {
+				f.mu.Lock()
+				f.driveHold[c.next] = list
+				f.mu.Unlock()
+			}
+			run(t, h, func() error { return h.openDriveDevices(c.row) })
+			if !c.held {
+				s.WaitForText(t, c.want)
+			}
+			close(end)
+			for busy := true; busy; { // the dialog may cover the notice
+				run(t, h, func() error { busy = h.busy; return nil })
+			}
+			close(list)
+			s.WaitForText(t, c.want)
+			run(t, h, func() error {
+				if h.drv.asked != c.next || h.drv.of != c.next || len(h.drv.list) != 1 {
+					t.Errorf("the dialog is %s's with %d devices, and %s's were asked for last; want %s's", h.drv.of, len(h.drv.list), h.drv.asked, c.next)
+				}
+				return nil
+			})
+		})
+	}
+}
+
 // TestADriveThatIsOff: with no bucket and nobody's drive the panel says so, and
 // its buttons have nothing to act on.
 func TestADriveThatIsOff(t *testing.T) {

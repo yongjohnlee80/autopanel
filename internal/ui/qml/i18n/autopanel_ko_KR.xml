@@ -4580,8 +4580,8 @@
         <translation>이 기기를 제거할까요?</translation>
     </message>
     <message id="autopanel.label.prompt.driveQuota">
-        <source>A size with its unit, such as 50 GB</source>
-        <translation>단위를 붙인 크기 (예: 50 GB)</translation>
+        <source>A size with its unit, such as 50 GiB</source>
+        <translation>단위를 붙인 크기 (예: 50 GiB)</translation>
     </message>
     <message id="autopanel.label.prompt.driveRemove">
         <source>Every file and folder in it goes, and cannot be brought back. Type the member’s name</source>
@@ -4728,8 +4728,8 @@
         <translation>먼저 드라이브를 선택하세요</translation>
     </message>
     <message id="autopanel.notice.drives.size">
-        <source>Give a size with its unit, such as 50 GB or 1.5 TB</source>
-        <translation>50 GB, 1.5 TB처럼 단위를 붙여 크기를 입력하세요</translation>
+        <source>Give a size with its unit, such as 50 GiB or 1.5 TiB</source>
+        <translation>50 GiB, 1.5 TiB처럼 단위를 붙여 크기를 입력하세요</translation>
     </message>
     <message id="autopanel.notice.drives.inUse">
         <source>The drive already holds more than that</source>
@@ -4756,8 +4756,8 @@
         <translation>%1의 기기가 로그아웃되었습니다</translation>
     </message>
     <message id="autopanel.question.drives.device">
-        <source>A device of %1, added %2. It is signed out at once, also half way through a file. The files stay.</source>
-        <translation>%1의 기기, %2에 추가됨. 파일을 옮기는 중이라도 바로 로그아웃됩니다. 파일은 그대로 남습니다.</translation>
+        <source>A device of %1, added %2. It is signed out at once; a file on its way may go on for up to a minute. The files stay.</source>
+        <translation>%1의 기기, %2에 추가됨. 바로 로그아웃되지만, 전송 중인 파일은 최대 1분까지 이어질 수 있습니다. 파일은 그대로 남습니다.</translation>
     </message>
     <message id="autopanel.label.drives.endpoint">
         <source>At</source>

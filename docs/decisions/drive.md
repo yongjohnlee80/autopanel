@@ -194,7 +194,7 @@ clean-up went, and whose figures don't add up.
 
 - **No file, folder or device is named,** and none can be: the verbs behind it answer sizes and counts. A member's
   devices are told by when they were added and last used.
-- **A quota is a size with its unit** (`50 GB`). A number alone is refused: it could be bytes or gigabytes. What is left as it
+- **A quota is a size with its unit** (`50 GiB`). A number alone is refused: it could be bytes or gigabytes. What is left as it
   is shown stays exactly what it was, though it is shown rounded.
 - **Removing a drive wants the member's name typed,** for nothing brings it back.
 - **The bucket is not set here:** its secret is typed on the host, into a file (`drive.bucket.set`).

@@ -37,7 +37,9 @@ type drivesState struct {
 	devices *tuidecl.ListModel // App.driveDevices
 	of      string             // whose devices the dialog shows
 	list    []drive.MemberDevice
-	seq     int // the last list of devices asked for: an older answer is dropped
+	seq     int    // the last list of devices asked for: an older answer is dropped
+	asked   string // whose list that was
+	opening bool   // that answer opens the dialog
 	now     Drives
 	read    bool
 	err     error
@@ -269,6 +271,9 @@ func (h *host) openDriveDevices(row int) error {
 
 // loadDriveDevices reads a member's devices into the dialog; open opens it.
 func (h *host) loadDriveDevices(member string, open bool) {
+	// A second read of the same member takes over the first one's opening.
+	h.drv.opening = open || h.drv.opening && h.drv.asked == member
+	h.drv.asked = member
 	h.drv.seq++
 	seq := h.drv.seq
 	var list []drive.MemberDevice
@@ -280,11 +285,13 @@ func (h *host) loadDriveDevices(member string, open bool) {
 		if seq != h.drv.seq {
 			return // another member's were asked for
 		}
+		d := &h.drv
+		open := d.opening
+		d.opening = false
 		if err != nil {
 			h.failed(err)
 			return
 		}
-		d := &h.drv
 		d.of, d.list = member, list
 		rows := make([]tuidecl.Row, 0, len(list))
 		for _, v := range list {
@@ -321,7 +328,9 @@ func (h *host) removeDriveDevice(row int) error {
 			} else {
 				h.say(h.trf("autopanel.notice.drives.device", member))
 			}
-			h.loadDriveDevices(member, false)
+			if h.drv.asked == member { // else another member's are on screen, or on their way
+				h.loadDriveDevices(member, false)
+			}
 		})
 		return nil
 	})
