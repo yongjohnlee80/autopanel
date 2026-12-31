@@ -1006,7 +1006,7 @@ func (m *Module) Disable(ctx context.Context) (sysinfo.Firewall, error) {
 	// off. With one waiting it is turned off whatever the read says: an enable
 	// that failed can have left a part of itself.
 	armed := m.host.UndoArmed(ctx)
-	if fw.Active || armed {
+	if fw.Active || armed || fw.SetOn { // set to on, it would come up at the next boot
 		if err := m.host.Enable(ctx, fw, false); err != nil {
 			return fw, err
 		}

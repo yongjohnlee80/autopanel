@@ -1919,6 +1919,10 @@
         <source>Rules outside the manager also filter: Open ports' verdicts cannot see them.</source>
         <translation>Regras fora do gerenciador também filtram: os veredictos de Portas abertas não as veem.</translation>
     </message>
+    <message id="autopanel.notice.check.firewallSetOn">
+        <source>It would come up with whatever rules it has then, and SSH's may not be among them. System → Firewall: turn it on, which lets SSH in first, or turn it off.</source>
+        <translation>Ele subiria com as regras que tiver então, e a do SSH pode não estar entre elas. Sistema → Firewall: ligue-o, o que primeiro deixa o SSH entrar, ou desligue-o.</translation>
+    </message>
     <message id="autopanel.notice.check.firewallStale">
         <source>If nothing is meant to listen there, revoke the rule in System → Firewall.</source>
         <translation>Se nada deve escutar ali, revogue a regra em Sistema → Firewall.</translation>
@@ -3378,6 +3382,10 @@
     <message id="autopanel.value.check.firewallPartial">
         <source>Something filters that this view cannot read: %1</source>
         <translation>Algo filtra que esta visão não consegue ler: %1</translation>
+    </message>
+    <message id="autopanel.value.check.firewallSetOn">
+        <source>The firewall is set to on and is not running: it comes up at the next boot</source>
+        <translation>O firewall está configurado como ligado e não está rodando: ele sobe na próxima inicialização</translation>
     </message>
     <message id="autopanel.value.check.firewallStale">
         <source>Firewall rules nothing listens behind: %1</source>

@@ -534,6 +534,17 @@ func TestAnEnableOfOneThatIsSetToOn(t *testing.T) {
 	}
 }
 
+// TestTurningOffOneThatIsSetToOn: it is not running, and would come up at the
+// next boot with whatever rules it has and no timer.
+func TestTurningOffOneThatIsSetToOn(t *testing.T) {
+	h := newFake(false)
+	h.fw.SetOn = true
+	m, _ := newModule(h, nil, nil)
+	if fw, err := m.Disable(asAdmin); err != nil || fw.SetOn || fw.Active {
+		t.Errorf("disable = %+v, %v; want its settings to say off", fw, err)
+	}
+}
+
 // TestAnEnableTheGuardCannotJudgeIsRefused: endpoints not found completely.
 func TestAnEnableTheGuardCannotJudgeIsRefused(t *testing.T) {
 	h := newFake(false)

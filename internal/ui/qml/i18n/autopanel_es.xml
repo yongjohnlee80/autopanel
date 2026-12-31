@@ -1919,6 +1919,10 @@
         <source>Rules outside the manager also filter: Open ports' verdicts cannot see them.</source>
         <translation>Reglas fuera del gestor también filtran: los veredictos de Puertos abiertos no las ven.</translation>
     </message>
+    <message id="autopanel.notice.check.firewallSetOn">
+        <source>It would come up with whatever rules it has then, and SSH's may not be among them. System → Firewall: turn it on, which lets SSH in first, or turn it off.</source>
+        <translation>Arrancaría con las reglas que tenga entonces, y la de SSH puede no estar. Sistema → Cortafuegos: actívelo, lo que primero deja entrar SSH, o desactívelo.</translation>
+    </message>
     <message id="autopanel.notice.check.firewallStale">
         <source>If nothing is meant to listen there, revoke the rule in System → Firewall.</source>
         <translation>Si nada debe escuchar ahí, revoca la regla en Sistema → Cortafuegos.</translation>
@@ -3378,6 +3382,10 @@
     <message id="autopanel.value.check.firewallPartial">
         <source>Something filters that this view cannot read: %1</source>
         <translation>Algo filtra que esta vista no puede leer: %1</translation>
+    </message>
+    <message id="autopanel.value.check.firewallSetOn">
+        <source>The firewall is set to on and is not running: it comes up at the next boot</source>
+        <translation>El cortafuegos está configurado como activo y no está en marcha: arrancará en el próximo inicio</translation>
     </message>
     <message id="autopanel.value.check.firewallStale">
         <source>Firewall rules nothing listens behind: %1</source>
