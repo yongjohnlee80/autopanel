@@ -10,6 +10,7 @@
   import MoveTo from './MoveTo.svelte';
   import Sending from './Sending.svelte';
   import Share from './Share.svelte';
+  import { keepFocus } from '../lib/focus.js';
   import Versions from './Versions.svelte';
 
   let { session, speech, router, path } = $props();
@@ -56,6 +57,7 @@
       queue.back();
     });
   });
+  onMount(() => keepFocus());
   onDestroy(() => queue.files.forEach((f) => queue.stop(f))); // signed out: nobody is there to be told
 
   // Closing the tab would leave something undone: the browser asks first.

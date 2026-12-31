@@ -28,6 +28,9 @@
     if (f.state === State.waiting) return t('sent_waiting');
     return t('sent_so_far', { sent: size(f.sent), size: size(f.size) });
   };
+
+  // For who can't see it: which files wait for an answer, and which came to nothing.
+  const news = $derived(files.map((f) => (f.state === State.asking ? t('taken', { name: f.name }) : f.state === State.failed || f.state === State.unknown ? `${f.name}: ${words(f)}` : '')).filter(Boolean).join(' '));
 </script>
 
 {#if files.length}
@@ -36,6 +39,7 @@
       <h2 id="sending-title" aria-live="polite">{left ? t('sending', { n: left }) : t('sending_over')}</h2>
       {#if files.some(over)}<button class="quiet" onclick={() => queue.clear()}>{t('clear')}</button>{/if}
     </div>
+    <p class="gone" aria-live="polite">{news}</p>
     <ul class="rows">
       {#each files as f (f.key)}
         <li>
