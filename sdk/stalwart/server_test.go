@@ -803,3 +803,110 @@ func TestAliasesAreReplacedWhole(t *testing.T) {
 		t.Fatalf("a refused alias: %v", err)
 	}
 }
+
+// domainStalwart is what holds a domain at Stalwart, as the pinned version
+// was seen to keep it: account objects of any kind in it, their aliases in it
+// switched on or off, and its DKIM keys. A domain any of them names is
+// refused, and the refusal does not say which.
+type domainStalwart struct {
+	accounts []map[string]any
+	keys     map[string]string // a key's id, and its domain's
+	domains  map[string]bool
+	sets     []string // each object a /set destroyed or was refused, in order
+}
+
+func (d *domainStalwart) linked(id string) bool {
+	for _, a := range d.accounts {
+		if a["domainId"] == id {
+			return true
+		}
+		aliases, _ := a["aliases"].(map[string]any)
+		for _, al := range aliases {
+			if al.(map[string]any)["domainId"] == id {
+				return true
+			}
+		}
+	}
+	for _, dom := range d.keys {
+		if dom == id {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *domainStalwart) answer(m string, args map[string]any) (string, any) {
+	switch m {
+	case "x:Account/get":
+		list := []any{}
+		for _, a := range d.accounts {
+			list = append(list, a)
+		}
+		return m, map[string]any{"list": list}
+	case "x:DkimSignature/get":
+		list := []any{}
+		for id, dom := range d.keys {
+			list = append(list, map[string]any{"id": id, "domainId": dom, "selector": id, "stage": "active", "@type": "Dkim1Ed25519Sha256"})
+		}
+		return m, map[string]any{"list": list}
+	case "x:DkimSignature/set", "x:Domain/set":
+		refused := map[string]any{}
+		for _, v := range args["destroy"].([]any) {
+			id := v.(string)
+			d.sets = append(d.sets, strings.TrimSuffix(strings.TrimPrefix(m, "x:"), "/set")+" "+id)
+			switch {
+			case m == "x:DkimSignature/set":
+				delete(d.keys, id)
+			case d.linked(id):
+				refused[id] = map[string]any{"type": "objectIsLinked"}
+			default:
+				delete(d.domains, id)
+			}
+		}
+		return m, map[string]any{"notDestroyed": refused}
+	}
+	return "error", map[string]any{"type": "unknownMethod"}
+}
+
+// TestADomainGoesWithItsKeysOnceNothingElseHoldsIt: Stalwart keeps a domain
+// that a DKIM key names, so the keys go first. They go only when nothing else
+// holds the domain, or a domain that stays would sign nothing: a group in it
+// and an alias switched off hold it as an account does, and Accounts lists
+// neither.
+func TestADomainGoesWithItsKeysOnceNothingElseHoldsIt(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		what    string
+		account map[string]any
+	}{
+		{"a user in it", map[string]any{"@type": "User", "name": "ana", "domainId": "d"}},
+		{"a group in it", map[string]any{"@type": "Group", "name": "team", "domainId": "d"}},
+		{"an alias in it", map[string]any{"@type": "User", "name": "ben", "domainId": "other",
+			"aliases": map[string]any{"0": map[string]any{"name": "ben", "domainId": "d", "enable": true}}}},
+		{"an alias in it that is switched off", map[string]any{"@type": "User", "name": "cho", "domainId": "other",
+			"aliases": map[string]any{"0": map[string]any{"name": "cho", "domainId": "d", "enable": false}}}},
+	} {
+		fake := &domainStalwart{accounts: []map[string]any{c.account}, keys: map[string]string{"k1": "d", "k2": "d"}, domains: map[string]bool{"d": true}}
+		s := newServer(t, &fakeStalwart{t: t, answer: fake.answer})
+		var why *provider.Refusal
+		if err := s.RemoveDomain(ctx, "d"); !errors.As(err, &why) || !strings.Contains(why.Why, c.account["name"].(string)) {
+			t.Errorf("a domain with %s: %v; want refused, naming what holds it", c.what, err)
+		}
+		if len(fake.sets) != 0 || len(fake.keys) != 2 || !fake.domains["d"] {
+			t.Errorf("a domain with %s was refused, and yet: sent %v, keys %v", c.what, fake.sets, fake.keys)
+		}
+	}
+
+	fake := &domainStalwart{accounts: []map[string]any{{"@type": "User", "name": "ana", "domainId": "other"}},
+		keys: map[string]string{"k1": "d", "k2": "d", "k3": "other"}, domains: map[string]bool{"d": true, "other": true}}
+	s := newServer(t, &fakeStalwart{t: t, answer: fake.answer})
+	if err := s.RemoveDomain(ctx, "d"); err != nil {
+		t.Fatalf("a domain nothing but its keys holds: %v", err)
+	}
+	if fake.domains["d"] || !fake.domains["other"] || len(fake.keys) != 1 || fake.keys["k3"] != "other" {
+		t.Fatalf("after the removal: domains %v, keys %v", fake.domains, fake.keys)
+	}
+	if n := len(fake.sets); n != 3 || fake.sets[n-1] != "Domain d" {
+		t.Fatalf("the domain goes last, after its two keys: %v", fake.sets)
+	}
+}

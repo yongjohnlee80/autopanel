@@ -25,6 +25,9 @@ type Server interface {
 	// AddDomain makes a domain that signs nothing and publishes nothing by
 	// itself: AutoPanel keeps its records and its DKIM keys.
 	AddDomain(ctx context.Context, name string) (Domain, error)
+	// RemoveDomain removes a domain with the DKIM keys the server holds for
+	// it. A domain an account or an alias is in is refused, and keeps its
+	// keys: a domain that stays signs as it did.
 	RemoveDomain(ctx context.Context, id string) error
 	// Records are what the server needs in a domain's zone (and the mail
 	// host's): MX, SPF, DMARC, SRV, TLS reporting, and a TXT record for each

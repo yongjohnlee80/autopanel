@@ -180,7 +180,7 @@ it holds the mail host's own records (its address, its SPF).
 | Key | Button | Does |
 | --- | --- | --- |
 | `a` | Add… | receive mail for another registered domain |
-| `r` | Remove… | stop receiving mail for the selected domain. Refused while it has accounts |
+| `r` | Remove… | stop receiving mail for the selected domain, and withdraw the records AutoPanel published for it. Refused while it has accounts or aliases. If the DNS provider fails then, the domain is still removed, and each pass tries its records again until they are gone |
 | `t` | Take over… | replace a record someone else wrote that holds the selected record's place |
 | `s` | Sync | run the pass now |
 | `n` | DNS records… | every record in the form a DNS provider's page asks for, with **Copy value** (`c`) |
@@ -474,6 +474,21 @@ It is refused while mail has accounts: delete them under **Accounts** first. It 
 ports AutoPanel opened for mail, removes the stack, the loopback rule and the DNS records
 AutoPanel published, and forgets the setup. If a step fails it says which; running it again
 finishes. Removing the `mail` stack under **Services** is refused: this is the way.
+
+It is also refused, before anything is taken down, while records AutoPanel published are still in
+a zone and there is no Cloudflare token to withdraw them with. Set one under **Certs → Cloudflare
+token…**, then run it again. Records you entered yourself are yours to take out, and never hold
+a removal up.
+
+If the token is gone for good, or the zone is no longer in its account, tell it to leave them:
+
+```sh
+sudo autopanel --call mail.remove '{"leave_records":true}'
+```
+
+It withdraws each record it can and answers the ones it could not confirm withdrawn (`left`).
+Look for those at your DNS provider and delete them: a record left pointing at this host is
+someone else's later.
 
 ## From the command line
 
