@@ -207,9 +207,10 @@ type Writer struct {
 
 // opened is what a Writer holds until it knows the content's size.
 type opened struct {
-	driveKey, key []byte
-	ahead         []byte // the byte read past the last chunk, which says that it was not the last
-	ended         bool
+	wrap  cipher.AEAD // the drive's key, for Wrap
+	key   []byte
+	ahead []byte // the byte read past the last chunk, which says that it was not the last
+	ended bool
 }
 
 // New makes a key for the content and wraps it with the drive's key. The
@@ -253,15 +254,13 @@ func NewOpen(driveKey []byte, s Shape) (*Writer, error) {
 	if err := s.check(); err != nil {
 		return nil, err
 	}
-	if _, err := gcm(driveKey); err != nil {
+	wrap, err := gcm(driveKey)
+	if err != nil {
 		return nil, err
 	}
 	key := newKey()
 	k, err := newSealer(s, key)
-	if err != nil {
-		return nil, err
-	}
-	return &Writer{key: k, open: &opened{driveKey: slices.Clone(driveKey), key: key}}, nil
+	return &Writer{key: k, open: &opened{wrap: wrap, key: key}}, err
 }
 
 // Size is the plaintext sealed so far of a content begun with NewOpen, and the
@@ -276,16 +275,13 @@ func (w *Writer) Done() bool {
 	return w.err == nil && w.next == w.key.shape.Chunks()
 }
 
-// Wrap is the wrapped key of a content begun with NewOpen, once it is Done.
+// Wrap is the wrapped key of a content begun with NewOpen, once it is Done and
+// is of a size a content can have.
 func (w *Writer) Wrap() ([]byte, error) {
-	if w.open == nil || !w.Done() {
+	if w.open == nil || !w.Done() || w.key.shape.check() != nil {
 		return nil, ErrShape
 	}
-	wrap, err := gcm(w.open.driveKey)
-	if err != nil {
-		return nil, err
-	}
-	return wrapKey(wrap, w.open.key, w.key.shape), nil
+	return wrapKey(w.open.wrap, w.open.key, w.key.shape), nil
 }
 
 // openPart is Part of a content whose size is not known yet.
@@ -313,10 +309,7 @@ func (w *Writer) openPart(dst []byte, src io.Reader) ([]byte, error) {
 			}
 			o.ahead, o.ended = one[:got], got == 0
 		}
-		if w.key.shape.Size += int64(len(dst) - at); w.key.shape.Size > maxSize {
-			w.err = ErrShape
-			return nil, w.err
-		}
+		w.key.shape.Size += int64(len(dst) - at)
 		dst = w.key.aead.Seal(dst[:at], nonce(w.next), dst[at:], w.key.aad(w.next, o.ended))
 		w.next++
 	}
