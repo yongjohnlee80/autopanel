@@ -120,9 +120,9 @@ func (u uiClient) Tokens(ctx context.Context) ([]auth.TokenView, error) {
 	return ts, u.call(ctx, "auth.token.list", nil, &ts)
 }
 
-func (u uiClient) TokenCreate(ctx context.Context, name, role string, days int, passphrase string) (auth.NewToken, error) {
+func (u uiClient) TokenCreate(ctx context.Context, name, role, stack string, days int, passphrase string) (auth.NewToken, error) {
 	var t auth.NewToken
-	return t, u.call(ctx, "auth.token.create", auth.TokenAsk{Name: name, Role: auth.Role(role), Days: days, Passphrase: passphrase}, &t)
+	return t, u.call(ctx, "auth.token.create", auth.TokenAsk{Name: name, Role: auth.Role(role), Stack: stack, Days: days, Passphrase: passphrase}, &t)
 }
 
 func (u uiClient) TokenRevoke(ctx context.Context, id int64) error {

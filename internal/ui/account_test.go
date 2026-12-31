@@ -160,15 +160,15 @@ func (f *fakeClient) Tokens(context.Context) ([]auth.TokenView, error) {
 	return append([]auth.TokenView(nil), f.acct.tokens...), nil
 }
 
-func (f *fakeClient) TokenCreate(_ context.Context, name, role string, days int, pass string) (auth.NewToken, error) {
+func (f *fakeClient) TokenCreate(_ context.Context, name, role, stack string, days int, pass string) (auth.NewToken, error) {
 	if pass != passphrase {
 		return auth.NewToken{}, auth.ErrBadLogin
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.acct.asks = append(f.acct.asks, "token "+name+" "+role)
+	f.acct.asks = append(f.acct.asks, strings.TrimSpace("token "+name+" "+role+" "+stack))
 	exp := time.Now().AddDate(0, 0, days).Unix()
-	f.acct.tokens = append(f.acct.tokens, auth.TokenView{ID: 7, Name: name, Role: auth.Role(role), Owner: f.acct.user, ExpiresAt: exp})
+	f.acct.tokens = append(f.acct.tokens, auth.TokenView{ID: 7, Name: name, Role: auth.Role(role), Stack: stack, Owner: f.acct.user, ExpiresAt: exp})
 	return auth.NewToken{ID: 7, Token: tokenSecret, ExpiresAt: exp}, nil
 }
 
@@ -417,7 +417,7 @@ func TestAnAPITokenIsShownOnce(t *testing.T) {
 	s.WaitForText(t, "A name for the token")
 	s.Keys(t, decltest.Type("backup")...)
 	s.Keys(t, enter)
-	s.WaitForText(t, "Role: admin, operator, mail, viewer or member")
+	s.WaitForText(t, "Role: admin, operator, mail or viewer; or deployer")
 	s.Keys(t, enter)
 	s.WaitForText(t, "Days it lasts")
 	for range 2 {
@@ -446,6 +446,58 @@ func TestAnAPITokenIsShownOnce(t *testing.T) {
 	s.Keys(t, decltest.Rune('y'))
 	waitAsked(t, s, f, "revoke backup")
 	s.WaitForText(t, "revoked")
+}
+
+// TestATokenOfOneStackAsksWhich: a deployer's token names its stack, the list's
+// details say it.
+func TestATokenOfOneStackAsksWhich(t *testing.T) {
+	f := withStacks()
+	h, s := startHost(t, f)
+	s.WaitForText(t, "CA LE staging")
+	run(t, h, h.openTokens)
+	run(t, h, h.tokenCreate)
+	s.WaitForText(t, "A name for the token")
+	s.Keys(t, decltest.Type("ci")...)
+	s.Keys(t, enter)
+	s.WaitForText(t, "deploy one stack and nothing else")
+	for range len("viewer") {
+		s.Keys(t, backspace)
+	}
+	s.Keys(t, decltest.Type("member")...)
+	s.Keys(t, enter)
+	s.WaitForText(t, "a token's role is admin, operator, mail, viewer or")
+	for range len("member") {
+		s.Keys(t, backspace)
+	}
+	s.Keys(t, decltest.Type("deployer")...)
+	s.Keys(t, enter)
+	s.WaitForText(t, "The one stack the token may deploy")
+	first := onLoop(h, func() string {
+		if len(h.stk.views) == 0 {
+			return ""
+		}
+		return h.stk.views[0].Name
+	})
+	for range len(first) {
+		s.Keys(t, backspace)
+	}
+	s.Keys(t, decltest.Type("Not A Name")...)
+	s.Keys(t, enter)
+	s.WaitForText(t, "enter the name of a stack")
+	for range len("Not A Name") {
+		s.Keys(t, backspace)
+	}
+	s.Keys(t, decltest.Type("web")...)
+	s.Keys(t, enter)
+	s.WaitForText(t, "Days it lasts")
+	s.Keys(t, enter)
+	s.WaitForText(t, "Your passphrase now")
+	s.Keys(t, decltest.Type(passphrase)...)
+	s.Keys(t, enter)
+	s.WaitForText(t, tokenSecret)
+	waitAsked(t, s, f, "token ci deployer web")
+	s.Keys(t, escape)
+	s.WaitForText(t, "deployer: only the")
 }
 
 // TestIdleSignsOut: thirty minutes with no key ask for the login again, and a

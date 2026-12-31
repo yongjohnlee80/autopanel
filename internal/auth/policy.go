@@ -20,8 +20,8 @@ const (
 )
 
 var policy = map[Role]map[string]access{
-	RoleAdmin:    {"sys": all, "sys.admin": all, "gate": all, "certs": all, "services": all, "mail": all, "mail.admin": all, "auth": all, "site": all, "site.admin": all, "drive": all, "drive.admin": all},
-	RoleOperator: {"sys": all, "sys.admin": none, "gate": all, "certs": read, "services": all, "mail": all, "mail.admin": all, "auth": own, "site": all, "site.admin": none, "drive": all, "drive.admin": none},
+	RoleAdmin:    {"sys": all, "sys.admin": all, "gate": all, "certs": all, "services": all, "services.deploy": all, "mail": all, "mail.admin": all, "auth": all, "site": all, "site.admin": all, "drive": all, "drive.admin": all},
+	RoleOperator: {"sys": all, "sys.admin": none, "gate": all, "certs": read, "services": all, "services.deploy": all, "mail": all, "mail.admin": all, "auth": own, "site": all, "site.admin": none, "drive": all, "drive.admin": none},
 	RoleMail:     {"sys": read, "sys.admin": none, "gate": read, "certs": none, "services": none, "mail": all, "mail.admin": none, "auth": own, "site": none, "site.admin": none, "drive": all, "drive.admin": none},
 	RoleViewer:   {"sys": read, "sys.admin": none, "gate": read, "certs": read, "services": read, "mail": read, "mail.admin": none, "auth": own, "site": none, "site.admin": none, "drive": all, "drive.admin": none},
 	// A member reaches nothing of the server: its own account, and (with the
@@ -41,6 +41,11 @@ var ownVerbs = map[string]bool{
 
 // everyone are the verbs any logged-in role may call: its own preferences.
 var everyone = map[string]bool{"sys.prefs.get": true, "sys.prefs.set": true}
+
+// deployOnly are the verbs a deployer's token may call, on its own stack
+// (OnStack), and no other verb: those every logged-in role may call are not
+// its either.
+var deployOnly = map[string]bool{"services.deploy": true, "services.deploy.get": true}
 
 // Allows reports whether role may call the verb c describes. An unknown area
 // or role allows nothing.

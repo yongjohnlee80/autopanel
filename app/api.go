@@ -345,6 +345,9 @@ func (m *apiModule) run(ctx context.Context, v module.Verb, principal string, ac
 		switch {
 		case errors.As(err, &re) && re.Code == rpc.CodeInvalidParams:
 			return refusal(hostgate.APIBadParam, re.Code, "", re.Message)
+		case errors.As(err, &re) && m.names[re.Code] == "auth.forbidden":
+			// The verb's own look at who calls: a token of one stack, and another.
+			return m.declared(hostgate.APIForbidden, auth.ErrForbidden)
 		case errors.As(err, &re) && re.Code != rpc.CodeInternal:
 			return refusal(hostgate.APIFailed, re.Code, m.names[re.Code], re.Message)
 		}

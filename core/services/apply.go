@@ -631,6 +631,12 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 	}
 	applied := plan
 	applied.Last = svc.Applied.Last
+	if applied.Last != nil && applied.Last.TakenBack && otherImages(svc.Applied.Units, next) {
+		// A person chose another image than the one that did not come up.
+		last := *applied.Last
+		last.TakenBack = false
+		applied.Last = &last
+	}
 	if err := m.store.SetApplied(ctx, p.Name, applied); err != nil {
 		return fail("record", err)
 	}
@@ -705,6 +711,17 @@ func (m *Module) keepRunning(ctx context.Context, name string, units []UnitFile)
 	if err := m.keep(ctx, name, units); err != nil {
 		m.log.Warn("services: the images a stack keeps are not those it runs", "stack", name, "err", err)
 	}
+}
+
+// otherImages reports whether next names another image than was for a service.
+func otherImages(was, next []UnitFile) bool {
+	for _, u := range next {
+		old, ok := Applied{Units: was}.unit(u.Service)
+		if u.Kind == KindContainer && ok && old.Image != u.Image {
+			return true
+		}
+	}
+	return false
 }
 
 // pull is a deploy by its older name.

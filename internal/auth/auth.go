@@ -127,8 +127,9 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrNoTOTP, Code: -32124, Name: "auth.no_totp", Message: "two-factor is not enrolled"},
 		{Err: ErrTOTPAlready, Code: -32125, Name: "auth.totp_enrolled", Message: "two-factor is enrolled already"},
 		{Err: ErrNoToken, Code: -32126, Name: "auth.no_token", Message: "no such token"},
+		{Err: ErrNoStack, Code: -32285, Name: "auth.no_stack", Message: "no such stack: a deployer's token names a stack that is registered"},
 		{Err: ErrNotOwn, Code: -32127, Name: "auth.not_own", Message: "that is another user's"},
-		{Err: ErrBadTokenAsk, Code: -32128, Name: "auth.bad_token", Message: "a token's role is no higher than its owner's, and it lasts a year at most"},
+		{Err: ErrBadTokenAsk, Code: -32128, Name: "auth.bad_token", Message: "a token's role is no higher than its owner's, and it lasts a year at most; a deployer's names the one stack it may deploy, and no other role's names one"},
 		{Err: ErrNoSuchSession, Code: -32129, Name: "auth.no_session", Message: "no such session of yours"},
 		{Err: ErrBusy, Code: -32119, Name: "auth.busy", Message: "too many logins are waiting; try again shortly"},
 	}
@@ -196,6 +197,13 @@ func (m *Module) Authorize(ctx context.Context, principal string, since time.Tim
 		if t.RevokedAt != 0 || now >= t.ExpiresAt {
 			return actor, ErrExpired
 		}
+		if t.Role == RoleDeployer { // whatever its row says of a stack
+			if u.DisabledAt != 0 || t.StackID == "" || !u.Role.holds(RoleDeployer) || !deployOnly[c.Verb] {
+				return actor, ErrForbidden
+			}
+			m.touch(ctx, t.ID, now)
+			return actor, nil // which stack: where its name is resolved, OnStack
+		}
 		role = Effective(u.Role, t.Role)
 		if c.AreaOf() == "auth" && c.Mutates { // a token never manages users, tokens or passphrases
 			return actor, ErrForbidden
@@ -211,6 +219,26 @@ func (m *Module) Authorize(ctx context.Context, principal string, since time.Tim
 		return actor, ErrForbidden
 	}
 	return actor, nil
+}
+
+// OnStack refuses the caller of ctx a stack that is not the one it is limited
+// to. It is asked where a stack's name is resolved, with the id of the row the
+// verb then acts on, "" when no stack has that name: a limited caller learns
+// the same of both. The caller is read again from the store, and one that
+// cannot be read may touch nothing.
+func (m *Module) OnStack(ctx context.Context, stackID string) error {
+	u, t, err := m.caller(ctx)
+	switch {
+	case err != nil:
+		return ErrForbidden
+	case t == nil || t.Role != RoleDeployer:
+		return nil // a person, or a token of a role that holds services: the role decided
+	case t.RevokedAt != 0 || m.now().Unix() >= t.ExpiresAt || u.DisabledAt != 0 || !u.Role.holds(RoleDeployer):
+		return ErrForbidden
+	case stackID == "" || t.StackID != stackID:
+		return ErrForbidden
+	}
+	return nil
 }
 
 // touch writes a token's last use at most once a minute (L4).

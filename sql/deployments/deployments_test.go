@@ -474,6 +474,7 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	checkDrive(t, ctx, db)
 	checkMailBox(t, ctx, db)
 	checkDevices(t, ctx, db)
+	checkDeployTokens(t, ctx, db)
 	checkStackIDs(t, ctx, db)
 	if name, err := deployments.Runner().Revert(ctx, db, 15); err != nil {
 		t.Fatalf("reverting 000015 = %q, %v", name, err)
@@ -631,6 +632,62 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	}
 }
 
+// checkDeployTokens checks 000017, and reverts it: a token of the role deployer
+// has a stack and no other has one, it goes with its stack, the ids a table
+// gave are not given again, and the revert leaves the other tokens.
+func checkDeployTokens(t *testing.T, ctx context.Context, db dao.DataConn) {
+	t.Helper()
+	exec := func(q string) error { _, err := db.ExecContext(ctx, q); return err }
+	must := func(q string) {
+		t.Helper()
+		if err := exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	count := func(rows string, want int64) {
+		t.Helper()
+		if n, err := countRows(ctx, db, rows); err != nil || n != want {
+			t.Fatalf("%d rows of %s, want %d: %v", n, rows, want, err)
+		}
+	}
+	token := func(name, role, stack string) string {
+		hash := "'" + strings.Repeat("0", 8) + name + "'"
+		return "INSERT INTO api_token(user_id, name, hash, role, created_at, expires_at, stack_id) SELECT id, '" + name + "', " + hash + ", '" + role + "', 0, 1, " + stack + " FROM app_user WHERE name = 'root'"
+	}
+	must("INSERT INTO service(name, id, template, options, state, created_at, updated_at) VALUES ('one', 'id-1', '', '{}', 'deployed', 0, 0)")
+	must(token("ci", "deployer", "'id-1'"))
+	must(token("ci2", "deployer", "'id-1'"))
+	must(token("ops", "operator", "NULL"))
+	for what, q := range map[string]string{
+		"a deployer with no stack":        token("a", "deployer", "NULL"),
+		"an operator with a stack":        token("b", "operator", "'id-1'"),
+		"a deployer of a stack not there": token("c", "deployer", "'id-2'"),
+		"a role that is none":             token("d", "god", "NULL"),
+	} {
+		if err := exec(q); err == nil {
+			t.Fatalf("%s was taken", what)
+		}
+	}
+	must("DELETE FROM service WHERE name = 'one'")
+	count("api_token WHERE role = 'deployer'", 0)
+	count("api_token WHERE name = 'ops'", 1)
+	must("INSERT INTO service(name, id, template, options, state, created_at, updated_at) VALUES ('one', 'id-3', '', '{}', 'deployed', 0, 0)")
+	must(token("ci3", "deployer", "'id-3'"))
+	must("DELETE FROM api_token WHERE name = 'ops'")
+	if name, err := deployments.Runner().Revert(ctx, db, 17); err != nil {
+		t.Fatalf("reverting 000017 = %q, %v", name, err)
+	}
+	count("api_token WHERE role = 'deployer'", 0)
+	if err := exec("SELECT stack_id FROM api_token"); err == nil {
+		t.Fatal("api_token.stack_id outlived its revert")
+	}
+	// The ids that were given are not given again, there and back.
+	must("INSERT INTO api_token(user_id, name, hash, role, created_at, expires_at) SELECT id, 'after', '\\x0a', 'viewer', 0, 1 FROM app_user WHERE name = 'root'")
+	count("api_token WHERE name = 'after' AND id > 3", 1)
+	must("DELETE FROM api_token WHERE name = 'after'")
+	must("DELETE FROM service WHERE name = 'one'")
+}
+
 // checkStackIDs checks 000016, and reverts it: a stack an earlier core
 // registered is given an id of its own, no two stacks have one, and the revert
 // leaves the stacks.
@@ -676,6 +733,9 @@ func checkStackIDs(t *testing.T, ctx context.Context, db dao.DataConn) {
 		t.Fatalf("%d rows that refer to a stack outlived it: %v", n, err)
 	}
 	must("DROP TABLE refers")
+	if name, err := deployments.Runner().Revert(ctx, db, 17); err != nil { // applied again above
+		t.Fatalf("reverting 000017 = %q, %v", name, err)
+	}
 	revert()
 	must("DELETE FROM service WHERE name IN ('one', 'two')")
 }

@@ -188,7 +188,7 @@ type Client interface {
 	TOTPConfirm(ctx context.Context, code string) (auth.Recovery, error)
 	TOTPDisable(ctx context.Context, passphrase, code string) error
 	Tokens(ctx context.Context) ([]auth.TokenView, error)
-	TokenCreate(ctx context.Context, name, role string, days int, passphrase string) (auth.NewToken, error)
+	TokenCreate(ctx context.Context, name, role, stack string, days int, passphrase string) (auth.NewToken, error)
 	TokenRevoke(ctx context.Context, id int64) error
 
 	Routes(ctx context.Context) ([]gate.RouteView, error)

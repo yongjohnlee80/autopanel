@@ -42,7 +42,7 @@ func someStacks() []services.View {
 					Running: services.Running{Active: "failed", Sub: "failed"}},
 			}},
 		{Name: "cache", State: "prepared", User: "ap-cache", Containers: []services.Container{}},
-		{Name: "old", State: "incomplete", Step: "pull", User: "ap-old", Containers: []services.Container{},
+		{Name: "old", Tokens: 2, State: "incomplete", Step: "pull", User: "ap-old", Containers: []services.Container{},
 			Source: &services.SourceView{Path: "/srv/old", State: "missing"}},
 	}
 }
@@ -537,6 +537,7 @@ func TestTheStacksPanel(t *testing.T) {
 
 	s.Keys(t, decltest.Rune('r'))
 	s.WaitForText(t, "Remove old?")
+	s.WaitForText(t, "tokens that deploy only this stack, and go with it: 2.")
 	s.WaitForText(t, "Remove with its directory")
 	s.Keys(t, escape)
 	gone(t, s, "Remove old?")

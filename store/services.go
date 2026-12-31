@@ -19,13 +19,13 @@ func (s *Store) Services() services.Store { return serviceRows{s} }
 
 type serviceRows struct{ s *Store }
 
-const serviceCols = "name, COALESCE(id, ''), template, state, applied, applied_at, stopped, pending, deploying"
+const serviceCols = "name, COALESCE(id, ''), (SELECT COUNT(*) FROM api_token t WHERE t.stack_id = service.id AND t.revoked_at = 0), template, state, applied, applied_at, stopped, pending, deploying"
 
 func scanService(rows dao.Rows) (services.Service, error) {
 	var v services.Service
 	var template, state, applied, stopped, pending, deploying string
 	var at int64
-	if err := rows.Scan(&v.Name, &v.ID, &template, &state, &applied, &at, &stopped, &pending, &deploying); err != nil {
+	if err := rows.Scan(&v.Name, &v.ID, &v.Tokens, &template, &state, &applied, &at, &stopped, &pending, &deploying); err != nil {
 		return v, err
 	}
 	v.State = services.State(state)
