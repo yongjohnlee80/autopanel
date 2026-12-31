@@ -36,6 +36,9 @@ type Server struct {
 	// Fail, when it answers an error for a method's name, makes that method
 	// fail with it.
 	Fail func(method string) error
+	// Zone, when set, is given Records' answer and answers it otherwise: a
+	// zone the server answers short, or with another record, and no error.
+	Zone func([]provider.Record) []provider.Record
 
 	// Outgoing is the queue a test fills: what waits to leave.
 	Outgoing []provider.QueuedMessage
@@ -198,6 +201,9 @@ func (s *Server) Records(_ context.Context, domainID string) ([]provider.Record,
 			out = append(out, provider.Record{Type: "TXT", Name: k.Selector + "._domainkey." + d.Name,
 				Value: "v=DKIM1; k=" + string(k.Alg) + "; p=KEY" + k.Selector})
 		}
+	}
+	if s.Zone != nil {
+		out = s.Zone(out)
 	}
 	return out, nil
 }

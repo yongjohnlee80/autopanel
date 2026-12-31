@@ -93,6 +93,7 @@ func (m *Module) syncFor(ctx context.Context, st State, began uint64) Sync {
 
 	cfg, _ := m.config(ctx)
 	domains, err := m.store.Domains(ctx)
+	domainsRead := err == nil
 	if err != nil {
 		fail("the domains", err)
 	}
@@ -105,6 +106,16 @@ func (m *Module) syncFor(ctx context.Context, st State, began uint64) Sync {
 	for _, d := range theirs {
 		ids[d.Name] = d.ID
 	}
+	ip, ipErr := m.host.PublicIPv4(ctx)
+	if ipErr != nil {
+		fail("the mail host's address", ipErr)
+	}
+	// A mail host whose name is also a mail domain's is one owner of records:
+	// its address goes with the domain's records, in the domain's one keep.
+	// Kept apart, the host's keep wanted only its own two records and
+	// withdrew the domain's under the same owner. The host's own SPF is not
+	// wanted there: the domain's names the host already.
+	hostIsDomain := slices.Contains(domains, st.Host)
 	for _, d := range domains {
 		id := ids[d]
 		if id == "" {
@@ -117,34 +128,66 @@ func (m *Module) syncFor(ctx context.Context, st State, began uint64) Sync {
 			continue
 		}
 		selectors, err := m.rotate(ctx, c, d, id, zone)
-		if err != nil {
-			fail(d+" DKIM", err)
-		}
-		if rows, err := m.store.DKIM(ctx, d); err == nil {
+		rows, rowsErr := m.store.DKIM(ctx, d)
+		if rowsErr == nil {
+			rows = keyRows(rows)
 			out.DKIM[d] = rows
 		}
-		if len(selectors) > 0 { // the server's records now list the new keys too
+		// Which keys' records are wanted is named with authority only by a
+		// rotation that ended well. A rotation that stopped answers none: the
+		// store's rows name the keys then, and nothing names a key gone.
+		named, sure := selectors, err == nil
+		if err != nil {
+			fail(d+" DKIM", err)
+			if rowsErr == nil {
+				for _, r := range rows {
+					named = append(named, r.Selector)
+				}
+			} else {
+				fail(d+" DKIM keys", rowsErr)
+			}
+		}
+		if len(named) > 0 { // the server's records now list the new keys too
 			if again, err := c.Records(ctx, id); err == nil {
 				zone = again
 			}
 		}
-		want := append(served(zone, d, st.Host, cfg.DMARC), dkimFromZone(zone, d, selectors)...)
-		views, err := m.keepIfOurs(ctx, began, d, want)
+		want := served(zone, d, st.Host, cfg.DMARC)
+		if d == st.Host {
+			for _, r := range hostRecords(st.Host, ip) {
+				if kind(r) != "TXT v=spf1" {
+					want = append(want, r)
+				}
+			}
+		}
+		owned, err := m.store.Owned(ctx, d)
+		if err == nil && d == st.Host {
+			owned, err = m.handOver(ctx, d, owned, ip, ipErr, fail)
+		}
+		if err != nil {
+			fail(d+" DNS", err)
+			continue
+		}
+		want, kept := wanted(d, want, zone, named, sure, owned)
+		sayKept(fail, d, kept)
+		views, err := m.keepIfOurs(ctx, began, d, want) // nothing, once mail was removed since the pass began
 		if err != nil && !errors.Is(err, ErrNoDNS) {
 			fail(d+" DNS", err)
 		}
 		out.Records[d] = views
 	}
 
-	ip, err := m.host.PublicIPv4(ctx)
-	if err != nil {
-		fail("the mail host's address", err)
+	switch {
+	case !domainsRead:
+		// Whether the host is also one of mail's domains is not known: kept
+		// alone, its keep would withdraw that domain's records under the
+		// same owner. Its records wait for a pass that can read the domains.
+		fail(st.Host+" DNS", errors.New("not kept in this pass: the domains could not be read"))
+	case !hostIsDomain: // else kept with the domain's, above
+		out.Records[st.Host] = m.keepHost(ctx, st.Host, ip, ipErr, fail, func(ctx context.Context, owner string, want []Record) ([]RecordView, error) {
+			return m.keepIfOurs(ctx, began, owner, want)
+		})
 	}
-	views, err := m.keepIfOurs(ctx, began, st.Host, hostRecords(st.Host, ip))
-	if err != nil && !errors.Is(err, ErrNoDNS) {
-		fail(st.Host+" DNS", err)
-	}
-	out.Records[st.Host] = views
 	m.withdrawRemoved(ctx, st.Host, fail)
 	m.syncReachability(ctx, &out, ip)
 
@@ -450,4 +493,17 @@ func oneLine(s string) string {
 		s = string(r[:160]) + "…"
 	}
 	return strings.TrimSpace(s)
+}
+
+// sayKept says each record a pass kept as it was published, a line a record:
+// a key's under "<owner> DKIM", any other under "<owner> DNS".
+func sayKept(fail func(string, error), owner string, kept []Owned) {
+	for _, o := range kept {
+		if kind(o.Record) == dkimKind {
+			fail(owner+" DKIM", fmt.Errorf("the record of the key %s is kept as it was published: this pass did not give it",
+				strings.TrimSuffix(fqdn(o.Name), "._domainkey."+fqdn(owner))))
+			continue
+		}
+		fail(owner+" DNS", fmt.Errorf("%s %s is kept as it was published: this pass did not give it", o.Type, o.Name))
+	}
 }

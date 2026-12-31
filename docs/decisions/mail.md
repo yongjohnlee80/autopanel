@@ -392,7 +392,43 @@ receiver can find. With the DNS by hand the rotation runs the same way: a new pa
 days and waits, the old one signing, until its records are entered and resolve. Each key's step is kept in the store, so a restart carries on from it. The
 private keys are in the core's memory only to be handed over: they are Stalwart's to keep.
 
-**In the code:** `core/mail/dkim.go` (`rotate`), `host/mail/host.go` (`ResolveTXT`).
+**A pass withdraws only what it is told to.** Each hour a pass keeps every owner's records:
+each mail domain's, and the mail host's. It withdraws only for a named reason, and there are three:
+
+- a DKIM key's record, when a rotation that ended well no longer names the key;
+- a record of a kind this build no longer publishes, which a release names in the code
+  (`noLongerPublished`);
+- under the mail host's name, when the domains were read and the host is none of them, every record
+  of a kind that is not the host's own (its A and its SPF): such a record was a domain's, when the
+  host was one, and that domain is gone. A domain of the host's name removed leaves the host's two.
+
+And one record is let go rather than withdrawn: the host's A, when the host's address was read and
+there is none to give (no global IPv4, or several). AutoPanel forgets that it published it and
+leaves it where it is, as it is, for the administrator, and says so once. Only when the address
+could not be read is the A kept as published.
+
+Every other record AutoPanel
+published is kept, as it was published, when the pass did not give it: the mail server's zone
+answered short of it, the rotation of the keys failed, a read failed, or the mail host has a
+domain's name. The pass says so, a line a record among its errors, and the line goes with its
+reason. Withdrawing anything else is for a removal someone asked for: a domain's, or mail's.
+
+Until then a pass took "not given" for "no longer wanted": a rotation that failed withdrew the
+domain's DKIM records, a zone answered short of the MX withdrew the MX and with it the domain's
+incoming mail, and a mail host named as a domain withdrew that domain's records under the same
+owner. A mail host named as one of mail's domains is kept with that domain, in one keep: its
+address joins the domain's records, and its own SPF is not wanted there.
+
+Records are matched by name and kind, as keep matches them: a TXT at a key's name that is no DKIM
+key neither stands for the key's record nor is published as AutoPanel's. A merged SPF kept so
+stays merged. A pass wants one record a name and kind, the first given: Stalwart's zone file lists
+the host's SPF and its domain's at one name when the host is the domain, and both would have been
+published.
+
+**In the code:** `core/mail/dkim.go` (`rotate`), `core/mail/sync.go` (`syncAll`, `sayKept`),
+`core/mail/dns.go` (`wanted`, `noLongerPublished`, `keepHost`, `handOver`), `core/mail/module.go`
+(`domainRemove`), `host/mail/host.go` (`ResolveTXT`, `PublicIPv4`);
+`core/mail/sync_test.go`.
 
 ## Mail apps sign in with app passwords
 

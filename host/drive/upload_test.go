@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/drive/storage"
+	"github.com/yongjohnlee80/autopanel/core/drive/storage/memory"
 )
 
 // late is a core that accepts a renewal when the test lets it: every one that
@@ -15,6 +16,7 @@ type late struct {
 	Asker
 	asked  chan struct{} // holds more than any test asks
 	answer chan struct{}
+	says   Status // OK when it is not set
 }
 
 func newLate() *late {
@@ -24,6 +26,9 @@ func newLate() *late {
 func (l *late) Renew(context.Context, AttemptAsk) (int64, Status, error) {
 	l.asked <- struct{}{}
 	<-l.answer
+	if l.says != "" {
+		return 0, l.says, nil
+	}
 	return 1, OK, nil
 }
 
@@ -194,5 +199,63 @@ func TestAFailedUploadsObjectWaitsForTheCoresWord(t *testing.T) {
 		if gone := len(bucket.objects) == 1 && bucket.objects[0] == "o"; gone != c.gone || len(bucket.objects) > 1 {
 			t.Errorf("%s: removed %q", name, bucket.objects)
 		}
+	}
+}
+
+// closing is a core that counts the last words of an upload: what is
+// committed, and what is given up.
+type closing struct {
+	*late
+	commits, aborts int
+}
+
+func (c *closing) Commit(context.Context, CommitAsk) (File, Status, error) {
+	c.commits++
+	return File{ID: 7}, OK, nil
+}
+
+func (c *closing) Abort(context.Context, AttemptAsk) (Status, error) { c.aborts++; return OK, nil }
+
+// TestTheCommitWaitsForTheRenewalThatIsOut, and none is asked for after it. An
+// upload that the renewal ended, or whose lease was over by then, is not
+// committed: it is given up, and is in no doubt. The refusal is known to the
+// commit by itself, though the lease still stands and keep has not run on.
+func TestTheCommitWaitsForTheRenewalThatIsOut(t *testing.T) {
+	for name, ends := range map[string]error{"accepted": nil, "too late": errLease, "refused": errOver} {
+		t.Run(name, func(t *testing.T) {
+			core := &closing{late: newLate()}
+			if ends == errOver {
+				core.says = Stopped
+			}
+			u := leasedSender(core, time.Minute)
+			u.s.base, u.v = context.Background(), &vault{store: memory.New()}
+			renewed, settled := make(chan error, 1), make(chan error, 1)
+			go func() { _, err := u.renew(); renewed <- err }()
+			soon(t, "the question", core.asked)
+			go func() { _, _, err := u.settle(nil, nil); settled <- err }()
+			select {
+			case <-settled:
+				t.Fatal("it was settled while a renewal was out")
+			case <-time.After(50 * time.Millisecond):
+			}
+			if ends == errLease {
+				u.lapse()
+			}
+			close(core.answer)
+			if err := soon(t, "the renewal's end", renewed); !errors.Is(err, ends) {
+				t.Errorf("the renewal: %v, want %v", err, ends)
+			}
+			err := soon(t, "the upload's", settled)
+			want := [2]int{1, 0}
+			if ends != nil {
+				want = [2]int{0, 1}
+			}
+			if got := [2]int{core.commits, core.aborts}; got != want || !errors.Is(err, ends) {
+				t.Errorf("%v: commits and aborts %v, want %v", err, got, want)
+			}
+			if ok, _ := u.renew(); ok || len(core.asked) != 0 {
+				t.Error("it was renewed after its commit was asked for")
+			}
+		})
 	}
 }

@@ -1,0 +1,15 @@
+{
+  "name": "autopanel-apps",
+  "private": true,
+  "type": "module",
+  "description": "AutoPanel's browser applications: the pages served on the application host.",
+  "scripts": {
+    "build": "vite build && node check.mjs dist/app",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
+    "svelte": "5.63.0",
+    "vite": "8.4.5"
+  }
+}

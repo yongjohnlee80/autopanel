@@ -126,6 +126,7 @@ jobs:
         run: |
           printf '%s\n' "$SITE_KIT" | grep -Eq '^ghcr\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$' \
             || { echo "::error::no kit image to name in the binaries: '$SITE_KIT'"; exit 1; }
+          make apps
           make release VERSION="$TAG" SITE_KIT="$SITE_KIT"
       - name: the tarballs are what install.sh expects
         run: |
@@ -136,6 +137,9 @@ jobs:
           [ "$got" = "autopanel $TAG" ] || { echo "::error::the binary reports '$got', not 'autopanel $TAG'"; exit 1; }
           got=$(env -u AUTOPANEL_SITE_KIT "$RUNNER_TEMP/autopanel-$TAG-linux-amd64/autopanel" --site-kit)
           [ "$got" = "$SITE_KIT" ] || { echo "::error::the binary names the kit image '$got', not '$SITE_KIT'"; exit 1; }
+          for f in index.html licences.txt; do
+            [ -s "$RUNNER_TEMP/autopanel-$TAG-linux-amd64/apps/app/$f" ] || { echo "::error::the tarball lacks the pages' $f"; exit 1; }
+          done
           tar -xzf "autopanel-agent-$TAG-linux-amd64.tar.gz" -C "$RUNNER_TEMP"
           got=$("$RUNNER_TEMP/autopanel-agent-$TAG-linux-amd64/autopanel-agent" version)
           [ "$got" = "$TAG" ] || { echo "::error::the agent reports '$got', not '$TAG'"; exit 1; }

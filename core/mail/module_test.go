@@ -26,11 +26,18 @@ type fakeStore struct {
 	mu         sync.Mutex
 	state      *State
 	domains    []string
-	domainsErr error // what Domains answers, when set
-	forgetErr  error // what DeleteOwned answers, when set
 	owned      map[string]map[string]Owned
 	dkim       map[string]map[string]DKIMRow
-	users      map[string]int64 // the users a join may name, by name
+	dkimErr    error                       // what DKIM answers, when set
+	domsErr    error                       // what Domains answers, when set
+	domainsErr error                       // what Domains answers, when set
+	forgetErr  error                       // what DeleteOwned answers, when set
+	stateErr   func() error                // what State answers, when set and not nil
+	putOnce    error                       // what the next PutDKIM answers, once
+	putHook    func(string, DKIMRow) error // when set, what PutDKIM answers of each row first
+	removed    bool                        // RemoveDomain was called
+	ownErr     error                       // what Owned answers, when set
+	users      map[string]int64            // the users a join may name, by name
 	boxes      []Box
 	boxSeq     int // the next join's id: never given twice, as the store's are not
 	// onUserID, when set, is called as UserID is asked, before it answers: a
@@ -104,6 +111,11 @@ func (f *fakeStore) BoxEnd(_ context.Context, was Box) (bool, error) {
 func (f *fakeStore) State(context.Context) (State, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.stateErr != nil {
+		if err := f.stateErr(); err != nil {
+			return State{}, false, err
+		}
+	}
 	if f.state == nil {
 		return State{}, false, nil
 	}
@@ -146,6 +158,9 @@ func (f *fakeStore) Domains(context.Context) ([]string, error) {
 	if f.domainsErr != nil {
 		return nil, f.domainsErr
 	}
+	if f.domsErr != nil {
+		return nil, f.domsErr
+	}
 	return slices.Clone(f.domains), nil
 }
 func (f *fakeStore) AddDomain(_ context.Context, n string) error {
@@ -159,6 +174,7 @@ func (f *fakeStore) RemoveDomain(_ context.Context, n string) error {
 	defer f.mu.Unlock()
 	f.domains = slices.DeleteFunc(f.domains, func(d string) bool { return d == n })
 	delete(f.dkim, n)
+	f.removed = true
 	return nil
 }
 
@@ -177,6 +193,9 @@ func (f *fakeStore) Owners(context.Context) ([]string, error) {
 func (f *fakeStore) Owned(_ context.Context, owner string) ([]Owned, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.ownErr != nil {
+		return nil, f.ownErr
+	}
 	var out []Owned
 	for _, o := range f.owned[owner] {
 		out = append(out, o)
@@ -210,6 +229,9 @@ func (f *fakeStore) DeleteOwned(_ context.Context, owner, name, typ, remoteID st
 func (f *fakeStore) DKIM(_ context.Context, d string) ([]DKIMRow, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.dkimErr != nil {
+		return nil, f.dkimErr
+	}
 	var out []DKIMRow
 	for _, r := range f.dkim[d] {
 		out = append(out, r)
@@ -220,6 +242,15 @@ func (f *fakeStore) DKIM(_ context.Context, d string) ([]DKIMRow, error) {
 func (f *fakeStore) PutDKIM(_ context.Context, d string, r DKIMRow) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.putOnce; err != nil {
+		f.putOnce = nil
+		return err
+	}
+	if f.putHook != nil {
+		if err := f.putHook(d, r); err != nil {
+			return err
+		}
+	}
 	if f.dkim == nil {
 		f.dkim = map[string]map[string]DKIMRow{}
 	}
@@ -397,6 +428,8 @@ func (s *fakeStacks) Restart(context.Context, string) error {
 
 type fakeHost struct {
 	onIP       func()   // when set, called as the host's address is asked for, before it is answered
+	ipErr      error    // what PublicIPv4 answers, when set
+	noIP       bool     // PublicIPv4 answers no address and no error: none, or several
 	journal    []string // what the stack printed
 	definition []byte
 	loopback   int // InstallLoopback calls
@@ -428,6 +461,12 @@ func (h *fakeHost) Forwarder(context.Context, string) (string, error) {
 func (h *fakeHost) PublicIPv4(context.Context) (string, error) {
 	if hold := h.onIP; hold != nil { // a test holds a pass here, between two owners and under no lock
 		hold()
+	}
+	if h.ipErr != nil {
+		return "", h.ipErr
+	}
+	if h.noIP {
+		return "", nil
 	}
 	return "192.0.2.10", nil
 }

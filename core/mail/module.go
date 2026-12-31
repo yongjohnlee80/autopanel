@@ -1245,6 +1245,14 @@ func (m *Module) domainRemove(ctx context.Context, p Name) (struct{}, error) {
 		return struct{}{}, err
 	}
 	name, _ := gate.CanonicalHost(p.Name)
+	// Whose name this is, read before anything is removed: whether it is the
+	// mail host's decides what goes with it. A read that fails refuses the
+	// removal here, with nothing changed; read after it, a failure could
+	// only guess, and the wrong guess withdrew the host's own records.
+	st, hasState, err := m.store.State(ctx)
+	if err != nil {
+		return struct{}{}, err
+	}
 	have, err := m.store.Domains(ctx)
 	if err != nil {
 		return struct{}{}, err
@@ -1289,9 +1297,17 @@ func (m *Module) domainRemove(ctx context.Context, p Name) (struct{}, error) {
 		}
 	}
 	// Its records go with it: only the ones AutoPanel published, and of those
-	// only the ones that still hold what it published (ChangedSince).
+	// only the ones that still hold what it published (ChangedSince). A domain
+	// that is the mail host's name leaves the host's own two under it.
 	var changed *ChangedSince
-	if _, err := m.keep(ctx, name, nil); err != nil && !errors.Is(err, ErrNoDNS) && !errors.As(err, &changed) {
+	if hasState && name == st.Host {
+		ip, ipErr := m.host.PublicIPv4(ctx)
+		m.keepHost(ctx, name, ip, ipErr, func(what string, err error) {
+			if !errors.As(err, &changed) {
+				m.log.Warn("mail: a removed domain's records stay until a pass withdraws them", "what", what, "err", err)
+			}
+		}, m.keep)
+	} else if _, err := m.keep(ctx, name, nil); err != nil && !errors.Is(err, ErrNoDNS) && !errors.As(err, &changed) {
 		m.log.Warn("mail: a removed domain's records stay until a pass withdraws them", "domain", name, "err", err)
 	}
 	if err := m.store.RemoveDomain(ctx, name); err != nil {

@@ -3,3 +3,5 @@ site/node_modules
 site/dist
 site/.astro
 dist
+apps/node_modules
+apps/dist

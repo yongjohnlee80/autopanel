@@ -11,8 +11,8 @@ require (
 	github.com/aws/smithy-go v1.33.1
 	github.com/caddyserver/certmagic v0.25.6
 	github.com/libdns/cloudflare v0.2.2
-	github.com/yongjohnlee80/autodoc v0.3.18-0.20261120194437-ebdf15be2025
-	github.com/yongjohnlee80/golib v0.8.65
+	github.com/yongjohnlee80/autodoc v0.3.18
+	github.com/yongjohnlee80/golib v0.8.66
 	go.yaml.in/yaml/v3 v3.0.4
 	golang.org/x/crypto v0.60.0
 	golang.org/x/net v0.64.0
