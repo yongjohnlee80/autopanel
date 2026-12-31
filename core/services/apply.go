@@ -478,12 +478,12 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 	// tag, and needs no registry for what it has.
 	digests := map[string]string{}
 	for _, s := range rev.stack.Services {
-		if u, ok := ranAs(svc.Applied, before, s.Name); ok && u.Image == s.Image && u.Digest != "" {
+		if d := digestOf(svc.Applied, before, s.Name, s.Image); d != "" {
 			repo, _ := ImageRef(s.Image)
-			if has, err := m.host.HasImage(ctx, p.Name, repo+"@"+u.Digest); err != nil {
+			if has, err := m.host.HasImage(ctx, p.Name, repo+"@"+d); err != nil {
 				return fail("pull", err)
 			} else if has {
-				digests[s.Name] = u.Digest
+				digests[s.Name] = d
 				continue
 			}
 		}
@@ -583,6 +583,8 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 		}
 		old, ok := svc.Applied.unit(u.Service)
 		switch {
+		case startedAs(before, u, rev.manifest):
+			again = append(again, u.Service)
 		case !ok:
 			fresh = append(fresh, u.Service)
 		case old.Body != u.Body || old.EnvSHA != u.EnvSHA || !sameInputs(old, u, svc.Applied.Manifest, rev.manifest):
@@ -617,21 +619,28 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 	return m.view(ctx, svc), nil
 }
 
-// ranAs is a service's unit as it was last given an image: before's, which has
-// what an apply that did not finish had pulled; and where that one came to no
-// pull of the same image, the applied one's. A plan is written before its
-// images are pulled, so its units name no digest: taken for what runs, every
-// tag would be pulled again, and a service nobody touched moved to whatever
-// its tag points to now.
-func ranAs(applied, before Applied, service string) (UnitFile, bool) {
-	u, ok := before.unit(service)
-	if ok && u.Digest != "" {
-		return u, true
+// startedAs reports whether an apply that did not finish may have started u's
+// service from something else than u: its images were pulled, so its units can
+// have been written and restarted, though what was applied is u's, or nothing.
+// With no such apply, before is what was applied.
+func startedAs(before Applied, u UnitFile, m Manifest) bool {
+	was, ok := before.unit(u.Service)
+	return ok && was.Digest != "" && (was.Body != u.Body || was.EnvSHA != u.EnvSHA || !sameInputs(was, u, before.Manifest, m))
+}
+
+// digestOf is the digest a service's image was last resolved to, "" for none:
+// the one an apply that did not finish had pulled, or the applied one's. Each
+// counts only for the same image. A plan is written before its images are
+// pulled, so its units can name none; taken for what runs, every tag would be
+// pulled again, and a service moved to whatever its tag points to now. And
+// when the plan tried another image, going back is to the applied one.
+func digestOf(applied, before Applied, service, image string) string {
+	for _, a := range []Applied{before, applied} {
+		if u, ok := a.unit(service); ok && u.Image == image && u.Digest != "" {
+			return u.Digest
+		}
 	}
-	if was, had := applied.unit(service); had && (!ok || was.Image == u.Image) {
-		return was, true
-	}
-	return u, ok
+	return ""
 }
 
 // reason is the last part of a host error, which says what went wrong: "Error:
