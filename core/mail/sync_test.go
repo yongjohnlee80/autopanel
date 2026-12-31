@@ -1076,3 +1076,72 @@ func TestARemovalWhoseStateCannotBeReadKeepsTheHostsRecords(t *testing.T) {
 		}
 	})
 }
+
+// TestWhatAnOlderVersionWithdrewIsPublishedAgain: v0.2.19 could withdraw a
+// domain's records that were in use, and forget that they were AutoPanel's.
+// The first pass of this version publishes each of them again.
+func TestWhatAnOlderVersionWithdrewIsPublishedAgain(t *testing.T) {
+	m, st, zone, state := twoDomains(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	m.syncAll(ctx, state) // the keys' records too
+	// The zone as whole records, sorted: two may share a name and a type.
+	published := func() []string {
+		zone.mu.Lock()
+		defer zone.mu.Unlock()
+		var out []string
+		for _, r := range zone.records {
+			out = append(out, r.Type+" "+r.Name+" "+r.Value)
+		}
+		slices.Sort(out)
+		return out
+	}
+	before := published()
+
+	// Its records gone at the provider, by the ids AutoPanel knew them by, and
+	// the rows with them.
+	const domain, theirs = "example.org", "TXT example.org google-site-verification=abc"
+	rows, err := st.Owned(ctx, domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var withdrawn []string
+	for _, r := range rows {
+		zone.mu.Lock()
+		at, ok := zone.records[r.RemoteID]
+		delete(zone.records, r.RemoteID)
+		zone.mu.Unlock()
+		if !ok || r.Merged {
+			t.Fatalf("%s %s is not a record of its own at the provider", r.Type, r.Name)
+		}
+		withdrawn = append(withdrawn, at.Type+" "+at.Name+" "+at.Value)
+		if err := st.DeleteOwned(ctx, domain, r.Name, r.Type, r.RemoteID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys := keysOf(t, m, domain)
+	for _, want := range []string{"MX " + domain + " ", "TXT " + domain + " v=spf1 ", "TXT _dmarc." + domain + " ",
+		"TXT " + keys[0] + "._domainkey." + domain + " ", "TXT " + keys[1] + "._domainkey." + domain + " "} {
+		if !slices.ContainsFunc(withdrawn, func(r string) bool { return strings.HasPrefix(r, want) }) {
+			t.Fatalf("no %q was withdrawn: the test did not make its state: %v", want, withdrawn)
+		}
+	}
+	if left := published(); len(left) != len(before)-len(withdrawn) || !slices.Contains(left, theirs) {
+		t.Fatalf("after the withdrawal the zone holds %v", left)
+	}
+
+	m.syncAll(ctx, state)
+	if after := published(); !slices.Equal(after, before) {
+		t.Errorf("after the pass the zone holds\n%s\nwant\n%s", strings.Join(after, "\n"), strings.Join(before, "\n"))
+	}
+	// Published by one pass, they read "ok" from the next, which finds them.
+	views := m.syncAll(ctx, state).Records[domain]
+	for _, want := range withdrawn {
+		at := slices.IndexFunc(views, func(v RecordView) bool { return v.Type+" "+v.Name+" "+v.Value == want })
+		if at < 0 {
+			t.Errorf("the next pass does not answer %q", want)
+		} else if views[at].State != "ok" {
+			t.Errorf("%q is %q at the next pass", want, views[at].State)
+		}
+	}
+}
