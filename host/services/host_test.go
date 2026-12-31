@@ -3,7 +3,9 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	goruntime "runtime"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/services"
+	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
 )
 
 func TestParsing(t *testing.T) {
@@ -582,5 +585,27 @@ func TestTheNamespacesFileIsReadAsAStrangers(t *testing.T) {
 	must(os.WriteFile(filepath.Join(dir, "libpod", "tmp", "pause.pid"), []byte("4242"+strings.Repeat("\n", pidFileMax-4)), 0o644))
 	if !namespaceUp(dir, proc, me) {
 		t.Errorf("a file of %d bytes with the number: namespaceUp = false", pidFileMax)
+	}
+}
+
+// TestATransientUnitsErrorIsItsCommands: what systemd-run prints around a
+// command's own words is left out, and an end for memory is said as one.
+func TestATransientUnitsErrorIsItsCommands(t *testing.T) {
+	story := "Running as unit: run-u393.service; invocation ID: 42a994c7\n"
+	end := "Main processes terminated with: code=killed/status=KILL\nService runtime: 3.964s\nCPU time consumed: 3.576s\nMemory peak: 40.4M\nMemory swap peak: 0B"
+	exit := exec.Command("/bin/sh", "-c", "exit 125").Run()
+	killed := transientError(fmt.Errorf("/usr/sbin/runuser: %w: %s", exit, story+"Finished with result: oom-kill\n"+end), []string{"MemoryMax=256M", "MemorySwapMax=0"})
+	if !errors.Is(killed, ErrMemory) || !strings.Contains(killed.Error(), "256M") || strings.Contains(killed.Error(), "run-u393") {
+		t.Errorf("ended for memory: %v", killed)
+	}
+	failed := transientError(fmt.Errorf("/usr/sbin/runuser: %w: %s", exit, story+"Error: initializing source: manifest unknown\nFinished with result: exit-code\n"+end), nil)
+	if code, ok := hostcmd.ExitCode(failed); !ok || code != 125 || errors.Is(failed, ErrMemory) || failed.Error() != "/usr/sbin/runuser: exit status 125: Error: initializing source: manifest unknown" {
+		t.Errorf("a command's own error: %q, exit %d %v", failed, code, ok)
+	}
+	if err := transientError(fmt.Errorf("/usr/sbin/runuser: %w", exit), nil); err.Error() != "/usr/sbin/runuser: exit status 125" {
+		t.Errorf("one with no words: %q", err)
+	}
+	if transientError(nil, nil) != nil {
+		t.Error("no error is one")
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -324,7 +325,8 @@ func (h *Host) pull(ctx context.Context, name, ref string) error {
 // Transient runs argv as a transient unit of the stack user's own systemd and
 // waits for it, answering what it printed. The unit is collected when it
 // ends, its control group killed with it, so nothing it started outlives it.
-// props are the unit's properties (systemd-run -p), such as MemoryMax.
+// props are the unit's properties (systemd-run -p), such as MemoryMax. One that
+// was ended for memory is ErrMemory: the command itself had no time to say so.
 func (h *Host) Transient(ctx context.Context, name string, props []string, argv ...string) ([]byte, error) {
 	usr, uid, _, err := stackUser(name)
 	if err != nil {
@@ -333,13 +335,55 @@ func (h *Host) Transient(ctx context.Context, name string, props []string, argv 
 	home := h.home(name)
 	args := []string{"-u", usr, "--", "/usr/bin/env", "-C", home,
 		"XDG_RUNTIME_DIR=/run/user/" + strconv.Itoa(uid), "HOME=" + home,
-		"/usr/bin/systemd-run", "--user", "--quiet", "--wait", "--collect", "--pipe", "--working-directory=" + home,
+		"/usr/bin/systemd-run", "--user", "--wait", "--collect", "--pipe", "--working-directory=" + home,
 		"--setenv=HOME=" + home}
 	for _, p := range props {
 		args = append(args, "-p", p)
 	}
-	return hostcmd.Run(ctx, hostcmd.Runuser, append(append(args, "--"), argv...)...)
+	out, err := hostcmd.Run(ctx, hostcmd.Runuser, append(append(args, "--"), argv...)...)
+	return out, transientError(err, props)
 }
+
+// ErrMemory is a command that was ended because it needed more memory than it
+// may use.
+var ErrMemory = errors.New("services: it needed more memory than it may use, and was ended")
+
+// transientError is a transient unit's error in words of its command. systemd
+// says why the unit ended and tells its own story around it: the reason is
+// taken from there, and the rest is left out.
+func transientError(err error, props []string) error {
+	if err == nil {
+		return nil
+	}
+	head, rest, _ := strings.Cut(err.Error(), "Running as unit: ")
+	if strings.Contains(rest, "Finished with result: oom-kill") {
+		limit := ""
+		for _, p := range props {
+			if v, ok := strings.CutPrefix(p, "MemoryMax="); ok {
+				limit = " (" + v + ")"
+			}
+		}
+		return fmt.Errorf("%w%s", ErrMemory, limit)
+	}
+	var said []string
+	for i, l := range strings.Split(rest, "\n") {
+		if i == 0 && rest != "" || slices.ContainsFunc(unitLines, func(p string) bool { return strings.HasPrefix(l, p) }) {
+			continue // the unit's name, and what systemd adds at its end
+		}
+		said = append(said, l)
+	}
+	return &unitError{err: err, says: strings.TrimSpace(head + strings.Join(said, "\n"))}
+}
+
+var unitLines = []string{"Finished with result: ", "Main processes terminated with: ", "Service runtime: ", "CPU time consumed: ", "Memory peak: ", "Memory swap peak: ", "IP traffic ", "IO bytes "}
+
+type unitError struct {
+	err  error
+	says string
+}
+
+func (e *unitError) Error() string { return e.says }
+func (e *unitError) Unwrap() error { return e.err }
 
 // Pull pulls ref as the stack's user and answers the digest it resolved.
 func (h *Host) Pull(ctx context.Context, name, ref string) (string, error) {

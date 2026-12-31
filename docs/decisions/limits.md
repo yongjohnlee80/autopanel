@@ -28,6 +28,7 @@ and its reason change together or not at all.
   slowing the host for everyone.
 - **A pull is bounded for the host's sake.** Most of what it can hold is the page cache of what it
   unpacks, which the kernel takes back under a ceiling: without one, that image held 1.1 GiB.
+  One that is ended for memory says so, and the limit it met.
 - **A command the core runs that meets the core's ceiling is ended alone** (`OOMPolicy=continue`).
   systemd's default would stop the core for it, with every session in it.
 - **A stack's service has its own definition's limit,** or none. That is the administrator's to set.
