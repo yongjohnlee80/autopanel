@@ -112,3 +112,24 @@ func TestADevicesRate(t *testing.T) {
 		t.Errorf("a new device once the others are idle: %v, %d", ok, len(d.by))
 	}
 }
+
+// TestADevicePastItsRateIsToldToWait: by a status and a time, and it is a
+// device's still: the gate counts no refusal.
+func TestADevicePastItsRateIsToldToWait(t *testing.T) {
+	c := &deviceCore{}
+	s := NewServer(c, nil, DefaultTimes(), DefaultCounts(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	do := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest("OPTIONS", "http://files.example.com"+DevicePath+"/", nil)
+		r.SetBasicAuth("ana", "good")
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		return w
+	}
+	if w := do(); w.Code != http.StatusNoContent {
+		t.Fatalf("a request: %d", w.Code)
+	}
+	s.rate.by[7].left = -1000 // far more than comes back during the test
+	if w := do(); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" || w.Header().Get(deviceKnown) != "yes" {
+		t.Errorf("one more: %d, %v", w.Code, w.Header())
+	}
+}
