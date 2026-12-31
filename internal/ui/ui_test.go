@@ -26,24 +26,25 @@ import (
 
 // fakeClient is a Client over a daemon in memory, recording what it was asked.
 type fakeClient struct {
-	ended   func() // what the panel wants told of a connection that ends
-	mu      sync.Mutex
-	routes  []gate.RouteView
-	domains []gate.DomainView
-	nextID  int64
-	added   []gate.RouteSpec
-	updated []gate.RouteSpec
-	removed []int64
-	reads   int
-	addErr  error
-	ca      string   // the ACME directory the status reports
-	setCAs  []string // what SetCA was asked for
-	cf      string   // the Cloudflare token the daemon holds; "" for none
-	caErr   error
-	logins  []string // the users Login was asked for, a "!" after a refused one
-	prefs   Prefs    // what Prefs answers
-	kept    []Prefs  // what SetPrefs was asked to keep
-	sshNote string
+	whoamiHook func() // runs in each Whoami, with mu held
+	ended      func() // what the panel wants told of a connection that ends
+	mu         sync.Mutex
+	routes     []gate.RouteView
+	domains    []gate.DomainView
+	nextID     int64
+	added      []gate.RouteSpec
+	updated    []gate.RouteSpec
+	removed    []int64
+	reads      int
+	addErr     error
+	ca         string   // the ACME directory the status reports
+	setCAs     []string // what SetCA was asked for
+	cf         string   // the Cloudflare token the daemon holds; "" for none
+	caErr      error
+	logins     []string // the users Login was asked for, a "!" after a refused one
+	prefs      Prefs    // what Prefs answers
+	kept       []Prefs  // what SetPrefs was asked to keep
+	sshNote    string
 
 	metricsErr   error // what Metrics answers, when set
 	metricsReads int

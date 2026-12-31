@@ -1823,6 +1823,10 @@
         <source>error: %1</source>
         <translation>エラー: %1</translation>
     </message>
+    <message id="autopanel.notice.app.otherVersion">
+        <source>AutoPanel is %1 now, and this panel is %2: close it and open it again for the new one</source>
+        <translation>AutoPanel は %1、このパネルは %2 です。閉じて開き直すと新しいパネルになります</translation>
+    </message>
     <message id="autopanel.notice.browse.cannotRead">
         <source>Cannot read %1: %2</source>
         <translation>%1 を読み込めません: %2</translation>

@@ -1823,6 +1823,10 @@
         <source>error: %1</source>
         <translation>오류: %1</translation>
     </message>
+    <message id="autopanel.notice.app.otherVersion">
+        <source>AutoPanel is %1 now, and this panel is %2: close it and open it again for the new one</source>
+        <translation>AutoPanel은 이제 %1이고 이 패널은 %2입니다. 닫았다가 다시 열면 새 패널이 됩니다</translation>
+    </message>
     <message id="autopanel.notice.browse.cannotRead">
         <source>Cannot read %1: %2</source>
         <translation>%1을(를) 읽을 수 없습니다: %2</translation>

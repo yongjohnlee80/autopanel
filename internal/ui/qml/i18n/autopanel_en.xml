@@ -1823,6 +1823,10 @@
         <source>error: %1</source>
         <translation>error: %1</translation>
     </message>
+    <message id="autopanel.notice.app.otherVersion">
+        <source>AutoPanel is %1 now, and this panel is %2: close it and open it again for the new one</source>
+        <translation>AutoPanel is %1 now, and this panel is %2: close it and open it again for the new one</translation>
+    </message>
     <message id="autopanel.notice.browse.cannotRead">
         <source>Cannot read %1: %2</source>
         <translation>Cannot read %1: %2</translation>

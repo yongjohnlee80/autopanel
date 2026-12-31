@@ -106,6 +106,8 @@ type host struct {
 	mail   mailPanes          // the mail panels (mail.go)
 
 	signingIn bool // a login attempt is in flight
+	lost      bool // the connection ended while it was: its answer is no session
+	olderSaid bool // this session was told that the service is another version
 	signedIn  bool // a panel user has logged in; nothing is read before
 
 	// The terminal (terminal.go): the shell + starts and, when it is another,
@@ -368,6 +370,12 @@ func (h *host) refresh() {
 // daemon reports.
 func (h *host) setStatus(st Status) {
 	h.status = &st
+	// The service started again under an open panel, most often by an upgrade:
+	// this program is still the one from before.
+	if h.version != "" && st.Version != "" && st.Version != h.version && !h.olderSaid {
+		h.olderSaid = true
+		h.say(h.trf("autopanel.notice.app.otherVersion", st.Version, h.version))
+	}
 	h.wid.certErr = nil
 	ca := strings.TrimSpace(st.CA)
 	_ = h.p.SetMany(map[string]any{"App.caStaging": false, "App.caProduction": false})

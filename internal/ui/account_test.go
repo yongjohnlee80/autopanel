@@ -50,6 +50,9 @@ func (f *fakeClient) Whoami(context.Context) (auth.Whoami, error) {
 	defer f.mu.Unlock()
 	w := f.acct.me
 	w.User, w.Role = f.acct.user, f.acct.role()
+	if f.whoamiHook != nil {
+		f.whoamiHook()
+	}
 	return w, nil
 }
 
@@ -492,6 +495,37 @@ func TestAConnectionThatEndsSignsOut(t *testing.T) {
 	if !onLoop(h, func() bool { return h.signedIn }) {
 		t.Fatal("the second sign-in did not hold")
 	}
+}
+
+// TestAnEndWhileSigningIn: the sign-in's answer came over a connection that is
+// gone by the time it is read. It is no session: the login is asked again.
+func TestAnEndWhileSigningIn(t *testing.T) {
+	f := newFakeClient()
+	f.whoamiHook = func() { f.ended() } // told before the answer is on the loop
+	h, s := openHost(t, f, 120, 36)
+	s.WaitForText(t, "Sign in to AutoPanel")
+	s.Keys(t, decltest.Type(passphrase)...)
+	s.Keys(t, enter, enter)
+	s.WaitForText(t, "AutoPanel stopped or started again")
+	if onLoop(h, func() bool { return h.signedIn }) {
+		t.Fatal("signed in on a connection that is gone")
+	}
+	f.mu.Lock()
+	f.whoamiHook = nil
+	f.mu.Unlock()
+	signIn(t, s)
+	s.WaitForText(t, "signed in as root")
+}
+
+// TestAPanelOfAnotherVersionSaysSo: once in a session.
+func TestAPanelOfAnotherVersionSaysSo(t *testing.T) {
+	f := newFakeClient()
+	h, s := startHost(t, f)
+	s.WaitForText(t, "CA LE staging")
+	onLoop(h, func() bool { h.setStatus(Status{Version: "v0.1.1"}); return true })
+	s.WaitForText(t, "AutoPanel is v0.1.1 now, and this panel is v0.1.0")
+	onLoop(h, func() bool { h.say("something else"); h.setStatus(Status{Version: "v0.1.1"}); return true })
+	s.WaitForText(t, "something else")
 }
 
 // TestAnExpiredSessionSignsOut: the daemon's auth.expired asks for the login.
