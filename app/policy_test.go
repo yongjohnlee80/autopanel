@@ -85,6 +85,8 @@ func TestEveryVerbHasADecision(t *testing.T) {
 		"drive.upload.get": {"drive", false, false}, "drive.upload.cancel": {"drive", true, false}, "drive.node.previous.list": {"drive", false, false}, "drive.node.previous.restore": {"drive", true, false},
 		"drive.get": {"drive.admin", false, true}, "drive.set": {"drive.admin", true, false}, "drive.usage": {"drive.admin", false, true},
 		"drive.bucket.get": {"drive.admin", false, true}, "drive.sweep.get": {"drive.admin", false, true}, "drive.bucket.set": {"drive.admin", true, false}, "drive.bucket.leave": {"drive.admin", true, false},
+		"drive.device.add": {"drive", true, false}, "drive.device.list": {"drive", false, false}, "drive.device.revoke": {"drive", true, false},
+		"drive.member.devices": {"drive.admin", false, true}, "drive.member.device.revoke": {"drive.admin", true, false},
 		"drive.quota.set": {"drive.admin", true, false}, "drive.remove": {"drive.admin", true, false},
 	}
 	seen := map[string]bool{}
@@ -149,6 +151,8 @@ func TestWhatEachRoleReaches(t *testing.T) {
 		{auth.RoleMember, "drive.list", true}, {auth.RoleMember, "drive.folder.add", true}, {auth.RoleMember, "drive.node.purge", true},
 		{auth.RoleViewer, "drive.share.set", true}, {auth.RoleMail, "drive.quota", true}, {auth.RoleOperator, "drive.node.move", true},
 		{auth.RoleMember, "drive.set", false}, {auth.RoleMember, "drive.get", false}, {auth.RoleMember, "drive.usage", false},
+		{auth.RoleMember, "drive.device.add", true}, {auth.RoleMember, "drive.member.devices", false}, {auth.RoleOperator, "drive.member.device.revoke", false},
+		{auth.RoleAdmin, "drive.member.device.revoke", true},
 		{auth.RoleViewer, "drive.usage", false}, {auth.RoleOperator, "drive.quota.set", false}, {auth.RoleOperator, "drive.remove", false},
 		{auth.RoleAdmin, "drive.set", true}, {auth.RoleAdmin, "drive.remove", true}, {auth.RoleAdmin, "drive.list", true},
 	} {
