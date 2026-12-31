@@ -19,13 +19,13 @@ func (s *Store) Services() services.Store { return serviceRows{s} }
 
 type serviceRows struct{ s *Store }
 
-const serviceCols = "name, template, state, applied, applied_at, stopped, pending"
+const serviceCols = "name, id, template, state, applied, applied_at, stopped, pending, deploying"
 
 func scanService(rows dao.Rows) (services.Service, error) {
 	var v services.Service
-	var template, state, applied, stopped, pending string
+	var template, state, applied, stopped, pending, deploying string
 	var at int64
-	if err := rows.Scan(&v.Name, &template, &state, &applied, &at, &stopped, &pending); err != nil {
+	if err := rows.Scan(&v.Name, &v.ID, &template, &state, &applied, &at, &stopped, &pending, &deploying); err != nil {
 		return v, err
 	}
 	v.State = services.State(state)
@@ -47,6 +47,12 @@ func scanService(rows dao.Rows) (services.Service, error) {
 	if pending != "" {
 		v.Pending = &services.Pending{}
 		if err := json.Unmarshal([]byte(pending), v.Pending); err != nil {
+			return v, err
+		}
+	}
+	if deploying != "" {
+		v.Deploying = &services.Deploy{}
+		if err := json.Unmarshal([]byte(deploying), v.Deploying); err != nil {
 			return v, err
 		}
 	}
@@ -95,6 +101,10 @@ func (r serviceRows) Accept(ctx context.Context, name string, isNew bool, src *s
 	if err != nil {
 		return err
 	}
+	id, err := boxID()
+	if err != nil {
+		return err
+	}
 	now := r.s.now().Unix()
 	return r.s.tx(ctx, func(tx dao.TxConn) error {
 		if src != nil {
@@ -106,8 +116,8 @@ func (r serviceRows) Accept(ctx context.Context, name string, isNew bool, src *s
 			}
 		}
 		if isNew {
-			_, err := tx.ExecContext(ctx, r.s.q("INSERT INTO service(name, template, options, state, created_at, updated_at) VALUES (?, '', '{}', ?, ?, ?)"),
-				name, string(services.Deploying), now, now)
+			_, err := tx.ExecContext(ctx, r.s.q("INSERT INTO service(name, id, template, options, state, created_at, updated_at) VALUES (?, ?, '', '{}', ?, ?, ?)"),
+				name, id, string(services.Deploying), now, now)
 			if err != nil && errors.Is(r.s.translate(err), dao.ErrDuplicate) {
 				return services.ErrDuplicate
 			} else if err != nil {
@@ -194,4 +204,73 @@ func (r serviceRows) Source(ctx context.Context, name string) (services.Source, 
 	}
 	src.ImportedAt = time.Unix(at, 0)
 	return src, true, nil
+}
+
+// deploying runs an UPDATE of the row of one stack's one deploy, and answers
+// services.ErrNotThisDeploy when there is none such.
+func (r serviceRows) deploying(ctx context.Context, stmt string, args ...any) error {
+	res, err := r.s.conn.ExecContext(ctx, r.s.q(stmt), args...)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return services.ErrNotThisDeploy
+	}
+	return nil
+}
+
+func (r serviceRows) AdmitDeploy(ctx context.Context, stackID string, d services.Deploy) error {
+	b, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	return r.deploying(ctx, "UPDATE service SET deploying = ?, updated_at = ? WHERE id = ? AND id <> '' AND deploying = '' AND pending = '' AND state = ?",
+		string(b), r.s.now().Unix(), stackID, string(services.Deployed))
+}
+
+// theDeploy holds a write to the deploy it names. Its id is random and is
+// written first in the record, so the record's beginning names it.
+const theDeploy = " WHERE id = ? AND id <> '' AND substr(deploying, 1, ?) = ?"
+
+func ofDeploy(id string) (int, string) {
+	head := `{"id":"` + id + `",`
+	return len(head), head
+}
+
+func (r serviceRows) PlanDeploy(ctx context.Context, stackID string, d services.Deploy) error {
+	b, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	n, head := ofDeploy(d.ID)
+	return r.deploying(ctx, "UPDATE service SET deploying = ?, updated_at = ?"+theDeploy, string(b), r.s.now().Unix(), stackID, n, head)
+}
+
+func (r serviceRows) FailDeploy(ctx context.Context, stackID string, d services.Deploy) error {
+	return r.PlanDeploy(ctx, stackID, d)
+}
+
+func (r serviceRows) EndDeploy(ctx context.Context, stackID, deployID string, a services.Applied) error {
+	b, err := json.Marshal(a)
+	if err != nil {
+		return err
+	}
+	n, head := ofDeploy(deployID)
+	return r.deploying(ctx, "UPDATE service SET applied = ?, deploying = '', updated_at = ?"+theDeploy, string(b), r.s.now().Unix(), stackID, n, head)
+}
+
+func (r serviceRows) Deploying(ctx context.Context) ([]services.Service, error) {
+	all, err := r.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []services.Service{}
+	for _, v := range all {
+		if v.Deploying != nil && v.State != services.Removing {
+			out = append(out, v)
+		}
+	}
+	return out, nil
 }

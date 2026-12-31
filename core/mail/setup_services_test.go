@@ -25,8 +25,9 @@ import (
 
 // memStacks is the services module's store, in memory.
 type memStacks struct {
-	mu sync.Mutex
-	m  map[string]services.Service
+	services.Store // a deploy's record: no test here has one
+	mu             sync.Mutex
+	m              map[string]services.Service
 }
 
 func (s *memStacks) All(context.Context) ([]services.Service, error) {

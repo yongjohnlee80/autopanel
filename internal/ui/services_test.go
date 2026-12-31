@@ -193,11 +193,40 @@ func (f *fakeClient) ApplyStack(_ context.Context, verb, name, accept string, op
 	return nil
 }
 
-func (f *fakeClient) PullStack(_ context.Context, name, service string) error {
+func (f *fakeClient) DeployStack(_ context.Context, name, service string) (services.DeployView, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pulls = append(f.pulls, unitName(name, service))
-	return nil
+	return services.DeployView{Name: name, ID: "d1", Outcome: services.DeployRunning}, nil
+}
+
+func (f *fakeClient) StackDeploy(_ context.Context, name, id string) (services.DeployView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.deploys) == 0 {
+		return services.DeployView{Name: name, ID: id, Outcome: services.DeployStayed}, nil
+	}
+	d := f.deploys[0]
+	if len(f.deploys) > 1 {
+		f.deploys = f.deploys[1:]
+	}
+	d.Name, d.ID = name, id
+	for i := range f.stacks {
+		if f.stacks[i].Name == name {
+			f.stacks[i].Deploy = &d
+		}
+	}
+	return d, nil
+}
+
+func (f *fakeClient) ResolveDeploy(_ context.Context, name string, keep bool) (services.DeployView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if keep {
+		name += " keep"
+	}
+	f.resolves = append(f.resolves, name)
+	return services.DeployView{Name: strings.TrimSuffix(name, " keep"), ID: "d1", Outcome: services.DeployRunning}, nil
 }
 
 func (f *fakeClient) StackUnit(_ context.Context, action, name, service string) error {
@@ -488,7 +517,7 @@ func TestTheStacksPanel(t *testing.T) {
 	s.WaitForText(t, "web stopped")
 
 	s.Keys(t, decltest.Rune('u'))
-	s.WaitForText(t, "the images of web are pulled")
+	s.WaitForText(t, "web is deployed: the new images run")
 
 	s.Keys(t, decltest.Rune('j'), decltest.Rune('o')) // web/app's log
 	s.WaitForText(t, "web/app[812]: ready")
@@ -537,6 +566,38 @@ func TestTheStacksPanel(t *testing.T) {
 	same(t, "log asks", a.logs, []string{"web/app", "old"})
 	same(t, "removals", a.removals, []string{"old purge", "cache"})
 	same(t, "applies", a.applies, nil)
+}
+
+// TestADeploysEndIsShown: the panel is free while a deploy runs, the list and
+// the details say how it ended, and one that was not put back is asked about.
+func TestADeploysEndIsShown(t *testing.T) {
+	was := deployLook
+	deployLook = 20 * time.Millisecond
+	defer func() { deployLook = was }()
+	f := withStacks()
+	running := services.DeployView{Outcome: services.DeployRunning}
+	f.deploys = []services.DeployView{running, running, {Outcome: services.DeployNotBack, Why: "web failed; and the way back: no room"}}
+	s := start(t, f)
+	openStacks(t, s, "prepared, not started")
+	s.Keys(t, decltest.Rune('j'), decltest.Rune('j')) // web
+	waitFact(t, s, "Stack", "web")
+	s.Keys(t, decltest.Rune('u'))
+	s.WaitForText(t, "web was not put back: web failed")
+	s.WaitForText(t, "not put back")
+	waitFact(t, s, "Last deploy", "not put back: web failed;")
+
+	s.Keys(t, decltest.Rune('u'))
+	s.WaitForText(t, "The last deploy of web was not put back")
+	f.mu.Lock()
+	f.deploys = []services.DeployView{{Outcome: services.DeployBack, Why: "web failed"}}
+	f.mu.Unlock()
+	s.Keys(t, decltest.Rune('k')) // Keep as installed
+	s.WaitForText(t, "web was taken back, and the images before run again: web failed")
+	waitFact(t, s, "Last deploy", "taken back: web failed")
+	same(t, "pulls", f.asked().pulls, []string{"web"})
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	same(t, "resolves", f.resolves, []string{"web keep"})
 }
 
 // TestUpdateFromSource: a stack whose source changed is marked, and Update

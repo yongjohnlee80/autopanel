@@ -15,6 +15,10 @@
         <source>&amp;Up</source>
         <translation>&amp;Up</translation>
     </message>
+    <message id="autopanel.button.confirm.keepUnits">
+        <source>&amp;Keep as installed</source>
+        <translation>&amp;Keep as installed</translation>
+    </message>
     <message id="autopanel.button.confirm.no">
         <source>&amp;No</source>
         <translation>&amp;No</translation>
@@ -216,8 +220,8 @@
         <translation>L&amp;ogs</translation>
     </message>
     <message id="autopanel.button.stacks.pull">
-        <source>P&amp;ull images</source>
-        <translation>P&amp;ull images</translation>
+        <source>P&amp;ull and deploy</source>
+        <translation>P&amp;ull and deploy</translation>
     </message>
     <message id="autopanel.button.stacks.remove">
         <source>&amp;Remove…</source>
@@ -628,8 +632,8 @@
         <translation>read its journal</translation>
     </message>
     <message id="autopanel.key.stacks.pull">
-        <source>pull its images again</source>
-        <translation>pull its images again</translation>
+        <source>pull its images and deploy what moved</source>
+        <translation>pull its images and deploy what moved</translation>
     </message>
     <message id="autopanel.key.stacks.remove">
         <source>remove the stack, after asking</source>
@@ -1366,6 +1370,10 @@
     <message id="autopanel.label.stack.definition">
         <source>Definition</source>
         <translation>Definition</translation>
+    </message>
+    <message id="autopanel.label.stack.deploy">
+        <source>Last deploy</source>
+        <translation>Last deploy</translation>
     </message>
     <message id="autopanel.label.stack.digest">
         <source>Digest</source>
@@ -2343,6 +2351,34 @@
         <source>%1 is applied</source>
         <translation>%1 is applied</translation>
     </message>
+    <message id="autopanel.notice.stacks.deployBack">
+        <source>%1 was taken back, and the images before run again: %2</source>
+        <translation>%1 was taken back, and the images before run again: %2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployFailed">
+        <source>%1 is as it was, and was not deployed: %2</source>
+        <translation>%1 is as it was, and was not deployed: %2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployKept">
+        <source>%1: the units installed before the deploy are kept</source>
+        <translation>%1: the units installed before the deploy are kept</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployNotBack">
+        <source>%1 was not put back: %2. Pull and deploy ends it</source>
+        <translation>%1 was not put back: %2. Pull and deploy ends it</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployStayed">
+        <source>%1 is deployed: the new images run</source>
+        <translation>%1 is deployed: the new images run</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployUnchanged">
+        <source>%1 is as it was: no image changed</source>
+        <translation>%1 is as it was: no image changed</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deploying">
+        <source>deploying %1: its images are pulled, and what changed is brought up and watched</source>
+        <translation>deploying %1: its images are pulled, and what changed is brought up and watched</translation>
+    </message>
     <message id="autopanel.notice.stacks.legacy">
         <source>%1 was deployed from a template by an older AutoPanel. Remove it, then add it again as a stack.</source>
         <translation>%1 was deployed from a template by an older AutoPanel. Remove it, then add it again as a stack.</translation>
@@ -2358,10 +2394,6 @@
     <message id="autopanel.notice.stacks.prepareDone">
         <source>%1 is prepared and not started. Put its data in place, then apply it to start it.</source>
         <translation>%1 is prepared and not started. Put its data in place, then apply it to start it.</translation>
-    </message>
-    <message id="autopanel.notice.stacks.pullDone">
-        <source>the images of %1 are pulled; a container whose image changed was restarted</source>
-        <translation>the images of %1 are pulled; a container whose image changed was restarted</translation>
     </message>
     <message id="autopanel.notice.stacks.purgeDone">
         <source>%1 removed, with its directory</source>
@@ -2506,6 +2538,10 @@
     <message id="autopanel.question.stacks.remove">
         <source>Remove %1? Its containers stop, and its units and its user %2 are deleted. Remove keeps its directory, with its data, owned by root; Remove with its directory deletes that too. The folder it was imported from is not touched.</source>
         <translation>Remove %1? Its containers stop, and its units and its user %2 are deleted. Remove keeps its directory, with its data, owned by root; Remove with its directory deletes that too. The folder it was imported from is not touched.</translation>
+    </message>
+    <message id="autopanel.question.stacks.resolveDeploy">
+        <source>The last deploy of %1 was not put back: %2. Yes tries the way back to the images before it again. Keep as installed records the units on the host as they are now.</source>
+        <translation>The last deploy of %1 was not put back: %2. Yes tries the way back to the images before it again. Keep as installed records the units on the host as they are now.</translation>
     </message>
     <message id="autopanel.question.stacks.stopService">
         <source>Stop %2 of %1, and every service that depends on it? They stay stopped across a boot, until they are started.</source>
@@ -2764,8 +2800,8 @@
         <translation>Read the journal of the selected container, or of the stack</translation>
     </message>
     <message id="autopanel.tip.stacks.pull">
-        <source>Pull the images again</source>
-        <translation>Pull the images again</translation>
+        <source>Pull the images again and bring up what changed; what does not come up is taken back</source>
+        <translation>Pull the images again and bring up what changed; what does not come up is taken back</translation>
     </message>
     <message id="autopanel.tip.stacks.remove">
         <source>Remove the selected stack</source>
@@ -2906,6 +2942,10 @@
     <message id="autopanel.title.confirm.removeTunnel">
         <source>Remove agent</source>
         <translation>Remove agent</translation>
+    </message>
+    <message id="autopanel.title.confirm.resolveDeploy">
+        <source>End the last deploy</source>
+        <translation>End the last deploy</translation>
     </message>
     <message id="autopanel.title.confirm.stop">
         <source>Stop</source>
@@ -3750,6 +3790,34 @@
     <message id="autopanel.value.stacks.changedSince">
         <source>%1 · changed since it was applied</source>
         <translation>%1 · changed since it was applied</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployBack">
+        <source>taken back</source>
+        <translation>taken back</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployFailed">
+        <source>not deployed</source>
+        <translation>not deployed</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployKept">
+        <source>kept</source>
+        <translation>kept</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployNotBack">
+        <source>not put back</source>
+        <translation>not put back</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployRunning">
+        <source>deploying</source>
+        <translation>deploying</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployStayed">
+        <source>stayed</source>
+        <translation>stayed</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployUnchanged">
+        <source>unchanged</source>
+        <translation>unchanged</translation>
     </message>
     <message id="autopanel.value.stacks.deployed">
         <source>deployed</source>

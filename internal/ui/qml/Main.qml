@@ -548,7 +548,7 @@ Window {
             Split {
                 Layout.fillHeight: true
                 orientation: Tui.Horizontal
-                ratio: 0.5
+                ratio: 0.6
                 Frame {
                     title: App.stacksTitle
                     TableView {
@@ -562,6 +562,7 @@ Window {
                         TableViewColumn { role: "name"; title: "STACK"; width: 14 }
                         TableViewColumn { role: "state"; title: "STATE"; width: 0 }
                         TableViewColumn { role: "health"; title: "HEALTH"; width: 8 }
+                        TableViewColumn { role: "deploy"; title: "LAST DEPLOY"; width: 12 }
                     }
                 }
                 Frame {

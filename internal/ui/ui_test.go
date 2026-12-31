@@ -74,7 +74,9 @@ type fakeClient struct {
 	checks    []string                   // the stacks CheckStack was asked for
 	applies   []string                   // "add web <sha>": what ApplyStack was asked for
 	applyErrs []error                    // what the next ApplyStacks answer, in turn
-	pulls     []string                   // "web" or "web/app": what PullStack was asked for
+	pulls     []string                   // "web" or "web/app": what DeployStack was asked for
+	resolves  []string                   // "web" or "web keep": what ResolveDeploy was asked for
+	deploys   []services.DeployView      // what StackDeploy answers, in turn; the last again
 	unitAsks  []string                   // "stop web/app": what StackUnit was asked for
 	removals  []string                   // "web" or "web purge": what RemoveStack was asked for
 	logAsks   []string                   // "web" or "web/app": what StackLogs was asked for
