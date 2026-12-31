@@ -272,6 +272,26 @@ func (c driveCore) Swept(ctx context.Context, q hostdrive.Swept) hostdrive.Statu
 	return c.status("swept", err)
 }
 
+// Device is the device a request on the devices' host is from. A session
+// opens nothing there, and a device nothing on the application's host: each
+// asks another question, and each question names its host.
+func (c driveCore) Device(ctx context.Context, q hostdrive.DeviceAsk) (hostdrive.Device, hostdrive.Status) {
+	if c.api.appHostOf(hostgate.HostDevices) == "" || !c.on(ctx) {
+		return hostdrive.Device{}, hostdrive.Unavailable
+	}
+	if _, _, ours := c.api.sentTo(hostgate.HostDevices, q.Authority); !ours || !c.api.reachable(hostgate.HostDevices, q.Client) {
+		return hostdrive.Device{}, hostdrive.Forbidden
+	}
+	who, by, err := c.drive.SignIn(ctx, q.User, q.Secret)
+	switch {
+	case errors.Is(err, coredrive.ErrNotMember):
+		return hostdrive.Device{}, hostdrive.SignIn
+	case err != nil:
+		return hostdrive.Device{}, c.status("a device's sign-in", err)
+	}
+	return hostdrive.Device{ID: by.Device, Member: who}, hostdrive.OK
+}
+
 func (c driveCore) Read(ctx context.Context, q hostdrive.ReadAsk) (hostdrive.Source, hostdrive.Status) {
 	who, session, st := c.signedIn(ctx, q.Request, false, http.MethodGet, http.MethodHead)
 	if st != hostdrive.OK {

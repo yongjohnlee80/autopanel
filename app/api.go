@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -150,7 +151,7 @@ func (m *apiModule) set(ctx context.Context, p APISettings) (APISettings, error)
 			return APISettings{}, err
 		case !ok:
 			return APISettings{}, gate.ErrNoDomain
-		case m.taken(h) || h == m.appHostOf(hostgate.HostApp) || h == m.appHostOf(hostgate.HostAdmin):
+		case m.taken(h) || slices.Contains(m.appHosts(), h):
 			return APISettings{}, errAPIHostTaken
 		}
 		host = h

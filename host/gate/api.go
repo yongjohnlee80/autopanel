@@ -63,20 +63,21 @@ type apiServer struct {
 	trusted func() Trusted
 	up      func() bool // the link answered last time it was asked
 
-	conf   atomic.Pointer[apiState]
-	apps   atomic.Pointer[map[string]appHost] // the applications' hosts (apps.go); nil when both are off
-	site   http.Handler                       // the sites' serving process, for /s/ on the app host; nil: none
-	drive  http.Handler                       // the drive's, for drivePrefix there; nil: none
-	slots  chan struct{}                      // every call in flight, on every host
-	large  chan struct{}                      // those with a larger body
-	rate   *rateTable
-	logins *rateTable // sign-ins on the applications' hosts
+	conf    atomic.Pointer[apiState]
+	apps    atomic.Pointer[map[string]appHost] // the applications' hosts (apps.go); nil when both are off
+	site    http.Handler                       // the sites' serving process, for /s/ on the app host; nil: none
+	drive   http.Handler                       // the drive's, for drivePrefix there; nil: none
+	slots   chan struct{}                      // every call in flight, on every host
+	large   chan struct{}                      // those with a larger body
+	rate    *rateTable
+	logins  *rateTable // sign-ins on the applications' hosts
+	devices *davGuard  // who is let through to the devices' host
 }
 
 func newAPIServer(l apiCaller, log *slog.Logger, trusted func() Trusted, up func() bool) *apiServer {
 	return &apiServer{link: l, log: log, trusted: trusted, up: up,
 		slots: make(chan struct{}, apiInFlight), large: make(chan struct{}, apiLargeInFlight),
-		rate: newRateTable(apiPerMinute, apiBurst, apiClients, time.Now), logins: newLoginRate(time.Now)}
+		rate: newRateTable(apiPerMinute, apiBurst, apiClients, time.Now), logins: newLoginRate(time.Now), devices: newDavGuard(time.Now)}
 }
 
 // set takes the core's settings; nil turns the API off.
@@ -133,12 +134,19 @@ func (a *apiServer) or(next http.Handler) http.Handler {
 // notPlain refuses the API's host on the plain listener: a client that sent
 // its token without TLS is not sent on to HTTPS to do it again. An
 // application's host is sent on, as a site is: its cookie is never sent
-// without TLS.
+// without TLS. The devices' host is refused as the API's is: a device sends its
+// secret with every request.
 func (a *apiServer) notPlain(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if host, err := core.CanonicalHost(r.Host); err == nil && a.conf.Load() != nil && a.conf.Load().host == host {
 			apiError(w, http.StatusBadRequest, 0, "api.https_only", "the API is served over HTTPS only")
 			return
+		}
+		if host, err := core.CanonicalHost(r.Host); err == nil {
+			if app, ok := a.appOf(host); ok && app.kind == HostDevices {
+				http.Error(w, "this address is served over HTTPS only", http.StatusBadRequest)
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -447,6 +455,16 @@ func (t *rateTable) take(key string) (wait int, ok bool) {
 	}
 	b.tokens--
 	return 0, true
+}
+
+// giveBack returns one request to key, which turned out not to be one that
+// the table is for.
+func (t *rateTable) giveBack(key string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if b := t.buckets[key]; b != nil {
+		b.tokens = min(t.burst, b.tokens+1)
+	}
 }
 
 // evict makes room: every client whose bucket has refilled is forgotten (it

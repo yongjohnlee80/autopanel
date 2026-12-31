@@ -34,11 +34,13 @@ const (
 	appAllowSetting   = "app.allow"
 	adminHostSetting  = "app.admin_host"
 	adminAllowSetting = "app.admin_allow"
+	davHostSetting    = "app.dav_host"
+	davAllowSetting   = "app.dav_allow"
 )
 
 var (
 	errAppHostTaken = errors.New("app: a route, a site, the mail server or the API uses that host")
-	errAppSameHost  = errors.New("app: the app host and the admin host are two names")
+	errAppSameHost  = errors.New("app: the app host, the admin host and the devices' host are names of their own")
 )
 
 // AppSettings is sys.app.get's answer and sys.app.set's param.
@@ -47,6 +49,8 @@ type AppSettings struct {
 	Allow      []string `json:"allow"`       // none: any address
 	AdminHost  string   `json:"admin_host"`  // "": the admin host is off
 	AdminAllow []string `json:"admin_allow"` // none: no address at all
+	DavHost    string   `json:"dav_host"`    // "": no device opens the drive
+	DavAllow   []string `json:"dav_allow"`   // none: any address
 }
 
 // appLogins is what the applications need of the users' module.
@@ -57,16 +61,16 @@ type appLogins interface {
 
 func (m *apiModule) appVerbs() []module.Verb {
 	return []module.Verb{
-		module.Handle(module.Contract{Verb: "sys.app.get", Area: "sys.admin", Discloses: module.Plain, Since: 11, Result: "{host, allow, admin_host, admin_allow}",
-			Doc: "The browser applications' hosts and the source ranges that may reach each. An empty host is off; an empty allow lets anyone reach the app host, and nobody the admin host."}, m.appGet),
-		module.Handle(module.Contract{Verb: "sys.app.set", Area: "sys.admin", Mutates: true, Privileged: true, Since: 11, Param: "{host, allow?, admin_host?, admin_allow?}", Result: "{host, allow, admin_host, admin_allow}",
-			Doc: "Serves the browser applications: mail and drive on host, the admin application on admin_host, each a name of its own under a registered domain; an empty name turns one off. allow limits who may reach the app host; admin_allow names who may reach the admin host, and while it is empty nobody may."}, m.appSet),
+		module.Handle(module.Contract{Verb: "sys.app.get", Area: "sys.admin", Discloses: module.Plain, Since: 11, Result: "{host, allow, admin_host, admin_allow, dav_host, dav_allow}",
+			Doc: "The browser applications' hosts, the devices' host, and the source ranges that may reach each. An empty host is off; an empty allow lets anyone reach the app host and the devices' host, and nobody the admin host."}, m.appGet),
+		module.Handle(module.Contract{Verb: "sys.app.set", Area: "sys.admin", Mutates: true, Privileged: true, Since: 11, Param: "{host, allow?, admin_host?, admin_allow?, dav_host?, dav_allow?}", Result: "{host, allow, admin_host, admin_allow, dav_host, dav_allow}",
+			Doc: "Serves the browser applications: mail and drive on host, the admin application on admin_host; and dav_host, where members' devices open the drive (WebDAV). Each is a name of its own under a registered domain; an empty name, or none, turns one off. allow limits who may reach the app host; admin_allow names who may reach the admin host, and while it is empty nobody may; dav_allow limits who may reach the devices' host."}, m.appSet),
 	}
 }
 
 func (m *apiModule) loadApps(ctx context.Context) error {
-	var vals [4]string
-	for i, key := range []string{appHostSetting, appAllowSetting, adminHostSetting, adminAllowSetting} {
+	var vals [6]string
+	for i, key := range []string{appHostSetting, appAllowSetting, adminHostSetting, adminAllowSetting, davHostSetting, davAllowSetting} {
 		v, _, err := m.st.Setting(ctx, key)
 		if err != nil {
 			return err
@@ -74,7 +78,7 @@ func (m *apiModule) loadApps(ctx context.Context) error {
 		vals[i] = v
 	}
 	m.mu.Lock()
-	m.app = AppSettings{Host: vals[0], Allow: strings.Fields(vals[1]), AdminHost: vals[2], AdminAllow: strings.Fields(vals[3])}
+	m.app = AppSettings{Host: vals[0], Allow: strings.Fields(vals[1]), AdminHost: vals[2], AdminAllow: strings.Fields(vals[3]), DavHost: vals[4], DavAllow: strings.Fields(vals[5])}
 	m.mu.Unlock()
 	return nil
 }
@@ -86,7 +90,8 @@ func (m *apiModule) appGet(context.Context, struct{}) (AppSettings, error) {
 }
 
 func copyApps(a AppSettings) AppSettings {
-	return AppSettings{Host: a.Host, Allow: append([]string{}, a.Allow...), AdminHost: a.AdminHost, AdminAllow: append([]string{}, a.AdminAllow...)}
+	return AppSettings{Host: a.Host, Allow: append([]string{}, a.Allow...), AdminHost: a.AdminHost, AdminAllow: append([]string{}, a.AdminAllow...),
+		DavHost: a.DavHost, DavAllow: append([]string{}, a.DavAllow...)}
 }
 
 // appName is a name an application may be served on: "" for off.
@@ -133,7 +138,11 @@ func (m *apiModule) appSet(ctx context.Context, p AppSettings) (AppSettings, err
 	if err != nil {
 		return AppSettings{}, err
 	}
-	if host != "" && host == admin {
+	dav, err := m.appName(ctx, p.DavHost)
+	if err != nil {
+		return AppSettings{}, err
+	}
+	if host != "" && (host == admin || host == dav) || admin != "" && admin == dav {
 		return AppSettings{}, errAppSameHost
 	}
 	allow, err := prefixes(p.Allow)
@@ -141,6 +150,10 @@ func (m *apiModule) appSet(ctx context.Context, p AppSettings) (AppSettings, err
 		return AppSettings{}, err
 	}
 	adminAllow, err := prefixes(p.AdminAllow)
+	if err != nil {
+		return AppSettings{}, err
+	}
+	davAllow, err := prefixes(p.DavAllow)
 	if err != nil {
 		return AppSettings{}, err
 	}
@@ -171,7 +184,10 @@ func (m *apiModule) appSet(ctx context.Context, p AppSettings) (AppSettings, err
 	if err := write(adminHostSetting, admin, adminAllowSetting, adminAllow); err != nil {
 		return AppSettings{}, err
 	}
-	next := AppSettings{Host: host, Allow: allow, AdminHost: admin, AdminAllow: adminAllow}
+	if err := write(davHostSetting, dav, davAllowSetting, davAllow); err != nil {
+		return AppSettings{}, err
+	}
+	next := AppSettings{Host: host, Allow: allow, AdminHost: admin, AdminAllow: adminAllow, DavHost: dav, DavAllow: davAllow}
 	m.mu.Lock()
 	m.app = next
 	m.mu.Unlock()
@@ -182,12 +198,12 @@ func (m *apiModule) appSet(ctx context.Context, p AppSettings) (AppSettings, err
 	return copyApps(next), nil
 }
 
-// appHosts are the applications' hosts that are on.
+// appHosts are the applications' hosts that are on, and the devices'.
 func (m *apiModule) appHosts() []string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	var out []string
-	for _, h := range []string{m.app.Host, m.app.AdminHost} {
+	for _, h := range []string{m.app.Host, m.app.AdminHost, m.app.DavHost} {
 		if h != "" {
 			out = append(out, h)
 		}
@@ -204,19 +220,21 @@ func (m *apiModule) appHostOf(kind string) string {
 		return m.app.Host
 	case hostgate.HostAdmin:
 		return m.app.AdminHost
+	case hostgate.HostDevices:
+		return m.app.DavHost
 	}
 	return ""
 }
 
-// forApps is what the gate is sent: nil while both are off.
+// forApps is what the gate is sent: nil while all are off.
 func (m *apiModule) forApps() *hostgate.Apps {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if m.app.Host == "" && m.app.AdminHost == "" {
+	if m.app.Host == "" && m.app.AdminHost == "" && m.app.DavHost == "" {
 		return nil
 	}
 	a := copyApps(m.app)
-	return &hostgate.Apps{Host: a.Host, Allow: a.Allow, AdminHost: a.AdminHost, AdminAllow: a.AdminAllow}
+	return &hostgate.Apps{Host: a.Host, Allow: a.Allow, AdminHost: a.AdminHost, AdminAllow: a.AdminAllow, DavHost: a.DavHost, DavAllow: a.DavAllow}
 }
 
 // sameOrigin is a request the browser itself says comes from this host's own
@@ -274,12 +292,15 @@ func (m *apiModule) resolve(ctx context.Context, cookie, kind string) (auth.Sess
 func (m *apiModule) reachable(kind, client string) bool {
 	m.mu.RLock()
 	allow := m.app.Allow
-	if kind == hostgate.HostAdmin {
+	switch kind {
+	case hostgate.HostAdmin:
 		allow = m.app.AdminAllow
+	case hostgate.HostDevices:
+		allow = m.app.DavAllow
 	}
 	m.mu.RUnlock()
 	if len(allow) == 0 {
-		return kind == hostgate.HostApp
+		return kind != hostgate.HostAdmin
 	}
 	ip, err := netip.ParseAddr(client)
 	if err != nil {
