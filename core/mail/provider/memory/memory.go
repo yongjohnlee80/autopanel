@@ -494,7 +494,6 @@ func (s *Server) AddScopedAppPassword(_ context.Context, accountID, name string,
 	if err := s.enter("AddScopedAppPassword"); err != nil {
 		return provider.AppPassword{}, "", err
 	}
-	scope.Allow = slices.Clone(scope.Allow)
 	return s.addApp(accountID, name, &scope, expires, room)
 }
 
@@ -564,10 +563,27 @@ func (s *Server) SignIn(user, secret string) bool {
 			continue
 		}
 		for _, p := range a.apps {
-			// SignIn is a mail app's, over IMAP: a scoped one is let in only if
-			// its scope says so.
+			// SignIn is a mail app's.
 			if p.secret == secret && (p.ExpiresAt == nil || p.ExpiresAt.After(s.Now())) {
-				return p.scope == nil || slices.Contains(p.scope.Allow, "imapAuthenticate")
+				return p.scope == nil // no use there is signs in to one
+			}
+		}
+	}
+	return false
+}
+
+// WebSignIn answers whether the server takes a scoped app password now, from
+// its own network, for the use it was made for.
+func (s *Server) WebSignIn(user, secret string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range s.accounts {
+		if a.Address != user || a.Disabled {
+			continue
+		}
+		for _, p := range a.apps {
+			if p.scope != nil && p.secret == secret && p.ExpiresAt.After(s.Now()) {
+				return true
 			}
 		}
 	}

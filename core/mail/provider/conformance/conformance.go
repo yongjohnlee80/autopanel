@@ -464,7 +464,7 @@ func Run(t *testing.T, tg Target) {
 		t.Cleanup(func() { _ = s.RemoveAccount(context.Background(), id) })
 		user := "conformance7@" + tg.Domain
 		own, ownSecret := add(t, s, id, "a person's", time.Now().Add(time.Hour))
-		scope := provider.Scope{Allow: []string{"authenticate", "jmapEmailGet"}, From: "127.0.0.0/8"}
+		scope := provider.Scope{Use: provider.UseWebmail, From: "127.0.0.0/8"}
 		end := time.Now().Add(24 * time.Hour).UTC().Truncate(time.Second)
 		p, secret, err := s.AddScopedAppPassword(ctx, id, "scoped", scope, end, 20)
 		if err != nil || p.ID == "" || p.ID == own.ID || secret == "" || p.ExpiresAt == nil || !p.ExpiresAt.Equal(end) {
@@ -477,7 +477,7 @@ func Run(t *testing.T, tg Target) {
 		}
 		signIn(t, tg, user, secret, false, "a mail app with an app password scoped to less")
 		signIn(t, tg, user, ownSecret, true, "a mail app with the person's own beside it")
-		for _, bad := range []provider.Scope{{}, {From: scope.From}, {Allow: scope.Allow}, {Allow: []string{""}, From: scope.From}, {Allow: scope.Allow, From: "here"}} {
+		for _, bad := range []provider.Scope{{}, {From: scope.From}, {Use: scope.Use}, {Use: "everything", From: scope.From}, {Use: scope.Use, From: "here"}} {
 			if _, _, err := s.AddScopedAppPassword(ctx, id, "bad", bad, end, 20); err == nil {
 				t.Errorf("a scope that holds it to nothing was taken: %+v", bad)
 			}

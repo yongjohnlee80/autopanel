@@ -23,6 +23,7 @@ import (
 // --- fakes ---------------------------------------------------------------------
 
 type fakeStore struct {
+	onBoxOf    func() // when set, called as a row is read, under the lock
 	mu         sync.Mutex
 	state      *State
 	domains    []string
@@ -59,6 +60,20 @@ func (f *fakeStore) Boxes(context.Context) ([]Box, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]Box{}, f.boxes...), nil
+}
+
+func (f *fakeStore) BoxOf(_ context.Context, userID int64) (Box, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.onBoxOf != nil {
+		f.onBoxOf()
+	}
+	for _, b := range f.boxes {
+		if b.UserID == userID {
+			return b, true, nil
+		}
+	}
+	return Box{}, false, nil
 }
 
 func (f *fakeStore) BoxJoin(_ context.Context, b Box) (Box, error) {
@@ -299,7 +314,7 @@ func (v *fakeVault) Get(_ context.Context, n string) ([]byte, error) {
 	if !ok {
 		return nil, ErrNoSecret
 	}
-	return b, nil
+	return slices.Clone(b), nil // the caller may clear it
 }
 
 // Delete takes the lock as Put and Get do: a removal deletes while a pass reads.

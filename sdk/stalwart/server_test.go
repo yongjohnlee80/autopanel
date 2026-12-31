@@ -442,14 +442,14 @@ func TestAScopedAppPasswordAsItIsSent(t *testing.T) {
 		t.Fatalf("an id that is none: %v", err)
 	}
 	end := time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
-	p, secret, err := s.AddScopedAppPassword(ctx, id, "AutoPanel webmail ana", provider.Scope{Allow: []string{"authenticate", "jmapEmailGet"}, From: "10.89.0.0/24"}, end, 22)
+	p, secret, err := s.AddScopedAppPassword(ctx, id, "AutoPanel webmail ana", provider.Scope{Use: provider.UseWebmail, From: "10.89.0.0/24"}, end, 22)
 	if err != nil || secret == "" || !p.ExpiresAt.Equal(end) {
 		t.Fatalf("%+v, %v", p, err)
 	}
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	got, _ := json.Marshal(fake.accounts[id].apps[0].asked)
-	want := `{"allowedIps":{"10.89.0.0/24":true},"description":"AutoPanel webmail ana","expiresAt":"2027-01-02T03:04:05Z","permissions":{"@type":"Replace","permissions":{"authenticate":true,"jmapEmailGet":true}}}`
+	want := `{"allowedIps":{"10.89.0.0/24":true},"description":"AutoPanel webmail ana","expiresAt":"2027-01-02T03:04:05Z","permissions":{"@type":"Replace","permissions":{"authenticate":true,"jmapBlobGet":true,"jmapBlobUpload":true,"jmapEmailCreate":true,"jmapEmailDestroy":true,"jmapEmailGet":true,"jmapEmailQuery":true,"jmapEmailSubmissionCreate":true,"jmapEmailUpdate":true,"jmapIdentityGet":true,"jmapMailboxGet":true}}}`
 	if string(got) != want {
 		t.Errorf("sent\n%s\nwant\n%s", got, want)
 	}

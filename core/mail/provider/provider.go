@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"slices"
 	"time"
 )
 
@@ -324,17 +323,28 @@ type AppPassword struct {
 	ExpiresAt *time.Time // nil: it never expires
 }
 
-// Scope is what an app password of AutoPanel's own may be used for.
+// Use is what an app password of AutoPanel's own is for. The provider knows
+// what its server calls each thing the use needs.
+type Use string
+
+// UseWebmail reads and sends as the account, for the mail page: its folders
+// and messages, drafts, moving, marking and deleting, attachments, and
+// sending under the account's own addresses. It signs in to no mail app's
+// protocol (IMAP, SMTP), changes nothing of the account or its settings, and
+// makes no other app password.
+const UseWebmail Use = "webmail"
+
+// Scope is what an app password of AutoPanel's own is held to.
 type Scope struct {
-	Allow []string // the server's names for what it may do, in place of the account's
-	From  string   // the one network it is taken from, CIDR
+	Use  Use
+	From string // the one network it is taken from, CIDR
 }
 
 // Valid is an error for a scope that would hold an app password to nothing:
 // left out, a server would take it for "whatever the account may".
 func (s Scope) Valid() error {
-	if len(s.Allow) == 0 || slices.Contains(s.Allow, "") {
-		return errors.New("mail: an app password's scope names what it may do")
+	if s.Use != UseWebmail {
+		return fmt.Errorf("mail: an app password has no use named %q", string(s.Use))
 	}
 	if _, err := netip.ParsePrefix(s.From); err != nil {
 		return fmt.Errorf("mail: an app password's scope names a network: %w", err)

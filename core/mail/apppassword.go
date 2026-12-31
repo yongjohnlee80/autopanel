@@ -119,8 +119,8 @@ type NewAppPassword struct {
 // validDescription is a device's name: 1 to 64 characters, none a control.
 func validDescription(d string) (string, error) {
 	d = strings.TrimSpace(d)
-	if d == "" || utf8.RuneCountInString(d) > 64 {
-		return "", ErrBadDescription
+	if d == "" || utf8.RuneCountInString(d) > 64 || strings.HasPrefix(d, wayPrefix) {
+		return "", ErrBadDescription // the prefix is the way in's (way.go)
 	}
 	for _, r := range d {
 		if unicode.IsControl(r) {
@@ -171,6 +171,9 @@ func (m *Module) appPasswordList(ctx context.Context, p AppPasswordAsk) ([]AppPa
 	out := make([]AppPasswordView, 0, len(ps))
 	now := m.now()
 	for _, ap := range ps {
+		if isWay(ap) {
+			continue // the join's, which makes and ends it
+		}
 		if ap.ExpiresAt != nil && !ap.ExpiresAt.After(now) {
 			continue // expired: it signs nothing in, and the hourly pass destroys it
 		}
@@ -236,7 +239,7 @@ func (m *Module) appPasswordKeep(ctx context.Context, p AppPasswordAsk) (struct{
 	ap, ok := pick(ps, p.ID)
 	now := m.now()
 	switch {
-	case !ok:
+	case !ok, isWay(ap): // a join's is no person's to keep
 		return struct{}{}, ErrNoAppPassword
 	case ap.ExpiresAt == nil:
 		return struct{}{}, nil // kept already: asking twice is safe
@@ -260,7 +263,7 @@ func (m *Module) appPasswordRevoke(ctx context.Context, p AppPasswordAsk) (struc
 	if err != nil {
 		return struct{}{}, serverErr(err)
 	}
-	if _, ok := pick(ps, p.ID); !ok {
+	if ap, ok := pick(ps, p.ID); !ok || isWay(ap) { // a join's goes with the join
 		return struct{}{}, ErrNoAppPassword
 	}
 	return struct{}{}, serverErr(c.RevokeAppPassword(ctx, a.ID, p.ID))
@@ -299,7 +302,9 @@ func (m *Module) sweepAppPasswords(ctx context.Context, c provider.Server) error
 			continue
 		}
 		for _, p := range ps {
-			if p.ExpiresAt != nil && !p.ExpiresAt.After(now) {
+			// The way in of a joined mailbox, ended or not, is the proof its
+			// check needs, and that check's to destroy.
+			if !isWay(p) && p.ExpiresAt != nil && !p.ExpiresAt.After(now) {
 				if err := c.RevokeAppPassword(ctx, a.ID, p.ID); err != nil {
 					errs = append(errs, err)
 				}
