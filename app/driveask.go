@@ -292,6 +292,71 @@ func (c driveCore) Device(ctx context.Context, q hostdrive.DeviceAsk) (hostdrive
 	return hostdrive.Device{ID: by.Device, Member: who}, hostdrive.OK
 }
 
+// Look is what a device sees at a path.
+func (c driveCore) Look(ctx context.Context, q hostdrive.LookAsk) (hostdrive.Look, hostdrive.Status) {
+	v, st := c.Device(ctx, q.Device)
+	if st != hostdrive.OK {
+		return hostdrive.Look{}, st
+	}
+	l, err := c.drive.LookAt(ctx, v.Member, coredrive.Credential{Device: v.ID}, q.Path, q.List, q.After)
+	if err != nil {
+		return hostdrive.Look{}, c.deviceStatus("look", err)
+	}
+	spot := func(s coredrive.Spot) hostdrive.Spot {
+		return hostdrive.Spot{Name: s.Name, Folder: s.Folder, Content: s.Content, Size: s.Size, Made: s.Made, Changed: s.Changed}
+	}
+	out := hostdrive.Look{Spot: spot(l.Spot), Next: l.Next}
+	if l.Room != nil {
+		out.Room, out.Used, out.Free = true, l.Room.Used, l.Room.Free
+	}
+	for _, n := range l.Nodes {
+		out.Nodes = append(out.Nodes, spot(n))
+	}
+	// A page of long names is more than an answer holds: the rest is the next.
+	if some := hostdrive.Fits(out.Nodes); len(some) < len(out.Nodes) {
+		out.Nodes = some
+		out.Next = coredrive.Fold(some[len(some)-1].Name)
+	}
+	return out, hostdrive.OK
+}
+
+// Get is a file a device reads.
+func (c driveCore) Get(ctx context.Context, q hostdrive.GetAsk) (hostdrive.Source, hostdrive.Status) {
+	v, st := c.Device(ctx, q.Device)
+	if st != hostdrive.OK {
+		return hostdrive.Source{}, st
+	}
+	keep, st := c.settings(ctx)
+	if st != hostdrive.OK {
+		return hostdrive.Source{}, st
+	}
+	var s coredrive.Source
+	var changed int64
+	var err error
+	if by := (coredrive.Credential{Device: v.ID}); q.File != 0 {
+		s, err = c.drive.Read(ctx, v.Member, by, q.File, q.Content)
+	} else {
+		s, changed, err = c.drive.ReadAt(ctx, v.Member, by, q.Path)
+	}
+	if err != nil {
+		return hostdrive.Source{}, c.deviceStatus("get", err)
+	}
+	return hostdrive.Source{Name: s.Name, File: s.File, Changed: changed, Content: s.Content, Object: s.Object, Size: s.Size, Chunk: s.Chunk, Format: s.Format,
+		Key: s.Key, KeyGen: s.KeyGen, Member: v.Member, Generation: keep.Generation}, hostdrive.OK
+}
+
+// deviceStatus is status for a device: one that ended between two looks is
+// asked to sign in, and what is in the trash is not there.
+func (c driveCore) deviceStatus(what string, err error) hostdrive.Status {
+	switch {
+	case errors.Is(err, coredrive.ErrNotMember):
+		return hostdrive.SignIn
+	case errors.Is(err, coredrive.ErrTrashed):
+		return hostdrive.NotFound
+	}
+	return c.status(what, err)
+}
+
 func (c driveCore) Read(ctx context.Context, q hostdrive.ReadAsk) (hostdrive.Source, hostdrive.Status) {
 	who, session, st := c.signedIn(ctx, q.Request, false, http.MethodGet, http.MethodHead)
 	if st != hostdrive.OK {

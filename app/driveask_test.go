@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -404,4 +406,104 @@ func TestADeviceSignsInOnItsOwnHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	is("the drive off", ask, hostdrive.Unavailable)
+}
+
+// TestWhatADevicesQuestionsAreAnswered: a page of long names is cut to what a
+// line holds and goes on; what went to the trash or was revoked between two
+// questions is not there, or asks to sign in; and a drive that is off answers
+// neither.
+func TestWhatADevicesQuestionsAreAnswered(t *testing.T) {
+	d := newDriveAsks(t)
+	ctx := context.Background()
+	if _, err := d.m.appSet(ctx, AppSettings{Host: webHost, DavHost: davHost}); err != nil {
+		t.Fatal(err)
+	}
+	vera := d.ids["vera"]
+	v, user, secret, err := d.drive.AddDevice(ctx, vera, coredrive.NewDevice{Name: "laptop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	who := hostdrive.DeviceAsk{Method: "PROPFIND", Authority: davHost, Client: "203.0.113.9", User: user, Secret: secret, ID: "r1"}
+	want := map[string]bool{}
+	for i := range 90 {
+		name := strconv.Itoa(100+i) + strings.Repeat("&", 250)
+		if _, err := d.drive.AddFolder(ctx, vera, 0, name); err != nil {
+			t.Fatal(err)
+		}
+		want[name] = true
+	}
+	pages, after := 0, ""
+	for {
+		l, st, err := d.ask.Look(ctx, hostdrive.LookAsk{Device: who, Path: []string{"My files"}, List: true, After: after})
+		if err != nil || st != hostdrive.OK || !l.Room || len(l.Nodes) == 0 {
+			t.Fatalf("page %d: %d nodes, %q, %v", pages, len(l.Nodes), st, err)
+		}
+		pages++
+		for _, n := range l.Nodes {
+			if !want[n.Name] {
+				t.Fatalf("%q twice, or never made", n.Name[:3])
+			}
+			delete(want, n.Name)
+		}
+		if after = l.Next; after == "" {
+			break
+		}
+	}
+	if len(want) != 0 || pages < 2 {
+		t.Errorf("%d folders on no page, of %d pages", len(want), pages)
+	}
+
+	cookie, csrf := d.signIn(t, hostgate.HostApp, "vera")
+	c, st, err := d.ask.Claim(ctx, hostdrive.ClaimAsk{Request: d.request(cookie, csrf), Ticket: d.begin(t, "vera", cookie, "a.txt")})
+	if err != nil || st != hostdrive.OK {
+		t.Fatal(st, err)
+	}
+	f, st, err := d.ask.Commit(ctx, hostdrive.CommitAsk{AttemptAsk: hostdrive.AttemptAsk{Content: c.Content, Attempt: c.Attempt}, Key: make([]byte, coredrive.WrappedKey), KeyGen: 1})
+	if err != nil || st != hostdrive.OK {
+		t.Fatal(st, err)
+	}
+	get := func(what string, q hostdrive.GetAsk, want hostdrive.Status) hostdrive.Source {
+		t.Helper()
+		s, st, err := d.ask.Get(ctx, q)
+		if err != nil || st != want || (st == hostdrive.OK) != (s.File == f.ID) {
+			t.Errorf("%s: %+v, %q, %v; want %q", what, s, st, err, want)
+		}
+		return s
+	}
+	first := get("the file by its path", hostdrive.GetAsk{Device: who, Path: []string{"My files", "a.txt"}}, hostdrive.OK)
+	if first.Name != "a.txt" || first.Member != vera || first.Changed == 0 || first.Generation == 0 {
+		t.Errorf("the file: %+v", first)
+	}
+	again := hostdrive.GetAsk{Device: who, File: f.ID, Content: first.Content}
+	get("again, by its number", again, hostdrive.OK)
+	get("another content of it", hostdrive.GetAsk{Device: who, File: f.ID, Content: first.Content + 1}, hostdrive.NotFound)
+	get("a folder", hostdrive.GetAsk{Device: who, Path: []string{"My files"}}, hostdrive.NotFound)
+	stranger := who
+	stranger.User = "ada"
+	get("another member's name", hostdrive.GetAsk{Device: stranger, File: f.ID}, hostdrive.SignIn)
+	if err := d.drive.Trash(ctx, vera, f.ID); err != nil {
+		t.Fatal(err)
+	}
+	get("in the trash meanwhile", again, hostdrive.NotFound)
+	if l, st, err := d.ask.Look(ctx, hostdrive.LookAsk{Device: who, Path: []string{"My files", "a.txt"}}); err != nil || st != hostdrive.NotFound || l.Name != "" {
+		t.Errorf("its path: %+v, %q, %v", l, st, err)
+	}
+	if err := d.drive.RevokeDevice(ctx, vera, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	get("a revoked device", again, hostdrive.SignIn)
+	if _, st, err := d.ask.Look(ctx, hostdrive.LookAsk{Device: who}); err != nil || st != hostdrive.SignIn {
+		t.Errorf("a revoked device's look: %q, %v", st, err)
+	}
+	c2 := driveCore{log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	for err, want := range map[error]hostdrive.Status{coredrive.ErrNotMember: hostdrive.SignIn, coredrive.ErrTrashed: hostdrive.NotFound, coredrive.ErrNotFound: hostdrive.NotFound,
+		errors.New("the store is gone"): hostdrive.Unavailable} {
+		if st := c2.deviceStatus("look", err); st != want {
+			t.Errorf("%v is answered %q, want %q", err, st, want)
+		}
+	}
+	if err := d.sw.Set(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	get("the drive off", again, hostdrive.Unavailable)
 }

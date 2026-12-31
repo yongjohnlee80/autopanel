@@ -68,6 +68,8 @@ type Asker interface {
 	Abort(ctx context.Context, q AttemptAsk) (Status, error)
 	Read(ctx context.Context, q ReadAsk) (Source, Status, error)
 	Device(ctx context.Context, q DeviceAsk) (Device, Status, error)
+	Look(ctx context.Context, q LookAsk) (Look, Status, error)
+	Get(ctx context.Context, q GetAsk) (Source, Status, error)
 	Owed(ctx context.Context, q OwedAsk) (Owed, Status, error)
 	Gone(ctx context.Context, content int64) (Status, error)
 	Unsent(ctx context.Context, objects []string) ([]string, Status, error)

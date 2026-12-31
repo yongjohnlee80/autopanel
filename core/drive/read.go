@@ -40,19 +40,25 @@ func (d *Drive) Read(ctx context.Context, who int64, by Credential, file, conten
 		if !scope.Holds(at) {
 			return ErrNotFound
 		}
-		n := at.node()
-		c, ok := r.Content(n.Content)
-		switch {
-		case n.IsFolder(), !ok, c.State != Whole, content != 0 && content != c.ID:
-			return ErrNotFound
-		case at.InTrash():
-			return ErrTrashed
-		}
-		out = Source{File: n.ID, Name: n.Name, Content: c.ID, Object: c.Object, Size: c.Size, Chunk: c.Chunk, Format: c.Format, Key: c.Key, KeyGen: c.KeyGen}
-		return nil
+		out, err = source(r, at, content)
+		return err
 	})
 	if err != nil {
 		return Source{}, err
 	}
 	return out, nil
+}
+
+// source is the content of the file at a place that may be read; content is
+// the one it must be, or 0.
+func source(r Reads, at Place, content int64) (Source, error) {
+	n := at.node()
+	c, ok := r.Content(n.Content)
+	switch {
+	case n.IsFolder(), !ok, c.State != Whole, content != 0 && content != c.ID:
+		return Source{}, ErrNotFound
+	case at.InTrash():
+		return Source{}, ErrTrashed
+	}
+	return Source{File: n.ID, Name: n.Name, Content: c.ID, Object: c.Object, Size: c.Size, Chunk: c.Chunk, Format: c.Format, Key: c.Key, KeyGen: c.KeyGen}, nil
 }

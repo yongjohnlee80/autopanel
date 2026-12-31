@@ -33,6 +33,18 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request, file int64) {
 		refused(w, st, err)
 		return
 	}
+	w.Header().Set("Content-Disposition", disposition(src.Name))
+	s.send(w, r, src, func(ctx context.Context) bool {
+		again := ask
+		again.Content = src.Content
+		_, st, err := s.core.Read(ctx, again)
+		return err == nil && st == OK
+	})
+}
+
+// send answers with a content, whole or one range of it. may is asked again
+// while the bytes move, and the first no ends the response.
+func (s *Server) send(w http.ResponseWriter, r *http.Request, src Source, may func(ctx context.Context) bool) {
 	if !s.down.take(src.Member) {
 		busy(w)
 		return
@@ -57,11 +69,10 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request, file int64) {
 
 	h := w.Header()
 	h.Set("Content-Type", "application/octet-stream")
-	h.Set("Content-Disposition", disposition(src.Name))
 	h.Set("Accept-Ranges", "bytes")
 	// The content's own mark: a browser that goes on with a download names
 	// it, and gets the whole file when the content is another one now.
-	mark := `"` + strconv.FormatInt(src.Content, 10) + `"`
+	mark := markOf(src.Content)
 	h.Set("ETag", mark)
 	from, to, status := int64(0), src.Size, http.StatusOK
 	if want := r.Header.Get("Range"); want != "" && (r.Header.Get("If-Range") == "" || r.Header.Get("If-Range") == mark) {
@@ -84,7 +95,6 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request, file int64) {
 	ctx, end := context.WithCancel(r.Context())
 	defer end()
 	defer context.AfterFunc(s.base, end)()
-	ask.Content = src.Content
 	go func() {
 		t := time.NewTicker(s.times.Again)
 		defer t.Stop()
@@ -94,7 +104,7 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request, file int64) {
 				return
 			case <-t.C:
 			}
-			if _, st, err := s.core.Read(ctx, ask); err != nil || st != OK {
+			if !may(ctx) {
 				end() // no answer is never a yes
 				return
 			}
@@ -147,6 +157,9 @@ func (s *Server) download(w http.ResponseWriter, r *http.Request, file int64) {
 	_ = out.rc.Flush()
 	panic(http.ErrAbortHandler)
 }
+
+// markOf is a content's ETag.
+func markOf(content int64) string { return `"` + strconv.FormatInt(content, 10) + `"` }
 
 func damaged(w http.ResponseWriter) {
 	refuse(w, http.StatusBadGateway, "drive.damaged", "the file is damaged or gone where it is kept")
