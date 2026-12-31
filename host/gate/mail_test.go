@@ -70,6 +70,10 @@ func TestTheMailboxsPathsGoToTheMailPage(t *testing.T) {
 	refused("a token", func(q *appReq) { q.cookie = ""; q.header["Authorization"] = "Bearer x" }, 401, "app.unauthorized")
 	refused("a path that only starts", func(q *appReq) { q.path = "/v1/mailbox/list" }, 404, "api.not_found")
 	refused("a request too large", func(q *appReq) { q.body = strings.Repeat("a", mailBody+1) }, 413, "mail.too_large")
+	refused("a file too large", func(q *appReq) { q.path = mailUploadPath; q.body = strings.Repeat("a", mailUpload+1) }, 413, "mail.too_large")
+	if rec := f.do(appReq{method: "POST", path: mailUploadPath, body: strings.Repeat("a", mailBody+1), cookie: "abc"}); rec.Code != 200 {
+		t.Errorf("a file larger than an operation: %d", rec.Code)
+	}
 	// A mailbox's requests have a rate of their own, and leave the API's alone.
 	f.api.rate = newRateTable(1, 1, 16, time.Now)
 	taken := 0

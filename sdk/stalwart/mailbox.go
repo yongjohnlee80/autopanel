@@ -22,7 +22,7 @@ import (
 // which names the public mail host. An answer is read to mailboxAnswer and no
 // further, so a message cannot fill the reader's memory.
 
-var mailUsing = []string{"urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"}
+var mailUsing = []string{"urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission"}
 
 // mailboxAnswer bounds one answer. The HTML asked for is at most MaxHTML, and
 // what JSON makes of it can be several times as long (`\u003c` for a `<`): one
@@ -105,7 +105,8 @@ func (m *mailbox) call(ctx context.Context, method string, args map[string]any, 
 	var env struct {
 		MethodResponses [][3]json.RawMessage `json:"methodResponses"`
 	}
-	if err := json.Unmarshal(raw, &env); err != nil || len(env.MethodResponses) != 1 {
+	// A submission's answer is followed by one of what it did to the message.
+	if err := json.Unmarshal(raw, &env); err != nil || len(env.MethodResponses) == 0 {
 		return fmt.Errorf("mail: %s: an answer that is no JMAP response", method)
 	}
 	var name string
@@ -181,6 +182,10 @@ type email struct {
 	Cc            []person        `json:"cc"`
 	Bcc           []person        `json:"bcc"`
 	ReplyTo       []person        `json:"replyTo"`
+	Sender        []person        `json:"sender"`
+	MessageID     []string        `json:"messageId"`
+	References    []string        `json:"references"`
+	InReplyTo     []string        `json:"inReplyTo"`
 	Subject       *string         `json:"subject"`
 	Preview       string          `json:"preview"`
 	HasAttachment bool            `json:"hasAttachment"`
