@@ -123,6 +123,11 @@ type Reads interface {
 	Member(id int64) (Member, bool)
 	MemberNamed(name string) (Member, bool)
 	Session(hash []byte) (Session, bool)
+	// Device is a device by its ID, DeviceByHash by what is kept of its
+	// secret, and Devices are a member's, the oldest first.
+	Device(id int64) (Device, bool)
+	DeviceByHash(hash []byte) (Device, bool)
+	Devices(member int64) []Device
 }
 
 // Tx is a transaction that holds one drive.
@@ -163,6 +168,9 @@ type Tx interface {
 	// last place.
 	LockUploads()
 	TouchSession(hash []byte, at int64)
+	AddDevice(v Device) Device
+	RemoveDevice(id int64)
+	TouchDevice(id, at int64)
 	// Audit writes an entry of the audit log with the change.
 	Audit(action, subject, detail string)
 }

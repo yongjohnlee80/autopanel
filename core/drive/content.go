@@ -45,13 +45,6 @@ func TicketHash(ticket string) []byte {
 	return sum[:]
 }
 
-// signedIn reports whether who still holds the session, as the transaction
-// sees both: the session is who's, on the application host, and not over.
-func (d *Drive) signedIn(r Reads, who int64, session []byte) bool {
-	s, ok := r.Session(session)
-	return ok && who != 0 && s.User == who && active(r, who) && d.live(s, d.now())
-}
-
 // died is c made dead at a time: nothing may read it, its key is erased, it
 // counts against no drive, and its object is owed a delete.
 func died(c Content, at int64) Content {
@@ -92,7 +85,7 @@ func (d *Drive) Begin(ctx context.Context, who int64, session []byte, ask Upload
 	}
 	ticket = base64.RawURLEncoding.EncodeToString(secret)
 	err = d.change(ctx, who, owner, func(tx Tx) error {
-		if !d.signedIn(tx, who, session) {
+		if _, ok := d.stands(tx, who, Credential{Session: session}); !ok {
 			return ErrNotMember
 		}
 		target, err := d.asked(tx, who, owner, ask)
@@ -190,7 +183,10 @@ func (d *Drive) Claim(ctx context.Context, ticket string, who int64, session []b
 		c, ok := tx.ContentByTicket(hash)
 		now := d.at()
 		if !ok || c.State != Pending || now-c.Begun > int64(d.limits.Ticket.Seconds()) ||
-			c.By != who || !same(c.Session, session) || !d.signedIn(tx, who, session) {
+			c.By != who || len(session) == 0 || !same(c.Session, session) {
+			return ErrNoUpload
+		}
+		if _, ok := d.stands(tx, who, c.began()); !ok {
 			return ErrNoUpload
 		}
 		c.State, c.Attempt, c.Lease = Sending, attempt, now+int64(d.limits.Lease.Seconds())
@@ -221,18 +217,30 @@ func (d *Drive) sending(ctx context.Context, id int64, attempt []byte, fn func(t
 }
 
 // Renew keeps a sender's lease: it is alive for the lease's time from now.
-// It is answered by the content's state and nothing else: accepted while the
-// content is still being sent, refused once it is dead. A renewal is also a
-// sign of life of the session that uploads, which would otherwise go idle
-// under a long upload.
+// For a session's upload it is answered by the content's state and nothing
+// else: accepted while the content is still being sent, refused once it is
+// dead. A renewal is also a sign of life of the session that uploads, which
+// would otherwise go idle under a long upload.
+//
+// A device's upload is refused too once the device may not write: revoked,
+// ended or made read-only. No one is at a page to end what a lost device is
+// sending, so it ends here and not at the commit.
 func (d *Drive) Renew(ctx context.Context, id int64, attempt []byte) error {
 	return d.sending(ctx, id, attempt, func(tx Tx, c Content) error {
 		if c.State != Sending {
 			return ErrStopped
 		}
+		if c.Device != 0 {
+			if s, ok := d.stands(tx, c.By, c.began()); !ok || !s.Write {
+				return ErrStopped
+			}
+		}
 		now := d.at()
 		c.Lease = now + int64(d.limits.Lease.Seconds())
 		tx.SetContent(c)
+		if c.Device != 0 {
+			return nil
+		}
 		if s, ok := tx.Session(c.Session); ok && now-s.Seen >= 60 && d.live(s, d.now()) {
 			tx.TouchSession(c.Session, now)
 		}
@@ -364,15 +372,17 @@ func (d *Drive) Commit(ctx context.Context, id int64, attempt, wrapped []byte, k
 //	the folder moved                               in it, where it is now
 //	the folder in the trash or purged; the member  no place
 //	  disabled, signed out, or no longer allowed
-//	  to write there; no name free; no room
+//	  to write there; the device that sent it
+//	  revoked, read-only or bound elsewhere; no name free; no room
 func (d *Drive) target(tx Tx, c Content) (file Node, parent int64, name string, ok bool) {
 	who := c.By
-	if !d.signedIn(tx, who, c.Session) {
+	scope, ok := d.stands(tx, who, c.began())
+	if !ok || !scope.Write {
 		return Node{}, 0, "", false
 	}
 	if c.For.File != 0 {
 		if at, found := placeOf(tx, who, c.For.File); found && at.Owner == c.Owner && !at.node().IsFolder() && !at.InTrash() {
-			return at.node(), 0, "", May(who, ActAdd, at)
+			return at.node(), 0, "", scope.Holds(at) && May(who, ActAdd, at)
 		}
 	}
 	at := Place{Owner: c.Owner}
@@ -383,7 +393,7 @@ func (d *Drive) target(tx Tx, c Content) (file Node, parent int64, name string, 
 			return Node{}, 0, "", false
 		}
 	}
-	if !May(who, ActAdd, at) || d.room(tx, c.Owner, c.For.Parent) != nil {
+	if !scope.Holds(at) || !May(who, ActAdd, at) || d.room(tx, c.Owner, c.For.Parent) != nil {
 		return Node{}, 0, "", false
 	}
 	name, ok = FreeName(c.For.Name, func(fold string) bool {

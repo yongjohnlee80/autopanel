@@ -16,8 +16,8 @@ type Source struct {
 	KeyGen  int
 }
 
-// Read decides a download: whether who, in that session, may read the file
-// now, and which content it is. content is 0 at the first question. While
+// Read decides a download: whether who, by that credential, may read the
+// file now, and which content it is. content is 0 at the first question. While
 // the bytes move the same question is asked again with the content that is
 // being sent: a file whose content was replaced meanwhile is refused, for
 // what is being sent is no longer that file's.
@@ -27,14 +27,18 @@ type Source struct {
 // so: it is restored before it is read.
 //
 // Decision: docs/decisions/drive.md#who-may-do-what
-func (d *Drive) Read(ctx context.Context, who int64, session []byte, file, content int64) (out Source, err error) {
+func (d *Drive) Read(ctx context.Context, who int64, by Credential, file, content int64) (out Source, err error) {
 	err = d.store.View(ctx, func(r Reads) error {
-		if !d.signedIn(r, who, session) {
+		scope, ok := d.stands(r, who, by)
+		if !ok {
 			return ErrNotMember
 		}
 		at, err := find(r, who, file)
 		if err != nil {
 			return err
+		}
+		if !scope.Holds(at) {
+			return ErrNotFound
 		}
 		n := at.node()
 		c, ok := r.Content(n.Content)

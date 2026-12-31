@@ -92,7 +92,7 @@ func (d *Drive) outcome(ctx context.Context, who int64, hash []byte) (out Outcom
 			// Claim refuses it by the same two looks, for good: a ticket's time does
 			// not come back, nor does a session that is over.
 			out.State = OutcomeWaiting
-			if d.due(c, d.at()) || !d.signedIn(r, who, c.Session) {
+			if _, stands := d.stands(r, who, c.began()); !stands || d.due(c, d.at()) {
 				out.State = OutcomeNot
 			}
 		case Sending:
