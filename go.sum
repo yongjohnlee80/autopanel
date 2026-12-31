@@ -88,10 +88,10 @@ github.com/stretchr/testify v1.3.0/go.mod h1:M5WIy9Dh21IEIfnGCwXGc5bZfKNJtfHm1UV
 github.com/stretchr/testify v1.7.0/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
 github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
-github.com/yongjohnlee80/autodoc v0.3.18-0.20261120194437-ebdf15be2025 h1:r86HSqxTMeboXCviVGX/rlCebxq9CNQLjUtVUYkUjgk=
-github.com/yongjohnlee80/autodoc v0.3.18-0.20261120194437-ebdf15be2025/go.mod h1:6OQXo29x9JiCf0KswWXvTkqkTHfGhUkkLnGKZcEkJHA=
-github.com/yongjohnlee80/golib v0.8.65 h1:aUPkIcB8OS+UbNrNKy/bbsmkuJ7yXAZG30aPC9bDQGw=
-github.com/yongjohnlee80/golib v0.8.65/go.mod h1:iBoX77xVN23og0XTvPyE2UtqF26fF5Ohtd5AxsgF3j0=
+github.com/yongjohnlee80/autodoc v0.3.18 h1:luyf7BT+Fx5hcYNTmWxmTJb6x6LSgoPqIyLQg68+r98=
+github.com/yongjohnlee80/autodoc v0.3.18/go.mod h1:kCDu+rR044N/KZ/Ht6Xf8mRCgz9rcT0giF5w5CZU2N4=
+github.com/yongjohnlee80/golib v0.8.66 h1:Tx6utBY8QeAhIUmoJok+t39DMLDE4ezGVnzzi+VZ18k=
+github.com/yongjohnlee80/golib v0.8.66/go.mod h1:iBoX77xVN23og0XTvPyE2UtqF26fF5Ohtd5AxsgF3j0=
 github.com/zeebo/assert v1.1.0 h1:hU1L1vLTHsnO8x8c9KAR5GmM5QscxHg5RNU5z5qbUWY=
 github.com/zeebo/assert v1.1.0/go.mod h1:Pq9JiuJQpG8JLJdtkwrJESF0Foym2/D9XMU5ciN/wJ0=
 github.com/zeebo/blake3 v0.2.4 h1:KYQPkhpRtcqh0ssGYcKLG1JYvddkEA8QwCM/yBqhaZI=

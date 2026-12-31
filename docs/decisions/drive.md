@@ -463,7 +463,8 @@ the vault. The core keeps them and gives them to the drive's process; the core r
 - **The settings have a generation,** which rises at every set. The core says it with every claim,
   read and renewal, so the process asks for a new key before the old one is refused.
 - **No verb shows the secret or the drive's key,** and the audit log holds neither.
-  `drive.bucket.set` is not a browser session's: the secret is typed on the host.
+  `drive.bucket.set` is not a browser session's: the secret is given on the host, on
+  stdin (`autopanel --call drive.bucket.set -`), so that no command line holds it.
 
 **In the code:** `core/drive/bucket.go`, `core/drive/bucket_test.go`, `app/drive.go` (`driveVault`).
 
