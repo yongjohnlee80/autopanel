@@ -120,6 +120,7 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 		selectors, err := m.rotate(ctx, c, d, id, zone)
 		rows, rowsErr := m.store.DKIM(ctx, d)
 		if rowsErr == nil {
+			rows = keyRows(rows)
 			out.DKIM[d] = rows
 		}
 		// Which keys' records are wanted is named with authority only by a

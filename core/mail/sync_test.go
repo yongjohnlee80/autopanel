@@ -264,9 +264,30 @@ func TestAKeyIsWithdrawnOnlyWhenARotationThatEndedWellNamesItNoMore(t *testing.T
 	if len(sels) != 2 {
 		t.Fatalf("the domain has %d keys, want a pair", len(sels))
 	}
-	live, retired := sels[0], sels[1]
+	live := sels[0]
 	ks, err := mem(m).DKIMKeys(ctx)
 	if err != nil {
+		t.Fatal(err)
+	}
+	// A key of the pair before, retiring: at the server, its row, and its
+	// record published by a pass.
+	const retired = "ap202608r"
+	domainID := domainIDOf(t, m, "example.org") // by name: both domains hold keys of the same selectors
+	pemKey, err := newKey(provider.RSA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mem(m).AddDKIMKey(ctx, domainID, retired, provider.RSA, pemKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutDKIM(ctx, "example.org", DKIMRow{Selector: retired, Step: stepRetired, Since: m.now().Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	m.syncAll(ctx, state)
+	if got := zone.has("TXT", retired+"._domainkey.example.org"); len(got) != 1 {
+		t.Fatalf("the retiring key %s's record is published %d times before its end: want once", retired, len(got))
+	}
+	if ks, err = mem(m).DKIMKeys(ctx); err != nil {
 		t.Fatal(err)
 	}
 	for _, k := range ks { // retired as a rotation that ended well retires a key: at the server, then its row
@@ -778,6 +799,211 @@ func TestARemovedDomainOfTheHostsNameLeavesTheHostsOwn(t *testing.T) {
 		m.syncAll(ctx, state)
 	}
 	check("after two passes")
+}
+
+// TestAPairLeftHalfMadeIsMadeWhole: a rotation that stops between the two
+// keys of a pair (the mail server refuses the second) leaves one key in
+// flight. A new pair is made only when none is in flight, so no later pass
+// made the missing one, and the domain signed with the one algorithm until
+// the next rotation, 90 days on. The next pass makes the missing key.
+func TestAPairLeftHalfMadeIsMadeWhole(t *testing.T) {
+	m, _, _, state := passFixture(t)
+	ctx := context.Background()
+	added := 0
+	mem(m).Fail = func(method string) error {
+		if method != "AddDKIMKey" {
+			return nil
+		}
+		if added++; added == 2 { // the second key of the first domain's pair
+			return errors.New("the mail server would not take the key")
+		}
+		return nil
+	}
+	m.syncAll(ctx, state)
+	mem(m).Fail = nil
+	half := ""
+	for _, d := range []string{"example.net", "example.org"} {
+		if len(keysAt(t, m, d)) == 1 {
+			half = d
+		}
+	}
+	if half == "" {
+		t.Fatal("no domain was left with half a pair")
+	}
+	out := m.syncAll(ctx, state)
+	if saidOf(out, half+" DKIM") {
+		t.Fatalf("the pass after says of %s's keys: %v", half, out.Errors)
+	}
+	sels := keysAt(t, m, half)
+	letters := map[string]bool{}
+	for _, sel := range sels {
+		letters[algorithmOf(sel)] = true
+	}
+	if len(sels) != 2 || !letters["e"] || !letters["r"] {
+		t.Fatalf("%s's keys after the pass: %v; want one of each algorithm", half, sels)
+	}
+}
+
+// TestAKeyTheStoreDidNotNoteIsNoNameToTakeAgain: the mail server took a key,
+// and the store did not write its row. The next pass made the pair afresh
+// and asked for that key's selector again, as the taken selectors were read
+// from the rows alone: a second key of one name, which a mail server may
+// refuse at every pass. The selectors the server holds are taken too.
+func TestAKeyTheStoreDidNotNoteIsNoNameToTakeAgain(t *testing.T) {
+	m, st, _, state := passFixture(t)
+	ctx := context.Background()
+	refused := false
+	st.mu.Lock()
+	st.putHook = func(_ string, r DKIMRow) error { // the first key's row after its intent
+		if r.Step == stepCreated && !refused {
+			refused = true
+			return errors.New("the store does not answer")
+		}
+		return nil
+	}
+	st.mu.Unlock()
+	m.syncAll(ctx, state) // the first domain's first key: made at the server, its row still the intent
+	out := m.syncAll(ctx, state)
+	for _, d := range []string{"example.net", "example.org"} {
+		if saidOf(out, d+" DKIM") {
+			t.Fatalf("the pass after says of %s's keys: %v", d, out.Errors)
+		}
+		sels := keysAt(t, m, d)
+		seen := map[string]bool{}
+		for _, sel := range sels {
+			if seen[sel] {
+				t.Fatalf("%s holds two keys named %s: %v", d, sel, sels)
+			}
+			seen[sel] = true
+		}
+		if len(sels) != 2 {
+			t.Fatalf("%s holds the keys %v: want one pair, the key the store did not note among them", d, sels)
+		}
+	}
+}
+
+// TestAStoreThatKeepsRefusingAKeysRowGrowsNoKeys: the mail server takes each
+// key and the store refuses its row, pass after pass. Each pass made a key
+// afresh under a new name, as the one before had no row: the server's keys
+// grew by one a pass. The key it holds is taken as the rotation's, and once
+// the store takes rows the pair is made whole from it.
+func TestAStoreThatKeepsRefusingAKeysRowGrowsNoKeys(t *testing.T) {
+	m, st, _, state := passFixture(t)
+	ctx := context.Background()
+	st.mu.Lock()
+	st.putHook = func(_ string, r DKIMRow) error { // every row after a key's intent
+		if r.Step == stepCreated {
+			return errors.New("the store does not answer")
+		}
+		return nil
+	}
+	st.mu.Unlock()
+	for pass := 1; pass <= 5; pass++ {
+		m.syncAll(ctx, state)
+		for _, d := range []string{"example.net", "example.org"} {
+			if sels := keysAt(t, m, d); len(sels) != 1 {
+				t.Fatalf("after pass %d with the store refusing, %s holds the keys %v: want the one first made", pass, d, sels)
+			}
+		}
+	}
+	first := keysAt(t, m, "example.net")[0]
+	st.mu.Lock()
+	st.putHook = nil
+	st.mu.Unlock()
+	out := m.syncAll(ctx, state)
+	for _, d := range []string{"example.net", "example.org"} {
+		if saidOf(out, d+" DKIM") {
+			t.Fatalf("the pass once the store answers says of %s's keys: %v", d, out.Errors)
+		}
+		sels := keysAt(t, m, d)
+		rows, err := st.DKIM(ctx, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		letters := map[string]bool{}
+		for _, sel := range sels {
+			letters[algorithmOf(sel)] = true
+		}
+		if len(sels) != 2 || !letters["e"] || !letters["r"] || len(rows) != 2 {
+			t.Fatalf("%s once the store answers: keys %v, rows %+v; want one pair, each with its row", d, sels, rows)
+		}
+	}
+	if !slices.Contains(keysAt(t, m, "example.net"), first) {
+		t.Fatalf("the key the server took first, %s, was not the pair's", first)
+	}
+}
+
+// TestAKeyMadeByHandIsNeverTheRotations: a pending key at the server under a
+// name of AutoPanel's form, with no intent of AutoPanel's for it, is someone
+// else's. The rotation makes its pair under other names and never makes that
+// key sign, retires it or publishes its record.
+func TestAKeyMadeByHandIsNeverTheRotations(t *testing.T) {
+	m, st, _, state := passFixture(t)
+	ctx := context.Background()
+	byHand := selectorFor(m.now(), "e", nil)
+	pemKey, err := newKey(provider.Ed25519)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mem(m).AddDKIMKey(ctx, domainIDOf(t, m, "example.net"), byHand, provider.Ed25519, pemKey); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		m.syncAll(ctx, state)
+	}
+	if stage := mem(m).Stages()[byHand]; stage != provider.Pending {
+		t.Fatalf("the key made by hand, %s, is %s", byHand, stage)
+	}
+	rows, err := st.DKIM(ctx, "example.net")
+	if err != nil {
+		t.Fatal(err)
+	}
+	letters := map[string]bool{}
+	for _, r := range rows {
+		if r.Selector == byHand {
+			t.Fatalf("the key made by hand has a row of the rotation's: %+v", r)
+		}
+		letters[algorithmOf(r.Selector)] = true
+	}
+	if len(rows) != 2 || !letters["e"] || !letters["r"] {
+		t.Fatalf("the rotation's keys beside the one made by hand: %+v", rows)
+	}
+}
+
+// TestAnIntentsNameHeldAsAnotherAlgorithmIsNotTaken: the server holds the
+// name of a key AutoPanel meant to make, as another algorithm. It is not
+// taken for the key meant: the pass says so, names it, and makes it no
+// part of a pair.
+func TestAnIntentsNameHeldAsAnotherAlgorithmIsNotTaken(t *testing.T) {
+	m, st, _, state := passFixture(t)
+	ctx := context.Background()
+	sel := selectorFor(m.now(), "e", nil)
+	if err := st.PutDKIM(ctx, "example.net", DKIMRow{Selector: sel, Step: stepIntended, Since: m.now().Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	pemKey, err := newKey(provider.RSA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mem(m).AddDKIMKey(ctx, domainIDOf(t, m, "example.net"), sel, provider.RSA, pemKey); err != nil {
+		t.Fatal(err)
+	}
+	out := m.syncAll(ctx, state)
+	if !slices.ContainsFunc(out.Errors, func(e string) bool { return strings.Contains(e, "example.net DKIM") && strings.Contains(e, sel) }) {
+		t.Fatalf("the pass did not say that %s is held as another algorithm: %v", sel, out.Errors)
+	}
+	if stage := mem(m).Stages()[sel]; stage != provider.Pending {
+		t.Fatalf("the key of another algorithm, %s, is %s", sel, stage)
+	}
+	rows, err := st.DKIM(ctx, "example.net")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.Selector == sel && r.Step != stepIntended {
+			t.Fatalf("the key of another algorithm was taken: %+v", r)
+		}
+	}
 }
 
 // TestARemovalWhoseStateCannotBeReadKeepsTheHostsRecords: whether the domain
