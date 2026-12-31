@@ -406,6 +406,81 @@ func TestAPassIsForTheMailItBeganFor(t *testing.T) {
 	}
 }
 
+// TestTheLoopsPassIsForTheMailItRead: the loop reads mail's state, and a
+// pass of that state follows. Mail removed and set up again in between, on
+// another host, is another mail. The loop read the count of removals apart
+// from the state, and the pass read it again as it began: a pass of the old
+// state then carried the new mail's count, and published the old host's
+// records, and the old host in the new domains' SPF.
+//
+// The loop is held after it read the state, as it asks the vault for the
+// sealed key. Mail is removed and set up again on mail2.example.net, and
+// what the held pass did is read before any other pass runs.
+func TestTheLoopsPassIsForTheMailItRead(t *testing.T) {
+	m, st, zone, state, _, _ := twoDomainsUp(t)
+	v := m.vault.(*fakeVault)
+	reached, release := make(chan struct{}), make(chan struct{})
+	var first atomic.Bool // the loop's own read only: the removal reads the vault too, and must not wait here
+	v.mu.Lock()
+	v.onGet = func(name string) {
+		if name != sealedKey || !first.CompareAndSwap(false, true) {
+			return
+		}
+		close(reached)
+		<-release
+	}
+	v.mu.Unlock()
+	let := sync.OnceFunc(func() { close(release) })
+	defer let()
+	// One pass only: the next would be the new mail's, and would withdraw what
+	// the held pass left (withdrawRemoved). What is looked at is the held one.
+	defer func(d time.Duration) { tick = d }(tick)
+	tick = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() {
+		_ = m.Run(ctx)
+		close(ended)
+	}()
+	defer func() {
+		cancel()
+		<-ended
+	}()
+	select {
+	case <-reached:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the loop never came to its pass")
+	}
+	if _, err := m.remove(context.Background(), RemoveAsk{}); err != nil {
+		t.Fatalf("removing mail while the loop is between its read and its pass: %v", err)
+	}
+	again := State{Host: "mail2.example.net", CreatedAt: state.CreatedAt + 1, Bootstrapped: 1}
+	st.mu.Lock()
+	st.state, st.domains = &again, []string{"example.net", "example.org"}
+	st.mu.Unlock()
+	if err := v.Put(context.Background(), sealedKey, []byte(prod(m).Key)); err != nil {
+		t.Fatal(err)
+	}
+	let()
+	for deadline := time.Now().Add(5 * time.Second); m.lastSync().At == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the held pass never ended")
+		}
+	}
+	cancel()
+	<-ended
+	if got := zone.has("A", state.Host); len(got) != 0 {
+		t.Fatalf("the old host's address is published again (%v): a pass of the mail before published under the mail after", got)
+	}
+	for _, d := range []string{"example.net", "example.org"} {
+		for _, v := range zone.has("TXT", d) {
+			if strings.Contains(v, state.Host) {
+				t.Fatalf("%s's SPF names the old host: %q", d, v)
+			}
+		}
+	}
+}
+
 // TestARemovalGivenUpWhileItWaitsTakesNothingDown: a removal of mail waits for
 // a pass that is publishing, before it takes anything down, and that wait
 // cannot be given up. When whoever asked has gone by the time the pass is

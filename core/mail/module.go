@@ -958,7 +958,7 @@ func (m *Module) Run(ctx context.Context) error {
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	for {
-		st, ok, err := m.store.State(ctx)
+		st, ok, now, err := m.observe(ctx)
 		if ok {
 			m.hostName.Store(st.Host)
 		}
@@ -978,7 +978,6 @@ func (m *Module) Run(ctx context.Context) error {
 			} else {
 				m.note("ready", m.progressError("ready"))
 				m.streams(true)
-				now := m.removals()
 				if now != passedFor {
 					// Mail was removed since the last pass began: that pass was
 					// another mail's. Mail set up again in this run of the core
@@ -987,7 +986,7 @@ func (m *Module) Run(ctx context.Context) error {
 				}
 				if (time.Since(lastSync) >= syncEvery || kicked) && !m.repairs.running.Load() {
 					if _, err := m.vault.Get(ctx, sealedKey); err == nil { // the pass needs the vault open
-						m.syncAll(ctx, st)
+						m.syncFor(ctx, st, now) // the count read with st: a removal since, and it publishes nothing
 						lastSync, passedFor = time.Now(), now
 					}
 				}

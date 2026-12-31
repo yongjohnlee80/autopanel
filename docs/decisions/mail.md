@@ -237,7 +237,8 @@ left, it would be a stranger's later, when the name is someone else's.
   - a pass, to publish an owner's records. It publishes for the mail it began for: mail removed
     since, set up again or not, is another, and nothing is published for the one before. A
     pass knows it by a count of mail's removals in this run of the core, not by the new mail's
-    host and the second it was made in, which can be the same;
+    host and the second it was made in, which can be the same. The loop reads that count
+    together with mail's state, under the removal's lock, and hands the pass both;
   - a takeover (`mail.records.takeover`), which adds AutoPanel to an SPF record and notes that
     it did. Beside a removal that note was written after the drop;
   - the adding of a domain, which waits for a pass that is withdrawing what the same domain's
@@ -334,7 +335,8 @@ suite's `RemovingADomainTakesItsDKIMKeys`, `TestARemovedDomainsRecordsAreWithdra
 `TestATakeoverWritesNothingForMailThatIsRemoved`,
 `TestARowIsForgottenOnlyWhileItNamesTheRecordWithdrawn`,
 `TestADomainIsNotAddedToMailThatIsRemoved`, `TestAPassRunsAtOnceWhenMailIsSetUpAgain`,
-`TestARemovalGivenUpWhileItWaitsTakesNothingDown`, `TestAPassIsForTheMailItBeganFor`.
+`TestARemovalGivenUpWhileItWaitsTakesNothingDown`, `TestAPassIsForTheMailItBeganFor`,
+`TestTheLoopsPassIsForTheMailItRead`.
 
 ## The mail host's certificate is AutoPanel's
 

@@ -240,6 +240,7 @@ type fakeVault struct {
 	mu     sync.Mutex
 	locked bool
 	m      map[string][]byte
+	onGet  func(name string) // when set, called as a secret is asked for, before it is answered and under no lock
 }
 
 func (v *fakeVault) Put(_ context.Context, n string, b []byte) error {
@@ -252,6 +253,12 @@ func (v *fakeVault) Put(_ context.Context, n string, b []byte) error {
 	return nil
 }
 func (v *fakeVault) Get(_ context.Context, n string) ([]byte, error) {
+	v.mu.Lock()
+	hold := v.onGet
+	v.mu.Unlock()
+	if hold != nil {
+		hold(n)
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.locked {

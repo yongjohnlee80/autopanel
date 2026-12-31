@@ -77,9 +77,18 @@ func (m *Module) lastSync() Sync {
 
 // syncAll runs one pass. It needs the vault (the API key, the DNS token).
 func (m *Module) syncAll(ctx context.Context, st State) Sync {
+	return m.syncFor(ctx, st, m.removals())
+}
+
+// syncFor is a pass for the mail st is, began being the count of mail's
+// removals read together with st (observe). A removal of mail between that
+// reading and any step of the pass that publishes, and the pass publishes
+// nothing more (keepIfOurs). syncAll reads the count as it begins, which is
+// right for a caller that has just read st itself and holds nothing that
+// could let a removal in between: a test.
+func (m *Module) syncFor(ctx context.Context, st State, began uint64) Sync {
 	out := Sync{At: m.now().Unix(), Records: map[string][]RecordView{}, DKIM: map[string][]DKIMRow{}, Errors: []string{}}
 	fail := func(what string, err error) { out.Errors = append(out.Errors, what+": "+err.Error()) }
-	began := m.removals() // the mail this pass is for: one more removal, and it publishes nothing (keepIfOurs)
 	c := m.client()
 
 	cfg, _ := m.config(ctx)
@@ -184,6 +193,18 @@ func (m *Module) removals() uint64 {
 	m.dropMu.RLock()
 	defer m.dropMu.RUnlock()
 	return m.forgotten
+}
+
+// observe reads mail's state and the count of its removals together, under
+// the lock a removal holds: the count is the one of the mail the state is.
+// Read apart, a removal and a setup between the two paired the mail before
+// with the count of the mail after, and a pass of the one published under
+// the other.
+func (m *Module) observe(ctx context.Context) (State, bool, uint64, error) {
+	m.dropMu.RLock()
+	defer m.dropMu.RUnlock()
+	st, ok, err := m.store.State(ctx)
+	return st, ok, m.forgotten, err
 }
 
 // keepIfOurs keeps owner's records as a pass does, unless mail has been
