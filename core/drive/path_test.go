@@ -228,3 +228,54 @@ func TestAFolderPageByPage(t *testing.T) {
 		})
 	}
 }
+
+// Two names that differ in how an accent is composed are two names: each
+// shared file is read by the name it is listed by, whichever was made first.
+func TestEachListedNameIsItsOwnFile(t *testing.T) {
+	limits := small()
+	limits.FolderNodes, limits.DriveNodes = 50, 100
+	for engine, r := range rigs(t, limits) {
+		t.Run(engine, func(t *testing.T) {
+			r.t = t
+			ann := r.who("ann")
+			v, _ := r.device("ann", drive.NewDevice{})
+			by := drive.Credential{Device: v.ID}
+			long := strings.Repeat("\u00e9", 120) + strings.Repeat("x", 11) + ".txt" // 255 bytes
+			noEnding := strings.Repeat("n", drive.MaxName)
+			oddEnding := "a." + strings.Repeat("e", drive.MaxName-2)
+			for i, name := range []string{"caf\u00e9", "cafe\u0301", long, long, long, noEnding, noEnding, oddEnding, oddEnding} {
+				in := r.mkdir("bob", 0, "in"+strconv.Itoa(i))
+				f := r.put("bob", in, name, int64(i+1))
+				r.share("bob", f.ID, "ann", "read")
+				own := name
+				if i < 2 {
+					r.put("ann", 0, own, int64(i+1))
+				}
+			}
+			for _, folder := range []string{"Shared with me/bob", "My files"} {
+				var got []int64
+				for after := ""; ; {
+					l, err := r.d.LookAt(r.ctx, ann, by, names(folder), true, after)
+					r.must(err)
+					for _, n := range l.Nodes {
+						if len(n.Name) > drive.MaxName || !drive.ValidName(n.Name) {
+							t.Errorf("a name of %d bytes: %q", len(n.Name), n.Name)
+						}
+						s, _, err := r.d.ReadAt(r.ctx, ann, by, append(names(folder), n.Name))
+						if err != nil || s.File != n.File || s.Size != n.Size {
+							t.Errorf("%s: listed %q as %d, read %d, %v", folder, n.Name, n.File, s.File, err)
+						}
+						got = append(got, n.Size)
+					}
+					if after = l.Next; after == "" {
+						break
+					}
+				}
+				slices.Sort(got)
+				if want := map[bool]int{true: 9, false: 2}[folder != "My files"]; len(got) != want || len(slices.Compact(got)) != want {
+					t.Errorf("%s: %v", folder, got)
+				}
+			}
+		})
+	}
+}

@@ -3,7 +3,9 @@ package drive
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/text/unicode/norm"
 )
@@ -197,26 +199,30 @@ func (d *Drive) walk(r Reads, who int64, by Credential, path []string) (way, err
 func (d *Drive) step(r Reads, who int64, w way, name string) (way, bool) {
 	switch {
 	case w.top:
-		switch {
-		case sameName(name, OwnFiles):
+		switch named(name, []string{OwnFiles, SharedFiles}) {
+		case 0:
 			return way{at: Place{Owner: who}, own: true, name: OwnFiles}, true
-		case sameName(name, SharedFiles):
+		case 1:
 			return way{shared: true, name: SharedFiles}, true
 		}
 		return way{}, false
 	case w.shared:
-		for _, owner := range sharers(sharedWith(r, who, d.limits.Page)) {
-			if sameName(name, owner) {
-				return way{owner: owner, name: owner}, true
-			}
+		owners := sharers(sharedWith(r, who, d.limits.Page))
+		if i := named(name, owners); i >= 0 {
+			return way{owner: owners[i], name: owners[i]}, true
 		}
 		return way{}, false
 	case w.owner != "" && !w.node:
+		var names []string
+		var nodes []int64
 		for _, s := range sharedWith(r, who, d.limits.Page) {
-			if s.owner == w.owner && sameName(name, s.name) {
-				at, err := find(r, who, s.node.ID)
-				return way{at: at, node: true, name: s.name}, err == nil
+			if s.owner == w.owner {
+				names, nodes = append(names, s.name), append(nodes, s.node.ID)
 			}
+		}
+		if i := named(name, names); i >= 0 {
+			at, err := find(r, who, nodes[i])
+			return way{at: at, node: true, name: names[i]}, err == nil
 		}
 		return way{}, false
 	}
@@ -242,10 +248,36 @@ func (d *Drive) step(r Reads, who int64, w way, name string) (way, bool) {
 	return way{at: at, node: true, name: n.Name}, err == nil && !at.InTrash()
 }
 
-// sameName reports whether a name on a path is a name of the drive's: but for
-// case, and for how an accent is composed.
-func sameName(given, name string) bool {
-	return Fold(given) == Fold(name) || Fold(norm.NFC.String(given)) == Fold(name)
+// named is which of names a name on a path is, -1 for none: the one that is it
+// but for case, and only when there is none, the one that is it with its
+// accents composed. Two names that differ in that alone are two names, and each
+// is found by its own.
+func named(given string, names []string) int {
+	for _, fold := range []string{Fold(given), Fold(norm.NFC.String(given))} {
+		if i := slices.IndexFunc(names, func(n string) bool { return Fold(n) == fold }); i >= 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+// alias is Numbered, for a name that is made for a path and kept nowhere: no
+// longer than a name may be, since a device sends it back. What is too long is
+// cut before the number, and an ending that leaves no room goes with it.
+func alias(name string, n int) string {
+	if whole := Numbered(name, n); len(whole) <= MaxName {
+		return whole
+	}
+	tag, stem, ending := " ("+strconv.Itoa(n)+")", name, ""
+	if i := strings.LastIndexByte(name, '.'); i > 0 && len(name)-i <= MaxName/2 {
+		stem, ending = name[:i], name[i:]
+	}
+	room := MaxName - len(tag) - len(ending)
+	for len(stem) > room {
+		_, size := utf8.DecodeLastRuneInString(stem)
+		stem = stem[:len(stem)-size]
+	}
+	return stem + tag + ending
 }
 
 // share is a node other members shared with one, under the name it has among
@@ -288,7 +320,7 @@ func sharedWith(r Reads, who int64, page int) (out []share) {
 		key := func(name string) string { return s.owner + "/" + Fold(name) }
 		if given[key(s.name)] {
 			for n := 2; ; n++ {
-				name := Numbered(s.name, n)
+				name := alias(s.name, n)
 				if !given[key(name)] && !taken[s.owner][Fold(name)] {
 					out[i].name = name
 					break

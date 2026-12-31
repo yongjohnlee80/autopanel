@@ -19,6 +19,7 @@ const (
 	propfindNested = 16       // and how deep
 	propfindAnswer = 8 << 20  // what an answer may be
 	propfindAsked  = 64       // the properties a request may name
+	propfindName   = 256      // and how long a name, or its space, may be: each is said again for every resource
 )
 
 // The live properties there are. No property of a client's own is kept.
@@ -71,7 +72,7 @@ func readAsked(body io.Reader) (asked, error) {
 			case len(path) == 1 && dav && t.Name.Local == "propname":
 				out.names = true
 			case len(path) == 2 && path[1] == (xml.Name{Space: "DAV:", Local: "prop"}):
-				if out.props = append(out.props, t.Name); len(out.props) > propfindAsked {
+				if out.props = append(out.props, t.Name); len(out.props) > propfindAsked || len(t.Name.Local) > propfindName || len(t.Name.Space) > propfindName {
 					return asked{}, errBadXML
 				}
 			}
@@ -130,8 +131,8 @@ func (s *Server) propfind(w http.ResponseWriter, r *http.Request, who DeviceAsk,
 	b.WriteString(xml.Header + `<D:multistatus xmlns:D="DAV:">`)
 	response(&b, want, href(path, look.Folder), look.Spot, &look)
 	for {
-		for _, n := range look.Nodes {
-			response(&b, want, href(append(path[:len(path):len(path)], n.Name), n.Folder), n, nil)
+		if !page(&b, want, path, look.Nodes, propfindAnswer-sent) {
+			cut()
 		}
 		if look.Next == "" {
 			break
@@ -150,6 +151,19 @@ func (s *Server) propfind(w http.ResponseWriter, r *http.Request, who DeviceAsk,
 	if !write(b.String()) {
 		cut()
 	}
+}
+
+// page writes the resources of a page, and stops with false once b holds more
+// than room: it is looked at after each, so what is made past the bound is one
+// resource's part at most.
+func page(b *strings.Builder, want asked, path []string, nodes []Spot, room int) bool {
+	for _, n := range nodes {
+		response(b, want, href(append(path[:len(path):len(path)], n.Name), n.Folder), n, nil)
+		if b.Len() > room {
+			return false
+		}
+	}
+	return true
 }
 
 // response writes one resource. whole is the one the request is of, which

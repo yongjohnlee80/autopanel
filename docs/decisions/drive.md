@@ -241,8 +241,9 @@ device kept from before gives it a right.
   by every method. The right is asked of the node the path ends at, never taken from the way to it.
 - **Two shared nodes of one owner can have one name,** being in different folders. The one made first
   keeps it, and the others are numbered as a taken name is (`report (2).pdf`), past any name that is
-  there. When the first share ends, the next one has the plain name.
-- **A name is found as it was sent, then with its accents composed:** a Mac sends them apart. Case
+  there, and cut to the length a name may have. When the first share ends, the next one has the plain name.
+- **A name is found as it was sent, and only when there is none, with its accents composed:** a Mac sends
+  them apart, and two names that differ in that alone are two names. Case
   counts for nothing, as in the page.
 - **A folder is listed one level deep.** `Depth: infinity`, which is also what no `Depth` means, is refused by
   the RFC's own name for it. The core is asked a page at a time, and each page is written as it comes. A
@@ -699,7 +700,7 @@ members sign in at.
 | A list | a page of 200 |
 | A node's shares | 64 members |
 | A member's devices | 20 |
-| A `PROPFIND`'s XML | 64 KiB, 16 levels, 64 properties, no `DOCTYPE` |
+| A `PROPFIND`'s XML | 64 KiB, 16 levels, 64 properties of 256 bytes, no `DOCTYPE` |
 | Its answer | 8 MiB |
 | A path's names | 20 |
 

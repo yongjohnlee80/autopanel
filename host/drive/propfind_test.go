@@ -142,6 +142,8 @@ func TestWhatIsNoListing(t *testing.T) {
 		"a deep one":        {"/", "0", `<propfind xmlns="DAV:">` + strings.Repeat("<a>", 20) + strings.Repeat("</a>", 20) + `</propfind>`, http.StatusBadRequest},
 		"a large one":       {"/", "0", `<propfind xmlns="DAV:"><!--` + strings.Repeat("x", propfindBody) + `--></propfind>`, http.StatusBadRequest},
 		"many properties":   {"/", "0", `<propfind xmlns="DAV:"><prop>` + strings.Repeat("<a/>", 65) + `</prop></propfind>`, http.StatusBadRequest},
+		"a long space":      {"/", "0", `<propfind xmlns="DAV:"><prop><a xmlns="` + strings.Repeat("u", 257) + `"/></prop></propfind>`, http.StatusBadRequest},
+		"a long property":   {"/", "0", `<propfind xmlns="DAV:"><prop><` + strings.Repeat("a", 257) + `/></prop></propfind>`, http.StatusBadRequest},
 		"up and out":        {"/My%20files/../x", "0", "", http.StatusNotFound},
 		"up, encoded":       {"/My%20files/%2e%2e/x", "0", "", http.StatusNotFound},
 		"a slash in a name": {"/My%20files/a%2Fb", "0", "", http.StatusNotFound},
@@ -216,5 +218,34 @@ func TestAPageFitsALine(t *testing.T) {
 	path := slices.Repeat([]string{strings.Repeat("&", 255)}, deviceNames)
 	if _, err := oneLine(question{Look: &LookAsk{Path: path, After: strings.Repeat("<", 255)}}); err != nil {
 		t.Errorf("the longest path: %v", err)
+	}
+}
+
+// The most a request can have said again for each resource still ends at the
+// bound, and what is made past it is one resource's part at most.
+func TestAnAnswerIsBoundedAsItIsMade(t *testing.T) {
+	var props strings.Builder
+	for i := range propfindAsked {
+		props.WriteString("<x:p" + strconv.Itoa(i) + strings.Repeat("a", 200) + "/>")
+	}
+	body := `<propfind xmlns="DAV:" xmlns:x="` + strings.Repeat("&quot;", propfindName) + `"><prop>` + props.String() + "</prop></propfind>"
+	want, err := readAsked(strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var one, all strings.Builder
+	response(&one, want, "/n", Spot{Name: "n"}, nil)
+	nodes := slices.Repeat([]Spot{{Name: "n"}}, 200)
+	if room := 10 * one.Len(); page(&all, want, nil, nodes, room) || all.Len() > room+one.Len() {
+		t.Errorf("a page with room for %d bytes was made of %d, one resource's being %d", room, all.Len(), one.Len())
+	}
+	if all.Reset(); !page(&all, want, nil, nodes[:5], 10*one.Len()) || all.Len() != 5*one.Len() {
+		t.Errorf("a page that fits: %d bytes", all.Len())
+	}
+	c := &lookCore{look: func(q LookAsk) (Look, Status, error) {
+		return Look{Spot: Spot{Folder: true}, Nodes: nodes, Next: q.After + "x"}, OK, nil
+	}}
+	if w, cut := c.ask(t, "PROPFIND", "/", "1", body); !cut || w.Body.Len() > propfindAnswer || w.Code != http.StatusMultiStatus {
+		t.Errorf("%d, cut %v, %d bytes", w.Code, cut, w.Body.Len())
 	}
 }
