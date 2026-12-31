@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -194,24 +195,30 @@ func TestACopiedAppPasswordLeavesTheClipboard(t *testing.T) {
 	for _, copied := range []bool{true, false} {
 		h, s := openHost(t, withMail(), 160, 42)
 		signIn(t, s)
+		// The session begins just after its dialog closes, and begins clean.
+		s.WaitFor(t, "the session", func(string) bool { return onLoop(h, func() bool { return h.signedIn && !h.polling }) })
 		run(t, h, func() error {
 			h.appShown = &shownAppPassword{address: "ana@example.com", id: "1", device: "phone", secret: "the-secret"}
 			return h.p.Call("appPasswordDialog", "open")
 		})
-		want := "the person's own"
+		// What the panel puts there arrives with a frame, a moment later.
+		holds := func(want string) {
+			t.Helper()
+			s.WaitFor(t, "the clipboard to hold "+strconv.Quote(want), func(string) bool { return string(s.Backend.Clipboard()) == want })
+		}
 		if copied {
 			run(t, h, h.appPasswordCopy)
-			if got := string(s.Backend.Clipboard()); got != "the-secret" {
-				t.Fatalf("Copy put %q on the clipboard", got)
-			}
-			want = ""
+			holds("the-secret")
 		} else {
-			run(t, h, func() error { h.p.App().CopyToClipboard(want); return nil })
+			run(t, h, func() error { h.p.App().CopyToClipboard("the person's own"); return nil })
+			holds("the person's own")
 		}
 		run(t, h, func() error { h.signOut("idle"); return nil })
-		run(t, h, func() error { return nil })
-		if got := string(s.Backend.Clipboard()); got != want {
-			t.Errorf("copied %v: after the sign-out the clipboard holds %q; want %q", copied, got, want)
+		s.WaitForText(t, "Sign in to AutoPanel") // the sign-out's frame, and with it what it did to the clipboard
+		if copied {
+			holds("")
+		} else if got := string(s.Backend.Clipboard()); got != "the person's own" {
+			t.Errorf("a sign-out took %q for what the person had copied", got)
 		}
 		if onLoop(h, func() bool { return h.appShown != nil }) {
 			t.Error("the host still holds the app password")
