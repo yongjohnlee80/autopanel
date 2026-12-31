@@ -23,11 +23,11 @@ test('an address names one list or none', () => {
 test('what is offered is what the core allows', () => {
   const root = where('/drive'), inside = where('/drive/folder/3'), shared = where('/drive/shared'), trash = where('/drive/trash');
   const theirs = (write) => entry(1, { mine: false, write, owner: 'bob' });
-  assert.deepEqual(may(entry(1), root), { rename: true, move: true, trash: true, versions: true });
+  assert.deepEqual(may(entry(1), root), { rename: true, move: true, trash: true, share: true, versions: true });
   assert.equal(may(entry(1, { kind: 'folder' }), root).versions, false);
-  assert.deepEqual(may(theirs(true), inside), { rename: true, move: true, trash: false, versions: false });
-  assert.deepEqual(may(theirs(false), inside), { rename: false, move: false, trash: false, versions: false });
-  assert.deepEqual(may(theirs(true), shared), { rename: false, move: false, trash: false, versions: false });
+  assert.deepEqual(may(theirs(true), inside), { rename: true, move: true, trash: false, share: false, versions: false });
+  assert.deepEqual(may(theirs(false), inside), { rename: false, move: false, trash: false, share: false, versions: false });
+  assert.deepEqual(may(theirs(true), shared), { rename: false, move: false, trash: false, share: false, versions: false });
   assert.deepEqual(may(entry(1), trash), { restore: true, purge: true });
 });
 
