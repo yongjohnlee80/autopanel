@@ -1018,10 +1018,12 @@ func TestADomainAddedAgainStartsItsKeysAfresh(t *testing.T) {
 // keys are gone for good: nobody but the server ever held their private
 // halves. Before, the rows kept the rotation from making a pair, and the
 // domain sent mail unsigned for the ninety days a pair lasts, with nothing
-// saying so. Now a row whose key the server does not hold is forgotten at the
-// next pass, and the domain gets a pair afresh, under names not used before.
+// saying so. Now, when the server holds none of the domain's keys, each row is
+// retired at the next pass and said: its record stays published for
+// retireAfter, as a retired key's does, and then goes; and the domain gets a
+// whole pair afresh, under names not used before.
 func TestAPairWhoseKeysAreGoneIsMadeAfresh(t *testing.T) {
-	m, st, _, state := twoDomains(t)
+	m, st, zone, state := twoDomains(t)
 	ctx := context.Background()
 	m.syncAll(ctx, state)
 	rowsOf := func() []string {
@@ -1060,18 +1062,50 @@ func TestAPairWhoseKeysAreGoneIsMadeAfresh(t *testing.T) {
 		t.Fatalf("after the keys are destroyed: keys %v, rows %v; the test did not make the state it is about", got, rowsOf())
 	}
 
-	m.syncAll(ctx, state)
+	out := m.syncAll(ctx, state)
+	if !slices.ContainsFunc(out.Errors, func(e string) bool {
+		return strings.HasPrefix(e, "example.org DKIM") && strings.Contains(e, "holds none of the domain's keys")
+	}) {
+		t.Fatalf("the pass did not say the keys were forgotten: %v", out.Errors)
+	}
 	again := sorted(keysOf(t, m, "example.org"))
-	if len(again) != 2 || !slices.Equal(again, rowsOf()) {
-		t.Fatalf("after the next pass: keys %v, rows %v; want a pair afresh, each row a key the server holds", again, rowsOf())
+	if len(again) != 2 || algorithmOf(again[0]) == algorithmOf(again[1]) {
+		t.Fatalf("after the next pass: keys %v; want a whole pair afresh, one of each algorithm", again)
 	}
 	for _, s := range again {
 		if slices.Contains(first, s) {
 			t.Fatalf("the selector %s is used again: a resolver may still hold the old key under it", s)
 		}
 	}
+	rows, err := st.DKIM(ctx, "example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if slices.Contains(first, r.Selector) != (r.Step == stepRetired) {
+			t.Fatalf("after the next pass: %+v; want the old keys retired and only them", rows)
+		}
+	}
+	for _, sel := range first {
+		if got := zone.has("TXT", sel+"._domainkey.example.org"); len(got) != 1 {
+			t.Fatalf("the retired key %s's record: %v; want it kept for its week", sel, got)
+		}
+	}
 	if got := sorted(keysOf(t, m, "example.net")); !slices.Equal(got, other) {
 		t.Fatalf("the other domain's keys: %v, were %v", got, other)
+	}
+
+	// Its week over, the retired keys' records go, and their rows.
+	later := time.Now().Add(retireAfter + time.Hour)
+	m.now = func() time.Time { return later }
+	m.syncAll(ctx, state)
+	for _, sel := range first {
+		if got := zone.has("TXT", sel+"._domainkey.example.org"); len(got) != 0 {
+			t.Fatalf("the retired key %s's record after its week: %v", sel, got)
+		}
+	}
+	if got := rowsOf(); !slices.Equal(got, again) {
+		t.Fatalf("the rows after the week: %v; want the new pair's, %v", got, again)
 	}
 }
 
@@ -1508,4 +1542,54 @@ func TestMailIsRemovedWithItsRecordsLeftWhenItIsToldTo(t *testing.T) {
 			t.Fatalf("%d records are published still", got)
 		}
 	})
+}
+
+// TestAListShortOfAKeyForgetsNothing: the mail server's list of keys holds
+// some of a domain's keys and not one of them. A short list is no word that
+// the key is gone: the row stays as it is, its record stays published, no key
+// is made in its place, and the pass says which key was not listed.
+func TestAListShortOfAKeyForgetsNothing(t *testing.T) {
+	m, st, zone, state := twoDomains(t)
+	ctx := context.Background()
+	m.syncAll(ctx, state)
+	keys := keysOf(t, m, "example.org")
+	if len(keys) != 2 {
+		t.Fatalf("the first pair: %v", keys)
+	}
+	before, err := st.DKIM(ctx, "example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := keys[0]
+	org := domainIDOf(t, m, "example.org")
+	ks, err := mem(m).DKIMKeys(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range ks {
+		if k.DomainID == org && k.Selector == gone {
+			if err := mem(m).RemoveDKIMKey(ctx, k.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	out := m.syncAll(ctx, state)
+	if !slices.ContainsFunc(out.Errors, func(e string) bool {
+		return strings.HasPrefix(e, "example.org DKIM") && strings.Contains(e, "does not list the key "+gone)
+	}) {
+		t.Fatalf("the pass did not say the key was not listed: %v", out.Errors)
+	}
+	after, err := st.DKIM(ctx, "example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(after, before) {
+		t.Fatalf("the rows after a short list: %+v, were %+v", after, before)
+	}
+	if got := keysOf(t, m, "example.org"); len(got) != 1 {
+		t.Fatalf("the keys after a short list: %v; want no key made in the missing one's place", got)
+	}
+	if got := zone.has("TXT", gone+"._domainkey.example.org"); len(got) != 1 {
+		t.Fatalf("the record of the key not listed: %v; want it kept", got)
+	}
 }

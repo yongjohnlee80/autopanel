@@ -127,7 +127,7 @@ func (m *Module) syncFor(ctx context.Context, st State, began uint64) Sync {
 			fail(d, err)
 			continue
 		}
-		selectors, err := m.rotate(ctx, c, d, id, zone)
+		selectors, err := m.rotateSaying(ctx, c, d, id, zone, func(e error) { fail(d+" DKIM", e) })
 		rows, rowsErr := m.store.DKIM(ctx, d)
 		if rowsErr == nil {
 			rows = keyRows(rows)

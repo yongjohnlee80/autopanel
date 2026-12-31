@@ -111,6 +111,12 @@ func selectorFor(now time.Time, suffix string, taken map[string]bool) string {
 // rotate moves one domain's keys along their rotation, and answers the
 // selectors whose records the zone must hold now.
 func (m *Module) rotate(ctx context.Context, c provider.Server, domain, domainID string, zone []Record) ([]string, error) {
+	return m.rotateSaying(ctx, c, domain, domainID, zone, func(error) {})
+}
+
+// rotateSaying is rotate, saying through say what an owner should know of
+// it that is no failure: a key forgotten, or one the server does not list.
+func (m *Module) rotateSaying(ctx context.Context, c provider.Server, domain, domainID string, zone []Record, say func(error)) ([]string, error) {
 	rows, err := m.store.DKIM(ctx, domain)
 	if err != nil {
 		return nil, err
@@ -134,25 +140,33 @@ func (m *Module) rotate(ctx context.Context, c provider.Server, domain, domainID
 	}
 	now := m.now()
 	by := map[string][]DKIMRow{}
-	// A row whose key the mail server does not hold stands for a key that is
-	// gone: a removal that destroyed the domain's keys and then failed, or a
-	// row an older removal left. It will never sign, and while it is counted
-	// no pair is made. So it is forgotten, and the domain gets a pair afresh.
-	// Its selector stays taken: a resolver may still hold the old key under it.
-	// An intent's row names a key that may not be made yet: it is never one.
-	kept := rows[:0:0]
-	for _, r := range rows {
-		taken[r.Selector] = true
-		if _, ok := keyID[r.Selector]; ok || r.Step == stepIntended {
-			kept = append(kept, r)
-			continue
+	// A row whose key the mail server does not hold. Only a list with none
+	// of the domain's keys says with authority that they are gone (a removal
+	// that destroyed them and then failed, or rows an older removal left); a
+	// list with some of them may be short of one, and forgets nothing.
+	// Forgetting is no withdrawal: each such row is retired, as a rotation
+	// retires a key, so its record stays published for retireAfter and then
+	// goes, and the domain gets a pair afresh, under names not used before.
+	// An intent's row, and one retired already, are left as they are.
+	if len(held) == 0 {
+		for i, r := range rows {
+			if r.Step == stepIntended || r.Step == stepRetired {
+				continue
+			}
+			r.Step, r.Since = stepRetired, now.Unix()
+			if err := m.store.PutDKIM(ctx, domain, r); err != nil {
+				return nil, err
+			}
+			rows[i] = r
+			say(fmt.Errorf("the mail server holds none of the domain's keys: the key %s is retired, its record kept for %s, and a new pair is made", r.Selector, retireAfter))
 		}
-		if err := m.store.DeleteDKIM(ctx, domain, r.Selector); err != nil {
-			return nil, err
+	} else {
+		for _, r := range rows {
+			if _, ok := held[r.Selector]; !ok && r.Step != stepIntended && r.Step != stepRetired {
+				say(fmt.Errorf("the mail server does not list the key %s; it is kept, as the server lists the domain's other keys", r.Selector))
+			}
 		}
-		m.log.Warn("mail: a DKIM key the mail server no longer holds is forgotten, and the domain gets a new pair", "domain", domain, "selector", r.Selector)
 	}
-	rows = kept
 	for _, r := range rows {
 		by[r.Step] = append(by[r.Step], r)
 		taken[r.Selector] = true
