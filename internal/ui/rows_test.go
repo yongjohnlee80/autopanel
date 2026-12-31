@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -478,4 +479,52 @@ func TestARefusedResetChangesNothing(t *testing.T) {
 	if !onLoop(h, func() bool { return h.rowDragged["rowTwo"] }) {
 		t.Error("a refused Reset forgot the border moved by hand")
 	}
+}
+
+// TestASessionLeavesNoMailBehind: what one session read of mail is gone from
+// the panels and the widget when it ends, and stays gone for a next one that
+// may not read it, under the same name too. The widget shown by itself is back
+// in the dock.
+func TestASessionLeavesNoMailBehind(t *testing.T) {
+	f := withMail()
+	f.mail.queue = mail.QueueView{Waiting: 1, Failing: 1, Sample: []mail.QueuedView{{From: "ana@example.com", To: "bob@slow.example", Attempts: 5}}}
+	c := &deniedMail{fakeClient: f}
+	h, s := openHost(t, c, 170, 56)
+	signIn(t, s)
+	one, two := "Host,Stacks,Certificates", "Network,Traffic,Ports"
+	waitRows(t, s, one, two, "Activity,Mail")
+	s.WaitForText(t, "ana@exam")
+	left := func() (n int) {
+		return onLoop(h, func() int {
+			m := &h.mail
+			return m.domains.Len() + m.records.Len() + m.accounts.Len() + m.apps.Len() + h.wid.mailQueue.Len() + len(m.domainList) + len(m.accountList)
+		})
+	}
+	s.WaitFor(t, "mail's lists read", func(string) bool { return left() > 3 })
+
+	c.denied.Store(true)
+	run(t, h, func() error { h.signOut("idle"); return nil })
+	if n := left(); n != 0 {
+		t.Errorf("%d rows of mail are left after the sign-out", n)
+	}
+	signIn(t, s)
+	waitRows(t, s, one, two, "Activity")
+	time.Sleep(200 * time.Millisecond) // the refused reads answer
+	if n := left(); n != 0 || onLoop(h, func() bool { return h.mail.statusRead || h.mailWidgetDue }) {
+		t.Errorf("a session that may not read mail has %d rows of it", n)
+	}
+	waitRows(t, s, one, two, "Activity")
+}
+
+// deniedMail is a daemon that refuses to say anything of mail once denied.
+type deniedMail struct {
+	*fakeClient
+	denied atomic.Bool
+}
+
+func (c *deniedMail) MailStatus(ctx context.Context) (mail.Status, error) {
+	if c.denied.Load() {
+		return mail.Status{}, errors.New("this account may not do that")
+	}
+	return c.fakeClient.MailStatus(ctx)
 }

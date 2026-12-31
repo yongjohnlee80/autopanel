@@ -195,7 +195,7 @@ func (h *host) resetLayout() error {
 			return
 		}
 		h.hideAway()
-		h.mailWidgetAsked = h.mailWidgetDue
+		h.mailWidgetByHand, h.mailWidgetOffered = false, h.mailWidgetDue
 		if h.mailWidgetDue {
 			_ = h.p.Call(mailWidgetID, "toggle")
 			h.tidyRows()
@@ -297,10 +297,10 @@ func (h *host) mailSaid(st mail.Status) {
 		return
 	}
 	h.mailWidgetDue = mailIsSetUp(st)
-	if h.mailWidgetAsked || !h.mailWidgetDue {
+	if h.mailWidgetByHand || h.mailWidgetOffered || !h.mailWidgetDue {
 		return
 	}
-	h.mailWidgetAsked = true
+	h.mailWidgetOffered = true
 	if !h.hidden(mailWidgetID) || h.p.Call(mailWidgetID, "toggle") != nil {
 		return
 	}
@@ -382,7 +382,7 @@ func (h *host) toggleWidget(w widgetSpec) error {
 		return err
 	}
 	if w.id == mailWidgetID {
-		h.mailWidgetAsked = true
+		h.mailWidgetByHand = true
 	}
 	h.tidyRows()
 	h.refreshDock()

@@ -541,7 +541,7 @@ func (h *host) poll() {
 	// The Mail widget hidden and not yet offered: whether mail is set up now,
 	// from here or by anyone else. Its queue is read only while it is shown.
 	session := h.session
-	wantMailState := !wantMail && !h.mailWidgetAsked && time.Since(h.mailAskedAt) >= h.mailEvery
+	wantMailState := !wantMail && !h.mailWidgetByHand && !h.mailWidgetOffered && time.Since(h.mailAskedAt) >= h.mailEvery
 	var (
 		mailState                                         mail.Status
 		mailStateErr                                      error

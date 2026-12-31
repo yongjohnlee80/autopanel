@@ -134,19 +134,17 @@ func (h *host) checkIdle() {
 }
 
 // newSession begins user's session. An answer asked for in an earlier one is
-// dropped when it comes (host.session), and what was known of mail with it is
-// forgotten: the role may be another, under the same name too. What a person
-// chose by hand for the Mail widget stands for the same person signing in
-// again; for another, the widget is back in the dock.
+// dropped when it comes (host.session), and what an earlier one read of mail
+// is gone, from the screen too: the role may be another, under the same name.
+// The Mail widget shown by itself goes back to the dock until this session is
+// told that mail is set up. Shown or hidden by hand, it stays so for the same
+// person signing in again.
 func (h *host) newSession(user string) {
 	h.session++
-	h.mailWidgetDue, h.mailAskedAt = false, time.Time{}
-	h.wid.mailStatus, h.wid.mailQueued, h.wid.mailAllowed, h.wid.mailErr, h.wid.mailReadAt = nil, nil, false, nil, time.Time{}
-	if user == h.me.User {
-		return
-	}
-	h.mailWidgetAsked = false
-	if !h.hidden(mailWidgetID) && h.p.Call(mailWidgetID, "toggle") == nil {
+	h.forgetMail()
+	h.mailWidgetOffered = false
+	h.mailWidgetByHand = h.mailWidgetByHand && user == h.me.User
+	if !h.mailWidgetByHand && !h.hidden(mailWidgetID) && h.p.Call(mailWidgetID, "toggle") == nil {
 		h.tidyRows()
 		h.refreshDock()
 	}
@@ -157,6 +155,7 @@ func (h *host) newSession(user string) {
 func (h *host) signOut(why string) {
 	h.signedIn = false
 	h.session++
+	h.forgetMail()
 	// a secret shown once leaves the screen with its person
 	_ = h.p.Call("totpDialog", "close")
 	_ = h.p.Call("onceDialog", "close")

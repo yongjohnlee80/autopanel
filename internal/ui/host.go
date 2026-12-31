@@ -76,9 +76,11 @@ type host struct {
 	// rowDragged are the rows a border was moved in by hand: their widths are
 	// no longer set by what is shown.
 	rowDragged map[string]bool
-	// mailWidgetAsked: the Mail widget was shown by itself, or shown or hidden
-	// by hand; it is not shown by itself again.
-	mailWidgetAsked bool
+	// mailWidgetByHand: the person showed or hid the Mail widget, so it is not
+	// shown by itself until Reset the layout.
+	mailWidgetByHand bool
+	// mailWidgetOffered: it was shown by itself in this session.
+	mailWidgetOffered bool
 	// mailWidgetDue: mail was set up when the daemon last said, to this login.
 	mailWidgetDue bool
 	// mailAskedAt is when mail's state was last read for the hidden widget.

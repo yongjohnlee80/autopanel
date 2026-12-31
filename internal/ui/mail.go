@@ -190,6 +190,22 @@ func (h *host) loadMail() {
 	})
 }
 
+// forgetMail drops what was read of mail, and empties the Mail panels and the
+// widget with it. The panels' lists are the models on screen, so they are
+// emptied and not replaced.
+func (h *host) forgetMail() {
+	old, m := h.mail, newMailPanes()
+	m.domains, m.records, m.accounts, m.apps, m.server, m.dns = old.domains, old.records, old.accounts, old.apps, old.server, old.dns
+	h.mail = m
+	m.apps.Reset(nil)
+	m.dns.Reset(nil)
+	_ = h.p.SetMany(map[string]any{"App.mailAppPasswordsTitle": "", "App.dnsIntro": "", "App.dnsDetail": "", "App.dnsNote": "", "App.dnsNoteShown": false})
+	h.renderMail()
+	h.mailWidgetDue, h.mailAskedAt = false, time.Time{}
+	h.wid.mailStatus, h.wid.mailQueued, h.wid.mailAllowed, h.wid.mailErr, h.wid.mailReadAt = nil, nil, false, nil, time.Time{}
+	h.renderMailWidget()
+}
+
 // pairJoins puts each join beside its account, or by itself. A join is an
 // account's only when that account's own row names it, by the join's id: the
 // daemon put the id there from one look at the mail server. The accounts and
