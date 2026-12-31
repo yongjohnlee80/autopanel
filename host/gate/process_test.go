@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"math/big"
+	mrand "math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -270,12 +271,49 @@ func (c *fakeConn) Call(ctx context.Context, verb string, param any, out any) er
 
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	lo := ephemeralLow()
+	handedOut.Lock()
+	defer handedOut.Unlock()
+	for range 1000 {
+		port := 10000 + mrand.IntN(lo-10000)
+		if handedOut.ports[port] {
+			continue
+		}
+		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err != nil {
+			continue
+		}
+		addr := ln.Addr().String()
+		ln.Close()
+		handedOut.ports[port] = true
+		return addr
 	}
-	defer ln.Close()
-	return ln.Addr().String()
+	t.Fatal("no free loopback port below the ephemeral range")
+	return ""
+}
+
+// handedOut are the ports freeAddr gave in this run: none is given twice.
+var handedOut = struct {
+	sync.Mutex
+	ports map[int]bool
+}{ports: map[int]bool{}}
+
+// ephemeralLow is the first port of the system's ephemeral range, which a
+// listener asking for port 0 and an outgoing connection are given ports from.
+// freeAddr's ports are below it: a port of that range, closed again, could be
+// given at once to the next listener asking for port 0 (a test's own backend,
+// made right after) before the test binds it, about one time in some
+// thousands, and the test's stream then had no port and its probe reached the
+// backend. A port below the range is never given so.
+func ephemeralLow() int {
+	if b, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range"); err == nil {
+		if f := strings.Fields(string(b)); len(f) == 2 {
+			if lo, err := strconv.Atoi(f[0]); err == nil && lo > 11000 {
+				return lo
+			}
+		}
+	}
+	return 32768
 }
 
 // get asks the gate's TLS listener for path as name, on a new connection, so
@@ -712,5 +750,30 @@ func TestAFullAPIDoesNotHoldUpTheSites(t *testing.T) {
 		if n != apiAnswer {
 			t.Fatalf("a call at the answer's limit came back as %d bytes; want %d", n, apiAnswer)
 		}
+	}
+}
+
+// TestFreeAddrIsBelowTheEphemeralRange: freeAddr's ports are never ones a
+// listener asking for port 0 can be given, nor given twice.
+func TestFreeAddrIsBelowTheEphemeralRange(t *testing.T) {
+	lo, seen := ephemeralLow(), map[string]bool{}
+	for range 200 {
+		addr := freeAddr(t)
+		_, port, _ := net.SplitHostPort(addr)
+		if p, _ := strconv.Atoi(port); p >= lo || p < 10000 {
+			t.Fatalf("freeAddr gave %s: in the ephemeral range, from %d", addr, lo)
+		}
+		if seen[addr] {
+			t.Fatalf("freeAddr gave %s twice", addr)
+		}
+		seen[addr] = true
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ln.Addr().String() == addr {
+			t.Fatalf("a listener asking for port 0 was given freeAddr's %s", addr)
+		}
+		ln.Close()
 	}
 }

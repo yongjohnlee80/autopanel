@@ -77,6 +77,18 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      # A branch is compared with the commit it left main at, not with main as
+      # it is now. Against main's newest commit, a branch that is behind it is
+      # blamed for what main did since: each of main's later commits reads as
+      # the branch's own change, backwards (its new files deleted, its new
+      # tests gone). A branch that is up to date is compared with the same
+      # commit either way. It is kept under a name of its own: a name the job
+      # already sets is not this step's to change.
+      - name: the base is where the branch left main
+        run: |
+          left=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
+          echo "main is $BASE_SHA; the branch left it at $left"
+          echo "COVER_BASE=$left" >> "$GITHUB_ENV"
       - name: schema for the PostgreSQL tests
         run: |
           PGPASSWORD=ci-only-not-a-secret psql -h localhost -U postgres -d autopanel_test -c 'CREATE SCHEMA autopanel'
@@ -89,7 +101,8 @@ jobs:
           AUTOPANEL_TEST_POSTGRES_DSN: postgres://postgres:ci-only-not-a-secret@localhost:5432/autopanel_test?sslmode=disable&search_path=autopanel_base
         run: |
           PGPASSWORD=ci-only-not-a-secret psql -h localhost -U postgres -d autopanel_test -c 'CREATE SCHEMA autopanel_base'
-          git worktree add --detach "$RUNNER_TEMP/coverage-base" "$BASE_SHA"
+          echo "the base is $COVER_BASE"
+          git worktree add --detach "$RUNNER_TEMP/coverage-base" "$COVER_BASE"
           cd "$RUNNER_TEMP/coverage-base"
           go test -count=1 -p 1 -covermode=atomic -coverpkg=./... -coverprofile="$RUNNER_TEMP/coverage-base.out" ./...
       - name: coverage policy
@@ -98,7 +111,7 @@ jobs:
           go run github.com/yongjohnlee80/golib/cmd/covercheck \
             --base-profile "$RUNNER_TEMP/coverage-base.out" \
             --head-profile "$RUNNER_TEMP/coverage-head.out" \
-            --base-ref "$BASE_SHA" \
+            --base-ref "$COVER_BASE" \
             --head-ref "$HEAD_SHA" \
             --minimum-changed 70 \
             --maximum-total-regression 1 \
