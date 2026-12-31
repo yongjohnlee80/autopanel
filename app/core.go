@@ -294,8 +294,9 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	if err := svcs.Settle(ctx); err != nil {
 		log.Warn("services: settling what an import left", "err", err)
 	}
+	page := &mailPage{} // the mail page's process; what it follows is set below, before mail's module runs
 	mailMod := mail.NewModule(st.Mail(), mailVault{st: st, vault: vault}, st.Domains(), svcs,
-		hostmail.New(cfg.Stacks, cfg.Services, cfg.GateUser), stalwart.Product{}, switchStreams(streams), log) // the one mail server: the only place that names it
+		hostmail.New(cfg.Stacks, cfg.Services, cfg.GateUser), stalwart.Product{}, func(on bool) { switchStreams(streams)(on); page.look(ctx) }, log) // the one mail server: the only place that names it
 	svcs.SetGuard(mailMod) // the stack named mail is AutoPanel's, and so are its loopback ports
 	gm.SetDomainUsers(mailMod)
 	mailMod.SetDNS(mailDNS{st: st, vault: vault})
@@ -404,7 +405,10 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 		keepSiteUnit(ctx, st.Sites().Sites, apiMod.appHosts, log)
 		return nil
 	}, func(h string) bool { return table.Holds(h) || mailMod.IsHost(h) || apiMod.IsHost(h) })
-	apiMod.hosted = func(ctx context.Context) { keepSiteUnit(ctx, st.Sites().Sites, apiMod.appHosts, log) }
+	apiMod.hosted = func(ctx context.Context) {
+		keepSiteUnit(ctx, st.Sites().Sites, apiMod.appHosts, log)
+		page.look(ctx)
+	}
 	// Held documents: the serving process asks on a socket of its own; a
 	// member is known by the app host's session, found valid at each question.
 	siteMod.SetReaders(siteReaders(apiMod))
@@ -413,6 +417,14 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 		return fmt.Errorf("the site's auth socket: %w", err)
 	}
 	keepSiteUnit(ctx, st.Sites().Sites, apiMod.appHosts, log)
+	// The mail page: its process asks whose mailbox a request is for, on a
+	// socket of its own.
+	page.wanted = func(ctx context.Context) (bool, error) { return mailPageWanted(ctx, st.Mail().State, apiMod) }
+	page.keeper = keepMailUnit(page.wanted, log)
+	if err := serveMailCore(ctx, mailCore{api: apiMod, mail: mailMod, log: log}, log); err != nil {
+		return fmt.Errorf("the mail page's socket: %w", err)
+	}
+	page.keeper.follow(ctx) // after its socket is there to be asked
 	// The drive: its folders, shares and quotas, and the life of an upload.
 	// It is off until an administrator turns it on.
 	drives := coredrive.New(st.Drives(), coredrive.DefaultLimits(), driveSessionLive)

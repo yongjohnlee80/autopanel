@@ -47,6 +47,8 @@ const usage = `usage:
   autopanel --site                  serve the sites' pages, read-only, on a unix socket for the gate
   autopanel --drive                 move and encrypt the drive's files, on a unix socket for the gate; asks the core
                                     for every right, and for the bucket and the key
+  autopanel --mail                  answer the mail page: one member's mailbox at a time, on a unix socket for the
+                                    gate; asks the core for each request whose it is
   autopanel --drive-check           try the bucket whose settings are on standard input (the core runs it)
   autopanel --site-build            in the site kit's container: render the bodies, then build the pages
   autopanel --site-kit              print the image a site is built in (its name by digest), or nothing
@@ -119,6 +121,12 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	case "--drive":
 		if err := DriveProcess(log); err != nil {
 			log.Error("autopanel drive stopped", "err", err)
+			return 1
+		}
+		return 0
+	case "--mail":
+		if err := MailProcess(log); err != nil {
+			log.Error("autopanel mail stopped", "err", err)
 			return 1
 		}
 		return 0

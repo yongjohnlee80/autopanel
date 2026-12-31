@@ -1,0 +1,59 @@
+# AutoPanel's mail page: it reads a member's mailbox for the gate. It decides
+# nothing: for each request it asks the core whose mailbox it is, on a socket
+# only its user reaches, and is given that mailbox's app password for that
+# request. It keeps none, and writes nothing. The core starts it once mail is
+# set up and the applications have a host (docs/decisions/mail.md).
+#
+# Its socket's directory belongs to the gate's group (autopanel), mode 2750, as
+# the site's does. This process is never in the gate's group.
+[Unit]
+Description=AutoPanel mail page (reads a member's mailbox for the gate)
+After=autopanel-core.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=autopanel-mail
+Group=autopanel-mail
+ExecStart=/usr/local/bin/autopanel --mail
+Restart=always
+RestartSec=2s
+ExecStartPre=+/usr/bin/install -d -m 2750 -o autopanel-mail -g autopanel /run/autopanel-mail
+ReadWritePaths=-/run/autopanel-mail
+Environment=AUTOPANEL_MAIL_SOCKET=/run/autopanel-mail/mail.sock
+Environment=AUTOPANEL_MAIL_AUTH_SOCKET=/run/autopanel-mail-auth/auth.sock
+Environment=GOMEMLIMIT=40MiB
+MemoryMax=64M
+MemorySwapMax=0
+LimitNOFILE=1024
+LimitCORE=0
+TasksMax=64
+UMask=0077
+InaccessiblePaths=-/var/lib/autopanel -/etc/autopanel -/run/autopanel-core -/run/autopanel-link -/var/lib/autopanel-services -/var/lib/autopanel-site
+# The mail server, on loopback, and nothing else.
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1
+CapabilityBoundingSet=
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources

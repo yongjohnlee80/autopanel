@@ -152,6 +152,9 @@ func (h *Host) Forwarder(ctx context.Context, container string) (string, error) 
 	return "", ErrNoForwarder
 }
 
+// PageUser is the user the mail page's process runs as.
+const PageUser = "autopanel-mail"
+
 func (h *Host) loopback(stackUID int) (Loopback, error) {
 	if h.GateUser == "" {
 		return Loopback{}, errors.New("mail: the gate runs as no user of its own here; the loopback rule needs one")
@@ -164,8 +167,17 @@ func (h *Host) loopback(stackUID int) (Loopback, error) {
 	if err != nil {
 		return Loopback{}, err
 	}
-	return Loopback{Root: h.Root, GateUser: h.GateUser, GateUID: gateUID, StackUID: stackUID,
-		Forwarded: coremail.LoopbackPorts(), Manage: coremail.ManagePort}, nil
+	l := Loopback{Root: h.Root, GateUser: h.GateUser, GateUID: gateUID, StackUID: stackUID,
+		Forwarded: coremail.LoopbackPorts(), Manage: coremail.ManagePort}
+	// A host whose installer has not made the mail page's user yet has no mail
+	// page, and the port is root's alone.
+	if p, err := user.Lookup(PageUser); err == nil {
+		if l.PageUID, err = strconv.Atoi(p.Uid); err != nil {
+			return Loopback{}, err
+		}
+		l.PageUser = PageUser
+	}
+	return l, nil
 }
 
 // InstallLoopback writes the loopback rule, its unit and drop-in, and loads it.

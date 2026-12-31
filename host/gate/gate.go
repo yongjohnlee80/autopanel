@@ -139,7 +139,13 @@ func SetSiteSocket(path string) { siteTransport.set(path) }
 // socket, as the core says it (Hello.DriveSocket).
 func SetDriveSocket(path string) { driveTransport.set(path) }
 
+// SetMailSocket is where the mailbox's paths are served from: the mail page's
+// process's socket, as the core says it (Hello.MailSocket).
+func SetMailSocket(path string) { mailTransport.set(path) }
+
 var errNoDrive = errors.New("gate: this host has no drive")
+
+var errNoMail = errors.New("gate: this host has no mail page")
 
 var errNoSite = errors.New("gate: this host serves no site")
 

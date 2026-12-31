@@ -1,0 +1,434 @@
+package stalwart
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yongjohnlee80/autopanel/core/mail/provider"
+)
+
+// fakeMailbox answers each method with what a test gives it, and keeps what
+// was asked.
+func fakeMailbox(t *testing.T, answer func(method string, args map[string]any) any) (provider.Mailbox, *[]map[string]any) {
+	t.Helper()
+	var asked []map[string]any
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, p, _ := r.BasicAuth(); u != "ana@example.net" || p != "app_secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.Method == http.MethodGet {
+			asked = append(asked, map[string]any{"path": r.URL.EscapedPath()})
+			_, _ = io.WriteString(w, "the bytes")
+			return
+		}
+		var q struct {
+			MethodCalls [][3]json.RawMessage `json:"methodCalls"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		var method string
+		args := map[string]any{}
+		_ = json.Unmarshal(q.MethodCalls[0][0], &method)
+		_ = json.Unmarshal(q.MethodCalls[0][1], &args)
+		args["method"] = method
+		asked = append(asked, args)
+		_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": []any{[]any{method, answer(method, args), "c"}}})
+	}))
+	t.Cleanup(ts.Close)
+	return Product{}.Mailbox(ts.URL, "acc", "ana@example.net", "app_secret"), &asked
+}
+
+func part(id, kind string) map[string]any {
+	return map[string]any{"partId": id, "blobId": "blob" + id, "type": kind, "size": 3, "name": nil}
+}
+
+// TestEveryCallIsOfTheMailboxsOwnAccount: whatever is asked, the account is the
+// one the reader was made for, and an id that is no id is sent nowhere.
+func TestEveryCallIsOfTheMailboxsOwnAccount(t *testing.T) {
+	ctx := context.Background()
+	m, asked := fakeMailbox(t, func(method string, args map[string]any) any {
+		if method == "Email/query" {
+			return map[string]any{"ids": []string{"b", "a", "gone"}, "total": 9}
+		}
+		return map[string]any{"list": []any{
+			map[string]any{"id": "a", "blobId": "raw", "attachments": []any{part("1", "text/plain")}, "keywords": map[string]bool{"$seen": true}},
+			map[string]any{"id": "b"}}}
+	})
+	if _, err := m.Folders(ctx); err != nil {
+		t.Fatal(err)
+	}
+	p, err := m.List(ctx, "inbox", "words", 50)
+	if err != nil || p.Total != 9 || len(p.Messages) != 2 || p.Messages[0].ID != "b" || p.Messages[1].ID != "a" || !p.Messages[1].Seen {
+		t.Fatalf("the page: %+v, %v; want b then a, in the query's order", p, err)
+	}
+	for _, a := range *asked {
+		if a["accountId"] != "acc" {
+			t.Errorf("asked of another account: %v", a)
+		}
+	}
+	n := len(*asked)
+	for _, id := range []string{"", "../x", "a b", "a/b", strings.Repeat("a", 256), "a\n"} {
+		if _, err := m.Message(ctx, id); !errors.Is(err, provider.ErrNoMessage) {
+			t.Errorf("Message(%q): %v", id, err)
+		}
+		if _, _, err := m.File(ctx, id, 0); !errors.Is(err, provider.ErrNoMessage) {
+			t.Errorf("File(%q): %v", id, err)
+		}
+		if _, err := m.List(ctx, id, "", 0); id != "" && !errors.Is(err, provider.ErrNoMessage) {
+			t.Errorf("List(%q): %v", id, err)
+		}
+	}
+	if len(*asked) != n+2 { // List of folder "" is every folder's
+		t.Errorf("an id that is none was sent on: %v", (*asked)[n:])
+	}
+}
+
+// TestAMessagesBodyIsBoundedHoweverManyPartsItHas: the length asked is shared
+// among a message's parts, at most MaxBodyParts are taken, and a server that
+// answers more is not believed.
+func TestAMessagesBodyIsBoundedHoweverManyPartsItHas(t *testing.T) {
+	ctx := context.Background()
+	for _, n := range []int{1, 3, 200} {
+		var parts []any
+		values := map[string]any{}
+		for i := range n {
+			id := fmt.Sprint(i)
+			parts = append(parts, part(id, "text/plain"))
+			values[id] = map[string]any{"value": strings.Repeat("é", 1000), "isTruncated": false}
+		}
+		m, asked := fakeMailbox(t, func(string, map[string]any) any {
+			return map[string]any{"list": []any{map[string]any{"id": "a", "textBody": parts, "bodyValues": values}}}
+		})
+		got, err := m.Message(ctx, "a")
+		if err != nil || len(got.Text) != min(n, provider.MaxBodyParts)*2000 || got.Cut != (n > provider.MaxBodyParts) {
+			t.Errorf("%d parts: %d bytes, cut %v, %v", n, len(got.Text), got.Cut, err)
+		}
+		if most := (*asked)[1]["maxBodyValueBytes"].(float64); int(most)*n > provider.MaxText {
+			t.Errorf("%d parts: %v bytes asked of each", n, most)
+		}
+	}
+	m, _ := fakeMailbox(t, func(string, map[string]any) any {
+		return map[string]any{"list": []any{map[string]any{"id": "a", "textBody": []any{part("1", "text/plain")},
+			"bodyValues": map[string]any{"1": map[string]any{"value": strings.Repeat("é", provider.MaxText)}}}}}
+	})
+	if got, err := m.Message(ctx, "a"); err != nil || len(got.Text) > provider.MaxText || !got.Cut {
+		t.Errorf("a server that gives more than asked: %d bytes, cut %v, %v", len(got.Text), got.Cut, err)
+	}
+	m, _ = fakeMailbox(t, func(string, map[string]any) any {
+		return map[string]any{"list": []any{map[string]any{"id": "a", "preview": strings.Repeat("x", mailboxAnswer)}}}
+	})
+	if _, err := m.Message(ctx, "a"); !errors.Is(err, provider.ErrTooLarge) {
+		t.Errorf("an answer past its bound: %v; want ErrTooLarge", err)
+	}
+}
+
+// TestTheMailboxsSecretFollowsNoRedirect: a server that points elsewhere is an
+// error, and nothing is sent there.
+func TestTheMailboxsSecretFollowsNoRedirect(t *testing.T) {
+	reached := false
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	defer other.Close()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect)
+	}))
+	defer ts.Close()
+	if _, err := (Product{}).Mailbox(ts.URL, "acc", "ana@example.net", "s").Folders(context.Background()); err == nil || reached {
+		t.Errorf("a redirect: %v, followed %v", err, reached)
+	}
+}
+
+// TestAStalwartMailboxIsRead reads a mailbox of a real Stalwart with an app
+// password made for webmail: see TestStalwartConforms for its environment.
+func TestAStalwartMailboxIsRead(t *testing.T) {
+	base, keyFile := os.Getenv("AUTOPANEL_TEST_STALWART"), os.Getenv("AUTOPANEL_TEST_STALWART_KEY")
+	if base == "" || keyFile == "" {
+		t.Skip("needs a throwaway Stalwart: AUTOPANEL_TEST_STALWART and AUTOPANEL_TEST_STALWART_KEY")
+	}
+	raw, err := os.ReadFile(keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	srv := Product{}.Client(base, func(context.Context) (string, error) { return strings.TrimSpace(string(raw)), nil })
+	d, err := srv.AddDomain(ctx, "mailbox-test.example.net")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = srv.RemoveDomain(context.Background(), d.ID) })
+	open := func(local string) (box provider.Mailbox, put func(msg string) string) {
+		id, err := srv.AddAccount(ctx, provider.NewAccount{Local: local, DomainID: d.ID, Quota: 1 << 30, AppPasswords: 5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = srv.RemoveAccount(context.Background(), id) })
+		user := local + "@mailbox-test.example.net"
+		_, own, err := srv.AddAppPassword(ctx, id, "puts the messages in", time.Now().Add(time.Hour), 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Podman's own networks, where a request to a published port comes from.
+		_, scoped, err := srv.AddScopedAppPassword(ctx, id, "reads them", provider.Scope{Use: provider.UseWebmail, From: "10.0.0.0/8"}, time.Now().Add(time.Hour), 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := NewClient(base, Basic(user, own))
+		box = Product{}.Mailbox(base, id, user, scoped)
+		return box, func(msg string) string {
+			fs, err := box.Folders(ctx)
+			i := slices.IndexFunc(fs, func(f provider.Folder) bool { return f.Role == "inbox" })
+			if err != nil || i < 0 {
+				t.Fatalf("the folders: %+v, %v; want an inbox", fs, err)
+			}
+			blob, err := c.upload(ctx, id, []byte(strings.ReplaceAll(msg, "\n", "\r\n")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Created    map[string]struct{ ID string }
+				NotCreated map[string]any
+			}
+			if err := c.callUsing(ctx, mailUsing, "Email/import", map[string]any{"accountId": id, "emails": map[string]any{"m": map[string]any{
+				"blobId": blob, "mailboxIds": map[string]bool{fs[i].ID: true}}}}, &got); err != nil || got.Created["m"].ID == "" {
+				t.Fatalf("putting a message in: %+v, %v", got, err)
+			}
+			return got.Created["m"].ID
+		}
+	}
+	box, put := open("ana")
+	other, putOther := open("ben")
+
+	file := "a file, its bytes\x00\xff"
+	id := put(`From: Ben <ben@example.org>
+To: ana@mailbox-test.example.net
+Cc: "C, D" <c@example.org>
+Subject: =?utf-8?q?Gr=C3=BC=C3=9Fe?=
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=o
+
+--o
+Content-Type: multipart/alternative; boundary=i
+
+--i
+Content-Type: text/plain; charset=utf-8
+
+Hello, wombat.
+--i
+Content-Type: text/html; charset=utf-8
+
+<p onclick="x()">Hello, <b>wombat</b>.</p>
+--i--
+--o
+Content-Type: application/pdf; name="../a.pdf"
+Content-Disposition: attachment; filename="../a.pdf"
+Content-Transfer-Encoding: base64
+
+` + base64.StdEncoding.EncodeToString([]byte(file)) + `
+--o--
+`)
+	got, err := box.Message(ctx, id)
+	if err != nil || got.Subject != "Grüße" || !strings.Contains(got.Text, "Hello, wombat.") || strings.Contains(got.Text, "<") || got.Cut || !got.HasHTML || got.Seen ||
+		len(got.From) != 1 || got.From[0] != (provider.Person{Name: "Ben", Address: "ben@example.org"}) || len(got.Cc) != 1 || got.Cc[0].Name != "C, D" || len(got.Folders) != 1 {
+		t.Errorf("the message: %+v, %v", got, err)
+	}
+	if len(got.Files) != 1 || got.Files[0].Type != "application/pdf" || got.Files[0].Size != int64(len(file)) {
+		t.Errorf("its files: %+v", got.Files)
+	}
+	if h, err := box.HTML(ctx, id); err != nil || !strings.Contains(h, "<b>wombat</b>") {
+		t.Errorf("its HTML: %q, %v", h, err)
+	}
+	read := func(b io.ReadCloser, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Error(err)
+			return ""
+		}
+		defer b.Close()
+		all, err := io.ReadAll(b)
+		if err != nil {
+			t.Error(err)
+		}
+		return string(all)
+	}
+	_, b, err := box.File(ctx, id, 0)
+	if s := read(b, err); s != file {
+		t.Errorf("the file's bytes: %q", s)
+	}
+	size, b, err := box.Raw(ctx, id)
+	if s := read(b, err); int64(len(s)) != size || !strings.Contains(s, "Subject: =?utf-8") {
+		t.Errorf("the message as received: %d bytes of %d", len(s), size)
+	}
+	if _, _, err := box.File(ctx, id, 1); !errors.Is(err, provider.ErrNoMessage) {
+		t.Errorf("a file it does not have: %v", err)
+	}
+
+	// A long text, and a hundred parts of a long text each: both bounded.
+	head := "From: b@example.org\nTo: ana@mailbox-test.example.net\nSubject: long\nMIME-Version: 1.0\n"
+	long := put(head + "Content-Type: text/plain\n\n" + strings.Repeat("0123456789abcde\n", 1<<17))
+	if got, err := box.Message(ctx, long); err != nil || !got.Cut || len(got.Text) > provider.MaxText || len(got.Text) < provider.MaxText/2 || got.HasHTML {
+		t.Errorf("a text of 2 MiB: %d bytes, cut %v, HTML %v, %v", len(got.Text), got.Cut, got.HasHTML, err)
+	}
+	many := head + "Content-Type: multipart/mixed; boundary=o\n\n"
+	for range 100 {
+		many += "--o\nContent-Type: text/plain\nContent-Disposition: inline\n\n" + strings.Repeat("0123456789abcde\n", 1<<12) + "\n"
+	}
+	if got, err := box.Message(ctx, put(many+"--o--\n")); err != nil || !got.Cut || len(got.Text) > provider.MaxText {
+		t.Errorf("a hundred parts of 64 KiB: %d bytes, cut %v, %v", len(got.Text), got.Cut, err)
+	}
+
+	// Headers no answer has room for: the message is there without them. The
+	// server may also not take it in, or cut them itself.
+	// This one takes in at most 512 KiB of headers, which short addresses make
+	// several times that much JSON.
+	crowd := "To: " + strings.TrimSuffix(strings.Repeat(strings.Repeat("a@b.c,", 10)+"\n ", 7_500), ",\n ") + "\n"
+	wide := put("From: b@example.org\n" + crowd + "Subject: a crowd\nMIME-Version: 1.0\nContent-Type: text/plain\n\nhello\n")
+	if p, err := box.List(ctx, "", "", 0); err != nil || len(p.Messages) != 4 || !slices.ContainsFunc(p.Messages, func(h provider.Head) bool { return h.ID == wide }) {
+		t.Errorf("a list with a message to a crowd: %d messages, %v", len(p.Messages), err)
+	} else {
+		for _, h := range p.Messages {
+			t.Logf("listed: %s, bare %v, %d recipients, %d bytes", h.Subject, h.Bare, len(h.To), h.Size)
+		}
+	}
+	if _, err := box.Message(ctx, wide); err != nil && !errors.Is(err, provider.ErrTooLarge) {
+		t.Errorf("that message opened: %v", err)
+	}
+
+	// The list, its order, a search, and a page past the end. The search's
+	// index is the server's to make, a moment later.
+	p, err := box.List(ctx, got.Folders[0], "", 0)
+	if err != nil || p.Total != 4 || len(p.Messages) != 4 {
+		t.Errorf("the list: %d of %d, %v", len(p.Messages), p.Total, err)
+	}
+	if p, err := box.List(ctx, "", "", 4); err != nil || len(p.Messages) != 0 {
+		t.Errorf("past the end: %d, %v", len(p.Messages), err)
+	}
+	found := false
+	for range 40 {
+		p, err := box.List(ctx, "", "wombat", 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found = len(p.Messages) == 1 && p.Messages[0].ID == id && p.Messages[0].Attachments; found {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if !found {
+		t.Error("a word of the message does not find it")
+	}
+
+	// Another mailbox's: its message is not this one's, by any call; and its
+	// secret does not open this one's account.
+	secret := putOther(head + "\nBen's own.\n")
+	secret2 := putOther(head + "\nBen's second.\n")
+	theirs, err := other.Message(ctx, secret2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []string{secret, secret2, "zzzzzz"} {
+		got, err := box.Message(ctx, x)
+		if err == nil && strings.Contains(got.Text, "Ben's") || err != nil && !errors.Is(err, provider.ErrNoMessage) {
+			t.Errorf("another mailbox's message %s: %q, %v", x, got.Text, err)
+		}
+	}
+	mine, own := box.(*mailbox), other.(*mailbox)
+	crossed := &mailbox{base: mine.base, account: own.account, address: mine.address, secret: mine.secret}
+	if fs, err := crossed.Folders(ctx); err == nil {
+		t.Errorf("one mailbox's app password lists another's folders: %+v", fs)
+	}
+	if got, err := crossed.Message(ctx, theirs.ID); err == nil {
+		t.Errorf("and reads its message: %+v", got)
+	}
+}
+
+// TestOneMessageDoesNotHideAPage: messages whose headers are larger than an
+// answer may be are listed without them, and the others as ever, in the order
+// of the list.
+func TestOneMessageDoesNotHideAPage(t *testing.T) {
+	ids := make([]string, provider.PageSize)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("m%02d", i)
+	}
+	huge := map[string]bool{"m00": true, "m07": true, "m49": true}
+	calls := 0
+	m, _ := fakeMailbox(t, func(method string, args map[string]any) any {
+		if method == "Email/query" {
+			return map[string]any{"ids": ids, "total": len(ids)}
+		}
+		calls++
+		withHeads := slices.Contains(args["properties"].([]any), any("to"))
+		var list []any
+		for _, id := range args["ids"].([]any) {
+			e := map[string]any{"id": id, "size": 5}
+			if withHeads {
+				e["subject"] = "of " + id.(string)
+				if huge[id.(string)] {
+					e["to"] = []any{map[string]any{"email": strings.Repeat("a", mailboxAnswer)}}
+				}
+			}
+			list = append(list, e)
+		}
+		return map[string]any{"list": list}
+	})
+	p, err := m.List(context.Background(), "", "", 0)
+	if err != nil || len(p.Messages) != len(ids) {
+		t.Fatalf("%d messages, %v", len(p.Messages), err)
+	}
+	for i, h := range p.Messages {
+		if h.ID != ids[i] || h.Bare != huge[h.ID] || h.Bare != (h.Subject == "") || h.Size != 5 {
+			t.Errorf("message %d: %+v", i, h)
+		}
+	}
+	if calls > 45 {
+		t.Errorf("%d calls for a page", calls)
+	}
+}
+
+// TestAPageOfCrowdsIsNotKeptWhole: fifty messages, each to as many people as an
+// answer holds, cost the memory of a few answers and not of fifty.
+func TestAPageOfCrowdsIsNotKeptWhole(t *testing.T) {
+	ids := make([]string, provider.PageSize)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("m%02d", i)
+	}
+	crowd := make([]any, 20_000)
+	for i := range crowd {
+		crowd[i] = map[string]any{"email": "a@b.c"}
+	}
+	var live uint64
+	m, _ := fakeMailbox(t, func(method string, args map[string]any) any {
+		if method == "Email/query" {
+			return map[string]any{"ids": ids, "total": len(ids)}
+		}
+		asked := args["ids"].([]any)
+		if len(asked) > 1 { // larger than an answer may be, without the cost of making it
+			return map[string]any{"list": []any{map[string]any{"id": asked[0], "preview": strings.Repeat("x", mailboxAnswer)}}}
+		}
+		var s runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&s)
+		live = max(live, s.HeapAlloc)
+		return map[string]any{"list": []any{map[string]any{"id": asked[0], "to": crowd}}}
+	})
+	var before runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	p, err := m.List(context.Background(), "", "", 0)
+	if err != nil || len(p.Messages) != len(ids) || len(p.Messages[9].To) != provider.MaxPeople || p.Messages[9].Bare {
+		t.Fatalf("%d messages, %v", len(p.Messages), err)
+	}
+	if grown := int64(live) - int64(before.HeapAlloc); grown > 12<<20 {
+		t.Errorf("%d MiB were live while the page was read", grown>>20)
+	}
+}

@@ -102,6 +102,9 @@ type Hello struct {
 	// DriveSocket is the drive's process's, for the application host's
 	// drivePrefix paths; "" from a core that has no drive.
 	DriveSocket string `json:"drive_socket,omitempty"`
+	// MailSocket is the mail page's process's, for the application host's
+	// mailPrefix paths; "" from a core that has no mail page.
+	MailSocket string `json:"mail_socket,omitempty"`
 }
 
 // After is link.routes's param: the revision the gate holds, 0 for none.
