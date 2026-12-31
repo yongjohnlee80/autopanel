@@ -80,6 +80,9 @@ type Head struct {
 	Draft       bool
 	Answered    bool
 	Attachments bool
+	// Bare: its headers are larger than a list takes. Only its id, size, date
+	// and marks are here.
+	Bare bool
 }
 
 // Page is a page of a list, and how many messages the whole list has.

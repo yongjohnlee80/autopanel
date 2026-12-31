@@ -286,13 +286,30 @@ Content-Transfer-Encoding: base64
 		t.Errorf("a hundred parts of 64 KiB: %d bytes, cut %v, %v", len(got.Text), got.Cut, err)
 	}
 
+	// Headers no answer has room for: the message is there without them. The
+	// server may also not take it in, or cut them itself.
+	// This one takes in at most 512 KiB of headers, which short addresses make
+	// several times that much JSON.
+	crowd := "To: " + strings.TrimSuffix(strings.Repeat(strings.Repeat("a@b.c,", 10)+"\n ", 7_500), ",\n ") + "\n"
+	wide := put("From: b@example.org\n" + crowd + "Subject: a crowd\nMIME-Version: 1.0\nContent-Type: text/plain\n\nhello\n")
+	if p, err := box.List(ctx, "", "", 0); err != nil || len(p.Messages) != 4 || !slices.ContainsFunc(p.Messages, func(h provider.Head) bool { return h.ID == wide }) {
+		t.Errorf("a list with a message to a crowd: %d messages, %v", len(p.Messages), err)
+	} else {
+		for _, h := range p.Messages {
+			t.Logf("listed: %s, bare %v, %d recipients, %d bytes", h.Subject, h.Bare, len(h.To), h.Size)
+		}
+	}
+	if _, err := box.Message(ctx, wide); err != nil && !errors.Is(err, provider.ErrTooLarge) {
+		t.Errorf("that message opened: %v", err)
+	}
+
 	// The list, its order, a search, and a page past the end. The search's
 	// index is the server's to make, a moment later.
 	p, err := box.List(ctx, got.Folders[0], "", 0)
-	if err != nil || p.Total != 3 || len(p.Messages) != 3 {
+	if err != nil || p.Total != 4 || len(p.Messages) != 4 {
 		t.Errorf("the list: %d of %d, %v", len(p.Messages), p.Total, err)
 	}
-	if p, err := box.List(ctx, "", "", 3); err != nil || len(p.Messages) != 0 {
+	if p, err := box.List(ctx, "", "", 4); err != nil || len(p.Messages) != 0 {
 		t.Errorf("past the end: %d, %v", len(p.Messages), err)
 	}
 	found := false
@@ -331,5 +348,48 @@ Content-Transfer-Encoding: base64
 	}
 	if got, err := crossed.Message(ctx, theirs.ID); err == nil {
 		t.Errorf("and reads its message: %+v", got)
+	}
+}
+
+// TestOneMessageDoesNotHideAPage: messages whose headers are larger than an
+// answer may be are listed without them, and the others as ever, in the order
+// of the list.
+func TestOneMessageDoesNotHideAPage(t *testing.T) {
+	ids := make([]string, provider.PageSize)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("m%02d", i)
+	}
+	huge := map[string]bool{"m00": true, "m07": true, "m49": true}
+	calls := 0
+	m, _ := fakeMailbox(t, func(method string, args map[string]any) any {
+		if method == "Email/query" {
+			return map[string]any{"ids": ids, "total": len(ids)}
+		}
+		calls++
+		withHeads := slices.Contains(args["properties"].([]any), any("to"))
+		var list []any
+		for _, id := range args["ids"].([]any) {
+			e := map[string]any{"id": id, "size": 5}
+			if withHeads {
+				e["subject"] = "of " + id.(string)
+				if huge[id.(string)] {
+					e["to"] = []any{map[string]any{"email": strings.Repeat("a", mailboxAnswer)}}
+				}
+			}
+			list = append(list, e)
+		}
+		return map[string]any{"list": list}
+	})
+	p, err := m.List(context.Background(), "", "", 0)
+	if err != nil || len(p.Messages) != len(ids) {
+		t.Fatalf("%d messages, %v", len(p.Messages), err)
+	}
+	for i, h := range p.Messages {
+		if h.ID != ids[i] || h.Bare != huge[h.ID] || h.Bare != (h.Subject == "") || h.Size != 5 {
+			t.Errorf("message %d: %+v", i, h)
+		}
+	}
+	if calls > 45 {
+		t.Errorf("%d calls for a page", calls)
 	}
 }

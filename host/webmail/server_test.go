@@ -230,9 +230,9 @@ func TestWhatAStrangerSentIsNeverThisHostsPage(t *testing.T) {
 		!strings.HasPrefix(csp, "sandbox allow-popups ") || strings.Contains(csp, "allow-scripts") || strings.Contains(csp, "allow-same-origin") || !strings.Contains(csp, "default-src 'none'") {
 		t.Errorf("the HTML: %d %q\n%s", resp.StatusCode, csp, body)
 	}
-	b.box.html = strings.Repeat("<div>", 3000)
+	b.box.html = strings.Repeat(`"`, provider.MaxHTML)
 	if resp, body := b.do("GET", "message/m1/html", "ana", ""); resp.StatusCode != 422 || errorName(body) != "mail.unreadable" || strings.Contains(resp.Header.Get("Content-Security-Policy"), "allow-popups") {
-		t.Errorf("HTML nested without end: %d %s", resp.StatusCode, body)
+		t.Errorf("HTML too large once it is clean: %d %s", resp.StatusCode, body)
 	}
 	resp, body = b.do("GET", "message/m1/file/0", "ana", "")
 	d := resp.Header.Get("Content-Disposition")
@@ -341,5 +341,43 @@ func TestTheSocketToTheCore(t *testing.T) {
 		if a := k.MailBox(ctx, Ask{Session: session}); a != (Answer{Status: want}) {
 			t.Errorf("%.10s: %+v; want %s", session, a, want)
 		}
+	}
+}
+
+// TestASlowBrowserHoldsNoPlace: an answer that nobody takes is given up, and
+// its place among the calls is free while it waits.
+func TestASlowBrowserHoldsNoPlace(t *testing.T) {
+	b := newBench(t, Limits{Minute: 100, Each: 1, All: 1, Calls: 1, Stall: 2 * time.Second})
+	b.box.html = "<p>" + strings.Repeat("words ", 100_000) + "</p>"
+	c, err := net.Dial("tcp", b.ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.(*net.TCPConn).SetReadBuffer(4096)
+	if _, err := io.WriteString(c, "GET "+Prefix+"message/m1/html HTTP/1.1\r\nHost: x\r\nCookie: "+sessionCookie+"=ana\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond) // its answer is ready, and is not read
+	at := time.Now()
+	if resp, _ := b.do("POST", "box", "ben", ""); resp.StatusCode != 200 || time.Since(at) > time.Second {
+		t.Errorf("another's call meanwhile: %d after %s", resp.StatusCode, time.Since(at))
+	}
+}
+
+// TestWhoAsksIsKnownBeforeTheBodyIsRead: a request with no live session is
+// answered while its body has not come.
+func TestWhoAsksIsKnownBeforeTheBodyIsRead(t *testing.T) {
+	b := newBench(t, DefaultLimits())
+	c, err := net.Dial("tcp", b.ts.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = io.WriteString(c, "POST "+Prefix+"list HTTP/1.1\r\nHost: x\r\nCookie: "+sessionCookie+"=nobody\r\nContent-Length: 9000\r\n\r\n{")
+	got := make([]byte, 12)
+	if _, err := io.ReadFull(c, got); err != nil || string(got) != "HTTP/1.1 401" {
+		t.Errorf("answered %q, %v", got, err)
 	}
 }

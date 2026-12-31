@@ -1,8 +1,15 @@
 package site
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/net/html"
 )
 
 // A document that tries everything the copy must not keep.
@@ -137,5 +144,97 @@ func TestCleanMail(t *testing.T) {
 	again, _, err := CleanMail(out)
 	if err != nil || string(again) != got {
 		t.Errorf("cleaned again it differs (%v):\n%s\n%s", err, got, again)
+	}
+}
+
+// TestCleanMailIsBoundedByItsSource: HTML made to grow in a parser's tree is
+// cleaned in memory of the order of its own size, or refused.
+func TestCleanMailIsBoundedByItsSource(t *testing.T) {
+	var left strings.Builder
+	left.WriteString("<p>")
+	for i := range 100 {
+		fmt.Fprintf(&left, "<b id=%d>", i)
+	}
+	most := 256 << 10
+	fill := func(s string) string { return strings.Repeat(s, most/len(s)) }
+	for name, src := range map[string]string{
+		"formatting left open":       left.String() + strings.Repeat("<p>x", 50_000),
+		"formatting with attributes": "<b" + strings.Repeat(" id=a", 1000) + ">" + strings.Repeat("<p>x", 50_000),
+		"blocks":                     fill("<p>"),
+		"nesting":                    fill("<div>"),
+		"ends of nothing":            fill("</div>"),
+		"ends after nesting":         strings.Repeat("<div><b>", 1000) + fill("</i>"),
+		"quotes":                     strings.Repeat(`"`, 1<<20),
+		"links":                      fill(`<a href="mailto:x">`),
+		"tables":                     fill("<table><tr><td>"),
+		"misnested":                  fill("<a><b></a></b>"),
+		"a tag that never ends":      "<a " + fill("b "),
+		"attributes":                 "<p " + fill("title=a "),
+		"styles":                     fill("<style>p{}</style>"),
+		"a dropped one never ended":  "<svg>" + fill("<b>"),
+	} {
+		var a, z runtime.MemStats
+		runtime.ReadMemStats(&a)
+		out, _, err := CleanMail([]byte(src))
+		runtime.ReadMemStats(&z)
+		used := (z.TotalAlloc - a.TotalAlloc) >> 20
+		t.Logf("%s: %d KiB in, %d KiB out, %v, %d MiB allocated in all", name, len(src)>>10, len(out)>>10, err, used)
+		if used > 24 && name != "quotes" || used > 100 || len(out) > maxCleanMail+64<<10 || err != nil && !errors.Is(err, errCleanMail) {
+			t.Errorf("%s: %d MiB allocated in all, %d bytes out, %v", name, used, len(out), err)
+		}
+	}
+}
+
+// TestCleanMailMendsNothingIntoSomethingElse: what a parser makes of the
+// cleaned copy is the copy: no element of it is one the list lacks, whatever
+// shape the message was in.
+func TestCleanMailMendsNothingIntoSomethingElse(t *testing.T) {
+	for _, src := range []string{
+		hostileDoc,
+		`<svg><style><img src=x onerror=alert(1)></style></svg>after`,
+		`<math><mtext><table><mglyph><style><!--</style><img title="--&gt;&lt;img src=1 onerror=alert(1)&gt;">`,
+		`<noscript><p title="</noscript><img src=x onerror=alert(1)>">after`,
+		`<select><option>a<b>x</select>after<option>loose`,
+		`<table><a href="https://x.example/"><tr><td></a>cell</table>`,
+		`<style></style><style>p{}</style ><p>after`,
+		`<p aria-label="a" aria-"onclick=x()="1" ARIA-X/ONCLICK=x()>after`,
+		`<title><script>x</script></title><p>after`,
+		`<xmp><script>x()</script></xmp><plaintext><script>x()</script>`,
+		`<a href="#a"onclick="x()">after</a><!-- <script> --><![CDATA[<script>x()</script>]]>`,
+		"<p title='a\"><script>x()</script>'>after<scr\x00ipt>x()</scr\x00ipt>",
+	} {
+		out, _, err := CleanMail([]byte(src))
+		if err != nil {
+			t.Errorf("%.50q: %v", src, err)
+			continue
+		}
+		doc, err := html.Parse(bytes.NewReader(out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var look func(n *html.Node)
+		look = func(n *html.Node) {
+			if n.Type == html.CommentNode || n.Namespace != "" {
+				t.Errorf("%.50q: the copy holds %q of %q", src, n.Data, n.Namespace)
+			}
+			if n.Type == html.ElementNode {
+				_, kept := cleanElements[n.Data]
+				if !kept && !slices.Contains([]string{"html", "head", "body", "title", "style", "meta"}, n.Data) || n.Data == "img" {
+					t.Errorf("%.50q: the copy holds a <%s>", src, n.Data)
+				}
+				for _, a := range n.Attr {
+					if strings.HasPrefix(a.Key, "on") || a.Key == "src" || a.Key == "href" && !strings.HasPrefix(a.Val, "#") && !mailLink(a.Val) {
+						t.Errorf("%.50q: <%s %s=%q>", src, n.Data, a.Key, a.Val)
+					}
+				}
+			}
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				look(c)
+			}
+		}
+		look(doc)
+		if strings.Contains(src, "after") && !strings.Contains(string(out), "after") {
+			t.Errorf("%.50q: the message's own words are gone:\n%s", src, out)
+		}
 	}
 }

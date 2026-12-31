@@ -187,6 +187,7 @@ type email struct {
 	TextBody      []bodyPart      `json:"textBody"`
 	HTMLBody      []bodyPart      `json:"htmlBody"`
 	Attachments   []bodyPart      `json:"attachments"`
+	bare          bool            // read without its headers
 	BodyValues    map[string]struct {
 		Value       string `json:"value"`
 		IsTruncated bool   `json:"isTruncated"`
@@ -224,7 +225,7 @@ func (m *mailbox) List(ctx context.Context, folder, query string, from int) (pro
 		return out, nil
 	}
 	asked := ids.IDs[:min(len(ids.IDs), provider.PageSize)]
-	es, err := m.emails(ctx, asked, map[string]any{"properties": headProperties})
+	es, err := m.heads(ctx, asked)
 	if err != nil {
 		return provider.Page{}, err
 	}
@@ -235,11 +236,39 @@ func (m *mailbox) List(ctx context.Context, folder, query string, from int) (pro
 	}
 	for _, id := range asked {
 		if e, ok := byID[id]; ok {
-			out.Messages = append(out.Messages, e.head())
+			h := e.head()
+			h.Bare = e.bare
+			out.Messages = append(out.Messages, h)
 		}
 	}
 	return out, nil
 }
+
+// heads reads what a list shows of messages. The server can cut a body and no
+// header, and a sender may write thousands of recipients in one: an answer that
+// is too large is asked again in halves, and a message that is too large alone
+// is read without its headers. So one such message never hides a page.
+func (m *mailbox) heads(ctx context.Context, ids []string) ([]email, error) {
+	es, err := m.emails(ctx, ids, map[string]any{"properties": headProperties})
+	if !errors.Is(err, provider.ErrTooLarge) {
+		return es, err
+	}
+	if len(ids) == 1 {
+		es, err = m.emails(ctx, ids, map[string]any{"properties": bareProperties})
+		for i := range es {
+			es[i].bare = true
+		}
+		return es, err
+	}
+	first, err := m.heads(ctx, ids[:len(ids)/2])
+	if err != nil {
+		return nil, err
+	}
+	rest, err := m.heads(ctx, ids[len(ids)/2:])
+	return append(first, rest...), err
+}
+
+var bareProperties = []string{"id", "keywords", "size", "receivedAt", "hasAttachment"}
 
 func (m *mailbox) emails(ctx context.Context, ids []string, args map[string]any) ([]email, error) {
 	var got struct {

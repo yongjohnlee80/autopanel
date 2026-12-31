@@ -34,10 +34,10 @@ const (
 	// sessionCookie is the browser login's cookie, passed to the core unread.
 	sessionCookie = "__Host-ap_session"
 
-	maxBody  = 256 << 10 // an operation's JSON
-	maxQuery = 256       // bytes of a search
-	maxFile  = 50 << 20  // a download: the mail server's own limit for a message
-	piece    = 32 << 10  // written to the browser at once
+	maxBody  = 16 << 10 // an operation's JSON
+	maxQuery = 256      // bytes of a search
+	maxFile  = 50 << 20 // a download: the mail server's own limit for a message
+	piece    = 32 << 10 // written to the browser at once
 )
 
 // framePolicy is a message's HTML's: it can run nothing, load nothing and
@@ -236,35 +236,76 @@ func (s *Server) operation(name string) operation {
 }
 
 func (s *Server) operate(w http.ResponseWriter, r *http.Request, op operation) {
+	// Who asks is known before a byte of what is asked is held. A refusal is
+	// sent at once: without this the server would first wait for the body.
+	w.Header().Set("Connection", "close")
+	box, _, ok := s.enter(w, r, true)
+	if !ok {
+		return
+	}
+	w.Header().Del("Connection")
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
 		refuse(w, http.StatusRequestEntityTooLarge, "mail.too_large", "the request is too large")
 		return
 	}
-	box, _, ok := s.enter(w, r, true)
-	if !ok || !s.slot(w, r) {
-		return
-	}
-	defer func() { <-s.calls }()
-	got, err := op(r.Context(), box, body)
+	got, err := s.called(r, func(ctx context.Context) ([]byte, error) {
+		v, err := op(ctx, box, body)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(v)
+	})
 	if err != nil {
 		s.failed(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(got)
+	s.answer(w, got)
+}
+
+// called runs one call that may hold an answer of the mail server's, within a
+// place and a time of its own. The place is given back when what it made is
+// ready, and not when the browser has taken it.
+func (s *Server) called(r *http.Request, do func(ctx context.Context) ([]byte, error)) ([]byte, error) {
+	if !s.slot(r) {
+		return nil, errBusy
+	}
+	defer func() { <-s.calls }()
+	ctx, cancel := context.WithTimeout(r.Context(), callsTime)
+	defer cancel()
+	return do(ctx)
+}
+
+// callsTime is how long the calls of one operation may take, all together.
+const callsTime = 45 * time.Second
+
+var errBusy = errors.New("webmail: no place for the call")
+
+// answer sends what is ready. A browser that takes none of it for the stall's
+// time is given up.
+func (s *Server) answer(w http.ResponseWriter, b []byte) {
+	rc := http.NewResponseController(w)
+	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+	for len(b) > 0 {
+		_ = rc.SetWriteDeadline(time.Now().Add(s.limits.Stall))
+		n, err := w.Write(b[:min(piece, len(b))])
+		if err != nil {
+			return
+		}
+		b = b[n:]
+	}
+	_ = rc.SetWriteDeadline(time.Now().Add(s.limits.Stall))
 }
 
 // slot waits for a place among the calls that may hold a mail server's answer.
-// It has answered when it is false.
-func (s *Server) slot(w http.ResponseWriter, r *http.Request) bool {
+func (s *Server) slot(r *http.Request) bool {
 	t := time.NewTimer(5 * time.Second)
 	defer t.Stop()
 	select {
 	case s.calls <- struct{}{}:
 		return true
 	case <-t.C:
-		s.refused(w, Busy)
 	case <-r.Context().Done():
 	}
 	return false
@@ -333,11 +374,12 @@ type headView struct {
 	Draft       bool         `json:"draft"`
 	Answered    bool         `json:"answered"`
 	Attachments bool         `json:"attachments"`
+	Bare        bool         `json:"bare,omitempty"` // its headers are too large to list
 }
 
 func headOf(m provider.Head) headView {
 	return headView{ID: m.ID, From: persons(m.From), To: persons(m.To), Subject: m.Subject, Preview: m.Preview, Received: m.Received.Unix(), Size: m.Size,
-		Seen: m.Seen, Flagged: m.Flagged, Draft: m.Draft, Answered: m.Answered, Attachments: m.Attachments}
+		Seen: m.Seen, Flagged: m.Flagged, Draft: m.Draft, Answered: m.Answered, Attachments: m.Attachments, Bare: m.Bare}
 }
 
 func list(ctx context.Context, box provider.Mailbox, body []byte) (any, error) {
@@ -403,25 +445,25 @@ func message(ctx context.Context, box provider.Mailbox, body []byte) (any, error
 
 // html is a message's HTML, cleaned, for the page's frame.
 func (s *Server) html(w http.ResponseWriter, r *http.Request, box provider.Mailbox, id string) {
-	if !s.slot(w, r) {
-		return
-	}
-	defer func() { <-s.calls }()
-	src, err := box.HTML(r.Context(), id)
+	page, err := s.called(r, func(ctx context.Context) ([]byte, error) {
+		src, err := box.HTML(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		page, _, err := coresite.CleanMail([]byte(src))
+		if err != nil {
+			err = provider.ErrTooLarge
+		}
+		return page, err
+	})
 	if err != nil {
 		s.failed(w, r, err)
-		return
-	}
-	page, _, err := coresite.CleanMail([]byte(src))
-	if err != nil { // nested past what is followed
-		refuse(w, http.StatusUnprocessableEntity, "mail.unreadable", "the message can't be shown; read its text, or download it")
 		return
 	}
 	h := w.Header()
 	h.Set("Content-Security-Policy", framePolicy)
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Length", strconv.Itoa(len(page)))
-	_, _ = w.Write(page)
+	s.answer(w, page)
 }
 
 // transfer sends a file of a message, or the message as received, to be saved
@@ -497,6 +539,8 @@ func (s *Server) transfer(w http.ResponseWriter, r *http.Request, box provider.M
 func (s *Server) failed(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case r.Context().Err() != nil:
+	case errors.Is(err, errBusy):
+		s.refused(w, Busy)
 	case errors.Is(err, errBadAsk):
 		refuse(w, http.StatusBadRequest, "mail.bad_request", "the request does not read")
 	case errors.Is(err, provider.ErrNoMessage):

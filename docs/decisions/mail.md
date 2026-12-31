@@ -792,15 +792,24 @@ host, and the core every key; neither should parse a message.
 - **A message's HTML is cleaned and framed.** What `CleanHTML` keeps is kept, but no image and no
   style that names an address: nothing is fetched by itself. A link opens a tab with no opener and no
   referrer. The answer's own policy runs and loads nothing, whatever the cleaner missed.
+- **A message is cleaned token by token, and no tree of it is built.** A parser's tree is not bounded
+  by its source: it opens every formatting element left open again in each block that follows, so
+  40 KB of such HTML allocated 341 MiB. Read by token, a message costs memory of the order of its own
+  size. An element that is dropped and never ended drops what follows it.
+- **One message does not hide a page of the list.** The mail server can cut a body and no header, and
+  a sender may name thousands of recipients. A list too large for an answer is asked again in halves,
+  and a message too large alone is listed without its headers.
+- **Who asks is known before what is asked is read,** and a place among the calls is given back when
+  the answer is ready, not when the browser has taken it.
 - **A file is a download,** under its sender's name with every byte that could end a header or name a
   path taken out, and never of a type a browser would show.
 - **It can reach** the mail server on loopback, the gate's socket and the core's, and nothing else:
   its unit denies every other address, and the store, the keys and the other sockets are out of its
   sight.
-- **Bounds:** a request 256 KiB; 120 requests a minute a session; two transfers at once a session and
+- **Bounds:** a request 16 KiB; 120 requests a minute a session; two transfers at once a session and
   eight in all, each ended when no byte moves for 30 seconds; four operations at once that hold an
   answer of the mail server's, each at most 2 MiB; 256 KiB of a message's text and 1 MiB of its HTML,
-  from eight parts; a download 50 MiB; the process 64 MiB.
+  from eight parts, more being cut and said so; a download 50 MiB; the process 64 MiB.
 - **The core runs it** once mail is set up, while the applications have a host, and stops it
   otherwise.
 
@@ -809,9 +818,10 @@ answers meanwhile, from this host, until each app password ends, a day after it 
 no other, and signs in to neither IMAP nor SMTP.
 
 **In the code:** `host/webmail` (`ask.go`, `server.go`), `app/mailauth.go`, `app/mailunit.go`,
-`core/mail/provider/mailbox.go`, `sdk/stalwart/mailbox.go`, `core/site/clean.go` (`CleanMail`),
+`core/mail/provider/mailbox.go`, `sdk/stalwart/mailbox.go`, `core/site/cleanmail.go`,
 `host/gate/apps.go` (`serveMail`), `deploy/autopanel-mail.service`; `TestAMailboxIsItsSessionsUsers`,
-`TestAGetIsThisPagesOwn`, `TestWhatAStrangerSentIsNeverThisHostsPage`, `TestCleanMail`,
+`TestAGetIsThisPagesOwn`, `TestCleanMailIsBoundedByItsSource`, `TestOneMessageDoesNotHideAPage`,
+`TestASlowBrowserHoldsNoPlace`, `TestWhoAsksIsKnownBeforeTheBodyIsRead`, `TestWhatAStrangerSentIsNeverThisHostsPage`, `TestCleanMail`,
 `TestTheBoundsOfASession`, `TestEveryCallIsOfTheMailboxsOwnAccount`,
 `TestTheMailboxsPathsGoToTheMailPage`, `TestTheMailPagesUnit`.
 
