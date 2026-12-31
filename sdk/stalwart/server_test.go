@@ -423,7 +423,6 @@ func TestAnOlderAccountGetsRoom(t *testing.T) {
 	}
 }
 
-// TestOverTheLimitIsErrOverLimit: Stalwart's overQuota is the provider's.
 // TestAScopedAppPasswordAsItIsSent: the permissions replace the account's, one
 // network is allowed and the end is said, in Stalwart's own form; and the
 // account is read by its id alone.
@@ -465,6 +464,7 @@ func TestAScopedAppPasswordAsItIsSent(t *testing.T) {
 	}
 }
 
+// TestOverTheLimitIsErrOverLimit: Stalwart's overQuota is the provider's.
 func TestOverTheLimitIsErrOverLimit(t *testing.T) {
 	fake := newAccountsStalwart(t, time.Now)
 	s := newServer(t, fake)
