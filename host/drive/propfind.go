@@ -62,6 +62,11 @@ func readAsked(body io.Reader) (asked, error) {
 			if len(path) >= propfindNested {
 				return asked{}, errBadXML
 			}
+			for _, at := range t.Attr {
+				if at.Name.Space == "xmlns" && at.Value == "" {
+					return asked{}, errBadXML // a prefix is never bound to nothing, and the decoder lets it pass
+				}
+			}
 			switch dav := t.Name.Space == "DAV:"; {
 			case len(path) == 0:
 				if !dav || t.Name.Local != "propfind" {

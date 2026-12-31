@@ -145,6 +145,7 @@ func TestWhatIsNoListing(t *testing.T) {
 		"half of it":        {"/", "0", `<propfind xmlns="DAV:"><prop>`, http.StatusBadRequest},
 		"another element":   {"/", "0", `<lockinfo xmlns="DAV:"/>`, http.StatusBadRequest},
 		"an entity":         {"/", "0", `<!DOCTYPE p [<!ENTITY e SYSTEM "file:///etc/passwd">]><propfind xmlns="DAV:"><prop>&e;</prop></propfind>`, http.StatusBadRequest},
+		"a prefix of none":  {"/", "0", `<D:propfind xmlns:D="DAV:"><D:prop><x:a xmlns:x=""/></D:prop></D:propfind>`, http.StatusBadRequest},
 		"a deep one":        {"/", "0", `<propfind xmlns="DAV:">` + strings.Repeat("<a>", 20) + strings.Repeat("</a>", 20) + `</propfind>`, http.StatusBadRequest},
 		"a large one":       {"/", "0", `<propfind xmlns="DAV:"><!--` + strings.Repeat("x", propfindBody) + `--></propfind>`, http.StatusBadRequest},
 		"many properties":   {"/", "0", `<propfind xmlns="DAV:"><prop>` + strings.Repeat("<a/>", 65) + `</prop></propfind>`, http.StatusBadRequest},
