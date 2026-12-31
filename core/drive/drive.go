@@ -83,7 +83,8 @@ type Content struct {
 	For     Target
 	Name    string // the name its file had at the commit, which is the commit's answer for good; whole and kept
 	Ticket  []byte // the SHA-256 of its ticket; the ticket is kept nowhere
-	Session []byte // the SHA-256 of the cookie of the session that began it
+	Session []byte // the SHA-256 of the cookie of the session that began it; empty for a device's
+	Device  int64  // the device that began it; 0 for a session's
 	Attempt []byte // 16 random bytes, set when its one sender claims it
 	Lease   int64  // until when its sender is taken to be alive
 	Begun   int64
@@ -117,9 +118,10 @@ type Quota struct {
 
 // Member is a user as the drive knows one.
 type Member struct {
-	ID       int64
-	Name     string
-	Disabled bool
+	ID         int64
+	Name       string
+	Disabled   bool
+	MustChange bool // a passphrase to change before anything else
 }
 
 // Session is a browser session as the drive reads one.
@@ -151,6 +153,7 @@ type Limits struct {
 	Page          int           // nodes a list answers at once
 	Shares        int           // members one node is shared with
 	Previous      int           // contents a file had that are kept
+	Devices       int           // devices a member has
 }
 
 // DefaultLimits are the bounds a host starts with.
@@ -172,34 +175,38 @@ func DefaultLimits() Limits {
 		Page:          200,
 		Shares:        64,
 		Previous:      100,
+		Devices:       20,
 	}
 }
 
 var (
 	// ErrNotFound is a node that is not there, and one the caller may not
 	// know of: the two are told apart nowhere.
-	ErrNotFound      = errors.New("drive: no such file")
-	ErrNotYours      = errors.New("drive: that is not yours to change")
-	ErrBadName       = errors.New("drive: a name is 1 to 255 bytes, with no slash and no control character, and not . or ..")
-	ErrNameTaken     = errors.New("drive: the folder has something of that name")
-	ErrNotAFolder    = errors.New("drive: that is no folder")
-	ErrTrashed       = errors.New("drive: that is in the trash")
-	ErrNotTrashed    = errors.New("drive: that is not in the trash")
-	ErrFolderTrashed = errors.New("drive: its folder is in the trash")
-	ErrCycle         = errors.New("drive: a folder cannot move into itself or anything under it")
-	ErrTooDeep       = errors.New("drive: folders nest too deep")
-	ErrFolderFull    = errors.New("drive: the folder is full")
-	ErrTooManyNodes  = errors.New("drive: the drive holds too many folders and files")
-	ErrOtherDrive    = errors.New("drive: a folder or a file stays in its owner's drive")
-	ErrNoMember      = errors.New("drive: no such member")
-	ErrBadShare      = errors.New("drive: a share is read, write or none, with a member who is not the owner")
-	ErrTooManyShares = errors.New("drive: shared with too many members")
-	ErrQuotaFull     = errors.New("drive: the drive is full")
-	ErrTooLarge      = errors.New("drive: the file is too large")
-	ErrBusy          = errors.New("drive: too many uploads at once")
-	ErrQuotaInUse    = errors.New("drive: the drive holds more than that")
-	ErrOff           = errors.New("drive: the drive is off on this host")
-	ErrNotMember     = errors.New("drive: the drive is a member's, signed in")
+	ErrNotFound       = errors.New("drive: no such file")
+	ErrNotYours       = errors.New("drive: that is not yours to change")
+	ErrBadName        = errors.New("drive: a name is 1 to 255 bytes, with no slash and no control character, and not . or ..")
+	ErrNameTaken      = errors.New("drive: the folder has something of that name")
+	ErrNotAFolder     = errors.New("drive: that is no folder")
+	ErrTrashed        = errors.New("drive: that is in the trash")
+	ErrNotTrashed     = errors.New("drive: that is not in the trash")
+	ErrFolderTrashed  = errors.New("drive: its folder is in the trash")
+	ErrCycle          = errors.New("drive: a folder cannot move into itself or anything under it")
+	ErrTooDeep        = errors.New("drive: folders nest too deep")
+	ErrFolderFull     = errors.New("drive: the folder is full")
+	ErrTooManyNodes   = errors.New("drive: the drive holds too many folders and files")
+	ErrOtherDrive     = errors.New("drive: a folder or a file stays in its owner's drive")
+	ErrNoMember       = errors.New("drive: no such member")
+	ErrBadShare       = errors.New("drive: a share is read, write or none, with a member who is not the owner")
+	ErrTooManyShares  = errors.New("drive: shared with too many members")
+	ErrQuotaFull      = errors.New("drive: the drive is full")
+	ErrTooLarge       = errors.New("drive: the file is too large")
+	ErrBusy           = errors.New("drive: too many uploads at once")
+	ErrQuotaInUse     = errors.New("drive: the drive holds more than that")
+	ErrOff            = errors.New("drive: the drive is off on this host")
+	ErrNoDevice       = errors.New("drive: no such device")
+	ErrBadDevice      = errors.New("drive: a device has a name of 1 to 64 bytes, a folder you may open or none, and an end to come or none")
+	ErrTooManyDevices = errors.New("drive: too many devices")
+	ErrNotMember      = errors.New("drive: the drive is a member's, signed in")
 
 	// What the drive's own process is answered. None of them says more: a
 	// sender that is refused stops, whatever the reason.

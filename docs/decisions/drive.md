@@ -130,7 +130,8 @@ is repeated, comes late or races another has one answer, and the bytes it counts
   upload may take in all. A sender that stops renewing is dead once its lease is over.
 - **The lease's time is read by the expiry and by the sender, and by no other step.** A renewal
   or a commit with the right attempt is answered by the content's state: accepted while it is
-  still being sent, refused once it is dead.
+  still being sent, refused once it is dead. A device's upload is held to more: see "A device's
+  way in".
 - **A renewal is a sign of life of the session that uploads.** A session ends after 30 minutes
   without a call, and an upload can take hours; without this the commit of a long upload would
   find its session gone.
@@ -144,6 +145,32 @@ is repeated, comes late or races another has one answer, and the bytes it counts
   ended by the expiry.
 
 **In the code:** `core/drive/content.go`, `core/drive/content_test.go`.
+
+## A device's way in
+
+**Decided:** a laptop or a phone opens its member's drive by itself, with a secret made for it
+alone. Every step of what it does asks the store about the device again.
+
+- **The secret is 32 random bytes,** shown once and kept as a SHA-256. Random bytes need no slow
+  hash, so checking one costs a hash and one read by an index. The member's passphrase is never
+  a device's secret, and every refusal of a sign-in is the same.
+- **A device reaches what its member may, or less:** it can be bound to one folder, to reading,
+  and to a time when it ends. Outside its folder nothing is there for it.
+- **A content is begun by a session or by a device, exactly one.** The row says which. A
+  download is asked for with one of the two as well.
+- **A device's upload is refused at its next renewal** once the device is revoked, has ended or
+  may not write, or its member is disabled or has a passphrase to change. A session's upload is
+  answered by the content's state alone, and the session is read at the commit: a person who
+  signs out while a file is on its way finds it refused then. Nobody is at a page for a lost
+  laptop, so it is stopped sooner.
+- **What a device uploaded stays when it is revoked.** The content names the device by a plain
+  number, and a number is never given twice.
+- **A device's last use is written once a minute at most:** a client asks for every file it
+  shows, and each write would hold the member's drive.
+
+Not here yet: the verbs that make and revoke a device, and the address that devices open.
+
+**In the code:** `core/drive/device.go`, `core/drive/device_test.go`, migration 000015.
 
 ## What the commit does
 
@@ -590,6 +617,7 @@ members sign in at.
 | A drive | 200,000 nodes, the trash included |
 | A list | a page of 200 |
 | A node's shares | 64 members |
+| A member's devices | 20 |
 
 - **A move is checked with everything the node carries:** a folder is no deeper at its new place
   than folders may be.

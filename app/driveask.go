@@ -281,7 +281,7 @@ func (c driveCore) Read(ctx context.Context, q hostdrive.ReadAsk) (hostdrive.Sou
 	if st != hostdrive.OK {
 		return hostdrive.Source{}, st
 	}
-	s, err := c.drive.Read(ctx, who, session, q.File, q.Content)
+	s, err := c.drive.Read(ctx, who, coredrive.Credential{Session: session}, q.File, q.Content)
 	if err != nil {
 		return hostdrive.Source{}, c.status("read", err)
 	}

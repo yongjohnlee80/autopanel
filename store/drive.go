@@ -513,13 +513,13 @@ func (t *driveTx) RemoveShare(node, member int64) {
 	t.exec("DELETE FROM drive_share WHERE node_id = ? AND member_id = ?", node, member)
 }
 
-const driveContentCols = "id, COALESCE(owner_id, 0), COALESCE(by_id, 0), COALESCE(node_id, 0), object, wrapped_key, key_gen, format, size, chunk, state, for_parent, for_name, for_file, committed_as, ticket, session, attempt, lease_until, begun_at, committed_at, kept_at, died_at"
+const driveContentCols = "id, COALESCE(owner_id, 0), COALESCE(by_id, 0), COALESCE(node_id, 0), object, wrapped_key, key_gen, format, size, chunk, state, for_parent, for_name, for_file, committed_as, ticket, session, device_id, attempt, lease_until, begun_at, committed_at, kept_at, died_at"
 
 func (t *driveTx) contents(where string, args ...any) (out []drive.Content) {
 	t.query("SELECT "+driveContentCols+" FROM drive_content WHERE "+where, args, func(rows dao.Rows) error {
 		var c drive.Content
 		err := rows.Scan(&c.ID, &c.Owner, &c.By, &c.Node, &c.Object, &c.Key, &c.KeyGen, &c.Format, &c.Size, &c.Chunk, &c.State,
-			&c.For.Parent, &c.For.Name, &c.For.File, &c.Name, &c.Ticket, &c.Session, &c.Attempt, &c.Lease, &c.Begun, &c.Whole, &c.Kept, &c.Died)
+			&c.For.Parent, &c.For.Name, &c.For.File, &c.Name, &c.Ticket, &c.Session, &c.Device, &c.Attempt, &c.Lease, &c.Begun, &c.Whole, &c.Kept, &c.Died)
 		out = append(out, c)
 		return err
 	})
@@ -552,8 +552,13 @@ func (t *driveTx) Uploads(member int64) (mine, all int) {
 }
 
 func (t *driveTx) AddContent(c drive.Content) drive.Content {
-	c.ID = t.number("INSERT INTO drive_content(owner_id, by_id, object, format, size, chunk, state, for_parent, for_name, for_file, ticket, session, begun_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
-		ref(c.Owner), ref(c.By), c.Object, c.Format, c.Size, c.Chunk, c.State, c.For.Parent, c.For.Name, c.For.File, c.Ticket, c.Session, c.Begun)
+	args, session := []any{ref(c.Owner), ref(c.By), c.Object, c.Format, c.Size, c.Chunk, c.State, c.For.Parent, c.For.Name, c.For.File, c.Ticket, c.Device, c.Begun}, "?"
+	if len(c.Session) == 0 {
+		session = t.noBytes()
+	} else {
+		args = append(args, c.Session)
+	}
+	c.ID = t.number("INSERT INTO drive_content(owner_id, by_id, object, format, size, chunk, state, for_parent, for_name, for_file, ticket, device_id, begun_at, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "+session+") RETURNING id", args...)
 	return c
 }
 
@@ -586,11 +591,11 @@ func (t *driveTx) LockUploads() {
 // --- members and sessions, as the drive reads them --------------------------
 
 func (t *driveTx) members(where string, arg any) (out []drive.Member) {
-	t.query("SELECT id, name, disabled_at FROM app_user WHERE "+where, []any{arg}, func(rows dao.Rows) error {
+	t.query("SELECT id, name, disabled_at, must_change FROM app_user WHERE "+where, []any{arg}, func(rows dao.Rows) error {
 		var m drive.Member
-		var disabled int64
-		err := rows.Scan(&m.ID, &m.Name, &disabled)
-		m.Disabled = disabled != 0
+		var disabled, change int64
+		err := rows.Scan(&m.ID, &m.Name, &disabled, &change)
+		m.Disabled, m.MustChange = disabled != 0, change != 0
 		out = append(out, m)
 		return err
 	})
@@ -613,6 +618,40 @@ func (t *driveTx) Session(hash []byte) (s drive.Session, ok bool) {
 
 func (t *driveTx) TouchSession(hash []byte, at int64) {
 	t.exec("UPDATE web_session SET seen_at = ? WHERE id_hash = ?", at, hash)
+}
+
+func (t *driveTx) devices(where string, arg any) (out []drive.Device) {
+	t.query("SELECT id, member_id, name, secret_hash, COALESCE(folder_id, 0), can_write, made_at, seen_at, ends_at FROM drive_device WHERE "+where, []any{arg}, func(rows dao.Rows) error {
+		var v drive.Device
+		var write int64
+		err := rows.Scan(&v.ID, &v.Member, &v.Name, &v.Hash, &v.Folder, &write, &v.Made, &v.Seen, &v.Ends)
+		v.Write = write != 0
+		out = append(out, v)
+		return err
+	})
+	return out
+}
+
+func (t *driveTx) Device(id int64) (drive.Device, bool) { return one(t.devices("id = ?", id)) }
+
+func (t *driveTx) DeviceByHash(hash []byte) (drive.Device, bool) {
+	return one(t.devices("secret_hash = ?", hash))
+}
+
+func (t *driveTx) Devices(member int64) []drive.Device {
+	return t.devices("member_id = ? ORDER BY id", member)
+}
+
+func (t *driveTx) AddDevice(v drive.Device) drive.Device {
+	v.ID = t.number("INSERT INTO drive_device(member_id, name, secret_hash, folder_id, can_write, made_at, ends_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+		v.Member, v.Name, v.Hash, ref(v.Folder), flag(v.Write), v.Made, v.Ends)
+	return v
+}
+
+func (t *driveTx) RemoveDevice(id int64) { t.exec("DELETE FROM drive_device WHERE id = ?", id) }
+
+func (t *driveTx) TouchDevice(id, at int64) {
+	t.exec("UPDATE drive_device SET seen_at = ? WHERE id = ?", at, id)
 }
 
 func (t *driveTx) Audit(action, subject, detail string) {
