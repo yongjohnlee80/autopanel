@@ -587,3 +587,39 @@ func TestAnAnswerEndsWithItsSession(t *testing.T) {
 		t.Errorf("%d answers; want this session's two alone", n)
 	}
 }
+
+// TestAWidgetShownDuringAPollIsRead: a widget shown while a poll that began
+// without it is under way is read at that poll's end, not at the next tick.
+func TestAWidgetShownDuringAPollIsRead(t *testing.T) {
+	c := &heldMail{fakeClient: withMail(), held: make(chan struct{}), release: make(chan struct{})}
+	c.mail.queue = mail.QueueView{Waiting: 7, Sample: []mail.QueuedView{}}
+	h, s := openHost(t, c, 170, 56)
+	h.pollEvery = time.Hour // no tick helps
+	signIn(t, s)
+	s.WaitForText(t, "7 waiting")
+	run(t, h, func() error { return h.toggleWidgetNamed("mailWidget") })
+	run(t, h, func() error { return h.toggleWidgetNamed("hostWidget") })
+	s.WaitFor(t, "no read under way", func(string) bool { return onLoop(h, func() bool { return !h.polling }) })
+	c.mu.Lock()
+	c.mail.queue.Waiting = 8
+	c.mu.Unlock()
+
+	hold, held := make(chan struct{}), make(chan struct{})
+	run(t, h, func() error { // a poll under way
+		h.polling = true
+		h.background(func(context.Context) error { close(held); <-hold; return nil }, func(error) {
+			h.polling = false
+			if h.pollAgain {
+				h.poll()
+			}
+		})
+		return nil
+	})
+	<-held
+	run(t, h, func() error { h.wid.mailReadAt = time.Time{}; return h.toggleWidgetNamed("mailWidget") })
+	if !onLoop(h, func() bool { return h.pollAgain }) {
+		t.Fatal("the widget shown is left to the next tick")
+	}
+	close(hold)
+	s.WaitForText(t, "8 waiting")
+}

@@ -202,7 +202,7 @@ func (h *host) resetLayout() error {
 		}
 		h.refreshDock()
 		_ = h.panelLeft()
-		h.poll()
+		h.pollNow()
 	})
 	return nil
 }
@@ -306,7 +306,7 @@ func (h *host) mailSaid(st mail.Status) {
 	}
 	h.tidyRows()
 	h.refreshDock()
-	h.poll()
+	h.pollNow()
 }
 
 // hidden reports whether the window of a panel or a widget is hidden in the
@@ -387,7 +387,7 @@ func (h *host) toggleWidget(w widgetSpec) error {
 	h.tidyRows()
 	h.refreshDock()
 	if !h.hidden(w.id) {
-		h.poll()
+		h.pollNow()
 	} else {
 		h.panelLeft()
 	}

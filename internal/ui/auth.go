@@ -138,7 +138,7 @@ func (h *host) checkIdle() {
 // there, and is in the audit log.
 func (h *host) endSession() {
 	h.session++
-	h.busy, h.polling = false, false
+	h.busy, h.polling, h.pollAgain = false, false, false
 	h.forgetMail()
 }
 

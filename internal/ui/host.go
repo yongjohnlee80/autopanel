@@ -119,6 +119,7 @@ type host struct {
 	pollEvery time.Duration // how often the screen is read again; a test's own
 	mailEvery time.Duration // how often the Mail widget is read again; a test's own
 	polling   bool          // a poll is in flight
+	pollAgain bool          // a widget was shown while a poll was under way: another follows it
 	polled    bool          // the poller runs
 
 	confirmed   func() error       // what Yes in the confirmation runs

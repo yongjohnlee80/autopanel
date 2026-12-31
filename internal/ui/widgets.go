@@ -522,6 +522,16 @@ func (h *host) startPolling() {
 	}()
 }
 
+// pollNow reads what a widget just shown needs. While a poll is under way,
+// which began without it, another follows at its end.
+func (h *host) pollNow() {
+	if h.polling {
+		h.pollAgain = true
+		return
+	}
+	h.poll()
+}
+
 // poll reads what the screen shows now: the status and the routes always,
 // for the status bar; each other verb only while a widget or an open panel
 // shows its answer. One poll at a time: a slow daemon is not asked twice.
@@ -558,7 +568,7 @@ func (h *host) poll() {
 		mailAllowed                                       bool
 		mailErr                                           error
 	)
-	h.polling = true
+	h.polling, h.pollAgain = true, false
 	h.background(func(ctx context.Context) error {
 		if wantMetrics {
 			metrics, metricsErr = h.client.Metrics(ctx)
@@ -591,6 +601,9 @@ func (h *host) poll() {
 		return nil
 	}, func(error) {
 		h.polling = false
+		if h.pollAgain {
+			defer h.poll()
+		}
 		now := time.Now()
 		if wantMetrics {
 			h.wid.metricsErr = metricsErr
