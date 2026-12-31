@@ -2,6 +2,7 @@ package ui
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -133,6 +134,9 @@ func (h *host) layoutState() map[string]any {
 		s["App."+w.name+"Size"] = p.size
 		s["App."+w.name+"Shown"] = !w.away
 	}
+	for _, row := range widgetRows {
+		s["App."+row+"Size"] = 100 / float64(len(widgetRows))
+	}
 	return s
 }
 
@@ -154,9 +158,7 @@ func (h *host) widgetResized(id string, size float64) error {
 	if !ok {
 		return fmt.Errorf("no widget %q", id)
 	}
-	if id == activityID {
-		h.activityDragged = true
-	}
+	h.rowDragged[w.row] = true
 	p := h.place[id]
 	p.size = size
 	h.place[id] = p
@@ -170,15 +172,23 @@ func (h *host) widgetResized(id string, size float64) error {
 // handler that asked, as showTheme does.
 func (h *host) resetLayout() error {
 	h.p.Post(func() {
-		h.place, h.activityDragged = defaultPlaces(), false
+		h.place, h.rowDragged = defaultPlaces(), map[string]bool{}
 		layout := withTheme(h.layout, h.theme)
-		if _, err := h.p.Reload(withoutWidgets(layout)); err != nil {
+		bare, err := withoutWidgets(layout)
+		if err == nil {
+			_, err = h.p.Reload(bare)
+		}
+		if err != nil {
 			h.failed(err)
 			return
 		}
 		if _, err := h.p.Reload(layout); err != nil {
-			h.failed(err)
-			return
+			// The screen has no widgets now. A reload after one that failed
+			// part-way builds the whole document afresh.
+			if _, again := h.p.Reload(layout); again != nil {
+				h.failed(errors.Join(err, again))
+				return
+			}
 		}
 		if err := h.p.SetMany(h.layoutState()); err != nil {
 			h.failed(err)
@@ -197,17 +207,20 @@ func (h *host) resetLayout() error {
 	return nil
 }
 
-// withoutWidgets is the layout with no tile manager on its main screen.
-func withoutWidgets(layout []byte) []byte {
-	from := bytes.Index(layout, []byte("\n    TileManager {"))
-	if from < 0 {
-		return layout
+// widgetsBegin and widgetsEnd are Main.qml's marks around the widgets.
+const (
+	widgetsBegin = "// <widgets>\n"
+	widgetsEnd   = "// </widgets>\n"
+)
+
+// withoutWidgets is the layout without what stands between its two marks. A
+// layout without exactly one of each, in order, is refused, unchanged.
+func withoutWidgets(layout []byte) ([]byte, error) {
+	from, to := bytes.Index(layout, []byte(widgetsBegin)), bytes.Index(layout, []byte(widgetsEnd))
+	if from < 0 || to < from || bytes.Count(layout, []byte(widgetsBegin)) != 1 || bytes.Count(layout, []byte(widgetsEnd)) != 1 {
+		return nil, errors.New("the layout does not mark its widgets")
 	}
-	end := bytes.Index(layout[from:], []byte("\n    }\n"))
-	if end < 0 {
-		return layout
-	}
-	return slices.Concat(layout[:from], layout[from+end+len("\n    }"):])
+	return slices.Concat(layout[:from+len(widgetsBegin)], layout[to:]), nil
 }
 
 // hideAway hides the widgets that start hidden. Once, when the screen is
@@ -227,51 +240,64 @@ const (
 	activityID   = "activityWidget"
 )
 
-// tidyRows hides a row with no widget shown, so that the others take its
-// height, and shows one that has a widget again. Activity takes what the
-// widgets beside it leave of the last row: two thirds beside one, a third
-// beside two, unless its border was dragged.
+// tidyRows fits the main screen to what is shown. A row with no widget shown
+// is hidden, and the rows shown share the height evenly. The widgets shown in
+// a row share its width evenly, but Activity, which takes two parts of three
+// beside one other. A row whose border was moved by hand keeps its widths.
 func (h *host) tidyRows() {
-	beside := 0
+	sizes := map[string]any{}
+	var rows []string
 	for _, row := range widgetRows {
-		shown := false
+		var shown []widgetSpec
 		for _, w := range widgetSpecs {
-			if w.row != row || h.hidden(w.id) {
-				continue
-			}
-			shown = true
-			if row == "rowThree" && w.id != activityID {
-				beside++
+			if w.row == row && !h.hidden(w.id) {
+				shown = append(shown, w)
 			}
 		}
-		if h.hidden(row) == shown {
+		if h.hidden(row) == (len(shown) > 0) {
 			_ = h.p.Call(row, "toggle")
 		}
+		if len(shown) == 0 {
+			continue
+		}
+		rows = append(rows, row)
+		if h.rowDragged[row] {
+			continue
+		}
+		for _, w := range shown {
+			size := 100 / float64(len(shown))
+			if len(shown) == 2 && row == "rowThree" && shown[0].id == activityID {
+				size = 200.0 / 3
+				if w.id != activityID {
+					size = 100.0 / 3
+				}
+			}
+			p := h.place[w.id]
+			p.size = size
+			h.place[w.id] = p
+			sizes["App."+w.name+"Size"] = size
+		}
 	}
-	if h.activityDragged {
-		return
+	for _, row := range rows {
+		sizes["App."+row+"Size"] = 100 / float64(len(rows))
 	}
-	size := 67.0
-	if beside > 1 {
-		size = 34
-	}
-	if p := h.place[activityID]; p.size != size {
-		p.size = size
-		h.place[activityID] = p
-		_ = h.p.Set("App.activitySize", size)
-	}
+	_ = h.p.SetMany(sizes)
 }
 
 // mailIsSetUp reports whether st says that mail is set up and running.
 func mailIsSetUp(st mail.Status) bool { return st.SetUp && st.Bootstrapped != 0 }
 
-// offerMailWidget takes what the daemon says of mail, and shows the Mail
-// widget by itself once mail is set up. It does so once: a person who showed or
-// hid it by hand, before or after, has it stay as they left it until View ›
-// Reset the layout.
-func (h *host) offerMailWidget(st mail.Status) {
+// mailSaid takes what the daemon said of mail to who, whichever read asked:
+// it is what Reset the layout goes by. The Mail widget shows by itself once
+// mail is set up. It does so once: a person who showed or hid it by hand,
+// before or after, has it stay as they left it until Reset. An answer to
+// another login than the one now is dropped.
+func (h *host) mailSaid(who string, st mail.Status) {
+	if !h.signedIn || who != h.me.User {
+		return
+	}
 	h.mailWidgetDue = mailIsSetUp(st)
-	if h.mailWidgetAsked || !h.mailWidgetDue || !h.signedIn {
+	if h.mailWidgetAsked || !h.mailWidgetDue {
 		return
 	}
 	h.mailWidgetAsked = true

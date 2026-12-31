@@ -126,6 +126,7 @@ func (h *host) loadMail() {
 		joinErr  error
 	)
 	want := h.mail.recordsOf
+	who := h.me.User
 	h.background(func(ctx context.Context) error {
 		var err error
 		if st, err = h.client.MailStatus(ctx); err != nil {
@@ -153,7 +154,7 @@ func (h *host) loadMail() {
 			return
 		}
 		h.mail.status, h.mail.statusRead = st, true
-		h.offerMailWidget(st)
+		h.mailSaid(who, st)
 		// The domains, then the mail host: its own records (its address, its
 		// SPF) are published as theirs are, and by hand without a DNS token.
 		h.mail.domainList = append([]string(nil), st.Domains...)

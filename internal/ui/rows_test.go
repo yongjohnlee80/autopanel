@@ -66,6 +66,27 @@ func TestTheMainScreenIsThreeEvenRows(t *testing.T) {
 	}
 }
 
+// even fails unless the frames' beginnings are at even shares of size.
+func even(t *testing.T, what string, at []int, size int) {
+	t.Helper()
+	for i, x := range at {
+		if d := x - i*size/len(at); d < -2 || d > 2 {
+			t.Errorf("%s: they begin at %v of %d; want even shares", what, at, size)
+			return
+		}
+	}
+}
+
+// tops are the lines the rows begin at, the first at 0.
+func tops(screen string) (at []int) {
+	for i, l := range strings.Split(screen, "\n") {
+		if strings.HasPrefix(l, "┌ ") {
+			at = append(at, i-1)
+		}
+	}
+	return at
+}
+
 // TestEveryWidgetHides: each widget of the main screen can be hidden and shown
 // again, the ones beside it taking its place; a row with none shown leaves its
 // height to the others; Reset the layout brings all back.
@@ -90,6 +111,8 @@ func TestEveryWidgetHides(t *testing.T) {
 
 	toggle("certsWidget") // the last of its row
 	waitRows(t, s, "Host,Stacks", "Network,Traffic,Ports", last)
+	_, cols := titles(s.String())
+	even(t, "two of the first row", cols[0], 160)
 	toggle("certsWidget")
 	toggle("networkWidget")
 	toggle("portsWidget")
@@ -99,6 +122,7 @@ func TestEveryWidgetHides(t *testing.T) {
 	if !onLoop(h, func() bool { return h.hidden("rowTwo") }) {
 		t.Error("a row with nothing shown keeps its height")
 	}
+	even(t, "two rows", tops(s.String()), 40)
 	toggle("portsWidget")
 	waitRows(t, s, first, "Ports", last)
 	for _, id := range []string{"hostWidget", "stacksWidget", "certsWidget", "portsWidget", "activityWidget"} {
@@ -107,6 +131,32 @@ func TestEveryWidgetHides(t *testing.T) {
 	waitRows(t, s) // everything away
 	run(t, h, h.resetLayout)
 	waitRows(t, s, first, "Network,Traffic,Ports", last)
+	even(t, "three rows", tops(s.String()), 40)
+}
+
+// TestResetNeedsItsMarks: the layout marks its widgets once, and what is left
+// without them has none; one that does not is refused.
+func TestResetNeedsItsMarks(t *testing.T) {
+	src := []byte(qmlSources(t)["qml/Main.qml"])
+	bare, err := withoutWidgets(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range widgetSpecs {
+		if strings.Contains(string(bare), "id: "+w.id) {
+			t.Errorf("%s is left", w.id)
+		}
+	}
+	for _, p := range panelSpecs {
+		if !strings.Contains(string(bare), "id: "+p.id) {
+			t.Errorf("the panel %s went with the widgets", p.id)
+		}
+	}
+	for _, bad := range []string{"", widgetsEnd + widgetsBegin, widgetsBegin, string(src) + widgetsBegin + widgetsEnd} {
+		if _, err := withoutWidgets([]byte(bad)); err == nil {
+			t.Error("a layout without its marks was taken")
+		}
+	}
 }
 
 // TestActivityMakesRoom: Activity takes two thirds of the last row beside one
@@ -137,8 +187,11 @@ func TestActivityMakesRoom(t *testing.T) {
 		t.Errorf("Mail begins at %d of 160; the border was put at the middle", x)
 	}
 	run(t, h, h.resetLayout)
-	if got := onLoop(h, func() float64 { return h.place["activityWidget"].size }); got != 67 {
-		t.Errorf("after Reset the layout Activity asks for %v", got)
+	waitRows(t, s, "Host,Stacks,Certificates", "Network,Traffic,Ports", "Activity")
+	run(t, h, func() error { return h.toggleWidgetNamed("mailWidget") })
+	waitRows(t, s, "Host,Stacks,Certificates", "Network,Traffic,Ports", "Activity,Mail")
+	if x := second(); x < 100 || x > 112 {
+		t.Errorf("after Reset Mail begins at %d of 160; want two thirds", x)
 	}
 }
 
@@ -154,8 +207,8 @@ func TestTheMailWidgetShowsOnceMailIsSetUp(t *testing.T) {
 	signIn(t, s)
 	waitRows(t, s, one, two, without)
 	up := mail.Status{SetUp: true, Bootstrapped: 1}
-	ready := func() error { h.offerMailWidget(up); return nil }
-	run(t, h, func() error { h.offerMailWidget(mail.Status{SetUp: true}); return nil }) // not running yet
+	ready := func() error { h.mailSaid(h.me.User, up); return nil }
+	run(t, h, func() error { h.mailSaid(h.me.User, mail.Status{SetUp: true}); return nil }) // not running yet
 	waitRows(t, s, one, two, without)
 	run(t, h, ready) // set up while the panel is open
 	waitRows(t, s, one, two, with)
@@ -176,7 +229,7 @@ func TestTheMailWidgetShowsOnceMailIsSetUp(t *testing.T) {
 	for range 2 {
 		run(t, h, func() error { return h.toggleWidgetNamed("mailWidget") })
 	}
-	run(t, h, func() error { h.offerMailWidget(up); return nil })
+	run(t, h, func() error { h.mailSaid(h.me.User, up); return nil })
 	waitRows(t, s, one, two, without)
 
 	// Set up by someone else while the panel is open: the poll sees it.
@@ -197,10 +250,22 @@ func TestTheMailWidgetShowsOnceMailIsSetUp(t *testing.T) {
 		me := h.me
 		me.User = "ana"
 		h.setMe(me)
-		h.offerMailWidget(up)
+		if h.mailWidgetDue {
+			t.Error("what the daemon said to one login stands for the next")
+		}
+		h.mailSaid("root", up) // an answer to the login before
 		return nil
 	})
+	run(t, h, h.resetLayout)
+	run(t, h, func() error { return nil })
+	waitRows(t, s, one, two, without)
+	run(t, h, func() error { h.mailSaid("ana", up); return nil })
 	waitRows(t, s, one, two, with)
+
+	// What a read for the shown widget says counts for Reset too.
+	run(t, h, func() error { h.mailSaid("ana", mail.Status{}); return nil })
+	run(t, h, h.resetLayout)
+	waitRows(t, s, one, two, without)
 }
 
 // drag presses button at one cell with Alt held, moves to another and lets go.
@@ -304,4 +369,19 @@ func TestTabGoesThroughTheWidgets(t *testing.T) {
 			t.Fatalf("Tab went to %q; want %q", got, want)
 		}
 	}
+}
+
+// TestResetKeepsAnOpenPanel: Reset the layout builds the widgets again and
+// leaves an open panel open, on the row it was on.
+func TestResetKeepsAnOpenPanel(t *testing.T) {
+	h, s := openHost(t, withStacks(), 160, 42)
+	signIn(t, s)
+	openStacks(t, s, "web*")
+	s.Keys(t, decltest.Rune('j'), decltest.Rune('j'), decltest.Rune('j'))
+	waitFact(t, s, "Service", "app of stack web")
+	run(t, h, h.resetLayout)
+	run(t, h, func() error { return nil })
+	waitFact(t, s, "Service", "app of stack web")
+	s.Keys(t, decltest.Rune('q')) // the keyboard is still the panel's
+	waitRows(t, s, "Host,Stacks,Certificates", "Network,Traffic,Ports", "Activity")
 }

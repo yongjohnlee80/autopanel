@@ -70,13 +70,13 @@ type host struct {
 	panelOpen map[string]bool    // the panels open, hidden or not, by key
 	lastPanel []string           // the panels open, the one opened last at the end
 	place     map[string]tilePlace
-	// activityDragged: Activity's border was moved by hand, so its size is no
-	// longer set by what is shown beside it.
-	activityDragged bool
+	// rowDragged are the rows a border was moved in by hand: their widths are
+	// no longer set by what is shown.
+	rowDragged map[string]bool
 	// mailWidgetAsked: the Mail widget was shown by itself, or shown or hidden
 	// by hand; it is not shown by itself again.
 	mailWidgetAsked bool
-	// mailWidgetDue: mail was set up when the daemon last said.
+	// mailWidgetDue: mail was set up when the daemon last said, to this login.
 	mailWidgetDue bool
 	// mailAskedAt is when mail's state was last read for the hidden widget.
 	mailAskedAt time.Time
@@ -140,6 +140,7 @@ func newHost(ctx context.Context, c Client, version string) *host {
 		dock:        tuidecl.NewListModel("key", "icon", "title", "hidden"),
 		panelOpen:   map[string]bool{},
 		place:       defaultPlaces(),
+		rowDragged:  map[string]bool{},
 		routesModel: tuidecl.NewListModel("key", "id", "host", "path", "upstream"),
 		domainModel: tuidecl.NewListModel("key", "name", "routes"),
 		fwd:         newForwardsState(),

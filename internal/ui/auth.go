@@ -105,7 +105,11 @@ func (h *host) loginDeclined() error {
 // greyed out (the daemon refuses regardless).
 func (h *host) setMe(me auth.Whoami) {
 	if me.User != h.me.User { // what another person hid is not this one's choice
-		h.mailWidgetAsked, h.mailAskedAt = false, time.Time{}
+		h.mailWidgetAsked, h.mailWidgetDue, h.mailAskedAt = false, false, time.Time{}
+		if h.p != nil && !h.hidden(mailWidgetID) && h.p.Call(mailWidgetID, "toggle") == nil {
+			h.tidyRows() // shown again once the daemon tells this one that mail is set up
+			h.refreshDock()
+		}
 	}
 	h.me = me
 	admin := me.Role == auth.RoleAdmin

@@ -199,13 +199,15 @@ Window {
     // ---- the widgets: the main screen, three rows of one height, each with a
     // tile manager of its own, so that its tiles are of one width. No tile is
     // at a centre: a manager's centre tile cannot be hidden. The last one shown
-    // in a row fills it, and a row with none shown is hidden (dock.go).
+    // in a row fills it, and a row with none shown is hidden (dock.go). Reset the
+    // layout takes what is between the two marks out, and puts it back.
     // Alt-right drag moves a shared border, Alt-left drag moves a tile in its
     // row; its place is kept for the session (dock.go). ----
+    // <widgets>
     TileManager {
         Tile {
             id: rowOne
-            edge: Tui.Top; size: 33; minimizable: true
+            edge: Tui.Top; size: App.rowOneSize; minimizable: true
             TileManager {
                 // the host: four gauges and two lines (widgets.go: hostGauges)
                 TilePanel {
@@ -323,7 +325,7 @@ Window {
 
         Tile {
             id: rowTwo
-            edge: Tui.Top; size: 33; minimizable: true
+            edge: Tui.Top; size: App.rowTwoSize; minimizable: true
             TileManager {
                 // each interface: the rates since the last read, and the totals
                 TilePanel {
@@ -415,7 +417,7 @@ Window {
 
         Tile {
             id: rowThree
-            edge: Tui.Top; size: 34; minimizable: true
+            edge: Tui.Top; size: App.rowThreeSize; minimizable: true
             TileManager {
                 // the newest audit entries
                 TilePanel {
@@ -500,6 +502,7 @@ Window {
             }
         }
     }
+    // </widgets>
 
     // ---- the status bar: the running AutoPanel on the left, when it was
     // read in the centre, what the last action did on the right. View ›

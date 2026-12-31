@@ -545,6 +545,7 @@ func (h *host) poll() {
 	var (
 		mailState                                         mail.Status
 		mailStateErr                                      error
+		mailTold                                          bool
 		metrics                                           Metrics
 		views                                             []services.View
 		ports                                             []Port
@@ -579,7 +580,9 @@ func (h *host) poll() {
 			certs, certsErr = h.client.Certificates(ctx)
 		}
 		if wantMail {
-			if mailStatus, mailErr = h.client.MailStatus(ctx); mailErr == nil && mailStatus.SetUp && mailStatus.Bootstrapped != 0 {
+			mailStatus, mailErr = h.client.MailStatus(ctx)
+			mailTold = mailErr == nil
+			if mailTold && mailIsSetUp(mailStatus) {
 				mailQueued, mailAllowed, mailErr = h.client.MailQueue(ctx)
 			}
 		}
@@ -629,6 +632,9 @@ func (h *host) poll() {
 		}
 		if wantMail {
 			h.wid.mailErr, h.wid.mailReadAt = mailErr, now
+			if mailTold { // whatever the queue answered
+				h.mailSaid(who, mailStatus)
+			}
 			if mailErr == nil {
 				h.wid.mailStatus, h.wid.mailQueued, h.wid.mailAllowed = &mailStatus, nil, mailAllowed
 				if mailAllowed {
@@ -651,8 +657,8 @@ func (h *host) poll() {
 		h.mon.render(h)
 		if wantMailState {
 			h.mailAskedAt = now
-			if mailStateErr == nil && h.me.User == who { // a role that may not read it is not told
-				h.offerMailWidget(mailState)
+			if mailStateErr == nil { // a role that may not read it is not told
+				h.mailSaid(who, mailState)
 			}
 		}
 	})
