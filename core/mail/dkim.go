@@ -33,6 +33,7 @@ var (
 
 // The steps of a key's rotation, as mail_dkim keeps them.
 const (
+	stepIntended  = "intended"  // written before the mail server is asked for it: the key of this name is AutoPanel's
 	stepCreated   = "created"   // in the mail server, pending; its record not yet published
 	stepPublished = "published" // its record is in the zone; not signing
 	stepSigning   = "signing"   // the mail server signs with it
@@ -65,27 +66,6 @@ func algorithmOf(selector string) string {
 		return ""
 	}
 	return rest[6:7]
-}
-
-// ourSelector says whether sel is of selectorFor's form: "ap", a year and
-// month, an algorithm's letter, and a number when the name was taken.
-func ourSelector(sel string) bool {
-	rest, ok := strings.CutPrefix(sel, "ap")
-	if !ok || len(rest) < 7 {
-		return false
-	}
-	if _, err := strconv.ParseUint(rest[:6], 10, 32); err != nil {
-		return false
-	}
-	if !slices.ContainsFunc(algorithms, func(a dkimAlgorithm) bool { return a.suffix == rest[6:7] }) {
-		return false
-	}
-	if n := rest[7:]; n != "" {
-		if _, err := strconv.ParseUint(n, 10, 32); err != nil {
-			return false
-		}
-	}
-	return true
 }
 
 // newKey makes a private key of alg, PEM (PKCS #8).
@@ -141,9 +121,11 @@ func (m *Module) rotate(ctx context.Context, c provider.Server, domain, domainID
 	}
 	keyID := map[string]string{}
 	taken := map[string]bool{}
+	held := map[string]provider.DKIMKey{} // the domain's keys at the server, by selector
 	for _, k := range keys {
 		if k.DomainID == domainID {
 			keyID[k.Selector] = k.ID
+			held[k.Selector] = k
 			// A selector the server holds is taken, row or no row: a key it
 			// took whose row was not written would otherwise be asked for
 			// again under the same name, and refused at every pass.
@@ -152,26 +134,9 @@ func (m *Module) rotate(ctx context.Context, c provider.Server, domain, domainID
 	}
 	now := m.now()
 	by := map[string][]DKIMRow{}
-	rowed := map[string]bool{}
 	for _, r := range rows {
 		by[r.Step] = append(by[r.Step], r)
 		taken[r.Selector] = true
-		rowed[r.Selector] = true
-	}
-	// A key the server took whose row the store did not write: one of
-	// AutoPanel's by its name, and pending, so it has never signed. Its row
-	// is written now, as created, and it is not made again: a store that
-	// went on refusing the row would otherwise have a new key made at the
-	// server at every pass.
-	for _, k := range keys {
-		if k.DomainID != domainID || rowed[k.Selector] || k.Stage != provider.Pending || !ourSelector(k.Selector) {
-			continue
-		}
-		r := DKIMRow{Selector: k.Selector, Step: stepCreated, Since: now.Unix()}
-		if err := m.store.PutDKIM(ctx, domain, r); err != nil {
-			return nil, err
-		}
-		by[stepCreated] = append(by[stepCreated], r)
 	}
 	oldest := func(rs []DKIMRow) time.Time {
 		t := now
@@ -188,19 +153,60 @@ func (m *Module) rotate(ctx context.Context, c provider.Server, domain, domainID
 	// two keys, is made whole: with one key in flight and its mate never
 	// made, no later pass would make a pair, and the one key would sign
 	// alone until the next rotation.
+	// makeKey asks the server for the key sel of a, whose intent row is
+	// written. A key the server holds under that name is the one an earlier
+	// pass asked for, whose next row was not written; it is taken only when
+	// its algorithm is a's. The row then says created.
+	makeKey := func(sel string, a dkimAlgorithm) error {
+		if k, ok := held[sel]; ok {
+			if k.Alg != a.alg {
+				return fmt.Errorf("a DKIM key for %s: the mail server holds %s as %s, not %s; remove it there", domain, sel, k.Alg, a.alg)
+			}
+		} else {
+			pemKey, err := newKey(a.alg)
+			if err != nil {
+				return err
+			}
+			id, err := c.AddDKIMKey(ctx, domainID, sel, a.alg, pemKey)
+			if err != nil {
+				return fmt.Errorf("a DKIM key for %s: %w", domain, err)
+			}
+			keyID[sel] = id
+			held[sel] = provider.DKIMKey{ID: id, DomainID: domainID, Selector: sel, Alg: a.alg, Stage: provider.Pending}
+		}
+		return m.store.PutDKIM(ctx, domain, DKIMRow{Selector: sel, Step: stepCreated, Since: now.Unix()})
+	}
+	// add writes the intent of a new key, then asks for it. Its row comes
+	// before the server is asked: a key the server takes whose next row is
+	// not written is known as AutoPanel's by it, and a store that refuses
+	// the intent has nothing asked of the server.
 	add := func(a dkimAlgorithm) error {
 		sel := selectorFor(now, a.suffix, taken)
-		pemKey, err := newKey(a.alg)
-		if err != nil {
+		if err := m.store.PutDKIM(ctx, domain, DKIMRow{Selector: sel, Step: stepIntended, Since: now.Unix()}); err != nil {
 			return err
 		}
-		id, err := c.AddDKIMKey(ctx, domainID, sel, a.alg, pemKey)
-		if err != nil {
-			return fmt.Errorf("a DKIM key for %s: %w", domain, err)
-		}
-		keyID[sel] = id
 		taken[sel] = true
-		return m.store.PutDKIM(ctx, domain, DKIMRow{Selector: sel, Step: stepCreated, Since: now.Unix()})
+		return makeKey(sel, a)
+	}
+	// The intents an earlier pass wrote and did not see through: each is
+	// asked for again, or taken from the server, before anything is new.
+	if len(by[stepIntended]) > 0 {
+		for _, r := range by[stepIntended] {
+			i := slices.IndexFunc(algorithms, func(a dkimAlgorithm) bool { return a.suffix == algorithmOf(r.Selector) })
+			if i < 0 {
+				return nil, fmt.Errorf("a DKIM key for %s: %s names no algorithm", domain, r.Selector)
+			}
+			if err := makeKey(r.Selector, algorithms[i]); err != nil {
+				return nil, err
+			}
+		}
+		if rows, err = m.store.DKIM(ctx, domain); err != nil {
+			return nil, err
+		}
+		by = map[string][]DKIMRow{}
+		for _, r := range rows {
+			by[r.Step] = append(by[r.Step], r)
+		}
 	}
 	inFlight := append(append([]DKIMRow{}, by[stepCreated]...), by[stepPublished]...)
 	var missing []dkimAlgorithm
@@ -299,10 +305,22 @@ func (m *Module) rotate(ctx context.Context, c provider.Server, domain, domainID
 		return nil, err
 	}
 	var publish []string
-	for _, r := range rows {
+	for _, r := range keyRows(rows) {
 		publish = append(publish, r.Selector)
 	}
 	return publish, nil
+}
+
+// keyRows are the rows of keys there are: an intent's row names a key the
+// mail server may never have made, whose record is nobody's to publish.
+func keyRows(rows []DKIMRow) []DKIMRow {
+	out := make([]DKIMRow, 0, len(rows))
+	for _, r := range rows {
+		if r.Step != stepIntended {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // resolves reports whether public resolvers answer a DKIM record with the key
