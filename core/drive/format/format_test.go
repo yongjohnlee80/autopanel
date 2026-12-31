@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"testing"
+	"testing/iotest"
 
 	"github.com/yongjohnlee80/autopanel/core/drive/format"
 )
@@ -882,5 +883,65 @@ func BenchmarkSHA256(b *testing.B) {
 	b.SetBytes(int64(len(part)))
 	for b.Loop() {
 		sha256.Sum256(part)
+	}
+}
+
+// A content whose size is known only at its end is the same format: it reads
+// back whole, by the size that came, at every edge of a chunk and a part.
+func TestAnOpenContentIsTheSameFormat(t *testing.T) {
+	for size := range 5*small + 2 {
+		plain := bytesOf(size, 3)
+		s := shape(9, 0)
+		w, err := format.NewOpen(key(1), s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Wrap(); err == nil || w.Done() {
+			t.Fatalf("%d bytes: a key before the end", size)
+		}
+		object, lengths, err := parts(w, iotest.OneByteReader(bytes.NewReader(plain)))
+		if err != nil || !w.Done() || w.Size() != int64(size) {
+			t.Fatalf("%d bytes: %v, done %v, size %d", size, err, w.Done(), w.Size())
+		}
+		s.Size = int64(size)
+		if int64(len(object)) != s.Length() {
+			t.Fatalf("%d bytes: an object of %d, want %d", size, len(object), s.Length())
+		}
+		for i, n := range lengths[:len(lengths)-1] {
+			if n != s.Part() {
+				t.Fatalf("%d bytes: part %d of %d", size, i, n)
+			}
+		}
+		wrapped, err := w.Wrap()
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := format.Open(key(1), s, wrapped)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got bytes.Buffer
+		src := func(at, end int64) (io.ReadCloser, int64, error) {
+			return io.NopCloser(bytes.NewReader(object[at:end])), int64(len(object)), nil
+		}
+		if _, err := r.Copy(&got, src, 0, s.Size); err != nil || !bytes.Equal(got.Bytes(), plain) {
+			t.Fatalf("%d bytes: read back %d, %v", size, got.Len(), err)
+		}
+		s.Size++
+		if _, err := format.Open(key(1), s, wrapped); !errors.Is(err, format.ErrKey) {
+			t.Fatalf("%d bytes: opened as %d: %v", size, s.Size, err)
+		}
+	}
+	// A body that breaks seals nothing more, and gets no key.
+	broken := errors.New("the line went")
+	w, err := format.NewOpen(key(1), shape(9, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := parts(w, io.MultiReader(bytes.NewReader(bytesOf(2*small, 1)), iotest.ErrReader(broken))); !errors.Is(err, broken) {
+		t.Fatalf("a broken body: %v", err)
+	}
+	if _, err := w.Wrap(); err == nil || w.Done() {
+		t.Error("a broken body was given a key")
 	}
 }

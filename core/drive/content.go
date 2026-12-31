@@ -327,37 +327,54 @@ func (d *Drive) Commit(ctx context.Context, id int64, attempt, wrapped []byte, k
 			refused = true // the transaction is kept: the content is dead
 			return nil
 		}
-		now, replaced := d.at(), false
-		q := tx.Quota()
-		if file.ID != 0 {
-			// The content the file had is kept before the new one is whole:
-			// a file has one content.
-			if old, ok := tx.Content(file.Content); ok {
-				old.State, old.Kept = Kept, now
-				tx.SetContent(old)
-			}
-			file.Changed = now
-			tx.SetNode(file)
-			replaced = true
-		} else {
-			file, _ = tx.AddNode(Node{Owner: c.Owner, Parent: parent, Kind: KindFile, Name: name, AddedBy: c.By, Created: now, Changed: now})
-			q.Nodes++
-		}
-		c.State, c.Node, c.Name, c.Key, c.KeyGen, c.Whole = Whole, file.ID, file.Name, wrapped, keyGen, now
-		tx.SetContent(c)
-		q.Reserved -= c.Size
-		q.Used += c.Size
-		tx.SetQuota(q)
-		if replaced {
-			d.trimmed(tx, file.ID)
-		}
-		out = File{ID: file.ID, Name: file.Name, Size: c.Size}
+		out = d.whole(tx, c, c.Size, file, parent, name, wrapped, keyGen)
 		return nil
 	})
 	if err == nil && refused {
 		err = ErrStopped
 	}
 	return out, err
+}
+
+// whole makes c, of size bytes, the content of file, or of a new one of that
+// name in parent when file has no ID.
+func (d *Drive) whole(tx Tx, c Content, size int64, file Node, parent int64, name string, wrapped []byte, keyGen int) File {
+	now, replaced := d.at(), false
+	q := tx.Quota()
+	if file.ID != 0 {
+		// The content the file had is kept before the new one is whole:
+		// a file has one content.
+		if old, ok := tx.Content(file.Content); ok {
+			if d.placeholder(old, c, now) {
+				old = died(old, now) // of no bytes: no figure moves
+			} else {
+				old.State, old.Kept = Kept, now
+			}
+			tx.SetContent(old)
+		}
+		file.Changed = now
+		tx.SetNode(file)
+		replaced = true
+	} else {
+		file, _ = tx.AddNode(Node{Owner: c.Owner, Parent: parent, Kind: KindFile, Name: name, AddedBy: c.By, Created: now, Changed: now})
+		q.Nodes++
+	}
+	q.Reserved -= c.Size
+	q.Used += size
+	c.State, c.Node, c.Name, c.Key, c.KeyGen, c.Whole, c.Size = Whole, file.ID, file.Name, wrapped, keyGen, now, size
+	tx.SetContent(c)
+	tx.SetQuota(q)
+	if replaced {
+		d.trimmed(tx, file.ID)
+	}
+	return File{ID: file.ID, Name: file.Name, Size: size}
+}
+
+// placeholder reports whether old is the empty file some devices' clients put
+// before the real one: replaced within a minute by the same device, it is not
+// kept as something the file once held.
+func (d *Drive) placeholder(old, by Content, now int64) bool {
+	return old.Size == 0 && old.Device != 0 && old.Device == by.Device && now-old.Whole <= 60
 }
 
 // target works out where a content that is whole goes, as things are now.

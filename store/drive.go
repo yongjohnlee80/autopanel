@@ -574,8 +574,8 @@ func (t *driveTx) SetContent(c drive.Content) {
 		return "?"
 	}
 	stmt := "UPDATE drive_content SET owner_id = ?, node_id = ?, wrapped_key = " + bytes(c.Key) + ", attempt = " + bytes(c.Attempt) +
-		", key_gen = ?, committed_as = ?, state = ?, lease_until = ?, committed_at = ?, kept_at = ?, died_at = ? WHERE id = ?"
-	t.exec(stmt, append(args, c.KeyGen, c.Name, c.State, c.Lease, c.Whole, c.Kept, c.Died, c.ID)...)
+		", size = ?, key_gen = ?, committed_as = ?, state = ?, lease_until = ?, committed_at = ?, kept_at = ?, died_at = ? WHERE id = ?"
+	t.exec(stmt, append(args, c.Size, c.KeyGen, c.Name, c.State, c.Lease, c.Whole, c.Kept, c.Died, c.ID)...)
 }
 
 // driveUploadsLock is the advisory lock that makes the count of uploads at
