@@ -372,6 +372,7 @@ func (s *fakeStacks) Restart(context.Context, string) error {
 
 type fakeHost struct {
 	ipErr      error    // what PublicIPv4 answers, when set
+	noIP       bool     // PublicIPv4 answers no address and no error: none, or several
 	journal    []string // what the stack printed
 	definition []byte
 	loopback   int // InstallLoopback calls
@@ -403,6 +404,9 @@ func (h *fakeHost) Forwarder(context.Context, string) (string, error) {
 func (h *fakeHost) PublicIPv4(context.Context) (string, error) {
 	if h.ipErr != nil {
 		return "", h.ipErr
+	}
+	if h.noIP {
+		return "", nil
 	}
 	return "192.0.2.10", nil
 }

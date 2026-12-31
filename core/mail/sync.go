@@ -96,9 +96,9 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 	for _, d := range theirs {
 		ids[d.Name] = d.ID
 	}
-	ip, err := m.host.PublicIPv4(ctx)
-	if err != nil {
-		fail("the mail host's address", err)
+	ip, ipErr := m.host.PublicIPv4(ctx)
+	if ipErr != nil {
+		fail("the mail host's address", ipErr)
 	}
 	// A mail host whose name is also a mail domain's is one owner of records:
 	// its address goes with the domain's records, in the domain's one keep.
@@ -150,6 +150,9 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 			}
 		}
 		owned, err := m.store.Owned(ctx, d)
+		if err == nil && d == st.Host {
+			owned, err = m.handOver(ctx, d, owned, ip, ipErr, fail)
+		}
 		if err != nil {
 			fail(d+" DNS", err)
 			continue
@@ -170,19 +173,7 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 		// same owner. Its records wait for a pass that can read the domains.
 		fail(st.Host+" DNS", errors.New("not kept in this pass: the domains could not be read"))
 	case !hostIsDomain: // else kept with the domain's, above
-		owned, err := m.store.Owned(ctx, st.Host)
-		if err != nil {
-			fail(st.Host+" DNS", err)
-			break
-		}
-		// The host's keep names no keys: it has no word on a DKIM record (sure false).
-		want, kept := wanted(st.Host, hostRecords(st.Host, ip), nil, nil, false, owned)
-		sayKept(fail, st.Host, kept)
-		views, err := m.keep(ctx, st.Host, want)
-		if err != nil && !errors.Is(err, ErrNoDNS) {
-			fail(st.Host+" DNS", err)
-		}
-		out.Records[st.Host] = views
+		out.Records[st.Host] = m.keepHost(ctx, st.Host, ip, ipErr, fail)
 	}
 	m.syncReachability(ctx, &out, ip)
 

@@ -521,6 +521,9 @@ func TestAPassWithdrawsOnlyWhatItIsToldTo(t *testing.T) {
 		if got := zone.has("MX", "example.org"); !slices.Equal(got, mx) {
 			t.Fatalf("the MX at the shared name: %v, want %v", got, mx)
 		}
+		if got := zone.has("TXT", "example.org"); !slices.Contains(got, "v=spf1 a:example.org -all") || slices.Contains(got, "v=spf1 a -all") {
+			t.Fatalf("the SPF at the shared name: %v; want the domain's, unchanged", got)
+		}
 		for _, sel := range keys {
 			if len(zone.has("TXT", sel+"._domainkey.example.org")) != 1 {
 				t.Fatalf("the key %s's record is gone", sel)
@@ -639,4 +642,140 @@ func TestWantedKeepsEveryKindItWasNotToldToWithdraw(t *testing.T) {
 			}
 		}
 	})
+}
+
+// spfAt are the SPF records published at name.
+func spfAt(zone *fakeDNS, name string) []string {
+	var out []string
+	for _, v := range zone.has("TXT", name) {
+		if strings.HasPrefix(v, "v=spf1") {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// TestAZoneFileWithTheHostsSPFAtItsDomainsNamePublishesOne: Stalwart's zone
+// file lists the mail host's SPF and its domain's, and when the host is the
+// domain the two are at one name. Each became the domain's SPF in what the
+// pass wanted, and keep published both: two SPF records, which every
+// receiver takes for an error.
+func TestAZoneFileWithTheHostsSPFAtItsDomainsNamePublishesOne(t *testing.T) {
+	m, st, zone, _ := passFixture(t)
+	ctx := context.Background()
+	state := State{Host: "example.org", CreatedAt: 1, Bootstrapped: 1}
+	st.mu.Lock()
+	st.state = &state
+	st.mu.Unlock()
+	mem(m).Zone = func(rs []provider.Record) []provider.Record { // as Stalwart writes it for a host that is a domain
+		return append(rs, provider.Record{Name: "example.org", Type: "TXT", Value: "v=spf1 a -all"})
+	}
+	for range 2 {
+		m.syncAll(ctx, state)
+	}
+	if got := spfAt(zone, "example.org"); !slices.Equal(got, []string{"v=spf1 a:example.org -all"}) {
+		t.Fatalf("the SPF records at example.org: %v; want the domain's, once", got)
+	}
+}
+
+// TestAHostWithNoAddressToGiveHandsItsAOver: the host's address was read and
+// there is none to give (no global IPv4, or several). Its A record is left
+// where it is, as it is, and AutoPanel no longer keeps it: said once, and an
+// edit of it afterwards stands. Carried forward, it was rewritten at every
+// pass over any edit.
+func TestAHostWithNoAddressToGiveHandsItsAOver(t *testing.T) {
+	for _, host := range []string{"mail.example.net", "example.org"} {
+		t.Run(host, func(t *testing.T) {
+			m, st, zone, _ := passFixture(t)
+			ctx := context.Background()
+			state := State{Host: host, CreatedAt: 1, Bootstrapped: 1}
+			st.mu.Lock()
+			st.state = &state
+			st.mu.Unlock()
+			h := m.host.(*fakeHost)
+			m.syncAll(ctx, state)
+			if got := zone.has("A", host); len(got) != 1 {
+				t.Fatalf("the host's A after the first pass: %v", got)
+			}
+			h.noIP = true
+			out := m.syncAll(ctx, state)
+			if !slices.ContainsFunc(out.Errors, func(e string) bool { return strings.Contains(e, "left to the administrator") }) {
+				t.Fatalf("the pass did not say the A was left to the administrator: %v", out.Errors)
+			}
+			if got := zone.has("A", host); len(got) != 1 {
+				t.Fatalf("the host's A once handed over: %v; want it left where it is", got)
+			}
+			zone.mu.Lock()
+			for id, r := range zone.records {
+				if r.Type == "A" && r.Name == host {
+					r.Value = "198.51.100.7" // its owner's edit
+					zone.records[id] = r
+				}
+			}
+			zone.mu.Unlock()
+			out = m.syncAll(ctx, state)
+			if got := zone.has("A", host); !slices.Equal(got, []string{"198.51.100.7"}) {
+				t.Fatalf("the host's A after its owner's edit and a pass: %v", got)
+			}
+			if saidOf(out, host+" DNS") {
+				t.Fatalf("a pass after the hand-over still says of the host's records: %v", out.Errors)
+			}
+		})
+	}
+}
+
+// TestARemovedDomainOfTheHostsNameLeavesTheHostsOwn: a mail domain that is
+// the mail host's name, removed. Its records went, the host's A and SPF with
+// them; and when that removal left any behind, every pass after kept them
+// under the host's name for good. Now the host keeps its own two and nothing
+// else there.
+func TestARemovedDomainOfTheHostsNameLeavesTheHostsOwn(t *testing.T) {
+	m, st, zone, _ := passFixture(t)
+	ctx := context.Background()
+	state := State{Host: "example.org", CreatedAt: 1, Bootstrapped: 1}
+	st.mu.Lock()
+	st.state = &state
+	st.mu.Unlock()
+	m.syncAll(ctx, state)
+	keys := keysAt(t, m, "example.org")
+	if len(zone.has("MX", "example.org")) != 1 || len(keys) == 0 {
+		t.Fatal("the domain's records were not published")
+	}
+	if _, err := m.domainRemove(ctx, Name{Name: "example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		if got := zone.has("A", "example.org"); len(got) != 1 {
+			t.Fatalf("%s: the host's A: %v", when, got)
+		}
+		if got := spfAt(zone, "example.org"); !slices.Equal(got, []string{"v=spf1 a -all"}) {
+			t.Fatalf("%s: the SPF at the host's name: %v; want the host's own", when, got)
+		}
+		if got := zone.has("MX", "example.org"); len(got) != 0 {
+			t.Fatalf("%s: the removed domain's MX: %v", when, got)
+		}
+		if got := zone.has("TXT", "_dmarc.example.org"); len(got) != 0 {
+			t.Fatalf("%s: the removed domain's DMARC: %v", when, got)
+		}
+		for _, sel := range keys {
+			if got := zone.has("TXT", sel+"._domainkey.example.org"); len(got) != 0 {
+				t.Fatalf("%s: the removed domain's key %s: %v", when, sel, got)
+			}
+		}
+	}
+	check("after the removal")
+	// A record of the domain's the removal left behind (its DNS did not answer):
+	// the next pass withdraws it.
+	id, err := zone.Create(ctx, "z", Record{Name: "example.org", Type: "MX", Value: "10 example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutOwned(ctx, "example.org", Owned{Record: Record{Name: "example.org", Type: "MX", Value: "10 example.org"}, RemoteID: id}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		m.syncAll(ctx, state)
+	}
+	check("after two passes")
 }
