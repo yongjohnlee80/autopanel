@@ -528,6 +528,19 @@ func (t *driveTx) contents(where string, args ...any) (out []drive.Content) {
 
 func (t *driveTx) Content(id int64) (drive.Content, bool) { return one(t.contents("id = ?", id)) }
 
+func (t *driveTx) Previous(node, since, kept, id int64, limit int) []drive.Content {
+	where, args := "node_id = ? AND state = 'kept' AND kept_at > ?", []any{node, since}
+	if kept != 0 {
+		where, args = where+" AND (kept_at < ? OR kept_at = ? AND id < ?)", append(args, kept, kept, id)
+	}
+	return t.contents(where+" ORDER BY kept_at DESC, id DESC LIMIT ?", append(args, limit)...)
+}
+
+func (t *driveTx) PreviousOver(node int64, keep int) []drive.Content {
+	return t.contents("node_id = ? AND state = 'kept' AND id NOT IN (SELECT id FROM drive_content WHERE node_id = ? AND state = 'kept' ORDER BY kept_at DESC, id DESC LIMIT ?) ORDER BY kept_at, id",
+		node, node, keep)
+}
+
 func (t *driveTx) ContentByTicket(ticket []byte) (drive.Content, bool) {
 	return one(t.contents("ticket = ?", ticket))
 }
