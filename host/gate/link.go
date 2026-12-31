@@ -123,6 +123,9 @@ type Routes struct {
 const (
 	HostApp   = "app"   // mail and drive
 	HostAdmin = "admin" // the admin application
+	// HostDevices is where a member's devices open the drive. It has no page
+	// and no session: a device signs in with every request.
+	HostDevices = "dav"
 )
 
 // Apps is what the gate needs to serve the browser applications' hosts: each
@@ -133,6 +136,8 @@ type Apps struct {
 	Allow      []string `json:"allow"`
 	AdminHost  string   `json:"admin_host"`
 	AdminAllow []string `json:"admin_allow"`
+	DavHost    string   `json:"dav_host,omitempty"`
+	DavAllow   []string `json:"dav_allow,omitempty"`
 }
 
 // API is what the gate needs to serve the HTTPS API: the one host it is

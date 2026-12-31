@@ -442,10 +442,7 @@ func proxied(f *inFlight, trusted func() Trusted, stall, upgraded time.Duration,
 			f.refused.Add(1)
 			w.Header().Set("Retry-After", "1")
 			w.Header().Set("Cache-Control", "no-store")
-			// A refusal its client does not take is not waited on: the stream
-			// (HTTP/2) or the connection ends at the deadline.
-			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Duration(refusalWriteFor.Load())))
-			w.Header().Set("Connection", "close")
+			brief(w, r)
 			http.Error(w, "busy: try again shortly", http.StatusServiceUnavailable)
 			return
 		}
@@ -484,6 +481,21 @@ func proxied(f *inFlight, trusted func() Trusted, stall, upgraded time.Duration,
 			}
 		}
 	})
+}
+
+// brief bounds an answer of the gate's own to a request it does not serve,
+// given before a place is taken for it. One its client does not take is not
+// waited on: the stream (HTTP/2) or the connection ends at the deadline. Nor
+// is a body that was announced and does not come: the server looks for its
+// end after the handler, so that has the deadline too, and the connection is
+// closed after the answer.
+func brief(w http.ResponseWriter, r *http.Request) {
+	rc, last := http.NewResponseController(w), time.Now().Add(time.Duration(refusalWriteFor.Load()))
+	_ = rc.SetWriteDeadline(last)
+	if r.ProtoMajor == 1 {
+		_ = rc.SetReadDeadline(last)
+	}
+	w.Header().Set("Connection", "close")
 }
 
 // duplex has a proxy's requests read and answered at the same time. A proxy

@@ -29,15 +29,26 @@ func (s *Store) Setting(ctx context.Context, key string) (value string, ok bool,
 // PutSetting keeps value as the panel setting key, with its audit entry in the
 // same transaction (R2). Settings are not secrets: the value is in the entry.
 func (s *Store) PutSetting(ctx context.Context, key, value string) error {
+	return s.PutSettings(ctx, [2]string{key, value})
+}
+
+// PutSettings is PutSetting of several, each a key and its value: all of them
+// are kept, or none. Settings that mean something only together, such as a
+// host's name and who may reach it, are never read half changed.
+func (s *Store) PutSettings(ctx context.Context, settings ...[2]string) error {
 	now := s.now().Unix()
 	return s.tx(ctx, func(tx dao.TxConn) error {
-		if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO setting(key, value, updated_at) VALUES (?, ?, ?)
-ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`), key, value, now); err != nil {
-			return err
+		for _, kv := range settings {
+			if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO setting(key, value, updated_at) VALUES (?, ?, ?)
+ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`), kv[0], kv[1], now); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, s.q("INSERT INTO audit(at, actor, action, subject, detail) VALUES (?, ?, 'setting.set', ?, ?)"),
+				now, audit.Actor(ctx), "setting "+kv[0], kv[1]); err != nil {
+				return err
+			}
 		}
-		_, err := tx.ExecContext(ctx, s.q("INSERT INTO audit(at, actor, action, subject, detail) VALUES (?, ?, 'setting.set', ?, ?)"),
-			now, audit.Actor(ctx), "setting "+key, value)
-		return err
+		return nil
 	})
 }
 

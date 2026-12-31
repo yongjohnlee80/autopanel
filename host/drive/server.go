@@ -67,6 +67,7 @@ type Asker interface {
 	Commit(ctx context.Context, q CommitAsk) (File, Status, error)
 	Abort(ctx context.Context, q AttemptAsk) (Status, error)
 	Read(ctx context.Context, q ReadAsk) (Source, Status, error)
+	Device(ctx context.Context, q DeviceAsk) (Device, Status, error)
 	Owed(ctx context.Context, q OwedAsk) (Owed, Status, error)
 	Gone(ctx context.Context, content int64) (Status, error)
 	Unsent(ctx context.Context, objects []string) ([]string, Status, error)
@@ -86,6 +87,7 @@ type Server struct {
 	wg   sync.WaitGroup // the uploads that outlive their request, and the sweep
 
 	up, down counter
+	rate     deviceRate
 
 	mu   sync.Mutex
 	held *vault // what the core gave last; nil before
@@ -169,6 +171,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; sandbox")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	path := r.URL.EscapedPath()
+	if forDevice(path) {
+		s.device(w, r)
+		return
+	}
 	if ticket, ok := strings.CutPrefix(path, UploadPath); ok && ticket != "" && !strings.Contains(ticket, "/") {
 		if r.Method != http.MethodPut {
 			h.Set("Allow", "PUT")
@@ -218,6 +224,11 @@ func refuse(w http.ResponseWriter, status int, name, message string) {
 	}
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"name": name, "message": message}})
+}
+
+func tooMany(w http.ResponseWriter, wait int) {
+	w.Header().Set("Retry-After", strconv.Itoa(wait))
+	refuse(w, http.StatusTooManyRequests, "drive.rate", "too many requests; wait and try again")
 }
 
 // refused answers for what the core said, or for its silence.

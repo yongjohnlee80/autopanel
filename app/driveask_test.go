@@ -348,3 +348,60 @@ func TestNoBucketIsKeptWithoutATry(t *testing.T) {
 		t.Fatalf("the settings: %v", err)
 	}
 }
+
+const davHost = "files.example.com"
+
+// TestADeviceSignsInOnItsOwnHost: with its member's name and its secret, on
+// the devices' host alone, from an address that may use it; and every
+// refusal of the credentials is the same.
+func TestADeviceSignsInOnItsOwnHost(t *testing.T) {
+	d := newDriveAsks(t)
+	ctx := context.Background()
+	v, user, secret, err := d.drive.AddDevice(ctx, d.ids["vera"], coredrive.NewDevice{Name: "laptop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := hostdrive.DeviceAsk{Method: "PROPFIND", Authority: davHost, Client: "203.0.113.9", User: user, Secret: secret, ID: "r1"}
+	is := func(what string, q hostdrive.DeviceAsk, want hostdrive.Status) {
+		t.Helper()
+		got, st, err := d.ask.Device(ctx, q)
+		if err != nil || st != want || (st == hostdrive.OK) != (got == hostdrive.Device{ID: v.ID, Member: d.ids["vera"]}) || st != hostdrive.OK && got != (hostdrive.Device{}) {
+			t.Errorf("%s: %+v, %q, %v; want %q", what, got, st, err, want)
+		}
+	}
+	is("no devices' host", ask, hostdrive.Unavailable)
+	set := func(allow ...string) {
+		t.Helper()
+		if _, err := d.m.appSet(ctx, AppSettings{Host: webHost, AdminHost: adminHost, AdminAllow: []string{"198.51.100.0/24"}, DavHost: davHost, DavAllow: allow}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set()
+	is("a device", ask, hostdrive.OK)
+	with := func(change func(*hostdrive.DeviceAsk)) hostdrive.DeviceAsk { q := ask; change(&q); return q }
+	is("with a port", with(func(q *hostdrive.DeviceAsk) { q.Authority = davHost + ":443" }), hostdrive.OK)
+	is("on the application's host", with(func(q *hostdrive.DeviceAsk) { q.Authority = webHost }), hostdrive.Forbidden)
+	is("on another host", with(func(q *hostdrive.DeviceAsk) { q.Authority = "other.example.com" }), hostdrive.Forbidden)
+	is("a wrong secret", with(func(q *hostdrive.DeviceAsk) { q.Secret = "aaaa" + secret[4:] + "x" }), hostdrive.SignIn)
+	is("another member's name", with(func(q *hostdrive.DeviceAsk) { q.User = "ada" }), hostdrive.SignIn)
+	is("nobody's name", with(func(q *hostdrive.DeviceAsk) { q.User = "nobody" }), hostdrive.SignIn)
+	// A session opens nothing here, and a device's secret nothing there.
+	cookie, csrf := d.signIn(t, hostgate.HostApp, "vera")
+	r := d.request(cookie, csrf)
+	r.Authority = davHost
+	if _, st, err := d.ask.Read(ctx, hostdrive.ReadAsk{Request: r, File: 1}); err != nil || st != hostdrive.Forbidden {
+		t.Errorf("a session on the devices' host: %q, %v", st, err)
+	}
+	set("192.0.2.0/24")
+	is("an address that may not", ask, hostdrive.Forbidden)
+	is("one that may", with(func(q *hostdrive.DeviceAsk) { q.Client = "192.0.2.7" }), hostdrive.OK)
+	set()
+	if err := d.drive.RevokeDevice(ctx, d.ids["vera"], v.ID); err != nil {
+		t.Fatal(err)
+	}
+	is("a revoked device", ask, hostdrive.SignIn)
+	if err := d.sw.Set(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	is("the drive off", ask, hostdrive.Unavailable)
+}

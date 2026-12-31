@@ -42,15 +42,15 @@ const (
 
 // appHost is one application host as the gate serves it.
 type appHost struct {
-	kind  string // HostApp, HostAdmin
+	kind  string // HostApp, HostAdmin, HostDevices
 	allow []netip.Prefix
 	open  bool // an empty allow lets anyone in: the app host's rule; the admin host's lets nobody
 }
 
 // setApps takes the core's settings for the applications' hosts; nil turns
-// both off.
+// all off.
 func (a *apiServer) setApps(c *Apps) error {
-	if c == nil || (c.Host == "" && c.AdminHost == "") {
+	if c == nil || (c.Host == "" && c.AdminHost == "" && c.DavHost == "") {
 		a.apps.Store(nil)
 		return nil
 	}
@@ -58,11 +58,11 @@ func (a *apiServer) setApps(c *Apps) error {
 	for _, h := range []struct {
 		name, kind string
 		allow      []string
-	}{{c.Host, HostApp, c.Allow}, {c.AdminHost, HostAdmin, c.AdminAllow}} {
+	}{{c.Host, HostApp, c.Allow}, {c.AdminHost, HostAdmin, c.AdminAllow}, {c.DavHost, HostDevices, c.DavAllow}} {
 		if h.name == "" {
 			continue
 		}
-		ah := appHost{kind: h.kind, open: h.kind == HostApp && len(h.allow) == 0}
+		ah := appHost{kind: h.kind, open: opensToAll(h.kind, h.allow)}
 		for _, s := range h.allow {
 			p, err := netip.ParsePrefix(s)
 			if err != nil {
@@ -157,7 +157,7 @@ func (a *apiServer) serveDrive(w http.ResponseWriter, r *http.Request, id string
 func driveFiles(trusted func() Trusted) http.Handler {
 	up := &url.URL{Scheme: "http", Host: "drive.local"}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		forward(up, driveTransport, driveDown, trusted()).ServeHTTP(w, r)
+		forward(up, toldTransport{driveTransport}, driveDown, trusted()).ServeHTTP(w, r)
 	})
 }
 
@@ -209,6 +209,10 @@ const appFiles = "/.autopanel-apps/"
 // serveApp serves an application's host: the API's paths, the sites' held
 // documents, and for every other path the application's own files.
 func (a *apiServer) serveApp(w http.ResponseWriter, r *http.Request, app appHost) {
+	if app.kind == HostDevices {
+		a.serveDevice(w, r, app)
+		return
+	}
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")

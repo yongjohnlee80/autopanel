@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -58,10 +59,12 @@ type apiTokens interface {
 type apiSettings interface {
 	Setting(ctx context.Context, key string) (string, bool, error)
 	PutSetting(ctx context.Context, key, value string) error
+	PutSettings(ctx context.Context, settings ...[2]string) error // all of them, or none
 }
 
 // apiModule is sys.api.* on the control socket, and link.api's handler.
 type apiModule struct {
+	appMu   sync.Mutex // one sys.app.set at a time
 	st      apiSettings
 	auth    apiTokens
 	aud     hostcontrol.Auditor
@@ -150,7 +153,7 @@ func (m *apiModule) set(ctx context.Context, p APISettings) (APISettings, error)
 			return APISettings{}, err
 		case !ok:
 			return APISettings{}, gate.ErrNoDomain
-		case m.taken(h) || h == m.appHostOf(hostgate.HostApp) || h == m.appHostOf(hostgate.HostAdmin):
+		case m.taken(h) || slices.Contains(m.appHosts(), h):
 			return APISettings{}, errAPIHostTaken
 		}
 		host = h
@@ -164,21 +167,9 @@ func (m *apiModule) set(ctx context.Context, p APISettings) (APISettings, error)
 		allow = append(allow, pre.Masked().String())
 	}
 	sort.Strings(allow)
-	// Two settings, written so that a stop between them never leaves the API
-	// on for more addresses than were asked for: turning it on, the sources
-	// first; turning it off, the host first.
-	order := []string{apiAllowSetting, apiHostSetting}
-	if host == "" {
-		order = []string{apiHostSetting, apiAllowSetting}
-	}
-	for _, key := range order {
-		value := host
-		if key == apiAllowSetting {
-			value = strings.Join(allow, " ")
-		}
-		if err := m.st.PutSetting(ctx, key, value); err != nil {
-			return APISettings{}, err
-		}
+	// Together: the API is never on for other addresses than were asked for.
+	if err := m.st.PutSettings(ctx, [2]string{apiHostSetting, host}, [2]string{apiAllowSetting, strings.Join(allow, " ")}); err != nil {
+		return APISettings{}, err
 	}
 	m.mu.Lock()
 	m.host, m.allow = host, allow

@@ -175,9 +175,53 @@ alone. Every step of what it does asks the store about the device again.
   `drive.member.device.revoke`), also with the drive off. They see no name and no folder, which are
   the member's own words, and can make none.
 
-Not here yet: the address that devices open.
-
 **In the code:** `core/drive/device.go`, `core/drive/deviceverbs.go`, their tests, migration 000015.
+
+## The devices' host
+
+**Decided:** devices open the drive on a host name of its own (`sys.app.set`, `dav_host`), off until
+it is named. The gate takes the request, the drive's process answers it, and the core says for every
+request whose device it is.
+
+- **Why not the application's host:** a browser that was given a name and a secret for a host sends
+  them with every request to it, unasked. There they would stand beside the pages' cookie, which no
+  such request may use. So the application's host goes on refusing an `Authorization` header, this one
+  drops every cookie, and a request with an `Origin` or a `Sec-Fetch-Mode` header is refused here
+  before its credentials are looked at: a browser sends one, a device's file manager neither.
+- **Without TLS it is refused, not sent on:** the secret is in every request.
+- **The gate puts a prefix of its own before every path** (`/.autopanel-dav`), so no path a device
+  names is one the process answers for the application's host. The core checks as well which host each
+  request was sent to.
+- **The gate can't know a bad secret, so the process tells it,** in a header of the answer that goes
+  no further. With it the gate holds an address back before anything of its is checked:
+
+| An address (IPv6 by /64) | Figure |
+| --- | --- |
+| Requests | 600 a minute, 120 at once in a burst |
+| Requests at once | 16; 64 on the host |
+| Requests with nothing proven there in 10 minutes | 20 a minute |
+| Refused secrets with nothing proven | 5 in a minute, then it waits a minute |
+
+- **Where a device was proven, a bad one beside it is held by the general rate alone.** Behind one
+  address the gate can't tell them apart, and the bad one must not shut the good one out. A guesser
+  there can slow a home down and not get in: the secret has 256 bits.
+- **A core that doesn't answer is no refusal,** and counts against nobody.
+- **A device has a rate of its own in the process,** 600 a minute wherever it asks from, so that two
+  devices of one home don't share it.
+
+- **A refusal of the gate's own is not waited on:** one that its client does not take, or whose
+  body never comes, ends in ten seconds with its connection. Such a request has no place yet, so
+  nothing else would bound it.
+- **A `sys.app.set` that does not name this host leaves it as it is.** The verb's older fields are the
+  whole of what is to be, and one left out is empty. A caller from before this host would turn it off
+  without knowing. An empty `dav_host` turns it off. All of the hosts' names and sources are kept in
+  one transaction, so none is ever on for other addresses than were asked for.
+
+So far only `OPTIONS` is answered, with `Allow: OPTIONS`, and only to a device that signs in: anyone else
+gets the `401`. It does not say `DAV: 1` yet, since a client would take the host for one it can use. That
+header, and the methods that read and write, come next.
+
+**In the code:** `host/gate/dav.go`, `host/drive/device.go`, `app/driveask.go` (`Device`), their tests.
 
 ## What the commit does
 

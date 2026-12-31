@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -240,6 +241,10 @@ func TestTheAppHostsAreSetOnlyWhereTheyCanBeServed(t *testing.T) {
 		{AppSettings{AdminHost: "mail.example.com"}, errAppHostTaken},
 		{AppSettings{Host: "api.example.com"}, errAppHostTaken},
 		{AppSettings{Host: "web.example.com", AdminHost: "WEB.example.com"}, errAppSameHost},
+		{AppSettings{Host: "web.example.com", DavHost: "web.example.com"}, errAppSameHost},
+		{AppSettings{AdminHost: "admin.example.com", DavHost: "admin.example.com"}, errAppSameHost},
+		{AppSettings{DavHost: "mail.example.com"}, errAppHostTaken},
+		{AppSettings{DavHost: "files.example.com", DavAllow: []string{"10.0.0.0/33"}}, errAPIAllow},
 		{AppSettings{Host: "web.example.com", Allow: []string{"everyone"}}, errAPIAllow},
 		{AppSettings{AdminHost: "admin.example.com", AdminAllow: []string{"10.0.0.0/33"}}, errAPIAllow},
 		{AppSettings{Host: "bad host"}, gate.ErrBadHost},
@@ -278,17 +283,60 @@ func TestTheAppHostsAreSetOnlyWhereTheyCanBeServed(t *testing.T) {
 	if err := again.load(ctx); err != nil || again.appHostOf(hostgate.HostAdmin) != adminHost || len(again.app.AdminAllow) != 1 {
 		t.Fatalf("read back at the next start: %+v %v", again.app, err)
 	}
-	// Turning the admin host on and stopping half way never opens it wider.
-	fs := &failingSettings{fakeSettings: &fakeSettings{m: map[string]string{}}, failAt: 4}
-	half := &apiModule{st: fs, covered: f.m.covered, taken: f.m.taken, changed: func() {}}
-	if _, err := half.appSet(ctx, AppSettings{AdminHost: adminHost, AdminAllow: []string{"198.51.100.0/24"}}); err == nil {
-		t.Fatal("a failed write was not reported")
-	}
-	if fs.m[adminHostSetting] != "" || fs.m[adminAllowSetting] != "198.51.100.0/24" {
-		t.Fatalf("stopped half way: %v", fs.m)
+	// A change that fails at any of its writes leaves every host as it was,
+	// also after the next start: never the new sources under an old name.
+	was := AppSettings{AdminHost: adminHost, AdminAllow: []string{"198.51.100.0/24"}, DavHost: "files.example.com", DavAllow: []string{"192.0.2.0/24"}}
+	for failAt := 1; failAt <= 6; failAt++ {
+		fs := &failingSettings{fakeSettings: &fakeSettings{m: map[string]string{}}}
+		half := &apiModule{st: fs, covered: f.m.covered, taken: f.m.taken, changed: func() {}}
+		if _, err := half.appSet(ctx, was); err != nil {
+			t.Fatal(err)
+		}
+		fs.writes, fs.failAt = 0, failAt
+		if _, err := half.appSet(ctx, AppSettings{Host: webHost, AdminHost: "other.example.com", DavHost: "drive.example.com"}); err == nil {
+			t.Fatalf("a write that failed at %d was not reported", failAt)
+		}
+		next := &apiModule{st: fs}
+		if err := next.load(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for when, m := range map[string]*apiModule{"now": half, "after the next start": next} {
+			if a := m.app; a.Host != "" || a.AdminHost != was.AdminHost || a.DavHost != was.DavHost || !slices.Equal(a.AdminAllow, was.AdminAllow) || !slices.Equal(a.DavAllow, was.DavAllow) ||
+				m.reachable(hostgate.HostDevices, "203.0.113.9") || !m.reachable(hostgate.HostDevices, "192.0.2.9") {
+				t.Fatalf("failed at %d, %s: %+v", failAt, when, a)
+			}
+		}
 	}
 	if _, err := f.m.appSet(ctx, AppSettings{}); err != nil || f.m.forApps() != nil {
 		t.Fatalf("turning both off: %v", err)
+	}
+}
+
+// TestAnOlderCallerLeavesTheDevicesHost: a sys.app.set that names neither of
+// its fields leaves it as it is; one is changed without the other; and an
+// empty name turns it off.
+func TestAnOlderCallerLeavesTheDevicesHost(t *testing.T) {
+	f := newAppCore(t)
+	ctx := context.Background()
+	for _, c := range []struct {
+		what, param, host string
+		allow             []string
+	}{
+		{"turned on", `{"host":"web.example.com","dav_host":"files.example.com","dav_allow":["192.0.2.0/24"]}`, "files.example.com", []string{"192.0.2.0/24"}},
+		{"the four older fields", `{"host":"web.example.com","allow":[],"admin_host":"admin.example.com","admin_allow":["198.51.100.0/24"]}`, "files.example.com", []string{"192.0.2.0/24"}},
+		{"another name", `{"host":"web.example.com","dav_host":"drive.example.com"}`, "drive.example.com", []string{"192.0.2.0/24"}},
+		{"any address", `{"host":"web.example.com","dav_allow":[]}`, "drive.example.com", nil},
+		{"turned off", `{"host":"web.example.com","dav_host":""}`, "", nil},
+		{"left off", `{"host":"web.example.com"}`, "", nil},
+	} {
+		var p AppAsk
+		if err := json.Unmarshal([]byte(c.param), &p); err != nil {
+			t.Fatal(err)
+		}
+		got, err := f.m.appAsk(ctx, p)
+		if err != nil || got.Host != webHost || got.DavHost != c.host || !slices.Equal(got.DavAllow, c.allow) {
+			t.Fatalf("%s: %+v, %v", c.what, got, err)
+		}
 	}
 }
 

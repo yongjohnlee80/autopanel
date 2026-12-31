@@ -119,6 +119,13 @@ func (l *wire) Read(ctx context.Context, q hostdrive.ReadAsk) (hostdrive.Source,
 	return l.Client.Read(ctx, q)
 }
 
+func (l *wire) Device(ctx context.Context, q hostdrive.DeviceAsk) (hostdrive.Device, hostdrive.Status, error) {
+	if l.isDown() {
+		return hostdrive.Device{}, "", hostdrive.ErrCoreDown
+	}
+	return l.Client.Device(ctx, q)
+}
+
 // process is the drive's process over the real core and a bucket in memory.
 type process struct {
 	*driveAsks

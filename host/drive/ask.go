@@ -197,6 +197,9 @@ type Core interface {
 	Commit(ctx context.Context, q CommitAsk) (File, Status)
 	Abort(ctx context.Context, q AttemptAsk) Status
 	Read(ctx context.Context, q ReadAsk) (Source, Status)
+	// Device is the device a request on the devices' host is from: SignIn
+	// for credentials that are none's, whatever is wrong with them.
+	Device(ctx context.Context, q DeviceAsk) (Device, Status)
 
 	// The sweep's. Owed are the dead; Gone says that the bucket holds nothing
 	// of one. Of the names given, Unsent are those no content being sent has,
@@ -216,6 +219,7 @@ type question struct {
 	Commit   *CommitAsk  `json:"commit,omitempty"`
 	Abort    *AttemptAsk `json:"abort,omitempty"`
 	Read     *ReadAsk    `json:"read,omitempty"`
+	Device   *DeviceAsk  `json:"device,omitempty"`
 	Owed     *OwedAsk    `json:"owed,omitempty"`
 	Gone     *int64      `json:"gone,omitempty"`
 	Unsent   *NamesAsk   `json:"unsent,omitempty"`
@@ -224,7 +228,7 @@ type question struct {
 }
 
 func (q question) asked() (n int) {
-	for _, is := range []bool{q.Settings != nil, q.Claim != nil, q.Renew != nil, q.Commit != nil, q.Abort != nil, q.Read != nil,
+	for _, is := range []bool{q.Settings != nil, q.Claim != nil, q.Renew != nil, q.Commit != nil, q.Abort != nil, q.Read != nil, q.Device != nil,
 		q.Owed != nil, q.Gone != nil, q.Unsent != nil, q.Unknown != nil, q.Swept != nil} {
 		if is {
 			n++
@@ -240,6 +244,7 @@ type answer struct {
 	Claim  *Claimed `json:"claim,omitempty"`
 	File   *File    `json:"file,omitempty"`
 	Read   *Source  `json:"read,omitempty"`
+	Device *Device  `json:"device,omitempty"`
 	Owed   *Owed    `json:"owed,omitempty"`
 	Names  []string `json:"names,omitempty"` // of Unsent and Unknown; none is an answer
 
@@ -307,6 +312,11 @@ func answered(ctx context.Context, core Core, q question) (a answer) {
 		if s, a.Status = core.Read(ctx, *q.Read); a.Status == OK {
 			a.Read = &s
 		}
+	case q.Device != nil:
+		var d Device
+		if d, a.Status = core.Device(ctx, *q.Device); a.Status == OK {
+			a.Device = &d
+		}
 	case q.Owed != nil:
 		var o Owed
 		if o, a.Status = core.Owed(ctx, *q.Owed); a.Status == OK {
@@ -366,7 +376,7 @@ func (k Client) ask(ctx context.Context, q question) (a answer, err error) {
 	}
 	got, err := readLine(c)
 	if err != nil || json.Unmarshal(got, &a) != nil || a.Status == "" || a.Status == statusBusy ||
-		a.Status == OK && (q.Settings != nil && a.Settings == nil || q.Claim != nil && a.Claim == nil || q.Commit != nil && a.File == nil || q.Read != nil && a.Read == nil || q.Owed != nil && a.Owed == nil) {
+		a.Status == OK && (q.Settings != nil && a.Settings == nil || q.Claim != nil && a.Claim == nil || q.Commit != nil && a.File == nil || q.Read != nil && a.Read == nil || q.Device != nil && a.Device == nil || q.Owed != nil && a.Owed == nil) {
 		return answer{}, ErrCoreDown
 	}
 	return a, nil
@@ -413,6 +423,14 @@ func (k Client) Read(ctx context.Context, q ReadAsk) (Source, Status, error) {
 		return Source{}, a.Status, err
 	}
 	return *a.Read, OK, nil
+}
+
+func (k Client) Device(ctx context.Context, q DeviceAsk) (Device, Status, error) {
+	a, err := k.ask(ctx, question{Device: &q})
+	if err != nil || a.Status != OK {
+		return Device{}, a.Status, err
+	}
+	return *a.Device, OK, nil
 }
 
 func (k Client) Owed(ctx context.Context, q OwedAsk) (Owed, Status, error) {

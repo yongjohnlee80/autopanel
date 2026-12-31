@@ -587,3 +587,47 @@ func TestForwardsWriteWithTheirAuditEntry(t *testing.T) {
 		})
 	}
 }
+
+// TestSettingsOfOneSetAreKeptTogether: when one can't be written, none is, nor
+// an audit entry of any; and all are when each can.
+func TestSettingsOfOneSetAreKeptTogether(t *testing.T) {
+	for engine, s := range engines(t) {
+		t.Run(engine, func(t *testing.T) {
+			ctx := context.Background()
+			refuse, allow := `CREATE TRIGGER setting_refuses BEFORE INSERT ON setting WHEN NEW.key = 'test.refused' BEGIN SELECT RAISE(ABORT, 'refused'); END`, "DROP TRIGGER setting_refuses"
+			if s.Engine() == dao.DialectPostgres {
+				refuse, allow = "ALTER TABLE setting ADD CONSTRAINT setting_refuses CHECK (key <> 'test.refused')", "ALTER TABLE setting DROP CONSTRAINT setting_refuses"
+			}
+			if _, err := s.conn.ExecContext(ctx, refuse); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_, _ = s.conn.ExecContext(ctx, allow)
+				_, _ = s.conn.ExecContext(ctx, "DELETE FROM setting WHERE key LIKE 'test.%'")
+			})
+			if err := s.PutSettings(ctx, [2]string{"test.host", "old"}, [2]string{"test.allow", "few"}); err != nil {
+				t.Fatal(err)
+			}
+			entries := func() int {
+				t.Helper()
+				list, err := s.AuditLog(ctx, "setting.set", 1000)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return len(list)
+			}
+			was := entries()
+			if err := s.PutSettings(ctx, [2]string{"test.allow", "all"}, [2]string{"test.host", "new"}, [2]string{"test.refused", "x"}); err == nil {
+				t.Fatal("a setting that can't be written was no error")
+			}
+			for key, want := range map[string]string{"test.host": "old", "test.allow": "few"} {
+				if got, _, err := s.Setting(ctx, key); err != nil || got != want {
+					t.Errorf("%s is %q, %v; want %q", key, got, err, want)
+				}
+			}
+			if n := entries(); n != was {
+				t.Errorf("%d audit entries of a set that was not kept", n-was)
+			}
+		})
+	}
+}
