@@ -57,6 +57,12 @@ const usage = `usage:
   autopanel --firewall-setup --ports 80,443
                                     install.sh's firewall step: on a host where no firewall is on, allow SSH
                                     and these ports, then turn it on
+  autopanel --probation             install.sh's: a new core that brings the store up to date, says what version
+                                    it is and does nothing else
+  autopanel --alive                 install.sh's: the process and the version that answer on the control socket
+  autopanel --store-head | --store-can-keep | --store-keep <dir> | --store-restore <dir>
+                                    install.sh's: the store's newest schema script; and a PostgreSQL store kept
+                                    in a folder, and put back from it
   autopanel --version
 `
 
@@ -101,6 +107,18 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
+	case "--probation":
+		cfg, err := LoadConfig()
+		if err == nil {
+			err = Probation(cfg, log)
+		}
+		if err != nil {
+			log.Error("autopanel on probation stopped", "err", err)
+			return 1
+		}
+		return 0
+	case "--alive", "--store-head", "--store-can-keep", "--store-keep", "--store-restore":
+		return upgradeStep(args, stdout, stderr)
 	case "--gate":
 		if err := Gate(GateLinkSocket(), log); err != nil {
 			log.Error("autopanel gate stopped", "err", err)

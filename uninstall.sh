@@ -136,6 +136,11 @@ fi
 [ "$MODE" = check ] && exit 0
 [ "$(id -u)" -eq 0 ] || die "run as root"
 
+# The store may be half put back, and only install.sh knows from what.
+if [ "$MODE" = apply ] && [ -f "$STATE_DIR/upgrade.journal" ]; then
+  die "an upgrade did not end: run install.sh again first, which finishes it or takes it back. Nothing was removed"
+fi
+
 if [ "$MODE" = purge ] && [ "$YES" -eq 0 ]; then
   # Open the terminal rather than test the node: /dev/tty is readable by mode
   # even when the process has no controlling terminal.
@@ -181,6 +186,7 @@ fi
 
 # The gate first, then the core that runs it; then the one service of an
 # earlier version, if it is still here.
+systemctl stop autopanel-probation >/dev/null 2>&1 || true
 systemctl stop autopanel-gate >/dev/null 2>&1 || true
 systemctl stop autopanel-site >/dev/null 2>&1 || true
 systemctl stop autopanel-drive >/dev/null 2>&1 || true
@@ -188,9 +194,11 @@ systemctl stop autopanel-mail >/dev/null 2>&1 || true
 systemctl disable --now autopanel-core >/dev/null 2>&1 || true
 systemctl disable --now autopanel >/dev/null 2>&1 || true
 rm -f "$CORE_UNIT" "$GATE_UNIT" "$SITE_UNIT" "$DRIVE_UNIT" "$MAIL_UNIT" "$OLD_UNIT"
-rm -rf "$UNIT_DIR/autopanel-core.service.d" "$UNIT_DIR/autopanel.service.d"
+for u in autopanel-core autopanel-gate autopanel-site autopanel-drive autopanel-mail autopanel; do
+  rm -rf "${UNIT_DIR:?}/$u.service.d"
+done
 systemctl daemon-reload
-rm -f "$BIN" "$BIN.previous"
+rm -f "${BIN:?}" "${BIN:?}.previous" "${BIN:?}.upgrade"
 rm -rf "$SHARE_DIR"
 info "removed the services and $BIN"
 

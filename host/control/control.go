@@ -400,5 +400,19 @@ func (c *Client) Call(ctx context.Context, verb string, param any, out any) erro
 // Done is closed when the connection has ended, by either side.
 func (c *Client) Done() <-chan struct{} { return c.c.Done() }
 
+// ServerPID is the process that opened the socket at path, by the kernel's
+// record, when a user named by servers runs it (none named: this process's).
+func ServerPID(ctx context.Context, path string, servers ...int) (int, error) {
+	if len(servers) == 0 {
+		servers = []int{os.Getuid()}
+	}
+	c, err := peercred.DialFor(peercred.Allow(servers...))(ctx, "unix", path)
+	if err != nil {
+		return 0, err
+	}
+	defer c.Close()
+	return peercred.PeerPID(c)
+}
+
 // Close closes the connection.
 func (c *Client) Close() error { return c.c.Close() }

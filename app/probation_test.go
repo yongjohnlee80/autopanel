@@ -1,0 +1,154 @@
+package app
+
+import (
+	"context"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	hostcontrol "github.com/yongjohnlee80/autopanel/host/control"
+	"github.com/yongjohnlee80/autopanel/internal/auth"
+	"github.com/yongjohnlee80/autopanel/internal/module"
+	"github.com/yongjohnlee80/autopanel/store"
+)
+
+// TestACoreOnProbationOnlySaysWhatItIs: it answers sys.alive with no login,
+// refuses every other verb by one name, opens no socket for the gate, and
+// leaves the store to the core that starts after it.
+func TestACoreOnProbationOnlySaysWhatItIs(t *testing.T) {
+	cfg := testConfig(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := probation(ctx, cfg, log); err == nil {
+		t.Fatal("a store with no user in it passed")
+	}
+	if err := Init(ctx, cfg, "root", strings.NewReader("a long master passphrase\n")); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- probation(ctx, cfg, log) }()
+	until(t, "it never answered", func() bool { return hostcontrol.InUse(cfg.Socket) })
+
+	pid, version, err := alive(ctx, cfg.Socket)
+	if err != nil || pid != os.Getpid() || version != Version {
+		t.Errorf("alive = %d %q, %v; want this process and %q", pid, version, err, Version)
+	}
+	c, err := hostcontrol.Dial(ctx, cfg.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	var a Alive
+	if err := c.Call(ctx, "sys.alive", nil, &a); err != nil || !a.Probation {
+		t.Errorf("sys.alive = %+v, %v", a, err)
+	}
+	n := 0
+	for _, m := range contractModules() {
+		for _, v := range m.Verbs() {
+			if v.Verb == "sys.alive" {
+				continue
+			}
+			n++
+			if err := c.Call(ctx, v.Verb, nil, nil); wireCode(err) != -32294 {
+				t.Errorf("%s on probation = %v", v.Verb, err)
+			}
+		}
+	}
+	if n < 100 {
+		t.Errorf("only %d verbs were tried", n)
+	}
+	if err := c.Call(ctx, "auth.login", auth.Login{User: "root", Passphrase: "a long master passphrase"}, nil); wireCode(err) != -32294 {
+		t.Errorf("a login on probation = %v", err)
+	}
+	if _, err := os.Stat(cfg.LinkSocket); !os.IsNotExist(err) {
+		t.Errorf("the gate has a socket to ask on: %v", err)
+	}
+	if err := probation(ctx, cfg, log); err == nil || !strings.Contains(err.Error(), "already running") {
+		t.Errorf("a second one = %v", err)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("it ended with %v", err)
+	}
+
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	go func() { done <- CoreContext(ctx, cfg, log, nil) }()
+	coreUp(t, cfg, done)
+	if pid, version, err := alive(ctx, cfg.Socket); err != nil || pid != os.Getpid() || version != Version {
+		t.Errorf("the core's alive = %d %q, %v", pid, version, err)
+	}
+	cancel()
+	<-done
+}
+
+// TestAnOlderCoreAnswersWithoutItsVersion: one from before sys.alive.
+func TestAnOlderCoreAnswersWithoutItsVersion(t *testing.T) {
+	cfg := testConfig(t)
+	if err := os.MkdirAll(filepath.Dir(cfg.Socket), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if _, _, err := alive(ctx, cfg.Socket); err == nil {
+		t.Error("no core at all is alive")
+	}
+	srv, err := hostcontrol.Listen(cfg.Socket, slog.New(slog.NewTextHandler(io.Discard, nil)), hostcontrol.Access{}, noVerbs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.Run(ctx) }()
+	if pid, version, err := alive(ctx, cfg.Socket); err != nil || pid != os.Getpid() || version != "-" {
+		t.Errorf("alive = %d %q, %v", pid, version, err)
+	}
+}
+
+type noVerbs struct{}
+
+func (noVerbs) Name() string                 { return "none" }
+func (noVerbs) Verbs() []module.Verb         { return nil }
+func (noVerbs) Errors() []module.PublicError { return nil }
+
+// TestProbationChangesNothingButTheStore: the files of the state directory
+// are the store's own, and the store's rows are what they were.
+func TestProbationChangesNothingButTheStore(t *testing.T) {
+	cfg := testConfig(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := Init(ctx, cfg, "root", strings.NewReader("a long master passphrase\n")); err != nil {
+		t.Fatal(err)
+	}
+	audit := func() int {
+		st, err := store.Open(context.Background(), storeConfig(cfg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+		es, err := st.AuditLog(context.Background(), "", 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(es)
+	}
+	before := audit()
+	done := make(chan error, 1)
+	go func() { done <- probation(ctx, cfg, log) }()
+	until(t, "it never answered", func() bool { return hostcontrol.InUse(cfg.Socket) })
+	cancel()
+	<-done
+	if after := audit(); after != before {
+		t.Errorf("%d audit entries; there were %d", after, before)
+	}
+	_ = filepath.WalkDir(cfg.StateDir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && !strings.HasPrefix(d.Name(), "autopanel.db") {
+			t.Errorf("it left %s", p)
+		}
+		return nil
+	})
+}

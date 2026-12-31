@@ -1,0 +1,460 @@
+package app
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+)
+
+// THE INSTALLER'S UPGRADE, stopped anywhere. install.sh's own functions are
+// run on a host made of files: a systemctl that keeps each unit's state and
+// honours the fence, and an "autopanel" whose core writes its version into
+// the store it opens and refuses one that a later version wrote to. The real
+// systemd, core and stores are tried on a machine before a release.
+
+const fakeSystemctl = `#!/bin/bash
+s=$HOST/systemd; mkdir -p "$s"
+stop() { rm -f "$s/$1.active" "$s/$1.pid"; }
+start() { # as systemd: a unit whose condition does not hold is not started, and that is no error
+  [ ! -e "$HOST/etc/$1.service.d/fence.conf" ] || [ ! -e "$HOST/state/upgrade.fence" ] || return 0
+  f=$HOST/etc/$1.service; d=$HOST/etc/$1.service.d
+  [ -f "$f" ] || { f=$HOST/run/$1.service; d=$HOST/run/$1.service.d; }
+  [ -f "$f" ] || return 1
+  case "$1" in
+    autopanel-gate) [ -e "$s/autopanel-core.active" ] || return 1; touch "$s/$1.active"; return 0 ;;
+    autopanel-site|autopanel-drive) touch "$s/$1.active"; return 0 ;;
+  esac
+  mode=--core; ! grep -qs -- --probation "$d/zzz-probation.conf" || mode=--probation
+  other=autopanel-probation; [ "$1" = autopanel-core ] || other=autopanel-core
+  [ ! -e "$s/$other.active" ] || { echo "$1 started beside $other" >> "$HOST/wrong"; }
+  echo $((RANDOM + 1000)) > "$s/$1.pid"
+  if "$HOST/bin/autopanel" $mode; then touch "$s/$1.active"; else rm -f "$s/$1.pid"; return 0; fi
+  [ $mode = --probation ] || start autopanel-gate
+}
+while case "$1" in --*) true ;; *) false ;; esac; do shift; done
+cmd=$1; shift
+case "$cmd" in
+  boot) rm -rf "$s" "$HOST/run"; mkdir -p "$s" "$HOST/run"; start autopanel-core ;;
+  daemon-reload|enable|reset-failed|status) ;;
+  stop) [ "$FAIL" != "stop $1" ] || exit 1; stop "$1" ;;
+  start) start "$1" ;;
+  restart) stop "$1"; start "$1" ;;
+  is-active) shift; [ -e "$s/$1.active" ] ;;
+  show)
+    [ "$1" = -p ] && p=$2 && shift 2; [ "$1" != --value ] || shift; u=$1
+    case "$p" in
+      ActiveState) if [ -e "$s/$u.active" ]; then echo active; else echo inactive; fi ;;
+      MainPID) cat "$s/$u.pid" 2>/dev/null || echo 0 ;;
+      ExecStart) echo "{ path=$HOST/bin/autopanel ; argv[]=$HOST/bin/autopanel --core ; ignore_errors=no }" ;;
+      EnvironmentFiles) echo "$HOST/env (ignore_errors=no)" ;;
+      DropInPaths) ls "$HOST/etc/autopanel-core.service.d/"* 2>/dev/null ;;
+    esac ;;
+  *) echo "systemctl $cmd?" >> "$HOST/wrong" ;;
+esac
+`
+
+// fakeAutopanel is version V, an ordinal; BREAKS is what is wrong with it.
+const fakeAutopanel = `#!/bin/bash
+V=%d BREAKS=%q
+db=$HOST/state/autopanel.db
+run() {
+  while read -r w; do [ "$w" -le $V ] || exit 1; done < "$db"
+  echo $V >> "$db"; : > "$db-wal"
+}
+case "$1" in
+  --version) echo "autopanel v$V" ;;
+  --contracts) echo '"sys.alive"' ;;
+  --probation) [ "$BREAKS" != probation ] || { run; exit 1; }; run ;;
+  --core) [ "$BREAKS" != core ] || exit 1; run; echo "$V acted" >> "$HOST/acted" ;;
+  --alive)
+    for u in probation core; do
+      if [ -e "$HOST/systemd/autopanel-$u.active" ]; then
+        v=$("$HOST/bin/autopanel" --says)
+        echo "$(cat "$HOST/systemd/autopanel-$u.pid") $v"; exit 0
+      fi
+    done; exit 1 ;;
+  --says) if [ "$BREAKS" = version ]; then echo v9; elif [ $V = 1 ]; then echo -; else echo v$V; fi ;;
+esac
+`
+
+type upgradeHost struct {
+	t       *testing.T
+	dir     string
+	program string
+}
+
+var upgradeProgram = sync.OnceValues(func() (string, error) {
+	b, err := os.ReadFile("../install.sh")
+	return string(b), err
+})
+
+// newUpgradeHost is a host that runs version 1, with version 2 to install.
+func newUpgradeHost(t *testing.T, breaks string) *upgradeHost {
+	t.Helper()
+	script, err := upgradeProgram()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(script, "# --- an upgrade that is taken back: begin")
+	block, _, ended := strings.Cut(rest, "# --- an upgrade that is taken back: end")
+	if !ok || !ended {
+		t.Fatal("install.sh's upgrade is not where it was")
+	}
+	h := &upgradeHost{t: t, dir: t.TempDir()}
+	h.program = `set -eu
+PATH=$HOST/path:$PATH
+PREFIX_BIN=$HOST/bin UNIT_DIR=$HOST/etc STATE_DIR=$HOST/state RUN_UNITS=$HOST/run SHARE_DIR=$HOST/share ENV_FILE=$HOST/env
+APPS_DIR=$SHARE_DIR/apps UNINSTALLER=$HOST/bin/uninstall DROPIN=$UNIT_DIR/autopanel-core.service.d/restart.conf
+CORE_UNIT=$UNIT_DIR/autopanel-core.service GATE_UNIT=$UNIT_DIR/autopanel-gate.service SITE_UNIT=$UNIT_DIR/autopanel-site.service DRIVE_UNIT=$UNIT_DIR/autopanel-drive.service
+JOURNAL=$STATE_DIR/upgrade.journal FENCE=$STATE_DIR/upgrade.fence KEPT=$STATE_DIR/previous TOOL_KEPT=$PREFIX_BIN/autopanel.upgrade
+FILES=$HOST/new BINARY=$FILES/autopanel VERSION="autopanel v2" RESTART=${RESTART:-always} START=1 KEEP_STORE=1
+say() { echo "$*"; }; info() { echo "$*"; }; warn() { echo "warning: $*"; }; die() { echo "error: $*"; exit 1; }
+cleanup() { :; }; chown() { :; }; sleep() { :; }; sync() { :; }
+echo 0 > "$HOST/n"
+set -T
+trap 'read -r n < "$HOST/n"; echo $((n+1)) > "$HOST/n"; [ "$n" != "$STOP" ] || kill -$SIGNAL -- $VICTIM$$' DEBUG
+` + "#" + block + "\n" + shellFunction(t, script, "tidy_apps") + shellFunction(t, script, "place_apps") + shellFunction(t, script, "install_files") + `
+resume
+[ "${ONLY_RESUME:-}" ] || upgrade
+`
+	h.write("path/systemctl", fakeSystemctl, 0o700)
+	h.write("path/journalctl", "#!/bin/sh\n", 0o700)
+	h.write("bin/autopanel", fmt.Sprintf(fakeAutopanel, 1, ""), 0o755)
+	h.write("bin/uninstall", "1", 0o755)
+	h.write("new/autopanel", fmt.Sprintf(fakeAutopanel, 2, breaks), 0o755)
+	h.write("new/uninstall.sh", "2", 0o755)
+	h.write("env", "AUTOPANEL_ACME_EMAIL=a@example.com\n", 0o600)
+	h.write("state/autopanel.db", "1\n", 0o600)
+	h.write("share/bundle.old/app", "1", 0o644)
+	h.write("new/apps/app", "2", 0o644)
+	if err := os.Symlink("bundle.old", filepath.Join(h.dir, "share/apps")); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []string{"core", "gate", "site", "drive"} {
+		if u != "drive" { // version 1 had none
+			h.write("etc/autopanel-"+u+".service", "1", 0o644)
+		}
+		h.write("new/autopanel-"+u+".service", "2", 0o644)
+	}
+	h.write("etc/autopanel-core.service.d/restart.conf", "1", 0o644)
+	h.systemctl("boot")
+	if h.running() != 1 {
+		t.Fatal("version 1 does not run")
+	}
+	return h
+}
+
+func (h *upgradeHost) write(name, what string, mode os.FileMode) {
+	h.t.Helper()
+	p := filepath.Join(h.dir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(what), mode); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *upgradeHost) read(name string) string {
+	b, _ := os.ReadFile(filepath.Join(h.dir, name))
+	return string(b)
+}
+
+func (h *upgradeHost) env(more ...string) []string {
+	return append(append(os.Environ(), "HOST="+h.dir, "STOP=-1", "SIGNAL=KILL", "VICTIM=-", "FAIL="), more...)
+}
+
+func (h *upgradeHost) systemctl(args ...string) {
+	h.t.Helper()
+	cmd := exec.Command(filepath.Join(h.dir, "path/systemctl"), args...)
+	cmd.Env = h.env()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		h.t.Fatalf("systemctl %v: %v\n%s", args, err, out)
+	}
+}
+
+// run runs the installer, and answers what it said and whether it ended well.
+func (h *upgradeHost) run(more ...string) (string, bool) {
+	h.t.Helper()
+	cmd := exec.Command("bash", "-c", h.program)
+	cmd.Env = h.env(more...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // stopped as a whole, as a power cut stops it
+	out, err := cmd.CombinedOutput()
+	return string(out), err == nil
+}
+
+// running is the version whose core runs, 0 for none.
+func (h *upgradeHost) running() int {
+	if _, err := os.Stat(filepath.Join(h.dir, "systemd/autopanel-core.active")); err != nil {
+		return 0
+	}
+	return h.installed()
+}
+
+func (h *upgradeHost) installed() int {
+	b := h.read("bin/autopanel")
+	switch {
+	case strings.Contains(b, "V=1 "):
+		return 1
+	case strings.Contains(b, "V=2 "):
+		return 2
+	}
+	return 0
+}
+
+// whole says what is not all of version v: a file of the other, a store the
+// other wrote to, something left behind.
+func (h *upgradeHost) whole(v int) (wrong []string) {
+	s := strconv.Itoa(v)
+	for name, want := range map[string]string{
+		"bin/uninstall": s, "share/apps/app": s, "etc/autopanel-core.service": s, "etc/autopanel-gate.service": s, "etc/autopanel-site.service": s,
+		"etc/autopanel-drive.service":               map[int]string{1: "", 2: "2"}[v],
+		"etc/autopanel-core.service.d/restart.conf": map[int]string{1: "1", 2: ""}[v],
+	} {
+		if got := h.read(name); got != want {
+			wrong = append(wrong, fmt.Sprintf("%s is %q, want %q", name, got, want))
+		}
+	}
+	if h.installed() != v {
+		wrong = append(wrong, "the binary is another's")
+	}
+	if h.running() != v {
+		wrong = append(wrong, fmt.Sprintf("version %d runs", h.running()))
+	}
+	if _, err := os.Stat(filepath.Join(h.dir, "systemd/autopanel-gate.active")); err != nil {
+		wrong = append(wrong, "the gate does not run")
+	}
+	if db := h.read("state/autopanel.db"); v == 1 && strings.Contains(db, "2") || v == 2 && !strings.Contains(db, "2") {
+		wrong = append(wrong, fmt.Sprintf("the store is %q", db))
+	}
+	if v == 1 && strings.Contains(h.read("acted"), "2") {
+		wrong = append(wrong, "the new version acted, and was taken back")
+	}
+	for _, name := range []string{"state/upgrade.journal", "state/upgrade.fence", "state/previous", "bin/autopanel.upgrade", "run/autopanel-probation.service"} {
+		if _, err := os.Stat(filepath.Join(h.dir, name)); err == nil {
+			wrong = append(wrong, name+" is left")
+		}
+	}
+	if es, _ := os.ReadDir(filepath.Join(h.dir, "share")); len(es) != 2 {
+		wrong = append(wrong, fmt.Sprintf("%d entries beside the applications' files, want the link and one directory", len(es)))
+	}
+	return append(wrong, h.never()...)
+}
+
+// never says what may be at no moment.
+func (h *upgradeHost) never() (wrong []string) {
+	if w := h.read("wrong"); w != "" {
+		wrong = append(wrong, w)
+	}
+	return wrong
+}
+
+func (h *upgradeHost) mustBe(v int, said string) {
+	h.t.Helper()
+	if wrong := h.whole(v); len(wrong) > 0 {
+		h.t.Errorf("not all of version %d: %s\n%s", v, strings.Join(wrong, "; "), said)
+	}
+}
+
+func TestAnUpgradeStandsOrIsTakenBack(t *testing.T) {
+	needBash(t)
+	for breaks, want := range map[string]int{"": 2, "probation": 1, "version": 1} {
+		h := newUpgradeHost(t, breaks)
+		said, ok := h.run()
+		if ok != (want == 2) {
+			t.Errorf("%q: ended well: %v\n%s", breaks, ok, said)
+		}
+		h.mustBe(want, said)
+	}
+	// Made to stand, and then it does not start: said, kept, and not put back.
+	h := newUpgradeHost(t, "core")
+	for range 2 {
+		said, ok := h.run()
+		if ok || !strings.Contains(said, "did not start") || h.running() != 0 || h.installed() != 2 || h.read("state/previous/autopanel.db") != "1\n1\n" {
+			t.Errorf("a version that stands and does not start: %v\n%s", ok, said)
+		}
+	}
+	h.write("bin/autopanel", fmt.Sprintf(fakeAutopanel, 2, ""), 0o755) // mended by hand
+	if said, ok := h.run(); !ok || !strings.Contains(said, "Finishing the upgrade to v2") {
+		t.Errorf("mended, and run again: %v\n%s", ok, said)
+	}
+	h.mustBe(2, "")
+}
+
+func TestAnUpgradeOfAStoppedAutoPanelTakenBackLeavesItStopped(t *testing.T) {
+	needBash(t)
+	h := newUpgradeHost(t, "probation")
+	for _, u := range []string{"gate", "core"} {
+		h.systemctl("stop", "autopanel-"+u)
+	}
+	said, _ := h.run()
+	if h.running() != 0 || h.installed() != 1 || h.read("state/autopanel.db") != "1\n1\n" || !strings.Contains(said, "It was not running before") {
+		t.Errorf("runs %d, installed %d\n%s", h.running(), h.installed(), said)
+	}
+}
+
+// TestAnUpgradeStoppedAnywhereIsTakenUp: at each command of an upgrade that
+// goes well and of one that is taken back, the installer is ended as a power
+// cut ends it, and by a signal. The host starts again, or does not; then the
+// installer is run again. What runs at the end is one version, whole, on the
+// store that is its own, and between the two runs nothing runs that should not.
+func TestAnUpgradeStoppedAnywhereIsTakenUp(t *testing.T) {
+	needBash(t)
+	every := 13 // an odd stride; AUTOPANEL_TEST_EVERY_LINE=1 stops at each command, which takes minutes
+	if os.Getenv("AUTOPANEL_TEST_EVERY_LINE") != "" {
+		every = 1
+	}
+	for _, breaks := range []string{"", "probation"} {
+		count := newUpgradeHost(t, breaks)
+		count.run()
+		n, _ := strconv.Atoi(strings.TrimSpace(count.read("n")))
+		if n < 150 {
+			t.Fatalf("only %d commands were counted", n)
+		}
+		for _, how := range []string{"power", "power, not started since", "signal"} {
+			t.Run(fmt.Sprintf("%s/%s", breaks, how), func(t *testing.T) {
+				ends := map[int]int{}
+				var mu sync.Mutex
+				t.Run("at", func(t *testing.T) {
+					for stop := 0; stop < n; stop += every {
+						t.Run(strconv.Itoa(stop), func(t *testing.T) {
+							t.Parallel()
+							h := newUpgradeHost(t, breaks)
+							signal := []string{"SIGNAL=KILL", "VICTIM=-"}
+							if how == "signal" {
+								signal = []string{"SIGNAL=TERM", "VICTIM="}
+							}
+							said, _ := h.run(append(signal, "STOP="+strconv.Itoa(stop))...)
+							if how == "power" {
+								h.systemctl("boot")
+							}
+							h.between(said)
+							again, _ := h.run("ONLY_RESUME=1")
+							v := h.installed()
+							h.mustBe(v, said+"\n--- again:\n"+again)
+							mu.Lock()
+							ends[v]++
+							mu.Unlock()
+						})
+					}
+				})
+				if ends[1] == 0 || (breaks == "") != (ends[2] > 0) {
+					t.Errorf("it ended as version 1 %d times and as version 2 %d times", ends[1], ends[2])
+				}
+			})
+		}
+	}
+}
+
+// between checks a host whose installer was ended: a core that runs is on a
+// store of its own, and is the one the journal lets run.
+func (h *upgradeHost) between(said string) {
+	h.t.Helper()
+	step, _, _ := strings.Cut(strings.TrimPrefix(h.read("state/upgrade.journal"), "step="), "\n")
+	db := h.read("state/autopanel.db")
+	switch h.running() {
+	case 1:
+		if strings.Contains(db, "2") || !strings.Contains(" staging restored", " "+step) {
+			h.t.Errorf("version 1 runs at step %q on the store %q\n%s", step, db, said)
+		}
+	case 2:
+		if step != "" && step != "standing" {
+			h.t.Errorf("version 2 runs at step %q\n%s", step, said)
+		}
+	}
+	if wrong := h.never(); len(wrong) > 0 {
+		h.t.Errorf("%v\n%s", wrong, said)
+	}
+}
+
+// TestAWayBackThatCannotPutSomethingBackStartsNothing: each kept copy missing,
+// cut short or altered in turn. Everything stays for another try, and once
+// the copy is whole again that try ends it.
+func TestAWayBackThatCannotPutSomethingBackStartsNothing(t *testing.T) {
+	needBash(t)
+	// An upgrade stopped on probation, with all of its copies.
+	at := 0
+	stopped := func() *upgradeHost {
+		t.Helper()
+		h := newUpgradeHost(t, "")
+		h.run("STOP=" + strconv.Itoa(at))
+		h.systemctl("boot")
+		return h
+	}
+	for ; !strings.HasPrefix(stopped().read("state/upgrade.journal"), "step=probation"); at += 25 {
+		if at > 2000 {
+			t.Fatal("no stop was on probation")
+		}
+	}
+	es, err := os.ReadDir(filepath.Join(stopped().dir, "state/previous"))
+	if err != nil || len(es) < 7 {
+		t.Fatalf("only %d copies were kept: %v", len(es), err)
+	}
+	for _, e := range es {
+		for how, spoil := range map[string]func(p string, was []byte) error{
+			"missing": func(p string, _ []byte) error { return os.Remove(p) },
+			"cut":     func(p string, was []byte) error { return os.WriteFile(p, was[:len(was)/2], 0o600) },
+			"altered": func(p string, was []byte) error { return os.WriteFile(p, append([]byte("x"), was...), 0o600) },
+		} {
+			h := stopped()
+			p := filepath.Join(h.dir, "state/previous", e.Name())
+			was, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(was) == 0 && how == "cut" {
+				continue
+			}
+			if err := spoil(p, was); err != nil {
+				t.Fatal(err)
+			}
+			said, ok := h.run()
+			if ok || h.running() != 0 || !strings.Contains(said, "not put back:") || !strings.HasPrefix(h.read("state/upgrade.journal"), "step=taking-back") {
+				t.Errorf("%s %s: version %d runs\n%s", e.Name(), how, h.running(), said)
+			}
+			h.systemctl("boot")
+			if h.running() != 0 {
+				t.Errorf("%s %s: a boot started version %d", e.Name(), how, h.running())
+			}
+			if err := os.WriteFile(p, was, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			said, _ = h.run()
+			h.mustBe(1, said)
+		}
+	}
+}
+
+// TestAUnitThatDoesNotStopIsNotCopiedOver: nothing is put back under it.
+func TestAUnitThatDoesNotStopIsNotCopiedOver(t *testing.T) {
+	needBash(t)
+	h := newUpgradeHost(t, "probation")
+	said, ok := h.run("FAIL=stop autopanel-core")
+	if ok || h.running() != 1 || !strings.Contains(said, "did not stop") {
+		t.Errorf("before anything was replaced: %v, version %d runs\n%s", ok, h.running(), said)
+	}
+	h.mustBe(1, said)
+
+	said, ok = h.run("FAIL=stop autopanel-probation")
+	h.mustBe(1, said) // it had not started
+	h = newUpgradeHost(t, "")
+	said, ok = h.run("FAIL=stop autopanel-probation")
+	if ok || h.running() != 0 || !strings.HasPrefix(h.read("state/upgrade.journal"), "step=standing") {
+		t.Errorf("a trial that does not stop: %v\n%s", ok, said)
+	}
+	said, _ = h.run()
+	h.mustBe(2, said)
+}
+
+func needBash(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash to stop the script with")
+	}
+}
