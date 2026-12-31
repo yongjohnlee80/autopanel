@@ -134,6 +134,44 @@ func TestAWrongPassphraseFromABrowserCounts(t *testing.T) {
 	}
 }
 
+// TestAnotherModuleAsksThePassphraseAgain: Confirm, which the drive asks
+// before it makes a device, is the check of this module's own verbs: the same
+// record, and from a browser the same wait.
+func TestAnotherModuleAsksThePassphraseAgain(t *testing.T) {
+	f, ss, _ := withSessions(t)
+	console := module.WithPrincipal(context.Background(), "user:1")
+	u, err := f.m.Caller(console)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pass := range []string{"", "not the passphrase at all"} {
+		if err := f.m.Confirm(console, u, pass); !errors.Is(err, auth.ErrBadLogin) {
+			t.Fatalf("passphrase %q: %v", pass, err)
+		}
+	}
+	if err := f.m.Confirm(console, u, rootPass); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(f.aud.entries, "\n"), "auth.confirm user root failed") {
+		t.Fatal("a wrong passphrase is not on record")
+	}
+	sc := auth.SessionCall{Host: auth.HostApp, Cookie: open(t, ss, 1, auth.HostApp).Cookie}
+	browser := auth.WithSession(console, sc)
+	if err := f.m.Confirm(browser, u, "a wrong one, the first"); !errors.Is(err, auth.ErrBadLogin) {
+		t.Fatal(err)
+	}
+	if err := f.m.Confirm(browser, u, rootPass); !errors.Is(err, auth.ErrThrottled) {
+		t.Fatalf("at once after a wrong one: %v; want the wait", err)
+	}
+	if err := f.callIn(t, &sc, "user:1", "auth.token.create", auth.TokenAsk{Name: "ci", Passphrase: rootPass}, nil); !errors.Is(err, auth.ErrThrottled) {
+		t.Fatalf("this module's own verb is not in that wait: %v", err)
+	}
+	*f.clock = f.clock.Add(2 * time.Second)
+	if err := f.m.Confirm(browser, u, rootPass); err != nil {
+		t.Fatalf("after the wait: %v", err)
+	}
+}
+
 // TestWhatEndsSessions: each event of the record ends the sessions it names.
 func TestWhatEndsSessions(t *testing.T) {
 	f, ss, ana := withSessions(t)
