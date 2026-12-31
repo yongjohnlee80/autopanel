@@ -19,7 +19,7 @@ func (s *Store) Services() services.Store { return serviceRows{s} }
 
 type serviceRows struct{ s *Store }
 
-const serviceCols = "name, id, template, state, applied, applied_at, stopped, pending, deploying"
+const serviceCols = "name, COALESCE(id, ''), template, state, applied, applied_at, stopped, pending, deploying"
 
 func scanService(rows dao.Rows) (services.Service, error) {
 	var v services.Service

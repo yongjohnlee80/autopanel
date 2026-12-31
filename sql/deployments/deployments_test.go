@@ -668,6 +668,14 @@ func checkStackIDs(t *testing.T, ctx context.Context, db dao.DataConn) {
 	if _, err := db.ExecContext(ctx, "UPDATE service SET id = (SELECT id FROM service WHERE name = 'one') WHERE name = 'two'"); err == nil {
 		t.Fatal("two stacks have one id")
 	}
+	// Another table's row refers to a stack by it, and goes with the stack.
+	must("CREATE TABLE refers(stack_id TEXT REFERENCES service(id) ON DELETE CASCADE)")
+	must("INSERT INTO refers(stack_id) SELECT id FROM service WHERE name = 'one'")
+	must("DELETE FROM service WHERE name = 'one'")
+	if n, err := countRows(ctx, db, "refers"); err != nil || n != 0 {
+		t.Fatalf("%d rows that refer to a stack outlived it: %v", n, err)
+	}
+	must("DROP TABLE refers")
 	revert()
 	must("DELETE FROM service WHERE name IN ('one', 'two')")
 }
