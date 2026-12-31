@@ -623,6 +623,12 @@ func (r *rows) SetPending(_ context.Context, name string, p Pending) error {
 }
 
 func (r *rows) SetApplied(_ context.Context, name string, a Applied) error {
+	r.mu.Lock()
+	err := r.failing("SetApplied")
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	return r.set(name, func(s *Service) { s.Applied, s.Pending, s.State, s.AppliedAt = a, nil, Deployed, time.Now() })
 }
 
@@ -1365,5 +1371,125 @@ func TestAPreviewMasksSecrets(t *testing.T) {
 		if got != c.want || n != c.n {
 			t.Errorf("Mask(%s) =\n%q, %d\nwant\n%q, %d", c.name, got, n, c.want, c.n)
 		}
+	}
+}
+
+// TestAnApplyAfterOneThatFailedMovesNoTag: a pull that failed leaves a plan
+// with no digests. The next apply still runs what was applied: a service
+// nobody touched keeps its image, though its tag has moved.
+func TestAnApplyAfterOneThatFailedMovesNoTag(t *testing.T) {
+	f := setup(t)
+	f.add("shop")
+	f.h.registry["example.com/web:1"], f.h.registry["example.com/db:1"] = digestB, digestB
+	f.h.defs["shop"]["compose.yaml"] = site + "  new:\n    image: example.com/new:1\n"
+	for range 2 { // and one that failed after one that failed
+		if _, err := f.apply("shop"); err == nil {
+			t.Fatal("an apply of an image that is not there succeeded")
+		}
+	}
+	f.h.registry["example.com/new:1"] = digestA
+	if _, err := f.apply("shop"); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := f.s.Get(context.Background(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"web", "db"} {
+		if u, _ := svc.Applied.unit(name); u.Digest != digestA || !strings.Contains(f.h.units["shop"][unitDir+"shop-"+name+".container"], "@"+digestA+"\n") {
+			t.Errorf("%s moved to %.14s with nobody asking", name, u.Digest)
+		}
+	}
+	for _, c := range f.h.calls("pull") {
+		if strings.Contains(c, "web:1") || strings.Contains(c, "db:1") {
+			t.Errorf("pulled again: %s", c)
+		}
+	}
+}
+
+// TestAnImageThatChangedIsPulledAfterAFailedApply: the definition names another
+// image than the one applied, and the plan that failed had none of it yet.
+func TestAnImageThatChangedIsPulledAfterAFailedApply(t *testing.T) {
+	f := setup(t)
+	f.add("shop")
+	f.h.defs["shop"]["compose.yaml"] = strings.Replace(site, "example.com/web:1", "example.com/web:2", 1)
+	if _, err := f.apply("shop"); err == nil {
+		t.Fatal("an apply of an image that is not there succeeded")
+	}
+	f.h.registry["example.com/web:2"] = digestB
+	if _, err := f.apply("shop"); err != nil {
+		t.Fatal(err)
+	}
+	svc, _ := f.s.Get(context.Background(), "shop")
+	if u, _ := svc.Applied.unit("web"); u.Digest != digestB || u.Image != "example.com/web:2" {
+		t.Errorf("web runs %s at %.14s; want the image the definition names", u.Image, u.Digest)
+	}
+}
+
+// TestGoingBackAfterAFailedApply: another image was tried and the apply did not
+// finish. With the definition as it was, the service runs the image it ran: its
+// tag has moved, and nobody asked for that. When the other image was started,
+// it is restarted onto its own.
+func TestGoingBackAfterAFailedApply(t *testing.T) {
+	const digestC = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	for what, c := range map[string]struct {
+		set      func(f fixture)
+		restarts []string
+	}{
+		"its pull failed": {func(fixture) {}, []string{}},
+		"it was pulled, not started": {func(f fixture) {
+			f.h.registry["example.com/web:2"] = digestC
+			f.h.fail["restart"] = errors.New("no systemd")
+		}, []string{"restart shop shop-web.service"}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := setup(t)
+			f.add("shop")
+			f.h.registry["example.com/web:1"] = digestB
+			f.h.defs["shop"]["compose.yaml"] = strings.Replace(site, "example.com/web:1", "example.com/web:2", 1)
+			c.set(f)
+			if _, err := f.apply("shop"); err == nil {
+				t.Fatal("the apply did not fail")
+			}
+			f.h.calls("")
+			f.h.defs["shop"]["compose.yaml"] = site
+			if _, err := f.apply("shop"); err != nil {
+				t.Fatal(err)
+			}
+			svc, _ := f.s.Get(context.Background(), "shop")
+			if u, _ := svc.Applied.unit("web"); u.Digest != digestA || !strings.Contains(f.h.units["shop"][unitDir+"shop-web.container"], "web@"+digestA+"\n") {
+				t.Errorf("web went back to %s at %.14s; want the image it ran", u.Image, u.Digest)
+			}
+			got := []string{}
+			for _, l := range f.h.log {
+				if strings.HasPrefix(l, "restart") {
+					got = append(got, l)
+				}
+			}
+			if !reflect.DeepEqual(got, c.restarts) {
+				t.Errorf("restarted %v; want %v", got, c.restarts)
+			}
+		})
+	}
+}
+
+// TestANewServicesFailedStartIsNotKept: a service that was never applied can run
+// from an apply that did not finish; the next one restarts it onto its own.
+func TestANewServicesFailedStartIsNotKept(t *testing.T) {
+	f := setup(t)
+	f.add("shop")
+	f.h.registry["example.com/new:1"], f.h.registry["example.com/new:2"] = digestA, digestB
+	f.h.defs["shop"]["compose.yaml"] = site + "  new:\n    image: example.com/new:1\n"
+	f.s.fail = map[string]error{"SetApplied": errors.New("the store does not answer")}
+	if _, err := f.apply("shop"); err == nil {
+		t.Fatal("the apply did not fail")
+	}
+	f.h.calls("")
+	f.h.defs["shop"]["compose.yaml"] = site + "  new:\n    image: example.com/new:2\n"
+	if _, err := f.apply("shop"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.h.calls("restart"); !reflect.DeepEqual(got, []string{"restart shop shop-new.service"}) {
+		t.Errorf("restarted %v; want the new service alone", got)
 	}
 }
