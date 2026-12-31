@@ -390,10 +390,46 @@ func (c *Client) AddDomain(ctx context.Context, name string) (Domain, error) {
 	return d, nil
 }
 
-// RemoveDomain destroys a domain.
+// RemoveDomain destroys a domain. Stalwart refuses one that anything names
+// (objectIsLinked, which does not say what): an account or a group in it, an
+// alias in it whether switched on or off, a DKIM key of it.
 func (c *Client) RemoveDomain(ctx context.Context, id string) error {
 	_, err := c.set(ctx, "Domain", map[string]any{"destroy": []string{id}})
 	return err
+}
+
+// InDomain is the name of an account object that holds a domain, or "" when
+// none does: one of any kind in it (a user, a group), or one with an alias in
+// it, switched on or off. Accounts answers users and their working aliases
+// alone, which is not all that holds a domain.
+func (c *Client) InDomain(ctx context.Context, id string) (string, error) {
+	var got struct {
+		List []struct {
+			Name     string `json:"name"`
+			DomainID string `json:"domainId"`
+			Aliases  map[string]struct {
+				DomainID string `json:"domainId"`
+			} `json:"aliases"`
+		} `json:"list"`
+	}
+	if err := c.call(ctx, "x:Account/get", map[string]any{"ids": nil, "properties": []string{"name", "domainId", "aliases"}}, &got); err != nil {
+		return "", err
+	}
+	names := []string{}
+	for _, a := range got.List {
+		in := a.DomainID == id
+		for _, al := range a.Aliases {
+			in = in || al.DomainID == id
+		}
+		if in {
+			names = append(names, a.Name)
+		}
+	}
+	if len(names) == 0 {
+		return "", nil
+	}
+	sort.Strings(names)
+	return names[0], nil
 }
 
 // ZoneFile is the zone file Stalwart writes for a domain: every record it

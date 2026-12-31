@@ -139,7 +139,24 @@ func (s *Server) AddDomain(_ context.Context, name string) (provider.Domain, err
 	}
 	d := &provider.Domain{ID: s.id(), Name: name}
 	s.domains[d.ID] = d
+	// A real server has its administrator from the day it is set up: an
+	// account of the first domain, which every listing of accounts holds. A
+	// stand-in without one let code pass that counted it as a mailbox.
+	if len(s.domains) == 1 && s.admin() == nil {
+		a := &account{Account: provider.Account{ID: s.id(), Local: "admin", DomainID: d.ID, Address: "admin@" + name, Admin: true}}
+		s.accounts[a.ID] = a
+	}
 	return *d, nil
+}
+
+// admin is the server's administrator, or nil before its first domain.
+func (s *Server) admin() *account {
+	for _, a := range s.accounts {
+		if a.Admin {
+			return a
+		}
+	}
+	return nil
 }
 
 func (s *Server) RemoveDomain(_ context.Context, id string) error {
@@ -147,6 +164,16 @@ func (s *Server) RemoveDomain(_ context.Context, id string) error {
 	defer s.mu.Unlock()
 	if err := s.enter("RemoveDomain"); err != nil {
 		return err
+	}
+	for _, a := range s.accounts {
+		if a.DomainID == id || slices.ContainsFunc(a.Aliases, func(al provider.Alias) bool { return al.DomainID == id }) {
+			return refuse("an account or an alias is in the domain")
+		}
+	}
+	for kid, k := range s.keys {
+		if k.DomainID == id {
+			delete(s.keys, kid)
+		}
 	}
 	delete(s.domains, id)
 	return nil
@@ -216,10 +243,15 @@ func (s *Server) AddAccount(_ context.Context, n provider.NewAccount) (string, e
 	return a.ID, nil
 }
 
-// AddAdmin adds the server's administrator, as a bootstrap leaves it.
+// AddAdmin answers the server's administrator, as a bootstrap leaves it. A
+// server has one, made with its first domain; a server with no domain yet is
+// given the one asked for.
 func (s *Server) AddAdmin(local, domainID string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if a := s.admin(); a != nil {
+		return a.ID
+	}
 	a := &account{Account: provider.Account{ID: s.id(), Local: local, DomainID: domainID, Address: local + "@" + s.domains[domainID].Name, Admin: true}}
 	s.accounts[a.ID] = a
 	return a.ID

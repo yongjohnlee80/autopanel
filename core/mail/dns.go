@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -42,6 +43,10 @@ type DNS interface {
 
 // ErrNoDNS is a DNS with no token to publish with: every record is manual.
 var ErrNoDNS = errors.New("mail: no DNS token: records are published by hand")
+
+// ErrRecordsPublished refuses to remove mail while records AutoPanel
+// published are in a zone and there is no token to withdraw them with.
+var ErrRecordsPublished = errors.New("mail: records AutoPanel published cannot be withdrawn: no DNS token")
 
 // Owned is a record AutoPanel published, as the store keeps it.
 type Owned struct {
@@ -204,8 +209,11 @@ func wanted(owner string, want, zone []Record, named []string, sure bool, owned 
 // its name. A record AutoPanel published there of another kind was a
 // domain's, when the host was one, and is withdrawn. Its A is carried
 // forward when the address could not be read (ipErr); when it was read and
-// there is none to give, the A is handed over (handOver).
-func (m *Module) keepHost(ctx context.Context, host, ip string, ipErr error, fail func(string, error)) []RecordView {
+// there is none to give, the A is handed over (handOver). keep is the keep to
+// use: a pass's (keepIfOurs, which keeps nothing once mail was removed since
+// the pass began), or a removal's own.
+func (m *Module) keepHost(ctx context.Context, host, ip string, ipErr error, fail func(string, error),
+	keep func(ctx context.Context, owner string, want []Record) ([]RecordView, error)) []RecordView {
 	owned, err := m.store.Owned(ctx, host)
 	if err != nil {
 		fail(host+" DNS", err)
@@ -224,7 +232,7 @@ func (m *Module) keepHost(ctx context.Context, host, ip string, ipErr error, fai
 	// The host's keep names no keys: it has no word on a DKIM record (sure false).
 	want, kept := wanted(host, hostRecords(host, ip), nil, nil, false, own)
 	sayKept(fail, host, kept)
-	views, err := m.keep(ctx, host, want)
+	views, err := keep(ctx, host, want)
 	if err != nil && !errors.Is(err, ErrNoDNS) {
 		fail(host+" DNS", err)
 	}
@@ -244,7 +252,7 @@ func (m *Module) handOver(ctx context.Context, host string, owned []Owned, ip st
 	var out []Owned
 	for _, o := range owned {
 		if o.Type == "A" && fqdn(o.Name) == fqdn(host) {
-			if err := m.store.DeleteOwned(ctx, host, o.Name, o.Type); err != nil {
+			if err := m.store.DeleteOwned(ctx, host, o.Name, o.Type, o.RemoteID); err != nil {
 				return nil, err
 			}
 			fail(host+" DNS", fmt.Errorf("A %s %s is left to the administrator: the host has no one public IPv4 address, and AutoPanel no longer keeps it", o.Name, o.Value))
@@ -372,21 +380,126 @@ func (m *Module) keep(ctx context.Context, owner string, want []Record) ([]Recor
 		}
 	}
 	// Owned records no longer wanted (a retired DKIM key, a removed domain).
+	// One the provider will not delete does not keep the others published:
+	// each is tried, the store goes on naming what was not deleted, and that
+	// one is asked again at the next pass.
+	//
+	// A record is withdrawn only while it still holds what AutoPanel
+	// published. One that was changed in place since (the provider keeps its
+	// id) is someone's record now: a removed domain's MX pointed at another
+	// mail provider, say. It is left as it is, forgotten, and said, once.
+	// The withdrawal may come long after the removal, when a token is set
+	// again: deleting by the id alone would then delete a live record of a
+	// domain that is no longer mail's.
+	//
+	// And a row is forgotten only while it still names the record that was
+	// withdrawn (DeleteOwned). The rows were read before the provider was
+	// asked; a pass that publishes the same name meanwhile, in place of a
+	// record that was gone at the provider, writes its new record into that
+	// row. Forgetting the row by its name alone would leave that record
+	// published with nothing that names it.
+	inZone := map[string]Record{}
+	for _, r := range remote {
+		inZone[r.ID] = r.Record
+	}
+	var kept []string
+	var why error
+	var changed []Record
 	for _, o := range ownedBy {
 		if o.Merged {
 			// AutoPanel added to someone else's record: it gives the record back
 			// as it found it is beyond what it knows, so it leaves it.
-			_ = m.store.DeleteOwned(ctx, owner, o.Name, o.Type)
+			if err := m.store.DeleteOwned(ctx, owner, o.Name, o.Type, o.RemoteID); err != nil {
+				return views, err
+			}
 			continue
 		}
-		if err := m.dns.Delete(ctx, zone, o.RemoteID); err != nil && !notFound(err) {
-			return views, fmt.Errorf("deleting %s %s: %w", o.Type, o.Name, err)
+		if now, there := inZone[o.RemoteID]; there && !same(now, o.Record) {
+			changed = append(changed, now)
+			m.log.Warn("mail: a record AutoPanel published was changed since, and is left as it is", "type", o.Type, "name", o.Name)
+		} else if err := m.dns.Delete(ctx, zone, o.RemoteID); err != nil && !notFound(err) {
+			// (not in the zone's list: gone already, and Delete says so)
+			if kept = append(kept, o.Type+" "+o.Name); why == nil {
+				why = err
+			}
+			continue
 		}
-		if err := m.store.DeleteOwned(ctx, owner, o.Name, o.Type); err != nil {
+		if err := m.store.DeleteOwned(ctx, owner, o.Name, o.Type, o.RemoteID); err != nil {
 			return views, err
 		}
 	}
+	if why != nil {
+		slices.Sort(kept)
+		return views, fmt.Errorf("deleting %s: %w", strings.Join(kept, ", "), why)
+	}
+	if len(changed) > 0 {
+		return views, &ChangedSince{Records: changed}
+	}
 	return views, nil
+}
+
+// ChangedSince is what a withdrawal answers when it left records as they
+// are: AutoPanel published them, and they hold something else now. Nothing
+// failed, and nothing is left to do: the records are no longer AutoPanel's,
+// and its store has forgotten them. It is an error so that it is said, once,
+// by whoever asked for the withdrawal.
+type ChangedSince struct {
+	Records []Record // as the zone holds them now
+}
+
+func (c *ChangedSince) Error() string {
+	names := make([]string, 0, len(c.Records))
+	for _, r := range c.Records {
+		names = append(names, r.Type+" "+r.Name)
+	}
+	slices.Sort(names)
+	return "left as they are, changed since AutoPanel published them and no longer its own: " + strings.Join(names, ", ")
+}
+
+// published answers the owners of the records AutoPanel created in a zone and
+// has not withdrawn: what removing mail has to withdraw. A record it only
+// added itself to (someone's SPF) is left as it is, and takes no DNS to
+// forget.
+func (m *Module) published(ctx context.Context) ([]string, error) {
+	owners, err := m.store.Owners(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, o := range owners {
+		owned, err := m.store.Owned(ctx, o)
+		if err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(owned, func(r Owned) bool { return !r.Merged }) {
+			out = append(out, o)
+		}
+	}
+	return out, nil
+}
+
+// cannotWithdraw answers why name's records cannot be withdrawn, where that
+// is known before the provider is asked: the vault is locked, or there is no
+// DNS token. A locked vault is not a missing token: one may be sealed in it,
+// and the DNS client answers "no token" for either. Nil when neither.
+func (m *Module) cannotWithdraw(ctx context.Context, name string) error {
+	if _, err := m.vault.Get(ctx, sealedConfig); errors.Is(err, ErrLocked) {
+		return ErrLocked
+	}
+	if m.tokenless(ctx, name) {
+		return ErrRecordsPublished
+	}
+	return nil
+}
+
+// tokenless reports whether there is no DNS token to reach name's zone with.
+// A provider that fails some other way is not that: it may answer next time.
+func (m *Module) tokenless(ctx context.Context, name string) bool {
+	if m.dns == nil {
+		return true
+	}
+	_, err := m.dns.Zone(ctx, name)
+	return errors.Is(err, ErrNoDNS)
 }
 
 // notFound reports a provider's answer that the record is gone already.

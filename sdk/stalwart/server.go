@@ -26,7 +26,10 @@ import (
 //   - the limit is 5 app passwords unless set; AddAppPassword raises it to
 //     the room asked for;
 //   - a DKIM key's kind is its algorithm; a new certificate is served only
-//     after a restart, an updated one after ReloadTlsCertificates.
+//     after a restart, an updated one after ReloadTlsCertificates;
+//   - a domain is refused its removal while anything names it, its DKIM keys
+//     among them, and the refusal does not say what: RemoveDomain looks for
+//     what holds it, then removes its keys, then the domain.
 type server struct{ c *Client }
 
 var _ provider.Server = server{}
@@ -64,7 +67,30 @@ func (s server) AddDomain(ctx context.Context, name string) (provider.Domain, er
 	return provider.Domain{ID: d.ID, Name: d.Name}, refused(err)
 }
 
+// RemoveDomain removes the domain's DKIM keys, then the domain, since Stalwart
+// keeps a domain a key names. The keys cannot be given back (nobody holds
+// their private halves but Stalwart), so they go only once nothing else holds
+// the domain: were the domain then refused, it would stay and sign nothing.
 func (s server) RemoveDomain(ctx context.Context, id string) error {
+	in, err := s.c.InDomain(ctx, id)
+	if err != nil {
+		return refused(err)
+	}
+	if in != "" {
+		return &provider.Refusal{Why: "the domain is held by " + in + ", in it or by an alias in it"}
+	}
+	ks, err := s.c.DKIMKeys(ctx)
+	if err != nil {
+		return refused(err)
+	}
+	for _, k := range ks {
+		if k.DomainID != id {
+			continue
+		}
+		if err := s.c.RemoveDKIM(ctx, k.ID); err != nil {
+			return refused(err)
+		}
+	}
 	return refused(s.c.RemoveDomain(ctx, id))
 }
 

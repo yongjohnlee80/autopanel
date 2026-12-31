@@ -164,6 +164,26 @@ only the core can reach the management port it works on.
 **Stalwart's administrator is not a mailbox:** it is how AutoPanel manages Stalwart. Mail's account
 verbs leave it out, and refuse to change or remove it (`mail.admin_account`).
 
+**Nor is it an account to a removal.** The mail server lists its administrator as an account of
+the first domain, on every host that is set up (asked of a server of the pinned version: it
+answers `admin@<first domain>`, in that domain, as an administrator). Mail's list leaves it out,
+and "has accounts" means mailboxes.
+
+- **Removing mail** is refused while a mailbox exists, and not for the administrator, which goes
+  with the server. Before, it counted every account the server listed, so it answered
+  `mail.has_accounts` for ever: mail could not be removed while it ran. Found in a second review;
+  a live removal had never been run.
+- **The first domain is not removed from under the administrator.** With a mailbox it is
+  `mail.domain_has_accounts`, as any domain. With none it is `mail.domain_holds_admin`, which says
+  that it goes when mail is removed. Before, it read "has accounts" with none listed.
+- **Not shown on a live host:** the two refusals were seen in tests with the administrator
+  placed as a bootstrap leaves it, and the server's listing was read from a real one. Mail was
+  not removed on a host to see it.
+- **The tests' stand-in server has an administrator now,** made with its first domain as a real
+  one's is. It had none unless a test added it, so every test of a removal ran on a server no
+  host has, and the fault above passed them all. With it, five tests of removing mail that were
+  already there fail on the code before ("mail still has accounts").
+
 **In the code:** `core/mail/module.go` (`Run`, `bootstrap`), `core/mail/bootenv.go`,
 `sdk/stalwart/product.go` (`Bootstrap`), `sdk/stalwart/jmap.go`,
 `host/mail/host.go` (`Journal`, `Forwarder`), `store/mail.go`,
@@ -177,6 +197,159 @@ module through `DomainUsers`, and imports nothing of it. A mail domain with acco
 
 **In the code:** `core/gate/domain.go` (`DomainUsers`), `core/mail/module.go` (`Uses`,
 `domainRemove`).
+
+## Removing a mail domain
+
+**Decided:** `mail.domain.remove` takes a domain down in an order that asking again finishes:
+
+1. The accounts and aliases are checked while the mail server holds the domain: a domain with an
+   account, or an alias of another domain's account, is refused. Once the server no longer holds
+   it, the check was passed.
+2. The mail server removes the domain **with its DKIM keys**. A domain that is refused keeps its
+   keys, so it signs as it did.
+3. The DNS records AutoPanel published for it are withdrawn: those and no others.
+4. Last, its row goes, and its DKIM rows in the same transaction.
+
+**A record that cannot be withdrawn does not keep the domain.** The DNS provider may be failing,
+or the zone may be beyond the token's reach. The removal goes on, and the store keeps naming each
+record until it is withdrawn. Every pass withdraws the records of a domain that is no longer
+mail's, and says so among its errors while it cannot. So a record is not left published for good:
+left, it would be a stranger's later, when the name is someone else's.
+
+- **A domain added again is mail's again, at once.** A pass does not go by the list of domains it
+  read as it began: before it withdraws an owner's records it reads the domains anew, under the
+  lock a domain is added under. A domain added again before that keeps its records. One added
+  while its records are being withdrawn waits for that to end, and the pass after publishes for
+  it anew. A reading that fails withdraws nothing.
+- **Removing mail withdraws them too,** with each current domain's and the mail host's, and is
+  refused while one cannot be withdrawn: it drops the store's rows, and a record dropped
+  unwithdrawn would stay published with nothing left that names it. That holds with no DNS token
+  as well ([Removing mail](#removing-mail)).
+- **One record the provider will not delete does not keep the others published.** Each of a
+  removed domain's records is tried, at its removal and at every pass after. The store goes on
+  naming the ones that were not deleted, and the pass names them in what it reports.
+- **Nothing is written for mail that is being forgotten.** A pass reads mail's state when it
+  begins and may take minutes; a removal of mail withdraws every record and then drops the rows
+  that name them. A pass that reached an owner's records between the two published them again,
+  and the drop forgot them: records left published with nothing that names them. So a removal
+  holds a lock from before it takes anything down to its drop, and three things take that
+  lock's read side and look that mail is still set up before they write:
+  - a pass, to publish an owner's records. It publishes for the mail it began for: mail removed
+    since, set up again or not, is another, and nothing is published for the one before. A
+    pass knows it by a count of mail's removals in this run of the core, not by the new mail's
+    host and the second it was made in, which can be the same. The loop reads that count
+    together with mail's state, under the removal's lock, and hands the pass both;
+  - a takeover (`mail.records.takeover`), which adds AutoPanel to an SPF record and notes that
+    it did. Beside a removal that note was written after the drop;
+  - the adding of a domain, which waits for a pass that is withdrawing what the same domain's
+    removal left. A whole removal of mail could run in that wait, and the domain's row was then
+    written after the drop: a later setup that named the domain first failed on it.
+
+  One that is writing is waited for, before anything is taken down, and what it wrote is
+  withdrawn or dropped with the rest; one that comes after finds mail gone. A removal's wait is
+  for the DNS provider's answers to a call in flight: seconds, as a rule. The lock is its own,
+  apart from the one that orders a domain's coming back with the withdrawal of what its removal
+  left: a pass would hold that one through its publishing, and adding a domain would wait for
+  all of it.
+- **A row is forgotten only while it names the record that was withdrawn.** The removal of one
+  domain is not ordered with a pass's publishing, and need not be: what a pass publishes for a
+  domain removed meanwhile is named in the store all the same, mail goes on, and a pass
+  withdraws it, the same one when it comes to that step after, or the next. That holds because
+  of how a row is forgotten. A withdrawal reads an owner's rows, asks the provider to delete
+  each record, and forgets its row. A pass may publish in between: a record that was gone at
+  the provider is made again, and its new id written into the same row. Forgetting that row by
+  its name deleted the only thing that named the new record. So the store forgets a row only
+  while it still holds the id that was withdrawn (`DeleteOwned`).
+- **Mail set up again has its first pass at once.** The loop kept the time of its last pass
+  through a removal of mail, so mail set up again in the same run of the core published nothing
+  for up to an hour. It remembers the count of mail's removals at its last pass, and a pass
+  after one more removal does not wait for it.
+- **A record is withdrawn only while it still holds what AutoPanel published.** The withdrawal
+  may come long after the removal: with no token it waits, for months if need be, until one is
+  set. Meanwhile the domain may have gone to another mail provider by its records being edited
+  in place, and the DNS provider keeps a record's id when it is edited. Deleting by the id alone
+  would then delete a live record of a domain that is no longer mail's. So each record is looked
+  at in the zone first: one that holds what AutoPanel wrote is deleted; one that holds something
+  else is someone's now, and is left as it is, forgotten, and said once (in the pass's report,
+  or in a removal's answer). The same holds for a retired DKIM record of a domain that stays.
+  The code already left a wanted record that was changed in place (`different`).
+
+**Why the keys go with the domain, and why the order.** Stalwart keeps a domain that anything
+names, and a DKIM key names its domain; its refusal (`objectIsLinked`) does not say what holds
+the domain. AutoPanel makes a domain's first keys within a minute of adding it, so without this a
+domain could be removed only in its first minute. The keys cannot be given back: nobody holds
+their private halves but the server. So the SDK removes them only once it has seen that nothing
+else holds the domain. A user or a group in it holds it, and so does an alias in it, switched on
+or off.
+
+**Not handled:**
+
+- A removed domain whose zone the token can no longer reach is reported by every pass, until a
+  token reaches it. Mail is not removed until then either, unless it is told to leave records
+  ([Removing mail](#removing-mail)).
+- With no DNS token, nothing is withdrawn and no pass says so. The store keeps naming the records
+  AutoPanel wrote, and a pass withdraws them once a token is set.
+- A record made in a zone that has since left the token's reach, while the token still reaches a
+  zone above it, is taken for withdrawn. The zone is looked up by name each time, and the nearest
+  one the token reaches is asked: it answers that it has no such record, which is also what a
+  record already gone answers. It takes one zone nested in another in the same account.
+- The wait of a removal of mail, for a pass, a takeover or the adding of a domain, cannot be
+  given up while it lasts. When whoever asked has gone by the time the other is through, the
+  removal ends there, with nothing taken down, and asking again does it. What it waits for is a
+  call to the DNS provider or the mail server in flight; the DNS provider's client gives a call
+  20 seconds.
+- A pass that is running while mail is removed is kept from publishing, and from nothing else.
+  What it saw is kept in memory as the last pass's, though the removal cleared that, until the
+  first pass of a later setup; and a DKIM row it writes for a key the mail server took a moment
+  before, and after mail's rows were dropped, stays in the store. Neither leaves a record
+  published. It still withdraws what a removed domain left, as the removal itself does.
+- The SDK looks for accounts, groups and aliases. Were a domain held at the mail server by
+  something else, its keys would be removed and the domain then refused, with the server's words:
+  it would stay, and sign nothing until the next pass gives it a pair afresh (below). No such
+  object is known.
+- **A removal stopped after the keys went is mended at the next pass.** The keys go one call
+  each and the domain after them, so a call that times out, the server restarting or the core
+  killed in between leaves the domain the server's and mail's, with its rows in the store and no
+  key at the server. Found in a second review: the rows then kept the rotation from making a
+  pair, the pass withdrew the keys' records, and the domain sent mail unsigned for the ninety
+  days a pair lasts, with nothing saying so. Asking the removal again finished it; nobody was
+  told to.
+  - **The rotation retires a row whose key is gone,** and the domain gets a pair afresh, under
+    selectors not used before (a resolver may still hold the old key under the old one). A pair
+    in flight that lost one key gets its mate. Retired as a rotation retires a key: its record
+    stays published for a week, for mail it signed that is still on its way.
+  - **When a key is gone:** at once, when the server lists none of the domain's keys; after a
+    day, when it lists the domain's others and no pass has seen this one. One list short of a key
+    forgets nothing: a server answering in part is no word that the key is gone. The day is
+    counted in memory, so a core started again counts it anew.
+  - The pass says so, among its errors: which key is not listed, and which is retired.
+  - A signing key that is not listed does not stop the next pair from taking over.
+  - **A key retired so may come back,** listed and signing. It signs on, its record published,
+    until a whole pair signs in its place, and is told to stop then; its week begins there.
+  - **A row is deleted only when AutoPanel removed its key.** A retired key that a week of passes
+    never listed is marked gone: its record is withdrawn, and the row stays with the domain, so
+    that the key is known, and stopped, should it ever be listed again. Passes more than six
+    hours apart do not add up to an absence.
+  - The same mends rows an older removal left behind, which a domain added again would
+    otherwise never sign past.
+
+**In the code:** `core/mail/module.go` (`domainRemove`, `domainAdd`, `remove`, `recordsTakeover`,
+`Run`), `core/mail/sync.go` (`withdrawRemoved`, `withdrawIfRemoved`, `keepIfOurs`),
+`store/mail.go` (`RemoveDomain`, `Owners`, `DeleteOwned`),
+`sdk/stalwart/server.go` (`RemoveDomain`), `sdk/stalwart/jmap.go` (`InDomain`); the conformance
+suite's `RemovingADomainTakesItsDKIMKeys`, `TestARemovedDomainsRecordsAreWithdrawnByALaterPass`,
+`TestAPassThatCannotReadTheDomainsWithdrawsNothing`,
+`TestADomainAddedAgainDuringAPassKeepsItsRecords`,
+`TestADomainIsNotAddedAgainWhileItsRecordsAreWithdrawn`,
+`TestRemovingMailWithdrawsWhatARemovedDomainLeft`,
+`TestRemovingMailIsRefusedWhileItHasNoTokenToWithdrawWith`, `TestAMailDomainGoesWithItsDKIMRows`,
+`TestAPassDoesNotPublishForMailThatIsRemoved`,
+`TestAPassThatPublishesForADomainRemovedMeanwhileIsUndone`,
+`TestATakeoverWritesNothingForMailThatIsRemoved`,
+`TestARowIsForgottenOnlyWhileItNamesTheRecordWithdrawn`,
+`TestADomainIsNotAddedToMailThatIsRemoved`, `TestAPassRunsAtOnceWhenMailIsSetUpAgain`,
+`TestARemovalGivenUpWhileItWaitsTakesNothingDown`, `TestAPassIsForTheMailItBeganFor`,
+`TestTheLoopsPassIsForTheMailItRead`.
 
 ## The mail host's certificate is AutoPanel's
 
@@ -541,8 +714,8 @@ gone the check was passed. Then, in order:
 1. the gate's mail streams go off;
 2. mail's firewall rules are closed, each through the lockout guard;
 3. the stack is removed, and with `purge` its mailboxes too;
-4. the loopback rule, the definition, and the DNS records AutoPanel published for each domain and
-   the mail host;
+4. the loopback rule, the definition, and the DNS records AutoPanel published for each domain, the
+   mail host, and any domain removed before whose records are still to withdraw;
 5. the settings;
 6. last, the record that says mail is set up.
 
@@ -550,8 +723,54 @@ The server's API key stays unless `purge` is given, since its data stays too. `s
 refuses the mail stack: removed from Services, it would leave mail's record, loopback rule and
 firewall rules behind.
 
-**In the code:** `core/mail/module.go` (`remove`), `core/services/module.go` (`RemoveOwned`),
-`store/mail.go` (`Drop`); `TestMailIsRemovedWholeAndOnlyByMail`.
+**What is withdrawn is what the store names.** A record AutoPanel created is named there until it
+is withdrawn; the last step drops those rows, so each record is withdrawn first. A domain whose
+records were all published by hand has none, and its zone is not asked for: mail set up with no
+token is removed with no token, and a domain in a zone the token does not reach does not keep
+mail from being removed. An SPF record AutoPanel only added itself to is left as it is, so
+forgetting it takes no DNS.
+
+**A removal that cannot withdraw a record is refused.** Mail's rows stay, so asking again
+finishes it:
+
+- With records to withdraw and **no DNS token**, it is refused before anything is taken down
+  (`mail.records_published`): mail keeps running while a token is found. The same answer comes
+  from the withdrawal itself, should the token go between the two.
+- With **the vault locked**, it is refused with `mail.locked`, and not as having no token: the
+  DNS client cannot read its token then and answers as it does with none, but a token may be
+  sealed, and unlocking is all it takes. Saying "no token" there would send an administrator to
+  `leave_records`, which leaves every record.
+- A DNS provider that fails is met at the withdrawal, after the stack is gone. Asking again once
+  it answers finishes the removal.
+
+**Told to leave records, the removal goes on.** A token can be gone for good, and a zone can
+leave the account: without a way out, such a host could never remove mail. `mail.remove` with
+`leave_records` is that way out, and it is asked for in so many words, never assumed:
+
+- it still withdraws every record it can, asking the provider for each by itself: one record the
+  provider will not delete does not keep the others of its domain from being deleted;
+- each record it could not confirm withdrawn is in its answer (`left`: the type, the name and
+  the value) and in the core's log, since the rows that named it are dropped with the rest. "Not
+  confirmed" is the most it knows: with no token, or a zone it cannot reach, nothing was asked,
+  and such a record may be gone already;
+- a record that was changed since AutoPanel published it is left too, and is in the same answer
+  as it is now. That is so in any removal of mail, told to leave records or not: it is not a
+  record the removal could not withdraw, it is one that is no longer AutoPanel's to withdraw;
+- from then on those records are the administrator's to look for and delete at the DNS provider.
+  AutoPanel no longer knows them;
+- only the provider's failures are passed over. If the store fails, the removal stops with that
+  error and mail's rows stay: a record deleted at the provider whose row could not be forgotten
+  is not answered as left.
+
+**Why an option and not the default:** a record left published is a stranger's later, when the
+name or the address behind it is someone else's. Leaving one is a choice somebody made, with the
+list in hand.
+
+**In the code:** `core/mail/module.go` (`remove`, `withdrawOrLeave`, `RemoveAsk`, `Removed`),
+`core/mail/dns.go` (`published`, `tokenless`), `core/services/module.go` (`RemoveOwned`), `store/mail.go` (`Drop`);
+`TestMailIsRemovedWholeAndOnlyByMail`, `TestRemovingMailIsRefusedWhileItHasNoTokenToWithdrawWith`,
+`TestATokenGoneWhileMailIsRemovedLosesNoRecord`, `TestRemovingMailNeedsNoDNSForWhatItDidNotPublish`,
+`TestMailIsRemovedWithItsRecordsLeftWhenItIsToldTo`.
 
 ## Repairing access
 

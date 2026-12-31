@@ -140,6 +140,10 @@ func (ms mailStore) AddDomain(ctx context.Context, name string) error {
 	})
 }
 
+// RemoveDomain removes a domain and its DKIM rows together: a row left
+// behind would be taken for a key when the domain is added again. Its
+// mail_record rows stay: each names a record still published, and goes when
+// that record is withdrawn.
 func (ms mailStore) RemoveDomain(ctx context.Context, name string) error {
 	return ms.s.tx(ctx, func(tx dao.TxConn) error {
 		res, err := tx.ExecContext(ctx, ms.s.q("DELETE FROM mail_domain WHERE name = ?"), name)
@@ -149,8 +153,29 @@ func (ms mailStore) RemoveDomain(ctx context.Context, name string) error {
 		if n, err := res.RowsAffected(); err != nil || n != 1 {
 			return mail.ErrNoDomain
 		}
+		if _, err := tx.ExecContext(ctx, ms.s.q("DELETE FROM mail_dkim WHERE domain = ?"), name); err != nil {
+			return err
+		}
 		return ms.audit(ctx, tx, "mail.domain.remove", "domain "+name)
 	})
+}
+
+// Owners are the owners that have a record AutoPanel published.
+func (ms mailStore) Owners(ctx context.Context) ([]string, error) {
+	rows, err := ms.s.conn.QueryContext(ctx, "SELECT DISTINCT domain FROM mail_record ORDER BY domain")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var o string
+		if err := rows.Scan(&o); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
 }
 
 // Owned are the DNS records AutoPanel published for owner (a domain, or the
@@ -189,9 +214,16 @@ ON CONFLICT (domain, name, type) DO UPDATE SET value = excluded.value, remote_id
 	})
 }
 
-func (ms mailStore) DeleteOwned(ctx context.Context, owner, name, typ string) error {
+// DeleteOwned forgets a record AutoPanel published, only while its row still
+// names remoteID: a row that names another record by now is left, and
+// nothing is written to the audit log.
+func (ms mailStore) DeleteOwned(ctx context.Context, owner, name, typ, remoteID string) error {
 	return ms.s.tx(ctx, func(tx dao.TxConn) error {
-		if _, err := tx.ExecContext(ctx, ms.s.q("DELETE FROM mail_record WHERE domain = ? AND name = ? AND type = ?"), owner, name, typ); err != nil {
+		res, err := tx.ExecContext(ctx, ms.s.q("DELETE FROM mail_record WHERE domain = ? AND name = ? AND type = ? AND remote_id = ?"), owner, name, typ, remoteID)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
 			return err
 		}
 		return ms.audit(ctx, tx, "mail.record.delete", typ+" "+name)

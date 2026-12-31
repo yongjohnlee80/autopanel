@@ -160,6 +160,48 @@ func TestAnAccountsAliases(t *testing.T) {
 	}
 }
 
+// TestTheServersAdministratorIsNoAccountToARemoval: the mail server lists its
+// own administrator as an account of the first domain. It is how AutoPanel
+// manages the server and no mailbox: Mail's list leaves it out, and so must
+// what "has accounts" means. Before, a domain's removal counted it, so the
+// first domain read "has accounts" with none listed.
+//
+//   - A domain with no mailbox is removed, the administrator being in another.
+//   - The administrator's own domain is refused for its own reason, and for
+//     "has accounts" only while it has a mailbox.
+func TestTheServersAdministratorIsNoAccountToARemoval(t *testing.T) {
+	m, st, v, _, _, _ := newTestModule(t)
+	st.state = &State{Host: "mail.example.net", CreatedAt: 1, Bootstrapped: 1}
+	st.domains = []string{"example.net", "example.org"}
+	v.m[sealedKey] = []byte(prod(m).Key)
+	srv := mem(m)
+	ctx := context.Background()
+	for _, d := range st.domains {
+		if _, err := srv.AddDomain(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv.AddAdmin("admin", domainIDOf(t, m, "example.net")) // as a bootstrap leaves it
+	if list, err := m.accountList(ctx, DomainAsk{}); err != nil || len(list) != 0 {
+		t.Fatalf("the accounts Mail lists: %v, %v; want none", list, err)
+	}
+	if _, err := m.domainRemove(ctx, Name{Name: "example.org"}); err != nil {
+		t.Fatalf("a domain with no mailbox, the administrator being in another: %v", err)
+	}
+	if _, err := m.domainRemove(ctx, Name{Name: "example.net"}); !errors.Is(err, ErrDomainHoldsAdmin) {
+		t.Fatalf("the administrator's own domain, with no mailbox: %v; want ErrDomainHoldsAdmin", err)
+	}
+	if _, err := m.accountAdd(ctx, AccountAsk{Address: "ana@example.net"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.domainRemove(ctx, Name{Name: "example.net"}); !errors.Is(err, ErrDomainHasAccounts) {
+		t.Fatalf("the same domain with a mailbox: %v; want ErrDomainHasAccounts", err)
+	}
+	if got := domainIDOf(t, m, "example.net"); got == "" {
+		t.Fatal("the administrator's domain is gone from the server")
+	}
+}
+
 // TestADomainHeldByAnAliasIsNotRemoved: an alias in a domain, of an account
 // in another, holds the domain as an account would (tifa's review, F1).
 func TestADomainHeldByAnAliasIsNotRemoved(t *testing.T) {

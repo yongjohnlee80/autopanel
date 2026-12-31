@@ -58,7 +58,7 @@ type syncState struct {
 	last Sync
 	kick chan struct{}
 
-	port25At time.Time // when the way out to port 25 was last tried; the pass's alone
+	port25At time.Time // when the way out to port 25 was last tried: the pass's, and cleared by a removal of mail
 }
 
 // kickSync asks for a pass now (after a change), without waiting for it.
@@ -77,6 +77,16 @@ func (m *Module) lastSync() Sync {
 
 // syncAll runs one pass. It needs the vault (the API key, the DNS token).
 func (m *Module) syncAll(ctx context.Context, st State) Sync {
+	return m.syncFor(ctx, st, m.removals())
+}
+
+// syncFor is a pass for the mail st is, began being the count of mail's
+// removals read together with st (observe). A removal of mail between that
+// reading and any step of the pass that publishes, and the pass publishes
+// nothing more (keepIfOurs). syncAll reads the count as it begins, which is
+// right for a caller that has just read st itself and holds nothing that
+// could let a removal in between: a test.
+func (m *Module) syncFor(ctx context.Context, st State, began uint64) Sync {
 	out := Sync{At: m.now().Unix(), Records: map[string][]RecordView{}, DKIM: map[string][]DKIMRow{}, Errors: []string{}}
 	fail := func(what string, err error) { out.Errors = append(out.Errors, what+": "+err.Error()) }
 	c := m.client()
@@ -117,7 +127,7 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 			fail(d, err)
 			continue
 		}
-		selectors, err := m.rotate(ctx, c, d, id, zone)
+		selectors, err := m.rotateSaying(ctx, c, d, id, zone, func(e error) { fail(d+" DKIM", e) })
 		rows, rowsErr := m.store.DKIM(ctx, d)
 		if rowsErr == nil {
 			rows = keyRows(rows)
@@ -160,7 +170,7 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 		}
 		want, kept := wanted(d, want, zone, named, sure, owned)
 		sayKept(fail, d, kept)
-		views, err := m.keep(ctx, d, want)
+		views, err := m.keepIfOurs(ctx, began, d, want) // nothing, once mail was removed since the pass began
 		if err != nil && !errors.Is(err, ErrNoDNS) {
 			fail(d+" DNS", err)
 		}
@@ -174,8 +184,11 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 		// same owner. Its records wait for a pass that can read the domains.
 		fail(st.Host+" DNS", errors.New("not kept in this pass: the domains could not be read"))
 	case !hostIsDomain: // else kept with the domain's, above
-		out.Records[st.Host] = m.keepHost(ctx, st.Host, ip, ipErr, fail)
+		out.Records[st.Host] = m.keepHost(ctx, st.Host, ip, ipErr, fail, func(ctx context.Context, owner string, want []Record) ([]RecordView, error) {
+			return m.keepIfOurs(ctx, began, owner, want)
+		})
 	}
+	m.withdrawRemoved(ctx, st.Host, fail)
 	m.syncReachability(ctx, &out, ip)
 
 	if err := m.sweepAppPasswords(ctx, c); err != nil {
@@ -196,6 +209,99 @@ func (m *Module) syncAll(ctx context.Context, st State) Sync {
 	m.sync.last = out
 	m.sync.mu.Unlock()
 	return out
+}
+
+// withdrawRemoved withdraws the records AutoPanel published for a domain that
+// is no longer mail's: the ones its removal could not withdraw (the DNS
+// provider failed then), which the store names until each is gone. A record
+// left published would be a stranger's later.
+func (m *Module) withdrawRemoved(ctx context.Context, host string, fail func(string, error)) {
+	owners, err := m.store.Owners(ctx)
+	if err != nil {
+		fail("the published records' owners", err)
+		return
+	}
+	for _, o := range owners {
+		if o == host {
+			continue
+		}
+		if err := m.withdrawIfRemoved(ctx, o); err != nil && !errors.Is(err, ErrNoDNS) {
+			fail(o+" DNS, after its removal", err)
+		}
+	}
+}
+
+// removals is how many times mail was removed in this run of the core.
+func (m *Module) removals() uint64 {
+	m.dropMu.RLock()
+	defer m.dropMu.RUnlock()
+	return m.forgotten
+}
+
+// observe reads mail's state and the count of its removals together, under
+// the lock a removal holds: the count is the one of the mail the state is.
+// Read apart, a removal and a setup between the two paired the mail before
+// with the count of the mail after, and a pass of the one published under
+// the other.
+func (m *Module) observe(ctx context.Context) (State, bool, uint64, error) {
+	m.dropMu.RLock()
+	defer m.dropMu.RUnlock()
+	st, ok, err := m.store.State(ctx)
+	return st, ok, m.forgotten, err
+}
+
+// keepIfOurs keeps owner's records as a pass does, unless mail has been
+// removed since the pass began. A pass reads mail's state when it begins and
+// may take minutes; a removal of mail withdraws every record and then forgets
+// them all. Without this a pass that reached an owner between the two
+// published its records again, and the removal forgot them: records left
+// published with nothing that names them.
+//
+// began is the count of mail's removals when the pass began. It is read
+// again under the read side of the lock a removal holds from before it takes
+// anything down to its drop (remove). So a pass either publishes before the
+// removal begins, and the removal withdraws what it published, or comes
+// after and finds the count moved. Mail set up again since is not the mail
+// the pass began for either: the count says so whatever its host and the
+// second it was made in.
+//
+// Whether a domain is still mail's is not looked at here, and need not be:
+// what a pass publishes for a domain removed meanwhile is named in the store
+// all the same, mail goes on, and a pass withdraws it (withdrawRemoved). A
+// removal that is withdrawing beside it forgets only the rows that name what
+// it withdrew (DeleteOwned), so the row of a record published meanwhile
+// stays. Only a removal of mail forgets every name.
+func (m *Module) keepIfOurs(ctx context.Context, began uint64, owner string, want []Record) ([]RecordView, error) {
+	m.dropMu.RLock()
+	defer m.dropMu.RUnlock()
+	if m.forgotten != began {
+		return nil, nil
+	}
+	if _, ok, err := m.store.State(ctx); err != nil {
+		return nil, err
+	} else if !ok { // a pass handed a state with no mail set up: the loop never does
+		return nil, nil
+	}
+	return m.keep(ctx, owner, want)
+}
+
+// withdrawIfRemoved withdraws owner's records unless owner is one of mail's
+// domains now. Which domains are mail's is read here, under the lock a domain
+// is added under: the pass's own list is as old as the pass, and a domain
+// added again since is mail's, its records live. A read that fails withdraws
+// nothing.
+func (m *Module) withdrawIfRemoved(ctx context.Context, owner string) error {
+	m.ownersMu.Lock()
+	defer m.ownersMu.Unlock()
+	domains, err := m.store.Domains(ctx)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(domains, owner) {
+		return nil
+	}
+	_, err = m.keep(ctx, owner, nil)
+	return err
 }
 
 // config is mail's sealed settings.
@@ -287,14 +393,19 @@ func (m *Module) syncReachability(ctx context.Context, out *Sync, ip string) {
 		}
 	}
 	out.Port25 = prev.Port25
-	if prev.Port25 != "ok" || m.now().Sub(m.sync.port25At) >= port25Every {
+	m.sync.mu.Lock() // a removal of mail clears it, and may run beside a pass
+	tried := m.sync.port25At
+	m.sync.mu.Unlock()
+	if prev.Port25 != "ok" || m.now().Sub(tried) >= port25Every {
 		if err := m.host.SMTPOut(ctx); err != nil {
 			out.Port25 = "blocked"
 			m.log.Warn("mail: no connection out to port 25", "err", err)
 		} else {
 			out.Port25 = "ok"
 		}
+		m.sync.mu.Lock()
 		m.sync.port25At = m.now()
+		m.sync.mu.Unlock()
 	}
 }
 

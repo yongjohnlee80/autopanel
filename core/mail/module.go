@@ -41,13 +41,23 @@ type Store interface {
 	SetBootstrapped(ctx context.Context, at int64) error
 	Domains(ctx context.Context) ([]string, error)
 	AddDomain(ctx context.Context, name string) error
+	// RemoveDomain removes a domain with its DKIM rows, in one transaction:
+	// a row left behind would be taken for a key when the domain is added
+	// again. The records it published stay until each is withdrawn.
 	RemoveDomain(ctx context.Context, name string) error
 
 	// The DNS records AutoPanel published, by owner (a domain, or the mail
-	// host), and each DKIM key's place in its rotation.
+	// host), and each DKIM key's place in its rotation. Owners are the owners
+	// that have a record: a domain no longer mail's among them, until its
+	// records are withdrawn.
+	Owners(ctx context.Context) ([]string, error)
 	Owned(ctx context.Context, owner string) ([]Owned, error)
 	PutOwned(ctx context.Context, owner string, o Owned) error
-	DeleteOwned(ctx context.Context, owner, name, typ string) error
+	// DeleteOwned forgets the record of that owner, name and type only while
+	// its row still names remoteID. A row that names another record by now
+	// (one published since the caller read the rows) is left: it is the only
+	// thing that names that record.
+	DeleteOwned(ctx context.Context, owner, name, typ, remoteID string) error
 	DKIM(ctx context.Context, domain string) ([]DKIMRow, error)
 	PutDKIM(ctx context.Context, domain string, r DKIMRow) error
 	DeleteDKIM(ctx context.Context, domain, selector string) error
@@ -220,6 +230,7 @@ var (
 	ErrDomainExists      = errors.New("mail: the domain receives mail already")
 	ErrNoDomain          = errors.New("mail: the domain does not receive mail")
 	ErrDomainHasAccounts = errors.New("mail: the domain has accounts")
+	ErrDomainHoldsAdmin  = errors.New("mail: the domain holds the mail server's administrator")
 	ErrNotMailPort       = errors.New("mail: a port to open is not one of mail's")
 	ErrNotOurs           = errors.New("mail: the mail stack's definition is not AutoPanel's")
 	ErrHasAccounts       = errors.New("mail: mail still has accounts")
@@ -266,8 +277,30 @@ type Module struct {
 
 	mu       sync.Mutex
 	progress Progress
-	setupMu  sync.Mutex // one bootstrap at a time
-	boxMu    sync.Mutex // one join, end of a join, removal of an account or removal of mail at a time (join.go)
+	setupMu  sync.Mutex   // one bootstrap at a time
+	unlisted unlistedKeys // the DKIM keys the mail server does not list (dkim.go)
+	boxMu    sync.Mutex   // one join, end of a join, removal of an account or removal of mail at a time (join.go)
+
+	// ownersMu orders a domain's coming back to mail with the withdrawal of
+	// the records its removal left. A pass withdraws them only while the
+	// domain is not mail's, read under this lock, and a domain is not made
+	// mail's again while a pass is withdrawing its records.
+	ownersMu sync.Mutex
+	// dropMu keeps anything from being written for mail that is being
+	// forgotten. A removal of mail holds it from before it takes anything
+	// down to its drop. Under its read side, each after looking that mail is
+	// still set up: a pass publishes an owner's records (keepIfOurs), a
+	// takeover changes one (recordsTakeover) and a domain is added
+	// (domainAdd). It is a lock of its own, and not ownersMu: a pass would
+	// then hold that one through its publishing, and adding a domain would
+	// wait for all of it, where it waits only for a pass's withdrawal of what
+	// the same domain's removal left.
+	dropMu sync.RWMutex
+	// forgotten counts the removals of mail in this run of the core, under
+	// dropMu. It is how a pass knows the mail it began for: a time in seconds
+	// and a host's name would be the same for mail removed and set up again
+	// within one second.
+	forgotten uint64
 
 	// pending is a setup answered and reviewed but not applied: held here
 	// alone, so a setup left at its review leaves nothing behind (no row, no
@@ -345,6 +378,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrDomainExists, Code: -32137, Name: "mail.domain_exists", Message: "the domain receives mail already"},
 		{Err: ErrNoDomain, Code: -32138, Name: "mail.no_domain", Message: "the domain does not receive mail"},
 		{Err: ErrDomainHasAccounts, Code: -32139, Name: "mail.domain_has_accounts", Message: "the domain has accounts, or aliases of accounts: remove them first"},
+		{Err: ErrDomainHoldsAdmin, Code: -32228, Name: "mail.domain_holds_admin", Message: "the domain holds the mail server's own administrator, which is how AutoPanel manages the server and is no mailbox: the domain goes when mail is removed (mail.remove), not by itself"},
 		{Err: ErrBoxTaken, Code: -32230, Name: "mail.box_taken", Message: "that user has a mailbox already, or that mailbox is joined to another user: one mailbox a user, and one user a mailbox"},
 		{Err: ErrNoBox, Code: -32231, Name: "mail.no_box", Message: "that mail account is joined to no user"},
 		{Err: ErrAccountJoined, Code: -32232, Name: "mail.account_joined", Message: "that mail account is joined to a user: end the join first (mail.account.unjoin)"},
@@ -364,6 +398,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrServer, Code: -32144, Name: "mail.refused", Message: "the mail server refused the change"},
 		{Err: ErrNoRecord, Code: -32146, Name: "mail.no_record", Message: "no needed record of that name and type is held by one AutoPanel did not write"},
 		{Err: ErrNoDNS, Code: -32147, Name: "mail.no_dns", Message: "no DNS token: set one (certs.cloudflare.set) for AutoPanel to publish records"},
+		{Err: ErrRecordsPublished, Code: -32226, Name: "mail.records_published", Message: "AutoPanel published DNS records for mail and has no DNS token to withdraw them with: set one (certs.cloudflare.set) and remove mail again, or remove it with leave_records to leave them published"},
 		{Err: ErrWeakSecret, Code: -32175, Name: "mail.weak_secret", Message: "the mail server made an app password weaker than 128 bits; it is not handed out and stops signing in within ten minutes, and none is handed out until the server is fixed"},
 		{Err: ErrExpired, Code: -32176, Name: "mail.expired", Message: "the app password expired before it was kept, and was destroyed: add another"},
 		{Err: ErrNoAppPassword, Code: -32177, Name: "mail.no_app_password", Message: "the account has no such app password"},
@@ -397,11 +432,15 @@ func (m *Module) Verbs() []module.Verb {
 			"Applies the setup mail.setup reviewed, as one transaction: the stack's user, the loopback rule, its definition, the stack added and started, the ports chosen opened in the firewall, then the record of the host and first domain. A step that fails undoes the ones before it; the stack's own apply, once begun, is finished by asking again. Refused unless accept is the review's sha256."), m.apply),
 		module.Handle(adminChange("mail.ports.open", "{ports: [port]}",
 			"Opens mail's public ports in the firewall, as mail's: for a host where they were not opened at set-up. Closes nothing."), m.portsOpen),
-		module.Handle(adminChange("mail.remove", "{purge?}",
-			"Removes mail: its ports closed (each through the lockout guard), its stack (with purge, its mailboxes too), the loopback rule, the definition, the DNS records AutoPanel published, and its record. Refused while it has accounts. A step that fails says which; asking again finishes."), m.remove),
+		module.Handle(func() module.Contract {
+			c := adminChange("mail.remove", "{purge?, leave_records?}",
+				"Removes mail: its ports closed (each through the lockout guard), its stack (with purge, its mailboxes too), the loopback rule, the definition, the DNS records AutoPanel published, and its record. Refused while it has accounts, and while a record it published cannot be withdrawn: with leave_records it goes on, withdraws each record it can, and answers the records it could not confirm withdrawn, which are then the administrator's to delete. A step that fails says which; asking again finishes.")
+			c.Result = "{left?: [{type, name, value}]}"
+			return c
+		}(), m.remove),
 		module.Handle(module.Contract{Verb: "mail.domain.list", Discloses: module.Plain, Since: 6, Result: "[{name}]", Doc: "The domains that receive mail."}, m.domainList),
 		module.Handle(change("mail.domain.add", "{name}", "Has a registry domain receive mail."), m.domainAdd),
-		module.Handle(change("mail.domain.remove", "{name}", "Stops a domain receiving mail; refused while it has accounts."), m.domainRemove),
+		module.Handle(change("mail.domain.remove", "{name}", "Stops a domain receiving mail, and withdraws the DNS records AutoPanel published for it; refused while it has accounts, or aliases of accounts."), m.domainRemove),
 		module.Handle(module.Contract{Verb: "mail.account.list", Discloses: module.Plain, Since: 6, Param: "{domain?}", Result: "[{address, quota, used, aliases, disabled, forward?: {to, keep}, forward_other?, forward_max, join?, join_id?}]",
 			Doc: "The mail accounts, of one domain or of all. join is the state of an account's join to a user, when it has one, and join_id that join's id; whose it is, mail.account.joins says, by the same id."}, m.accountList),
 		module.Handle(change("mail.account.add", "{address, quota?}", "Makes a mail account. Its own password is generated and told to no one: mail apps sign in with its app passwords."), m.accountAdd),
@@ -686,6 +725,18 @@ type PortsAsk struct {
 // RemoveAsk is mail.remove's param.
 type RemoveAsk struct {
 	Purge bool `json:"purge,omitempty"` // also the stack's data: its mailboxes
+	// LeaveRecords removes mail though a record AutoPanel published cannot be
+	// withdrawn: what can be is, and the rest is left and answered.
+	LeaveRecords bool `json:"leave_records,omitempty"`
+}
+
+// Removed is mail.remove's answer.
+type Removed struct {
+	// Left are the records AutoPanel published and did not withdraw, for the
+	// administrator to look at the DNS provider: the ones a removal told to
+	// leave records could not confirm withdrawn, and, in any removal, the
+	// ones that were changed since AutoPanel published them, as they are now.
+	Left []Record `json:"left,omitempty"`
 }
 
 // setup checks the answers and reviews the mail stack from memory. It writes
@@ -724,6 +775,7 @@ func (m *Module) setup(ctx context.Context, p SetupAsk) (Setup, error) {
 		if err := m.store.Forget(ctx); err != nil {
 			return Setup{}, err
 		}
+		m.unlisted.forget("")
 		if err := m.vault.Delete(ctx, sealedConfig); err != nil && !errors.Is(err, ErrNoSecret) {
 			return Setup{}, err
 		}
@@ -904,10 +956,11 @@ var loopbackEvery = time.Hour
 // local process, so it is checked before anything else of mail's.
 func (m *Module) Run(ctx context.Context) error {
 	lastLoopback, lastSync, kicked := time.Time{}, time.Time{}, false
+	var passedFor uint64 // the count of mail's removals when the last pass began
 	t := time.NewTicker(tick)
 	defer t.Stop()
 	for {
-		st, ok, err := m.store.State(ctx)
+		st, ok, now, err := m.observe(ctx)
 		if ok {
 			m.hostName.Store(st.Host)
 		}
@@ -927,10 +980,16 @@ func (m *Module) Run(ctx context.Context) error {
 			} else {
 				m.note("ready", m.progressError("ready"))
 				m.streams(true)
+				if now != passedFor {
+					// Mail was removed since the last pass began: that pass was
+					// another mail's. Mail set up again in this run of the core
+					// has its first pass at once, not an hour after that one.
+					lastSync = time.Time{}
+				}
 				if (time.Since(lastSync) >= syncEvery || kicked) && !m.repairs.running.Load() {
 					if _, err := m.vault.Get(ctx, sealedKey); err == nil { // the pass needs the vault open
-						m.syncAll(ctx, st)
-						lastSync = time.Now()
+						m.syncFor(ctx, st, now) // the count read with st: a removal since, and it publishes nothing
+						lastSync, passedFor = time.Now(), now
 					}
 				}
 			}
@@ -1133,6 +1192,12 @@ func (m *Module) domainList(ctx context.Context, _ struct{}) ([]DomainView, erro
 }
 
 func (m *Module) domainAdd(ctx context.Context, p Name) (DomainView, error) {
+	// Not to mail that is being forgotten (remove). This waits for a pass
+	// below, and a whole removal could run in that wait: the domain's row
+	// was then written after the drop, for mail that is not set up, and a
+	// later setup that named the domain first failed on it.
+	m.dropMu.RLock()
+	defer m.dropMu.RUnlock()
 	c, err := m.ready(ctx)
 	if err != nil {
 		return DomainView{}, err
@@ -1157,13 +1222,25 @@ func (m *Module) domainAdd(ctx context.Context, p Name) (DomainView, error) {
 			return DomainView{}, serverErr(err)
 		}
 	}
-	if err := m.store.AddDomain(ctx, name); err != nil {
+	m.ownersMu.Lock() // not while a pass withdraws what this domain's removal left
+	err = m.store.AddDomain(ctx, name)
+	m.ownersMu.Unlock()
+	if err != nil {
 		return DomainView{}, err
 	}
 	m.kickSync()
 	return DomainView{Name: name}, nil
 }
 
+// domainRemove takes a mail domain down, each step one that asking again
+// finishes: the accounts and aliases are checked while the mail server holds
+// the domain (once it is gone there, the check was passed); the mail server
+// removes it with its keys; the records AutoPanel published for it are
+// withdrawn; and last its rows go. A record that cannot be withdrawn now does
+// not keep the domain: the store still names it, and each pass tries again
+// (syncAll).
+//
+// Decision: docs/decisions/mail.md#removing-a-mail-domain
 func (m *Module) domainRemove(ctx context.Context, p Name) (struct{}, error) {
 	c, err := m.ready(ctx)
 	if err != nil {
@@ -1197,8 +1274,14 @@ func (m *Module) domainRemove(ctx context.Context, p Name) (struct{}, error) {
 		if d.Name != name {
 			continue
 		}
+		// The server's administrator is an account of the first domain to the
+		// server, and no mailbox to Mail: it is not what "has accounts" means.
+		// Its domain is not removed from under it, and is said to be its.
+		holdsAdmin := false
 		for _, a := range accounts {
-			if a.DomainID == d.ID {
+			if a.DomainID == d.ID && a.Admin {
+				holdsAdmin = true
+			} else if a.DomainID == d.ID {
 				return struct{}{}, ErrDomainHasAccounts
 			}
 			// An alias of another domain's account in this one holds it too.
@@ -1208,28 +1291,31 @@ func (m *Module) domainRemove(ctx context.Context, p Name) (struct{}, error) {
 				}
 			}
 		}
+		if holdsAdmin {
+			return struct{}{}, ErrDomainHoldsAdmin
+		}
 		if err := c.RemoveDomain(ctx, d.ID); err != nil {
 			return struct{}{}, serverErr(err)
 		}
 	}
-	if err := m.store.RemoveDomain(ctx, name); err != nil {
-		return struct{}{}, err
-	}
-	// Its records go with it: only the ones AutoPanel published. A domain
+	// Its records go with it: only the ones AutoPanel published, and of those
+	// only the ones that still hold what it published (ChangedSince). A domain
 	// that is the mail host's name leaves the host's own two under it.
+	var changed *ChangedSince
 	if hasState && name == st.Host {
 		ip, ipErr := m.host.PublicIPv4(ctx)
 		m.keepHost(ctx, name, ip, ipErr, func(what string, err error) {
-			m.log.Warn("mail: removing a domain's records", "what", what, "err", err)
-		})
-	} else if _, err := m.keep(ctx, name, nil); err != nil && !errors.Is(err, ErrNoDNS) {
-		m.log.Warn("mail: removing a domain's records", "domain", name, "err", err)
+			if !errors.As(err, &changed) {
+				m.log.Warn("mail: a removed domain's records stay until a pass withdraws them", "what", what, "err", err)
+			}
+		}, m.keep)
+	} else if _, err := m.keep(ctx, name, nil); err != nil && !errors.Is(err, ErrNoDNS) && !errors.As(err, &changed) {
+		m.log.Warn("mail: a removed domain's records stay until a pass withdraws them", "domain", name, "err", err)
 	}
-	if rows, err := m.store.DKIM(ctx, name); err == nil {
-		for _, r := range rows {
-			_ = m.store.DeleteDKIM(ctx, name, r.Selector)
-		}
+	if err := m.store.RemoveDomain(ctx, name); err != nil {
+		return struct{}{}, err
 	}
+	m.unlisted.forget(name)
 	m.kickSync()
 	return struct{}{}, nil
 }
@@ -1705,6 +1791,12 @@ type TakeoverAsk struct {
 }
 
 func (m *Module) recordsTakeover(ctx context.Context, p TakeoverAsk) (struct{}, error) {
+	// Not beside a removal of mail, as a pass's publishing is not
+	// (keepIfOurs): a takeover changes a record and notes that it did, and a
+	// removal forgets every note. Its note would be written after, for mail
+	// that is not set up.
+	m.dropMu.RLock()
+	defer m.dropMu.RUnlock()
 	st, ok, err := m.store.State(ctx)
 	if err != nil {
 		return struct{}{}, err
@@ -1766,23 +1858,84 @@ func (m *Module) portsOpen(ctx context.Context, p PortsAsk) (struct{}, error) {
 	return struct{}{}, m.firewall.Open(ctx, corefw.OwnerMail, open)
 }
 
+// withdrawOrLeave withdraws the records AutoPanel published for owner, for a
+// removal told to leave what it cannot withdraw. It asks the provider for
+// each record by itself: one the provider will not delete does not keep the
+// others of its owner from being deleted. It answers the records it could
+// not confirm withdrawn, each said in the log, since the rows that name them
+// are dropped with the rest. Those are not known to be published still: with
+// no token, or a zone that cannot be reached, nothing was asked.
+//
+// Only the provider's failures are passed over. The store failing is an
+// error: a record deleted at the provider whose row could not be forgotten is
+// not one to answer as left, and mail's rows stay for the next asking.
+func (m *Module) withdrawOrLeave(ctx context.Context, owner string) ([]Record, error) {
+	owned, err := m.store.Owned(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	zone, zoneErr := "", ErrNoDNS
+	if m.dns != nil {
+		zone, zoneErr = m.dns.Zone(ctx, owner)
+	}
+	// What the zone holds now, by the provider's id: a record is deleted only
+	// while it still holds what AutoPanel published (keep). A zone that cannot
+	// be listed is one that cannot be reached: nothing is deleted unseen.
+	inZone := map[string]Record{}
+	if zoneErr == nil {
+		remote, err := m.dns.Records(ctx, zone)
+		for _, r := range remote {
+			inZone[r.ID] = r.Record
+		}
+		zoneErr = err
+	}
+	var left []Record
+	for _, o := range owned {
+		if !o.Merged { // someone's own SPF that AutoPanel added itself to is left as it is, and forgotten
+			err := zoneErr
+			if err == nil {
+				if now, there := inZone[o.RemoteID]; there && !same(now, o.Record) {
+					// Changed in place since: someone's record now. Left as it
+					// is, answered as it is, and forgotten below.
+					left = append(left, now)
+					m.log.Warn("mail: a record AutoPanel published was changed since, and is left as it is", "type", o.Type, "name", o.Name)
+				} else if err = m.dns.Delete(ctx, zone, o.RemoteID); notFound(err) {
+					err = nil
+				}
+			}
+			if err != nil {
+				left = append(left, o.Record)
+				m.log.Warn("mail: a record AutoPanel published is not confirmed withdrawn", "type", o.Type, "name", o.Name, "why", err)
+				continue
+			}
+		}
+		if err := m.store.DeleteOwned(ctx, owner, o.Name, o.Type, o.RemoteID); err != nil {
+			return nil, err
+		}
+	}
+	return left, nil
+}
+
 // remove takes mail down, each step one that asking again finishes: the
 // accounts checked while the server still runs (once its stack is gone the
 // check was passed), the gate's mail streams off, mail's firewall rules closed
 // through the lockout guard, the stack, the loopback rule, the definition,
-// the DNS records AutoPanel published for each domain and the mail host, the
-// settings, and last the record that says mail is set up.
+// the DNS records AutoPanel published for each domain, the mail host and any
+// domain removed before whose records are still to withdraw, the settings,
+// and last the record that says mail is set up. It is refused, before any
+// step, while such records are published and there is no token to withdraw
+// them with; told to leave records, it goes on and answers what it left.
 //
 // Decision: docs/decisions/mail.md#removing-mail
-func (m *Module) remove(ctx context.Context, p RemoveAsk) (struct{}, error) {
+func (m *Module) remove(ctx context.Context, p RemoveAsk) (Removed, error) {
 	m.pendMu.Lock()
 	defer m.pendMu.Unlock()
 	st, ok, err := m.store.State(ctx)
 	switch {
 	case err != nil:
-		return struct{}{}, err
+		return Removed{}, err
 	case !ok:
-		return struct{}{}, ErrNotSetUp
+		return Removed{}, ErrNotSetUp
 	}
 	// A join, whatever its state, is ended first: removing mail drops mail's
 	// rows, and a join's row and the secret sealed for it would be left
@@ -1791,48 +1944,102 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (struct{}, error) {
 	m.boxMu.Lock()
 	defer m.boxMu.Unlock()
 	if boxes, err := m.store.Boxes(ctx); err != nil {
-		return struct{}{}, err
+		return Removed{}, err
 	} else if len(boxes) > 0 {
-		return struct{}{}, ErrHasJoins
+		return Removed{}, ErrHasJoins
 	}
 	_, _, upErr := m.stacks.Up(ctx, Stack)
 	present := !errors.Is(upErr, services.ErrNotFound)
 	if present && st.Bootstrapped != 0 {
 		accounts, err := m.client().Accounts(ctx)
 		if err != nil {
-			return struct{}{}, serverErr(err)
+			return Removed{}, serverErr(err)
 		}
-		if len(accounts) > 0 {
-			return struct{}{}, ErrHasAccounts
+		// The server's own administrator is always there, and is no mailbox:
+		// it goes with the server.
+		for _, a := range accounts {
+			if !a.Admin {
+				return Removed{}, ErrHasAccounts
+			}
 		}
+	}
+	// Refused before anything is taken down, where it is known already that
+	// the removal cannot finish: records to withdraw, and no token.
+	if !p.LeaveRecords {
+		if owners, err := m.published(ctx); err != nil {
+			return Removed{}, err
+		} else if len(owners) > 0 {
+			if err := m.cannotWithdraw(ctx, owners[0]); err != nil {
+				return Removed{}, err
+			}
+		}
+	}
+	// From here mail is being forgotten, and nothing else writes for it: a
+	// pass's publishing, a takeover and the adding of a domain each take this
+	// lock's read side and look that mail is still set up. One that is
+	// writing now is waited for here, before anything is taken down: what it
+	// wrote is in the store when the records are read below, and is
+	// withdrawn. One that comes after finds mail gone.
+	m.dropMu.Lock()
+	defer m.dropMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		// Whoever asked has gone while this waited. The wait itself cannot
+		// be given up, so it ends here, with nothing taken down.
+		return Removed{}, err
 	}
 	m.streams(false)
 	if m.firewall != nil {
 		if err := m.firewall.Close(ctx, corefw.OwnerMail, nil); err != nil {
-			return struct{}{}, err
+			return Removed{}, err
 		}
 	}
 	uid, uidErr := m.host.StackUID(ctx) // before the stack's user goes
 	if present {
 		if err := m.stacks.RemoveOwned(ctx, Stack, p.Purge); err != nil {
-			return struct{}{}, err
+			return Removed{}, err
 		}
 	}
 	if uidErr == nil {
 		if err := m.host.RemoveLoopback(ctx, uid); err != nil {
-			return struct{}{}, err
+			return Removed{}, err
 		}
 	}
 	if err := m.host.RemoveDefinition(ctx); err != nil {
-		return struct{}{}, err
+		return Removed{}, err
 	}
-	domains, err := m.store.Domains(ctx)
+	// What is to withdraw is what the store names: the records AutoPanel
+	// published for a domain, for the mail host, or for a domain removed
+	// before. Drop forgets them all, so none may be left published: it would
+	// be a stranger's later. A domain whose records were published by hand has
+	// none, and its zone is not asked for.
+	owners, err := m.published(ctx)
 	if err != nil {
-		return struct{}{}, err
+		return Removed{}, err
 	}
-	for _, owner := range append(domains, st.Host) {
-		if _, err := m.keep(ctx, owner, nil); err != nil && !errors.Is(err, ErrNoDNS) {
-			return struct{}{}, err // a record left published would be a stranger's later
+	var out Removed
+	for _, owner := range owners {
+		if p.LeaveRecords {
+			left, err := m.withdrawOrLeave(ctx, owner)
+			if err != nil {
+				return Removed{}, err
+			}
+			out.Left = append(out.Left, left...)
+			continue
+		}
+		var changed *ChangedSince
+		switch _, err := m.keep(ctx, owner, nil); {
+		case err == nil:
+		case errors.As(err, &changed):
+			// Left as they are, and forgotten: they are in the answer, since
+			// nothing will name them after this.
+			out.Left = append(out.Left, changed.Records...)
+		case errors.Is(err, ErrNoDNS): // the token went, or the vault was locked, since the check above
+			if err := m.cannotWithdraw(ctx, owner); err != nil {
+				return Removed{}, err
+			}
+			return Removed{}, ErrRecordsPublished
+		default:
+			return Removed{}, err
 		}
 	}
 	for _, name := range []string{sealedConfig, sealedKey} {
@@ -1840,12 +2047,15 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (struct{}, error) {
 			continue // the server's data stays, and so does the key that opens it
 		}
 		if err := m.vault.Delete(ctx, name); err != nil && !errors.Is(err, ErrNoSecret) {
-			return struct{}{}, err
+			return Removed{}, err
 		}
 	}
 	if err := m.store.Drop(ctx); err != nil {
-		return struct{}{}, err
+		return Removed{}, err
 	}
+	m.unlisted.forget("")
+
+	m.forgotten++ // under dropMu: a pass that began before this is another mail's from here on
 	m.hostName.Store("")
 	// What the last pass saw was this setup's: a later one starts with nothing.
 	m.setLoopback("")
@@ -1853,5 +2063,5 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (struct{}, error) {
 	m.sync.last, m.sync.port25At = Sync{}, time.Time{}
 	m.sync.mu.Unlock()
 	m.note("", "")
-	return struct{}{}, nil
+	return out, nil
 }

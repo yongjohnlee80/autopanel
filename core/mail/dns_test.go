@@ -98,10 +98,39 @@ func TestMergeSPF(t *testing.T) {
 
 // fakeDNS is a zone in memory.
 type fakeDNS struct {
-	mu      sync.Mutex
-	records map[string]Remote
-	next    int
-	creates int
+	mu        sync.Mutex
+	records   map[string]Remote
+	next      int
+	creates   int
+	deleteErr error  // what Delete answers, when set: the provider failing
+	failAt    string // when set, Delete fails only for records at this domain's name or beneath it
+	failName  string // when set, Delete fails only for the records of exactly this name
+
+	// A barrier: the first Zone asked for holdAt waits for release, after
+	// closing held. A test stops a pass there, between two of its steps.
+	holdAt  string
+	held    chan struct{}
+	release chan struct{}
+	holdOne sync.Once
+
+	// A second barrier: the next Create waits for letMake, after closing
+	// making. A test stops a pass there, with a record it is about to publish.
+	making  chan struct{}
+	letMake chan struct{}
+	// A third, the same for the next Update: a test stops a takeover there.
+	changing  chan struct{}
+	letChange chan struct{}
+	// And a fourth for the next Delete: a test stops a withdrawal there, after
+	// it read the rows and before it forgets any.
+	deleting  chan struct{}
+	letDelete chan struct{}
+
+	// No token: Zone answers ErrNoDNS, as the provider's client does with none
+	// sealed. tokenFor, when above 0, is how many Zones are answered first.
+	tokenless bool
+	tokenFor  int
+	lostAt    string // when set, Zone fails for this owner: its zone is out of the token's reach
+	lost      error
 }
 
 func newFakeDNS(rs ...Record) *fakeDNS {
@@ -113,7 +142,40 @@ func newFakeDNS(rs ...Record) *fakeDNS {
 	}
 	return d
 }
-func (d *fakeDNS) Zone(context.Context, string) (string, error) { return "z", nil }
+func (d *fakeDNS) Zone(_ context.Context, owner string) (string, error) {
+	d.mu.Lock()
+	at, held, release := d.holdAt, d.held, d.release
+	tokenless := d.tokenless
+	if tokenless && d.tokenFor > 0 {
+		d.tokenFor--
+		tokenless = false
+	}
+	lostAt, lost := d.lostAt, d.lost
+	d.mu.Unlock()
+	if tokenless {
+		return "", ErrNoDNS
+	}
+	if lostAt != "" && owner == lostAt {
+		return "", lost
+	}
+	if at != "" && owner == at {
+		d.holdOne.Do(func() {
+			close(held)
+			<-release
+		})
+	}
+	return "z", nil
+}
+
+// holdsAt arms the barrier: the first Zone asked for owner waits. It answers
+// what is closed when a caller is waiting there, and what lets it go on.
+func (d *fakeDNS) holdsAt(owner string) (held <-chan struct{}, release func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.holdAt, d.held, d.release = owner, make(chan struct{}), make(chan struct{})
+	rel := d.release
+	return d.held, func() { close(rel) }
+}
 func (d *fakeDNS) Records(context.Context, string) ([]Remote, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -125,6 +187,14 @@ func (d *fakeDNS) Records(context.Context, string) ([]Remote, error) {
 }
 func (d *fakeDNS) Create(_ context.Context, _ string, r Record) (string, error) {
 	d.mu.Lock()
+	making, let := d.making, d.letMake
+	d.making, d.letMake = nil, nil
+	d.mu.Unlock()
+	if making != nil { // the barrier of holdsCreate: this one record waits, half made
+		close(making)
+		<-let
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.next++
 	d.creates++
@@ -134,15 +204,165 @@ func (d *fakeDNS) Create(_ context.Context, _ string, r Record) (string, error) 
 }
 func (d *fakeDNS) Update(_ context.Context, _ string, id string, r Record) error {
 	d.mu.Lock()
+	changing, let := d.changing, d.letChange
+	d.changing, d.letChange = nil, nil
+	d.mu.Unlock()
+	if changing != nil { // the barrier of holdsUpdate: this one change waits, not yet made
+		close(changing)
+		<-let
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.records[id] = Remote{ID: id, Record: r}
 	return nil
 }
 func (d *fakeDNS) Delete(_ context.Context, _ string, id string) error {
 	d.mu.Lock()
+	deleting, let := d.deleting, d.letDelete
+	d.deleting, d.letDelete = nil, nil
+	d.mu.Unlock()
+	if deleting != nil { // the barrier of holdsDelete: this one deletion waits, not yet made
+		close(deleting)
+		<-let
+	}
+	d.mu.Lock()
 	defer d.mu.Unlock()
+	r := d.records[id]
+	switch {
+	case d.deleteErr == nil:
+	case d.failName != "":
+		if r.Name == d.failName {
+			return d.deleteErr
+		}
+	case d.failAt == "" || r.Name == d.failAt || strings.HasSuffix(r.Name, "."+d.failAt):
+		return d.deleteErr
+	}
 	delete(d.records, id)
 	return nil
+}
+
+// holdsCreate arms the second barrier: the next record to be made waits. It
+// answers a channel closed once a Create is waiting, and what lets it go on.
+// Like the two after it, what lets it go on may be called twice: a test
+// defers it, so that a test that fails early leaves nothing waiting here.
+func (d *fakeDNS) holdsCreate() (making <-chan struct{}, release func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.making, d.letMake = make(chan struct{}), make(chan struct{})
+	let := d.letMake
+	return d.making, sync.OnceFunc(func() { close(let) })
+}
+
+// holdsUpdate arms the third barrier: the next record to be changed waits.
+func (d *fakeDNS) holdsUpdate() (changing <-chan struct{}, release func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.changing, d.letChange = make(chan struct{}), make(chan struct{})
+	let := d.letChange
+	return d.changing, sync.OnceFunc(func() { close(let) })
+}
+
+// holdsDelete arms the fourth barrier: the next record to be deleted waits.
+func (d *fakeDNS) holdsDelete() (deleting <-chan struct{}, release func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.deleting, d.letDelete = make(chan struct{}), make(chan struct{})
+	let := d.letDelete
+	return d.deleting, sync.OnceFunc(func() { close(let) })
+}
+
+// made is how many records were made in the zone so far.
+func (d *fakeDNS) made() int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.creates
+}
+
+// forgets takes a record out of the zone, as someone does at the provider:
+// the next pass finds it gone and publishes it again.
+func (d *fakeDNS) forgets(typ, name string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	gone := false
+	for id, r := range d.records {
+		if r.Type == typ && r.Name == name {
+			delete(d.records, id)
+			gone = true
+		}
+	}
+	return gone
+}
+
+// changed edits a record of the zone in place, as someone does at the
+// provider: the record keeps its id, and holds another value.
+func (d *fakeDNS) changed(typ, name, value string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for id, r := range d.records {
+		if r.Type == typ && r.Name == name {
+			r.Value = value
+			d.records[id] = r
+			return true
+		}
+	}
+	return false
+}
+
+// fails makes every Delete answer err, until it is nil again.
+func (d *fakeDNS) fails(err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.deleteErr, d.failAt, d.failName = err, "", ""
+}
+
+// failsFor makes Delete answer err for the records of one name alone.
+func (d *fakeDNS) failsFor(name string, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.deleteErr, d.failAt, d.failName = err, "", name
+}
+
+// failsAt makes Delete answer err for one domain's records alone.
+func (d *fakeDNS) failsAt(domain string, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.deleteErr, d.failAt, d.failName = err, domain, ""
+}
+
+// noToken takes the token away, or gives it back.
+func (d *fakeDNS) noToken(gone bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.tokenless, d.tokenFor = gone, 0
+}
+
+// noTokenAfter takes the token away once n more Zones have been answered.
+func (d *fakeDNS) noTokenAfter(n int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.tokenless, d.tokenFor = true, n
+}
+
+// losesZone makes Zone answer err for one owner: the token does not reach
+// its zone.
+func (d *fakeDNS) losesZone(owner string, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.lostAt, d.lost = owner, err
+}
+
+// published counts the records AutoPanel made (not the ones the zone began
+// with) at a domain's name or beneath it.
+func (d *fakeDNS) published(domain string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := 0
+	for id, r := range d.records {
+		if strings.HasPrefix(id, "r") && (r.Name == domain || strings.HasSuffix(r.Name, "."+domain)) {
+			n++
+		}
+	}
+	return n
 }
 func (d *fakeDNS) has(typ, name string) []string {
 	d.mu.Lock()

@@ -23,21 +23,23 @@ import (
 // --- fakes ---------------------------------------------------------------------
 
 type fakeStore struct {
-	mu       sync.Mutex
-	state    *State
-	domains  []string
-	owned    map[string]map[string]Owned
-	dkim     map[string]map[string]DKIMRow
-	dkimErr  error                       // what DKIM answers, when set
-	domsErr  error                       // what Domains answers, when set
-	stateErr func() error                // what State answers, when set and not nil
-	putOnce  error                       // what the next PutDKIM answers, once
-	putHook  func(string, DKIMRow) error // when set, what PutDKIM answers of each row first
-	removed  bool                        // RemoveDomain was called
-	ownErr   error                       // what Owned answers, when set
-	users    map[string]int64            // the users a join may name, by name
-	boxes    []Box
-	boxSeq   int // the next join's id: never given twice, as the store's are not
+	mu         sync.Mutex
+	state      *State
+	domains    []string
+	owned      map[string]map[string]Owned
+	dkim       map[string]map[string]DKIMRow
+	dkimErr    error                       // what DKIM answers, when set
+	domsErr    error                       // what Domains answers, when set
+	domainsErr error                       // what Domains answers, when set
+	forgetErr  error                       // what DeleteOwned answers, when set
+	stateErr   func() error                // what State answers, when set and not nil
+	putOnce    error                       // what the next PutDKIM answers, once
+	putHook    func(string, DKIMRow) error // when set, what PutDKIM answers of each row first
+	removed    bool                        // RemoveDomain was called
+	ownErr     error                       // what Owned answers, when set
+	users      map[string]int64            // the users a join may name, by name
+	boxes      []Box
+	boxSeq     int // the next join's id: never given twice, as the store's are not
 	// onUserID, when set, is called as UserID is asked, before it answers: a
 	// test holds a join there, between its look at the account and its row.
 	onUserID func()
@@ -132,7 +134,7 @@ func (f *fakeStore) Create(_ context.Context, host, d string) error {
 func (f *fakeStore) Drop(context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.state, f.domains = nil, nil
+	f.state, f.domains, f.owned, f.dkim = nil, nil, nil, nil
 	return nil
 }
 func (f *fakeStore) Forget(context.Context) error {
@@ -153,6 +155,9 @@ func (f *fakeStore) SetBootstrapped(_ context.Context, at int64) error {
 func (f *fakeStore) Domains(context.Context) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.domainsErr != nil {
+		return nil, f.domainsErr
+	}
 	if f.domsErr != nil {
 		return nil, f.domsErr
 	}
@@ -168,10 +173,23 @@ func (f *fakeStore) RemoveDomain(_ context.Context, n string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.domains = slices.DeleteFunc(f.domains, func(d string) bool { return d == n })
+	delete(f.dkim, n)
 	f.removed = true
 	return nil
 }
 
+func (f *fakeStore) Owners(context.Context) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for owner, rs := range f.owned {
+		if len(rs) > 0 {
+			out = append(out, owner)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
 func (f *fakeStore) Owned(_ context.Context, owner string) ([]Owned, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -197,10 +215,15 @@ func (f *fakeStore) PutOwned(_ context.Context, owner string, o Owned) error {
 	f.owned[owner][o.Name+" "+o.Type] = o
 	return nil
 }
-func (f *fakeStore) DeleteOwned(_ context.Context, owner, name, typ string) error {
+func (f *fakeStore) DeleteOwned(_ context.Context, owner, name, typ, remoteID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	delete(f.owned[owner], name+" "+typ)
+	if f.forgetErr != nil {
+		return f.forgetErr
+	}
+	if o, ok := f.owned[owner][name+" "+typ]; ok && o.RemoteID == remoteID { // as the store: only the row that names it
+		delete(f.owned[owner], name+" "+typ)
+	}
 	return nil
 }
 func (f *fakeStore) DKIM(_ context.Context, d string) ([]DKIMRow, error) {
@@ -248,6 +271,7 @@ type fakeVault struct {
 	mu     sync.Mutex
 	locked bool
 	m      map[string][]byte
+	onGet  func(name string) // when set, called as a secret is asked for, before it is answered and under no lock
 }
 
 func (v *fakeVault) Put(_ context.Context, n string, b []byte) error {
@@ -261,6 +285,12 @@ func (v *fakeVault) Put(_ context.Context, n string, b []byte) error {
 }
 func (v *fakeVault) Get(_ context.Context, n string) ([]byte, error) {
 	v.mu.Lock()
+	hold := v.onGet
+	v.mu.Unlock()
+	if hold != nil {
+		hold(n)
+	}
+	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.locked {
 		return nil, ErrLocked
@@ -271,7 +301,14 @@ func (v *fakeVault) Get(_ context.Context, n string) ([]byte, error) {
 	}
 	return b, nil
 }
-func (v *fakeVault) Delete(_ context.Context, n string) error { delete(v.m, n); return nil }
+
+// Delete takes the lock as Put and Get do: a removal deletes while a pass reads.
+func (v *fakeVault) Delete(_ context.Context, n string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	delete(v.m, n)
+	return nil
+}
 
 type fakeRegistry []string
 
@@ -390,6 +427,7 @@ func (s *fakeStacks) Restart(context.Context, string) error {
 }
 
 type fakeHost struct {
+	onIP       func()   // when set, called as the host's address is asked for, before it is answered
 	ipErr      error    // what PublicIPv4 answers, when set
 	noIP       bool     // PublicIPv4 answers no address and no error: none, or several
 	journal    []string // what the stack printed
@@ -398,8 +436,9 @@ type fakeHost struct {
 	ensured    atomic.Int32
 	reload     bool
 	mu         sync.Mutex
-	txt        map[string][]string // what public resolvers answer
-	reverse    []string            // what the host's address resolves back to
+	txt        map[string][]string        // what public resolvers answer
+	resolve    func(name string) []string // when set, what they answer in place of txt
+	reverse    []string                   // what the host's address resolves back to
 	reverseErr error
 	smtpErr    error // what a connection out to port 25 meets
 	smtpTries  int
@@ -421,6 +460,9 @@ func (h *fakeHost) Forwarder(context.Context, string) (string, error) {
 	return "10.89.0.0/24", nil
 }
 func (h *fakeHost) PublicIPv4(context.Context) (string, error) {
+	if hold := h.onIP; hold != nil { // a test holds a pass here, between two owners and under no lock
+		hold()
+	}
 	if h.ipErr != nil {
 		return "", h.ipErr
 	}
@@ -445,6 +487,9 @@ func (h *fakeHost) SMTPOut(context.Context) error {
 func (h *fakeHost) ResolveTXT(_ context.Context, name string) ([]string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.resolve != nil {
+		return h.resolve(name), nil
+	}
 	return h.txt[name], nil
 }
 func (h *fakeHost) InstallLoopback(context.Context, int) error { h.loopback++; return nil }
