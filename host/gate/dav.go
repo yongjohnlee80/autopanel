@@ -186,25 +186,30 @@ func (a *apiServer) serveDevice(w http.ResponseWriter, r *http.Request, app appH
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Strict-Transport-Security", "max-age=31536000")
 	client := a.client(r)
+	// Every refusal here is brief: none of these requests has a place.
+	refuse := func(status int, why string) {
+		brief(w, r)
+		http.Error(w, why, status)
+	}
 	if !app.admits(client) {
-		http.Error(w, "this address may not use this host", http.StatusForbidden)
+		refuse(http.StatusForbidden, "this address may not use this host")
 		return
 	}
 	// No page is served here, and no page may use a device's credentials: a
 	// browser that was given them once would send them with every request. No
 	// device's own client sends either header.
 	if r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Mode") != "" {
-		http.Error(w, "this address is for a device's file manager, not a browser", http.StatusForbidden)
+		refuse(http.StatusForbidden, "this address is for a device's file manager, not a browser")
 		return
 	}
 	if a.drive == nil {
-		http.Error(w, "not found", http.StatusNotFound)
+		refuse(http.StatusNotFound, "not found")
 		return
 	}
 	key := rateKey(client)
 	if status, wait := a.devices.admit(key); status != 0 {
 		h.Set("Retry-After", strconv.Itoa(wait))
-		http.Error(w, "too many requests; wait and try again", status)
+		refuse(status, "too many requests; wait and try again")
 		return
 	}
 	defer a.devices.done(key)

@@ -109,6 +109,15 @@ func (f *fakeSettings) PutSetting(_ context.Context, key, value string) error {
 	return nil
 }
 
+func (f *fakeSettings) PutSettings(_ context.Context, settings ...[2]string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, kv := range settings {
+		f.m[kv[0]] = kv[1]
+	}
+	return nil
+}
+
 var errTestRefused = errors.New("test: refused")
 
 // apiTestVerbs is a module with one verb of each kind the API must tell apart.
@@ -450,18 +459,14 @@ func TestTheAPIsHostIsSetOnlyWhereItCanBeServed(t *testing.T) {
 	if g == nil || g.Host != "api.example.com" || g.Allow[0] != "203.0.113.0/24" || len(g.Large) != 1 || g.Large[0] != (hostgate.APIVerb{Verb: "t.change", MaxBody: 1 << 20}) {
 		t.Fatalf("what the gate is sent: %+v", g)
 	}
-	// A store that fails at the second write leaves the API no more open than before.
-	fs := &failingSettings{fakeSettings: &fakeSettings{m: map[string]string{}}, failAt: 2}
+	// A store that fails leaves the API as it was: never the new sources under the old name.
+	fs := &failingSettings{fakeSettings: &fakeSettings{m: map[string]string{apiHostSetting: "old.example.com", apiAllowSetting: "192.0.2.0/24"}}, failAt: 2}
 	half := &apiModule{st: fs, covered: f.m.covered, taken: f.m.taken, changed: func() {}}
 	if _, err := half.set(ctx, APISettings{Host: "api.example.com", Allow: []string{"203.0.113.0/24"}}); err == nil {
 		t.Fatal("a failed write was not reported")
 	}
-	if fs.m[apiHostSetting] != "" || fs.m[apiAllowSetting] != "203.0.113.0/24" {
-		t.Fatalf("turning it on, stopped half way: host %q, allow %q; want the sources and no host", fs.m[apiHostSetting], fs.m[apiAllowSetting])
-	}
-	fs.m[apiHostSetting], fs.writes, fs.failAt = "api.example.com", 0, 2
-	if _, err := half.set(ctx, APISettings{}); err == nil || fs.m[apiHostSetting] != "" || fs.m[apiAllowSetting] == "" {
-		t.Fatalf("turning it off, stopped half way: host %q, allow %q; want no host and the sources still", fs.m[apiHostSetting], fs.m[apiAllowSetting])
+	if fs.m[apiHostSetting] != "old.example.com" || fs.m[apiAllowSetting] != "192.0.2.0/24" {
+		t.Fatalf("a change that failed: host %q, allow %q; want both as they were", fs.m[apiHostSetting], fs.m[apiAllowSetting])
 	}
 	again := &apiModule{st: f.st}
 	if err := again.load(ctx); err != nil || again.Host() != "api.example.com" || len(again.allow) != 1 {
@@ -484,4 +489,15 @@ func (f *failingSettings) PutSetting(ctx context.Context, key, value string) err
 		return errors.New("the store is gone")
 	}
 	return f.fakeSettings.PutSetting(ctx, key, value)
+}
+
+// PutSettings counts each as a write and, as the store does, keeps none when
+// one fails.
+func (f *failingSettings) PutSettings(ctx context.Context, settings ...[2]string) error {
+	for range settings {
+		if f.writes++; f.writes == f.failAt {
+			return errors.New("the store is gone")
+		}
+	}
+	return f.fakeSettings.PutSettings(ctx, settings...)
 }

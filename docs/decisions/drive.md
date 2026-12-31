@@ -209,7 +209,17 @@ request whose device it is.
 - **A device has a rate of its own in the process,** 600 a minute wherever it asks from, so that two
   devices of one home don't share it.
 
-Only `OPTIONS` is answered so far. The methods that read and write come next.
+- **A refusal of the gate's own is not waited on:** one that its client does not take, or whose
+  body never comes, ends in ten seconds with its connection. Such a request has no place yet, so
+  nothing else would bound it.
+- **A `sys.app.set` that does not name this host leaves it as it is.** The verb's older fields are the
+  whole of what is to be, and one left out is empty. A caller from before this host would turn it off
+  without knowing. An empty `dav_host` turns it off. All of the hosts' names and sources are kept in
+  one transaction, so none is ever on for other addresses than were asked for.
+
+So far only `OPTIONS` is answered, with `Allow: OPTIONS`, and only to a device that signs in: anyone else
+gets the `401`. It does not say `DAV: 1` yet, since a client would take the host for one it can use. That
+header, and the methods that read and write, come next.
 
 **In the code:** `host/gate/dav.go`, `host/drive/device.go`, `app/driveask.go` (`Device`), their tests.
 

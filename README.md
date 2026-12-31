@@ -773,6 +773,8 @@ sudo autopanel --call sys.app.set '{"host": "web.example.com", "admin_host": "ad
 sudo autopanel --call sys.app.get
 ```
 
+A set without `admin_host` turns the admin host off, so name every host you want to keep.
+
 A browser sign-in never opens the vault, is limited to 5 a minute from an address, and counts its
 failures apart from the console's, so nobody on the internet can lock you out at the host.
 `auth.session.list` shows your browser sessions and `auth.session.end` ends any of them.

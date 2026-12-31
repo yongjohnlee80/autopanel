@@ -1,9 +1,13 @@
 package gate
 
 import (
+	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -239,5 +243,101 @@ func TestTheGuardIsBounded(t *testing.T) {
 	}
 	if st, _ := g.admit("bad"); st != http.StatusTooManyRequests {
 		t.Errorf("the one that must wait: %d", st)
+	}
+}
+
+// TestARefusedDeviceIsNotWaitedFor: over a real listener, a request that is
+// refused before it has a place, whose body never comes, ends within the
+// refusal's time, and its connection with it.
+func TestARefusedDeviceIsNotWaitedFor(t *testing.T) {
+	defer func(d int64) { refusalWriteFor.Store(d) }(refusalWriteFor.Load())
+	refusalWriteFor.Store(int64(300 * time.Millisecond))
+	f := newDavFixture(t, "127.0.0.0/8")
+	f.api.devices.rate = newRateTable(1, 1, 8, func() time.Time { return f.now })
+	f.api.devices.rate.take("127.0.0.1") // the address's one request
+	ln, err := listenBounded(context.Background(), "127.0.0.1:0", 8, 8, noTrust)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{ConnContext: connContext, Handler: f.h}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+	for what, c := range map[string]struct {
+		header string
+		code   string
+	}{
+		"a browser":         {"Origin: https://" + davTestHost + "\r\n", "403"},
+		"too many requests": {"", "429"},
+	} {
+		conn, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// More than the server reads by itself, announced and never sent whole.
+		_, _ = io.WriteString(conn, "PUT /x HTTP/1.1\r\nHost: "+davTestHost+"\r\n"+c.header+"Content-Length: 1000\r\n\r\npart")
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		began := time.Now()
+		got, err := io.ReadAll(conn)
+		_ = conn.Close()
+		if err != nil || !strings.HasPrefix(string(got), "HTTP/1.1 "+c.code) || !strings.Contains(string(got), "Connection: close") {
+			t.Errorf("%s: %q, %v after %s", what, got, err, time.Since(began).Round(time.Millisecond))
+		}
+	}
+	if n := f.asked.Load(); n != 0 {
+		t.Errorf("%d requests reached the process", n)
+	}
+}
+
+// TestAPlaceComesBackWhateverHappens: the process gone, the client gone, and
+// a panic on the way.
+func TestAPlaceComesBackWhateverHappens(t *testing.T) {
+	f := newDavFixture(t)
+	free := func(what string) {
+		t.Helper()
+		f.api.devices.mu.Lock()
+		defer f.api.devices.mu.Unlock()
+		for key, s := range f.api.devices.seen {
+			if s.atOnce != 0 {
+				t.Errorf("%s: %s holds %d", what, key, s.atOnce)
+			}
+		}
+		if f.api.devices.atOnce != 0 {
+			t.Errorf("%s: %d held in all", what, f.api.devices.atOnce)
+		}
+	}
+	SetDriveSocket(t.TempDir() + "/none.sock")
+	for range davRefusals + 1 { // no answer is no refusal: none of these shuts it out
+		if w := f.as("good", "192.0.2.1"); w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("with no process: %d", w.Code)
+		}
+	}
+	free("the process gone")
+	f.api.drive = http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+	func() {
+		defer func() { _ = recover() }()
+		f.as("good", "192.0.2.1")
+	}()
+	free("a panic")
+	f.api.drive = http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest("GET", "https://"+davTestHost+"/", nil).WithContext(ctx)
+	req.RemoteAddr = "192.0.2.1:4000"
+	time.AfterFunc(20*time.Millisecond, cancel)
+	f.h.ServeHTTP(httptest.NewRecorder(), req)
+	free("the client gone")
+}
+
+// TestAnIPv6HomeIsOneAddress: devices of one /64 share its limits, and a
+// neighbour's have their own.
+func TestAnIPv6HomeIsOneAddress(t *testing.T) {
+	f := newDavFixture(t)
+	for i := range davRefusals {
+		f.as("bad", "[2001:db8:0:1::"+strconv.Itoa(i+1)+"]")
+	}
+	if w := f.as("good", "[2001:db8:0:1::ff]"); w.Code != http.StatusTooManyRequests {
+		t.Errorf("the same /64: %d", w.Code)
+	}
+	if w := f.as("good", "[2001:db8:0:2::1]"); w.Code != http.StatusNoContent {
+		t.Errorf("another /64: %d", w.Code)
 	}
 }
