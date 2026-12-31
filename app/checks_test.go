@@ -114,6 +114,7 @@ func TestHostChecksOnTheFirewallsState(t *testing.T) {
 		want []string
 	}{
 		{sysinfo.Firewall{Manager: "ufw", Limits: []string{}}, []string{"firewall-off=ufw"}},
+		{sysinfo.Firewall{Manager: "ufw", SetOn: true, Limits: []string{}}, []string{"firewall-set-on="}},
 		{sysinfo.Firewall{Manager: "none", Limits: []string{}}, []string{"firewall-off=none"}},
 		{sysinfo.Firewall{Manager: "unknown", Active: true, Limits: []string{}}, nil},
 	} {

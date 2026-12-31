@@ -147,6 +147,16 @@ chosen, then makes, in order, under the firewall lock:
 
 A step that fails undoes the ones before it.
 
+**One that is set to on and not running** is turned off first. `ufw`'s settings can say on while
+nothing is loaded, when something else took its rules away. It then takes no rule, and answers
+"problem running" to each. An enable starts from off; any other change says so
+(`firewall.set_on`). Left alone it comes up at the next boot, with whatever rules it has and no undo
+timer, so a host check, `firewall-set-on`, stays until it is turned on or off here.
+
+Turning it off sets the policies of input, output and forward to accept, until the enable sets its
+own. A forward policy of another tool's, such as Docker's, is open for that moment, and stays open
+when a step in between fails.
+
 **An enable that fails is turned off first.** `ufw` can exit with an error when it has begun to
 drop what no rule allows, and after a time limit it can be at work still. So the firewall is turned
 off, and the timer, the default and the rules go only once it is seen to be off. When it can't be

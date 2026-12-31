@@ -1923,6 +1923,10 @@
         <source>Rules outside the manager also filter: Open ports' verdicts cannot see them.</source>
         <translation>관리자 밖의 규칙도 거릅니다. 열린 포트의 판정은 그것을 보지 못합니다.</translation>
     </message>
+    <message id="autopanel.notice.check.firewallSetOn">
+        <source>It would come up with whatever rules it has then, and SSH's may not be among them. System → Firewall: turn it on, which lets SSH in first, or turn it off.</source>
+        <translation>그때 있는 규칙 그대로 켜지며 SSH 규칙이 없을 수 있습니다. 시스템 → 방화벽에서 켜거나(먼저 SSH를 허용합니다) 끄십시오.</translation>
+    </message>
     <message id="autopanel.notice.check.firewallStale">
         <source>If nothing is meant to listen there, revoke the rule in System → Firewall.</source>
         <translation>그곳에서 대기할 것이 없다면 시스템 → 방화벽에서 규칙을 취소하세요.</translation>
@@ -3386,6 +3390,10 @@
     <message id="autopanel.value.check.firewallPartial">
         <source>Something filters that this view cannot read: %1</source>
         <translation>이 화면이 읽을 수 없는 것이 거르고 있습니다: %1</translation>
+    </message>
+    <message id="autopanel.value.check.firewallSetOn">
+        <source>The firewall is set to on and is not running: it comes up at the next boot</source>
+        <translation>방화벽이 켜짐으로 설정되어 있지만 실행 중이 아닙니다. 다음 부팅 때 켜집니다</translation>
     </message>
     <message id="autopanel.value.check.firewallStale">
         <source>Firewall rules nothing listens behind: %1</source>

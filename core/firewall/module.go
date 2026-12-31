@@ -23,6 +23,8 @@ import (
 var (
 	ErrUnmanaged    = errors.New("firewall: this host's firewall is not one AutoPanel can change; the commands to run are given")
 	ErrHalfOn       = errors.New("firewall: turning it on failed, and it could not be turned off again")
+	ErrSetOn        = errors.New("firewall: its settings say on, and it is not running")
+	ErrUndone       = errors.New("firewall: turning it on failed, and it was turned off again")
 	ErrNotApplied   = errors.New("firewall: the manager did not make the change (read back, it is not there)")
 	ErrNoSuchRule   = errors.New("firewall: no rule has that id")
 	ErrChanged      = errors.New("firewall: the host changed since the plan was made; review the new plan")
@@ -856,6 +858,15 @@ func (m *Module) Enable(ctx context.Context, a EnableAsk) (Armed, error) {
 		return Armed{}, &Instructed{Err: err, Commands: m.host.Commands(fw, Change{Allow: extra, Enable: true})}
 	}
 
+	// Set to on and not running, the manager takes no rule. It is off as it is:
+	// its settings are made to say so, and it is turned on from there.
+	if fw.SetOn {
+		if err := m.host.Enable(ctx, fw, false); err != nil {
+			return Armed{}, err
+		}
+		fw.SetOn = false
+	}
+
 	var undo []func(context.Context) error
 	fail := func(err error) (Armed, error) {
 		bg := context.WithoutCancel(ctx)
@@ -926,7 +937,7 @@ func (m *Module) Enable(ctx context.Context, a EnableAsk) (Armed, error) {
 			m.log.Error("firewall: an enable failed, and turning it off again did too; the rules and the undo timer stay", "err", err, "off", off, "read", rerr)
 			return Armed{}, &Instructed{Err: fmt.Errorf("%w: %w", ErrHalfOn, err), Commands: m.host.Commands(fw, Change{Disable: true})}
 		}
-		return fail(err)
+		return fail(fmt.Errorf("%w: %w", ErrUndone, err))
 	}
 	if err := m.host.Enable(ctx, fw, true); err != nil {
 		return takeDown(err)
@@ -995,7 +1006,7 @@ func (m *Module) Disable(ctx context.Context) (sysinfo.Firewall, error) {
 	// off. With one waiting it is turned off whatever the read says: an enable
 	// that failed can have left a part of itself.
 	armed := m.host.UndoArmed(ctx)
-	if fw.Active || armed {
+	if fw.Active || armed || fw.SetOn { // set to on, it would come up at the next boot
 		if err := m.host.Enable(ctx, fw, false); err != nil {
 			return fw, err
 		}

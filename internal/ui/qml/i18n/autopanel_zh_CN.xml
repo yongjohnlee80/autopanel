@@ -1923,6 +1923,10 @@
         <source>Rules outside the manager also filter: Open ports' verdicts cannot see them.</source>
         <translation>管理器之外的规则也在过滤：开放端口的判断看不到它们。</translation>
     </message>
+    <message id="autopanel.notice.check.firewallSetOn">
+        <source>It would come up with whatever rules it has then, and SSH's may not be among them. System → Firewall: turn it on, which lets SSH in first, or turn it off.</source>
+        <translation>届时将使用当时已有的规则，其中可能没有 SSH 的规则。系统 → 防火墙：将其开启（会先放行 SSH），或将其关闭。</translation>
+    </message>
     <message id="autopanel.notice.check.firewallStale">
         <source>If nothing is meant to listen there, revoke the rule in System → Firewall.</source>
         <translation>若那里不应有监听，请在系统 → 防火墙中撤销该规则。</translation>
@@ -3386,6 +3390,10 @@
     <message id="autopanel.value.check.firewallPartial">
         <source>Something filters that this view cannot read: %1</source>
         <translation>有此视图无法读取的过滤：%1</translation>
+    </message>
+    <message id="autopanel.value.check.firewallSetOn">
+        <source>The firewall is set to on and is not running: it comes up at the next boot</source>
+        <translation>防火墙设置为开启但未运行：将在下次启动时生效</translation>
     </message>
     <message id="autopanel.value.check.firewallStale">
         <source>Firewall rules nothing listens behind: %1</source>

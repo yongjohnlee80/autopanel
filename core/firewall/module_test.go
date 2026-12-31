@@ -82,7 +82,7 @@ func (h *fakeHost) Read(context.Context) (sysinfo.Firewall, error) {
 
 func (h *fakeHost) Allow(_ context.Context, _ sysinfo.Firewall, r sysinfo.Rule) error {
 	h.calls = append(h.calls, "allow")
-	if h.failOn == "allow" {
+	if h.failOn == "allow" || h.fw.SetOn {
 		return errors.New("exit status 1")
 	}
 	if h.skip[r.From] {
@@ -130,7 +130,7 @@ func (h *fakeHost) Enable(_ context.Context, _ sysinfo.Firewall, on bool) error 
 	if h.stuck && !on {
 		return errors.New("exit status 1")
 	}
-	h.fw.Active, h.dropping = on, on
+	h.fw.Active, h.dropping, h.fw.SetOn = on, on, false
 	h.step("enable")
 	return nil
 }
@@ -494,7 +494,7 @@ func TestAnEnableThatFailsHalfWayLocksNoOneOut(t *testing.T) {
 				t.Errorf("no one could get in after: %v", h.lockouts)
 			}
 			if !h.stuck {
-				if errors.Is(err, ErrHalfOn) || h.dropping || h.armed || len(h.fw.Rules) != 0 || h.fw.Default != "allow" {
+				if !errors.Is(err, ErrUndone) || errors.Is(err, ErrHalfOn) || h.dropping || h.armed || len(h.fw.Rules) != 0 || h.fw.Default != "allow" {
 					t.Errorf("left %+v, armed %v, dropping %v: %v", h.fw, h.armed, h.dropping, err)
 				}
 				return
@@ -515,6 +515,33 @@ func TestAnEnableThatFailsHalfWayLocksNoOneOut(t *testing.T) {
 				t.Errorf("a disable that worked = %v, armed %v, dropping %v, %v", err, h.armed, h.dropping, h.lockouts)
 			}
 		})
+	}
+}
+
+// TestAnEnableOfOneThatIsSetToOn: its settings say on and it is not running, so
+// it takes no rule. Turning it on goes through off.
+func TestAnEnableOfOneThatIsSetToOn(t *testing.T) {
+	h := newFake(false)
+	h.fw.SetOn = true
+	m, _ := newModule(h, nil, nil)
+	plan, err := m.Plan(asAdmin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	armed, err := m.Enable(asAdmin, EnableAsk{Plan: plan.SHA256})
+	if err != nil || !armed.Firewall.Active || armed.Firewall.SetOn || len(h.fw.Rules) != 1 || !h.armed {
+		t.Fatalf("enable = %+v, %v", armed, err)
+	}
+}
+
+// TestTurningOffOneThatIsSetToOn: it is not running, and would come up at the
+// next boot with whatever rules it has and no timer.
+func TestTurningOffOneThatIsSetToOn(t *testing.T) {
+	h := newFake(false)
+	h.fw.SetOn = true
+	m, _ := newModule(h, nil, nil)
+	if fw, err := m.Disable(asAdmin); err != nil || fw.SetOn || fw.Active {
+		t.Errorf("disable = %+v, %v; want its settings to say off", fw, err)
 	}
 }
 

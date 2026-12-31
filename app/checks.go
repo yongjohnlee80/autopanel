@@ -65,7 +65,10 @@ func (m *sysModule) checks(ctx context.Context, _ struct{}) ([]Check, error) {
 	fw, fwErr := m.firewallRead(ctx)
 	ports, _ := m.portRows(ctx, fw, fwErr)
 	if fwErr == nil {
-		if fw.Manager == "none" || (fw.Manager != "unknown" && !fw.Active) {
+		switch {
+		case fw.SetOn: // off now, and on at the next boot, SSH's rule or no
+			add("firewall-set-on", alert, "")
+		case fw.Manager == "none" || (fw.Manager != "unknown" && !fw.Active):
 			add("firewall-off", alert, fw.Manager)
 		}
 		var partial []string
