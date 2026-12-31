@@ -152,18 +152,30 @@ var noLongerPublished = map[string]bool{}
 
 // wanted is what a pass keeps for owner: want, the DKIM records of the keys
 // named, and every record AutoPanel published for owner that this pass did
-// not give, kept as it was published (answered in kept). A pass withdraws
-// two things only: a DKIM record whose key a rotation that ended well (sure)
-// no longer names, and a record of a kind in noLongerPublished. A record the
+// not give, kept as it was published (answered in kept). It withdraws two
+// things: a DKIM record whose key a rotation that ended well (sure) no longer
+// names, and a record of a kind in noLongerPublished. (The third named
+// reason, a kind not the host's under the host's name, is keepHost's, which
+// gives wanted only the host's own; and the host's A is let go by handOver.)
+// A record the
 // pass did not give for any other reason (an export short of it, a read that
 // failed, a host that shares a domain's name) is no word that it is gone:
 // withdrawing a record is for a removal someone asked for. Records are
 // matched by name and kind, as keep matches them.
 func wanted(owner string, want, zone []Record, named []string, sure bool, owned []Owned) ([]Record, []Owned) {
 	want = append(want, dkimFromZone(zone, owner, named)...)
+	// One record a name and kind, the first given: Stalwart's zone file
+	// lists the mail host's SPF and its domain's at one name when the host
+	// is the domain, and keep would publish both (two SPF records are an
+	// error to every receiver).
 	have := map[string]bool{}
-	for _, w := range want {
-		have[fqdn(w.Name)+" "+kind(w)] = true
+	given := want
+	want = nil
+	for _, w := range given {
+		if k := fqdn(w.Name) + " " + kind(w); !have[k] {
+			have[k] = true
+			want = append(want, w)
+		}
 	}
 	isNamed := map[string]bool{}
 	for _, s := range named {
@@ -185,6 +197,62 @@ func wanted(owner string, want, zone []Record, named []string, sure bool, owned 
 		kept = append(kept, o)
 	}
 	return want, kept
+}
+
+// keepHost keeps the mail host's own records, for a host that is no mail
+// domain (the domains were read): its A and its SPF, and nothing else under
+// its name. A record AutoPanel published there of another kind was a
+// domain's, when the host was one, and is withdrawn. Its A is carried
+// forward when the address could not be read (ipErr); when it was read and
+// there is none to give, the A is handed over (handOver).
+func (m *Module) keepHost(ctx context.Context, host, ip string, ipErr error, fail func(string, error)) []RecordView {
+	owned, err := m.store.Owned(ctx, host)
+	if err != nil {
+		fail(host+" DNS", err)
+		return nil
+	}
+	if owned, err = m.handOver(ctx, host, owned, ip, ipErr, fail); err != nil {
+		fail(host+" DNS", err)
+		return nil
+	}
+	var own []Owned
+	for _, o := range owned {
+		if o.Type == "A" || kind(o.Record) == "TXT v=spf1" {
+			own = append(own, o)
+		}
+	}
+	// The host's keep names no keys: it has no word on a DKIM record (sure false).
+	want, kept := wanted(host, hostRecords(host, ip), nil, nil, false, own)
+	sayKept(fail, host, kept)
+	views, err := m.keep(ctx, host, want)
+	if err != nil && !errors.Is(err, ErrNoDNS) {
+		fail(host+" DNS", err)
+	}
+	return views
+}
+
+// handOver gives the mail host's A record to the administrator when the
+// host's address was read and there is none to give: no global IPv4, or
+// several (PublicIPv4). AutoPanel forgets that it published it and leaves it
+// where it is, as it is: it may still be right, and its owner may change it
+// now. Carried forward instead, it was rewritten at every pass, over any
+// edit. It answers owned without it.
+func (m *Module) handOver(ctx context.Context, host string, owned []Owned, ip string, ipErr error, fail func(string, error)) ([]Owned, error) {
+	if ip != "" || ipErr != nil {
+		return owned, nil
+	}
+	var out []Owned
+	for _, o := range owned {
+		if o.Type == "A" && fqdn(o.Name) == fqdn(host) {
+			if err := m.store.DeleteOwned(ctx, host, o.Name, o.Type); err != nil {
+				return nil, err
+			}
+			fail(host+" DNS", fmt.Errorf("A %s %s is left to the administrator: the host has no one public IPv4 address, and AutoPanel no longer keeps it", o.Name, o.Value))
+			continue
+		}
+		out = append(out, o)
+	}
+	return out, nil
 }
 
 // hostRecords are the mail host's own: its address, and an SPF of its own
