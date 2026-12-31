@@ -59,8 +59,9 @@ type (
 	// its wrapped key.
 	CommitAsk struct {
 		AttemptAsk
-		Key    []byte `json:"key"`
-		KeyGen int    `json:"key_gen"`
+		Key    []byte  `json:"key"`
+		KeyGen int     `json:"key_gen"`
+		At     *PutEnd `json:"at,omitempty"` // of an upload to a path
 	}
 	// ReadAsk is a download: Content is 0 at first, and the content that is
 	// being sent when the question is asked again.
@@ -128,6 +129,8 @@ const (
 	NoParent   Status = "no_parent"   // no folder to put it in: 409
 	Unmet      Status = "unmet"       // a condition of the request's does not hold: 412
 	Full       Status = "full"        // no room: 507
+	TooLarge   Status = "too_large"   // more than a file may be: 413
+	Crowded    Status = "crowded"     // the member has as many uploads as there may be at once: asked again, then 503
 	BadName    Status = "bad_name"    // 400
 	OtherDrive Status = "other_drive" // it would leave its owner's drive: 502
 
@@ -153,6 +156,7 @@ type File struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
 	Size int64  `json:"size"`
+	Made bool   `json:"made,omitempty"` // of an upload to a path: no file was there
 }
 
 // Source is a file's content, for a download.
@@ -221,6 +225,10 @@ type Core interface {
 	// Change is a folder made, or what is at a path trashed or moved, whole or
 	// not at all.
 	Change(ctx context.Context, q ChangeAsk) (Changed, Status)
+	// Put begins an upload to a path, and gives it to its sender. Grow is room
+	// for one that did not say its size, and answers what is reserved.
+	Put(ctx context.Context, q PutAsk) (Claimed, Status)
+	Grow(ctx context.Context, q GrowAsk) (room int64, _ Status)
 
 	// The sweep's. Owed are the dead; Gone says that the bucket holds nothing
 	// of one. Of the names given, Unsent are those no content being sent has,
@@ -244,6 +252,8 @@ type question struct {
 	Look     *LookAsk    `json:"look,omitempty"`
 	Get      *GetAsk     `json:"get,omitempty"`
 	Change   *ChangeAsk  `json:"change,omitempty"`
+	Put      *PutAsk     `json:"put,omitempty"`
+	Grow     *GrowAsk    `json:"grow,omitempty"`
 	Owed     *OwedAsk    `json:"owed,omitempty"`
 	Gone     *int64      `json:"gone,omitempty"`
 	Unsent   *NamesAsk   `json:"unsent,omitempty"`
@@ -252,7 +262,7 @@ type question struct {
 }
 
 func (q question) asked() (n int) {
-	for _, is := range []bool{q.Settings != nil, q.Claim != nil, q.Renew != nil, q.Commit != nil, q.Abort != nil, q.Read != nil, q.Device != nil, q.Look != nil, q.Get != nil, q.Change != nil,
+	for _, is := range []bool{q.Settings != nil, q.Claim != nil, q.Renew != nil, q.Commit != nil, q.Abort != nil, q.Read != nil, q.Device != nil, q.Look != nil, q.Get != nil, q.Change != nil, q.Put != nil, q.Grow != nil,
 		q.Owed != nil, q.Gone != nil, q.Unsent != nil, q.Unknown != nil, q.Swept != nil} {
 		if is {
 			n++
@@ -276,6 +286,7 @@ type answer struct {
 
 	Settings   *Settings `json:"settings,omitempty"`
 	Generation int64     `json:"generation,omitempty"` // a renewal's
+	Room       int64     `json:"room,omitempty"`       // of Grow
 }
 
 // ServeCore answers the drive's process on l from core until l closes. A
@@ -360,6 +371,13 @@ func answered(ctx context.Context, core Core, q question) (a answer) {
 		if c, a.Status = core.Change(ctx, *q.Change); a.Status == OK {
 			a.Change = &c
 		}
+	case q.Put != nil:
+		var c Claimed
+		if c, a.Status = core.Put(ctx, *q.Put); a.Status == OK {
+			a.Claim = &c
+		}
+	case q.Grow != nil:
+		a.Room, a.Status = core.Grow(ctx, *q.Grow)
 	case q.Owed != nil:
 		var o Owed
 		if o, a.Status = core.Owed(ctx, *q.Owed); a.Status == OK {
@@ -449,7 +467,7 @@ func (k Client) ask(ctx context.Context, q question) (a answer, err error) {
 	}
 	got, err := readLine(c)
 	if err != nil || json.Unmarshal(got, &a) != nil || a.Status == "" || a.Status == statusBusy ||
-		a.Status == OK && (q.Settings != nil && a.Settings == nil || q.Claim != nil && a.Claim == nil || q.Commit != nil && a.File == nil || q.Read != nil && a.Read == nil || q.Device != nil && a.Device == nil || q.Look != nil && a.Look == nil || q.Get != nil && a.Read == nil || q.Change != nil && a.Change == nil || q.Owed != nil && a.Owed == nil) {
+		a.Status == OK && (q.Settings != nil && a.Settings == nil || (q.Claim != nil || q.Put != nil) && a.Claim == nil || q.Commit != nil && a.File == nil || q.Read != nil && a.Read == nil || q.Device != nil && a.Device == nil || q.Look != nil && a.Look == nil || q.Get != nil && a.Read == nil || q.Change != nil && a.Change == nil || q.Owed != nil && a.Owed == nil) {
 		return answer{}, ErrCoreDown
 	}
 	return a, nil

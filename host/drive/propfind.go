@@ -131,7 +131,7 @@ func (s *Server) propfind(w http.ResponseWriter, r *http.Request, who DeviceAsk,
 	b.WriteString(xml.Header + `<D:multistatus xmlns:D="DAV:">`)
 	response(&b, want, href(path, look.Folder), look.Spot, &look)
 	for {
-		if !page(&b, want, path, look.Nodes, propfindAnswer-sent) {
+		if !page(&b, want, path, clean(look.Nodes), propfindAnswer-sent) {
 			cut()
 		}
 		if look.Next == "" {

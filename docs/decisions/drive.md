@@ -220,8 +220,8 @@ request whose device it is.
   without knowing. An empty `dav_host` turns it off. All of the hosts' names and sources are kept in
   one transaction, so none is ever on for other addresses than were asked for.
 
-Served are `OPTIONS` (with `DAV: 1`, no locks), `PROPFIND`, `GET`, `HEAD`, `MKCOL`, `DELETE` and `MOVE`, each
-only to one that signs in. `PUT` comes next. `COPY` and the locks are answered `405`.
+Served are `OPTIONS` (with `DAV: 1`, no locks), `PROPFIND`, `GET`, `HEAD`, `PUT`, `MKCOL`, `DELETE` and `MOVE`,
+each only to one that signs in. `COPY` and the locks are answered `405`.
 
 **In the code:** `host/gate/dav.go`, `host/drive/device.go`, `app/driveask.go` (`Device`), their tests.
 
@@ -275,6 +275,35 @@ there: what is changed is what the path leads to then, and a refusal leaves ever
 - **A new name is kept with its accents composed,** as the page and most clients write it.
 
 **In the code:** `core/drive/pathchange.go`, `host/drive/change.go`, `app/driveask.go` (`Change`), their tests.
+
+## A file sent to a path
+
+**Decided:** a device's `PUT` is an upload like the page's, from the lease and the parts to the commit. It has no
+ticket, since the request that asks is the one that sends. The path is walked at the begin and again at the commit.
+
+- **The file goes to the path or nowhere.** It never follows one that was moved and never takes another name: the
+  client goes on asking for the path it named. A folder that was moved, or is another one by the commit, refuses the
+  upload (`409`), and nothing is left of it.
+- **Without a condition the last save wins,** and what it replaced is kept for the trash's days, for the owner to
+  bring back. With `If-Match` or `If` the save is refused (`412`) when the file is another one by the commit, too.
+- **A size that was not said is asked for as it comes.** Room for 64 MiB is reserved past what came, or as much as there
+  is; when the quota or the largest file ends it, `507` or `413`, and all of it is given back. A Mac says the size in
+  `X-Expected-Entity-Length`, which is taken for it.
+- **The format of the bytes is the same.** A chunk says only whether it is the last one, which a byte read ahead
+  tells, and the size is bound into the wrapped key, which is made at the end.
+- **An empty file is a file.** Replaced within a minute by the same device it is not kept as something the file
+  held: some clients put one first and the real one after.
+- **A third upload at once waits for its place,** a minute at most. Some clients take a refusal for the end.
+- **The sender says the path and the conditions again at the commit.** The store keeps the folder and the name of
+  the begin, and another is refused. The right is the device's own at that moment, so what the sender says gives it
+  nothing.
+
+**A client's litter is taken and thrown away:** `.DS_Store`, `._*`, `.Spotlight-V100`, `.Trashes`, `.fseventsd`,
+`Thumbs.db`, `desktop.ini`, `~$*`. A `PUT` of one is answered as done, for some clients fail the whole save otherwise. None
+is ever there, and a listing leaves out one that the page put in a folder.
+
+**In the code:** `core/drive/pathput.go`, `core/drive/format` (`NewOpen`), `host/drive/put.go`, `app/driveask.go`
+(`Put`, `Grow`, `Commit`), their tests.
 
 ## What the commit does
 

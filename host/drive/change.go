@@ -106,6 +106,9 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, who DeviceAsk, p
 		case slices.Equal(to, path):
 			refuse(w, http.StatusForbidden, "drive.same", "that is where it is")
 			return
+		case slices.ContainsFunc(to, isLitter):
+			refuse(w, http.StatusForbidden, "drive.litter", "nothing of that name is kept")
+			return
 		}
 		q.To = to
 	}
@@ -155,6 +158,12 @@ func refusedChange(w http.ResponseWriter, st Status, err error) {
 			return
 		case Full:
 			refuse(w, http.StatusInsufficientStorage, "drive.full", "there is no room for it")
+			return
+		case TooLarge:
+			refuse(w, http.StatusRequestEntityTooLarge, "drive.too_large", "that is more than a file may be")
+			return
+		case Crowded:
+			busy(w)
 			return
 		case BadName:
 			refuse(w, http.StatusBadRequest, "drive.bad_name", "that can't be a name here")

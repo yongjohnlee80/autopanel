@@ -28,6 +28,10 @@ var (
 	errOver  = errors.New("drive: the core ended the upload")
 	errGone  = errors.New("drive: the browser is gone")
 	errTime  = errors.New("drive: the upload took too long")
+
+	// Of an upload that did not say its size.
+	errFull     = errors.New("drive: there is no room for the rest")
+	errTooLarge = errors.New("drive: it is more than a file may be")
 )
 
 // sender is one upload under way.
@@ -35,6 +39,7 @@ type sender struct {
 	s     *Server
 	v     *vault
 	c     Claimed
+	put   *putting        // of an upload to a path; nil for the page's
 	ctx   context.Context // ends with the lease, the upload's time, the core's word or the process
 	end   context.CancelCauseFunc
 	moved atomic.Bool  // a byte came since the last renewal
@@ -219,7 +224,14 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, ticket string) {
 		refused(w, st, err)
 		return
 	}
-	u := &sender{s: s, c: c}
+	s.receive(w, r, &sender{s: s, c: c}, sent)
+}
+
+// receive takes the body of an upload whose content u holds since the time
+// given, and answers for it.
+func (s *Server) receive(w http.ResponseWriter, r *http.Request, u *sender, sent time.Time) {
+	c := u.c
+	open := u.put != nil && u.put.open
 	// The core lets no more uploads begin than there are places. The count
 	// here is of what this process holds, whatever the core has let go.
 	if !s.up.take(c.Member) {
@@ -248,7 +260,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, ticket string) {
 	unblock := context.AfterFunc(ctx, func() { _ = reads.SetReadDeadline(time.Now()) })
 
 	u.v = s.vaultOf(ctx, c.Generation)
-	if u.v == nil || (r.ContentLength >= 0 && r.ContentLength != c.Size) {
+	if u.v == nil || (!open && r.ContentLength >= 0 && r.ContentLength != c.Size) {
 		unblock()
 		s.giveUp(u, nil)
 		over()
@@ -296,8 +308,20 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, ticket string) {
 		switch {
 		case o.err != nil:
 			s.failed(w, u, o.err)
+		case o.st != OK && u.put != nil:
+			if o.st == Taken {
+				o.st = InTheWay // a folder that came meanwhile
+			}
+			refusedChange(w, o.st, nil)
 		case o.st != OK:
 			refused(w, o.st, nil)
+		case u.put != nil:
+			w.Header().Set("ETag", markOf(c.Content))
+			if o.file.Made {
+				w.WriteHeader(http.StatusCreated)
+			} else {
+				w.WriteHeader(http.StatusNoContent)
+			}
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(o.file)
@@ -311,15 +335,37 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request, ticket string) {
 // part it holds is let go when it returns.
 func (u *sender) send(body io.Reader) (up storage.Upload, wrapped []byte, err error) {
 	shape := format.Shape{Format: u.c.Format, Content: u.c.Content, Size: u.c.Size, Chunk: u.c.Chunk}
-	seal, wrapped, err := format.New(u.v.Key, shape)
+	open := u.put != nil && u.put.open
+	var seal *format.Writer
+	if open {
+		seal, err = format.NewOpen(u.v.Key, shape)
+	} else {
+		seal, wrapped, err = format.New(u.v.Key, shape)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
-	part, err := seal.Part(nil, body)
+	// next is the next part, with room for it. After the last, the size of a
+	// content that did not say it is known, and its key.
+	next := func(b []byte) ([]byte, error) {
+		b, err := seal.Part(b, body)
+		if err != nil || !open {
+			return b, err
+		}
+		if err := u.grow(seal.Size()); err != nil {
+			return nil, err
+		}
+		if seal.Done() {
+			u.c.Size = seal.Size()
+			wrapped, err = seal.Wrap()
+		}
+		return b, err
+	}
+	part, err := next(nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	if shape.Length() <= int64(shape.Part()) {
+	if seal.Done() {
 		if err := u.confirm(); err != nil {
 			return nil, nil, err
 		}
@@ -337,7 +383,7 @@ func (u *sender) send(body io.Reader) (up storage.Upload, wrapped []byte, err er
 		if err != nil {
 			return up, nil, err
 		}
-		part, err = seal.Part(part[:0], body)
+		part, err = next(part[:0])
 	}
 	if err != io.EOF {
 		return up, nil, err
@@ -395,14 +441,18 @@ func (u *sender) settle(up storage.Upload, wrapped []byte) (File, Status, error)
 	// A commit that got no answer may have been made: it is said again with
 	// the same attempt, which gives the same answer, and nothing is removed
 	// on a guess.
+	ask := CommitAsk{AttemptAsk: u.word(), Key: wrapped, KeyGen: u.v.KeyGen}
+	if u.put != nil {
+		ask.At = &PutEnd{Path: u.put.path, If: u.put.when, Size: u.c.Size}
+	}
 	for {
-		f, st, err := u.s.core.Commit(u.ctx, CommitAsk{AttemptAsk: u.word(), Key: wrapped, KeyGen: u.v.KeyGen})
+		f, st, err := u.s.core.Commit(u.ctx, ask)
 		switch {
-		case err == nil && st == Stopped:
+		case err == nil && st == OK:
+			return f, st, nil
+		case err == nil && st != Unavailable:
 			u.s.giveUp(u, up) // the content is dead: its object is owed a delete
 			return File{}, st, nil
-		case err == nil && st != Unavailable:
-			return f, st, nil
 		}
 		if u.wait() != nil {
 			return File{}, "", errUnsure
@@ -438,6 +488,10 @@ func (s *Server) failed(w http.ResponseWriter, u *sender, err error) {
 		refuse(w, http.StatusBadRequest, "drive.bad_size", "the body is not the size that was asked for")
 	case errors.Is(err, errOver):
 		refused(w, Stopped, nil)
+	case errors.Is(err, errFull):
+		refusedChange(w, Full, nil)
+	case errors.Is(err, errTooLarge):
+		refusedChange(w, TooLarge, nil)
 	case errors.Is(err, errLease), errors.Is(err, errTime):
 		refuse(w, http.StatusRequestTimeout, "drive.stalled", "the upload stopped moving, or took too long: begin it again")
 	case errors.Is(err, errUnsure):

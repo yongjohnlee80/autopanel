@@ -135,11 +135,16 @@ func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ask := DeviceAsk{Method: r.Method, Authority: r.Host, Client: r.Header.Get("X-Forwarded-For"), User: user, Secret: secret, ID: r.Header.Get("X-Request-Id")}
+	if s.litter(w, r, path) {
+		return
+	}
 	switch r.Method {
 	case "PROPFIND":
 		s.propfind(w, r, ask, path)
 	case http.MethodGet, http.MethodHead:
 		s.get(w, r, ask, path)
+	case http.MethodPut:
+		s.put(w, r, ask, path)
 	case "MKCOL", http.MethodDelete, "MOVE":
 		s.change(w, r, ask, path)
 	default:
@@ -148,7 +153,7 @@ func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 }
 
 // deviceMethods is what is answered to a device.
-const deviceMethods = "OPTIONS, PROPFIND, GET, HEAD, MKCOL, DELETE, MOVE"
+const deviceMethods = "OPTIONS, PROPFIND, GET, HEAD, PUT, MKCOL, DELETE, MOVE"
 
 // deviceNames is the most names a path has: the drive's folders nest 16 deep,
 // under two or three names of the path's own, with a file at the end.

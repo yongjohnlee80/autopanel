@@ -186,6 +186,13 @@ func (c driveCore) Commit(ctx context.Context, q hostdrive.CommitAsk) (hostdrive
 	if !c.on(ctx) {
 		return hostdrive.File{}, hostdrive.Unavailable
 	}
+	if at := q.At; at != nil {
+		f, made, err := c.drive.CommitAt(ctx, q.Content, q.Attempt, q.Key, q.KeyGen, coredrive.PutEnd{Path: at.Path, If: conditionsOf(at.If, at.Path, nil), Size: at.Size})
+		if err != nil {
+			return hostdrive.File{}, c.changeStatus("commit", err)
+		}
+		return hostdrive.File{ID: f.ID, Name: f.Name, Size: f.Size, Made: made}, hostdrive.OK
+	}
 	f, err := c.drive.Commit(ctx, q.Content, q.Attempt, q.Key, q.KeyGen)
 	return hostdrive.File{ID: f.ID, Name: f.Name, Size: f.Size}, c.status("commit", err)
 }
@@ -351,20 +358,7 @@ func (c driveCore) Change(ctx context.Context, q hostdrive.ChangeAsk) (hostdrive
 	if st != hostdrive.OK {
 		return hostdrive.Changed{}, st
 	}
-	marks := func(of []hostdrive.Marks) (out []coredrive.Marks) {
-		for _, m := range of {
-			path := q.Path
-			switch m.Of {
-			case hostdrive.OfTo:
-				path = q.To
-			case hostdrive.OfOther:
-				path = m.Path
-			}
-			out = append(out, coredrive.Marks{Path: path, Match: m.Match, Any: m.Any, None: m.None, NoneAny: m.NoneAny})
-		}
-		return out
-	}
-	by, when := coredrive.Credential{Device: v.ID}, coredrive.Conditions{Must: marks(q.If.Must), Either: marks(q.If.Either)}
+	by, when := coredrive.Credential{Device: v.ID}, conditionsOf(q.If, q.Path, q.To)
 	var done hostdrive.Changed
 	var err error
 	switch q.Do {
@@ -383,6 +377,52 @@ func (c driveCore) Change(ctx context.Context, q hostdrive.ChangeAsk) (hostdrive
 	return done, hostdrive.OK
 }
 
+// conditionsOf are a request's conditions, each with its path said.
+func conditionsOf(c hostdrive.Conditions, path, to []string) coredrive.Conditions {
+	marks := func(of []hostdrive.Marks) (out []coredrive.Marks) {
+		for _, m := range of {
+			at := path
+			switch m.Of {
+			case hostdrive.OfTo:
+				at = to
+			case hostdrive.OfOther:
+				at = m.Path
+			}
+			out = append(out, coredrive.Marks{Path: at, Match: m.Match, Any: m.Any, None: m.None, NoneAny: m.NoneAny})
+		}
+		return out
+	}
+	return coredrive.Conditions{Must: marks(c.Must), Either: marks(c.Either)}
+}
+
+// Put begins a device's upload to a path.
+func (c driveCore) Put(ctx context.Context, q hostdrive.PutAsk) (hostdrive.Claimed, hostdrive.Status) {
+	v, st := c.Device(ctx, q.Device)
+	if st != hostdrive.OK {
+		return hostdrive.Claimed{}, st
+	}
+	keep, st := c.settings(ctx)
+	if st != hostdrive.OK {
+		return hostdrive.Claimed{}, st
+	}
+	got, err := c.drive.BeginAt(ctx, v.Member, coredrive.Credential{Device: v.ID}, q.Path, q.Size, conditionsOf(q.If, q.Path, nil))
+	if err != nil {
+		return hostdrive.Claimed{}, c.changeStatus("put", err)
+	}
+	return hostdrive.Claimed{Content: got.Content, Object: got.Object, Size: got.Size, Chunk: got.Chunk, Format: got.Format, Attempt: got.Attempt, Member: v.Member, Generation: keep.Generation}, hostdrive.OK
+}
+
+func (c driveCore) Grow(ctx context.Context, q hostdrive.GrowAsk) (int64, hostdrive.Status) {
+	if !c.on(ctx) {
+		return 0, hostdrive.Unavailable
+	}
+	room, err := c.drive.GrowAt(ctx, q.Content, q.Attempt, q.Size)
+	if err != nil {
+		return 0, c.changeStatus("grow", err)
+	}
+	return room, hostdrive.OK
+}
+
 // changeStatus is deviceStatus of a change that was refused.
 func (c driveCore) changeStatus(what string, err error) hostdrive.Status {
 	for _, is := range []struct {
@@ -399,6 +439,9 @@ func (c driveCore) changeStatus(what string, err error) hostdrive.Status {
 		{coredrive.ErrTooDeep, hostdrive.Full},
 		{coredrive.ErrFolderFull, hostdrive.Full},
 		{coredrive.ErrTooManyNodes, hostdrive.Full},
+		{coredrive.ErrQuotaFull, hostdrive.Full},
+		{coredrive.ErrTooLarge, hostdrive.TooLarge},
+		{coredrive.ErrBusy, hostdrive.Crowded},
 	} {
 		if errors.Is(err, is.err) {
 			return is.st
