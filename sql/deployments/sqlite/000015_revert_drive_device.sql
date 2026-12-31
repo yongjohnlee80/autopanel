@@ -1,6 +1,10 @@
 -- 000015, undone. Every device is forgotten. What a device uploaded stays: its
--- contents get a session that no cookie has, so one that is still being sent
--- is refused at its next step.
+-- contents get a session that no cookie has. One that was not whole yet is made
+-- dead, as an upload given up is, and its room is given back: nothing would end
+-- it otherwise while its sender renews.
+UPDATE drive_quota SET reserved = reserved - (SELECT COALESCE(SUM(size), 0) FROM drive_content c WHERE c.owner_id = drive_quota.owner_id AND c.device_id > 0 AND c.state IN ('pending', 'sending'))
+WHERE owner_id IN (SELECT owner_id FROM drive_content WHERE device_id > 0 AND state IN ('pending', 'sending'));
+UPDATE drive_content SET state = 'dead', owner_id = NULL, died_at = CAST(strftime('%s', 'now') AS INTEGER) WHERE device_id > 0 AND state IN ('pending', 'sending');
 CREATE TABLE drive_content_old (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   owner_id     INTEGER REFERENCES app_user(id) ON DELETE RESTRICT,

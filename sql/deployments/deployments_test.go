@@ -480,12 +480,26 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	if err := exec("SELECT id FROM drive_device"); err == nil {
 		t.Fatal("the drive_device table outlived its revert")
 	}
-	// what a device uploaded is still there, with a session no cookie has
-	if n, err := countRows(ctx, db, "drive_content WHERE object = 'by-device' AND length(session) = 32"); err != nil || n != 1 {
-		t.Fatalf("%d contents of the device after the revert, %v", n, err)
+	// what a device uploaded is still there, with a session no cookie has; what
+	// it was still sending is dead, and only that one's room is given back
+	for _, rows := range []string{
+		"drive_content WHERE object = 'whole-by-device' AND state = 'whole' AND length(session) = 32",
+		"drive_content WHERE object = 'by-device' AND state = 'dead' AND owner_id IS NULL AND died_at > 0 AND length(session) = 32",
+		"drive_content WHERE object = 'sent-by-device' AND state = 'dead' AND owner_id IS NULL AND died_at > 0 AND length(session) = 32",
+		"drive_content WHERE object = 'by-session' AND state = 'pending' AND session = " + "'" + strings.Repeat("s", 32) + "'",
+		"drive_quota q JOIN app_user u ON u.id = q.owner_id WHERE u.name = 'dee' AND q.used = 1 AND q.reserved = 1",
+	} {
+		if n, err := countRows(ctx, db, rows); err != nil || n != 1 {
+			t.Fatalf("%d rows after the revert of %s, %v", n, rows, err)
+		}
 	}
-	if err := exec("DELETE FROM drive_content WHERE object = 'by-device'"); err != nil {
-		t.Fatal(err)
+	for _, q := range []string{
+		"DELETE FROM drive_content WHERE object IN ('by-device', 'sent-by-device', 'whole-by-device', 'by-session')",
+		"DELETE FROM drive_node WHERE name = 'dees.txt'",
+	} {
+		if err := exec(q); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := exec("DELETE FROM app_user WHERE name = 'dee'"); err != nil {
 		t.Fatal(err)
@@ -693,6 +707,13 @@ func checkDevices(t *testing.T, ctx context.Context, db dao.DataConn) {
 		device(dee, "whole", bytes("h", 32), "NULL"),
 		device(dee, "bound", bytes("i", 32), "(SELECT id FROM drive_node WHERE name = 'Dees')"),
 		content("by-device", bytes("m", 32), "''", "(SELECT id FROM drive_device WHERE name = 'whole')"),
+		content("sent-by-device", bytes("o", 32), "''", "(SELECT id FROM drive_device WHERE name = 'whole')"),
+		"UPDATE drive_content SET state = 'sending', attempt = " + bytes("x", 16) + ", lease_until = 5 WHERE object = 'sent-by-device'",
+		content("by-session", bytes("p", 32), bytes("s", 32), "0"),
+		"INSERT INTO drive_node(owner_id, kind, name, name_fold, created_at, changed_at) VALUES (" + dee + ", 'file', 'dees.txt', 'DEES.TXT', 0, 0)",
+		content("whole-by-device", bytes("q", 32), "''", "(SELECT id FROM drive_device WHERE name = 'whole')"),
+		"UPDATE drive_content SET state = 'whole', attempt = " + bytes("x", 16) + ", wrapped_key = " + bytes("k", 60) + ", committed_as = 'dees.txt', node_id = (SELECT id FROM drive_node WHERE name = 'dees.txt') WHERE object = 'whole-by-device'",
+		"INSERT INTO drive_quota(owner_id, allowed, used, reserved, nodes) VALUES (" + dee + ", 100, 1, 3, 2)",
 	} {
 		if err := exec(q); err != nil {
 			t.Fatalf("%s: %v", q, err)

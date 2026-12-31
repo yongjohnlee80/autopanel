@@ -1,8 +1,10 @@
 package drive_test
 
 import (
+	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,7 +17,7 @@ func (r *rig) device(as string, ask drive.NewDevice) (drive.Device, string) {
 	if ask.Name == "" {
 		ask.Name = "laptop"
 	}
-	v, secret, err := r.d.AddDevice(r.ctx, r.who(as), ask)
+	v, _, secret, err := r.d.AddDevice(r.ctx, r.who(as), ask)
 	if err != nil {
 		r.t.Fatalf("a device %+v: %v", ask, err)
 	}
@@ -148,13 +150,13 @@ func TestWhatADeviceMayNotBe(t *testing.T) {
 				"a folder in the trash":    {drive.NewDevice{Name: "a", Folder: gone}, drive.ErrTrashed},
 				"a folder below the first": {drive.NewDevice{Name: "a", Folder: -1}, drive.ErrBadDevice},
 			} {
-				if _, secret, err := r.d.AddDevice(r.ctx, ann, c.ask); !errors.Is(err, c.want) || secret != "" {
+				if _, _, secret, err := r.d.AddDevice(r.ctx, ann, c.ask); !errors.Is(err, c.want) || secret != "" {
 					t.Errorf("%s: %v, want %v", what, err, c.want)
 				}
 			}
 			v, _ := r.device("ann", drive.NewDevice{Folder: docs})
 			r.device("ann", drive.NewDevice{})
-			if _, _, err := r.d.AddDevice(r.ctx, ann, drive.NewDevice{Name: "a third"}); !errors.Is(err, drive.ErrTooManyDevices) {
+			if _, _, _, err := r.d.AddDevice(r.ctx, ann, drive.NewDevice{Name: "a third"}); !errors.Is(err, drive.ErrTooManyDevices) {
 				t.Errorf("a third device: %v", err)
 			}
 			r.device("bob", drive.NewDevice{}) // each member's are counted apart
@@ -288,3 +290,82 @@ func TestACredentialIsASessionOrADevice(t *testing.T) {
 		})
 	}
 }
+
+// Several requests of one device find its last use due at once: the first
+// writes it and the others find it written.
+func TestADevicesLastUseIsWrittenOnce(t *testing.T) {
+	for engine, r := range rigs(t, small()) {
+		t.Run(engine, func(t *testing.T) {
+			r.t = t
+			r.who("ann")
+			_, secret := r.device("ann", drive.NewDevice{})
+			const n = 8
+			held := &touches{Store: r.drives(), looked: make(chan struct{}, n), gate: make(chan struct{})}
+			d := drive.New(held, r.limits(), live)
+			d.SetNow(func() time.Time { return time.Unix(r.clock.Load(), 0) })
+			errs := make(chan error, n)
+			for range n {
+				go func() { _, _, err := d.SignIn(r.ctx, "ann", secret); errs <- err }()
+			}
+			for range n {
+				<-held.looked // each has found it due
+			}
+			close(held.gate)
+			for range n {
+				r.must(<-errs)
+			}
+			if w := held.wrote.Load(); w != 1 {
+				t.Errorf("the last use was written %d times", w)
+			}
+		})
+	}
+}
+
+// A device revoked between the look and the write is refused.
+func TestADeviceRevokedAsItSignsIn(t *testing.T) {
+	for engine, r := range rigs(t, small()) {
+		t.Run(engine, func(t *testing.T) {
+			r.t = t
+			ann := r.who("ann")
+			v, secret := r.device("ann", drive.NewDevice{})
+			held := &touches{Store: r.drives(), looked: make(chan struct{}, 1), gate: make(chan struct{})}
+			d := drive.New(held, r.limits(), live)
+			d.SetNow(func() time.Time { return time.Unix(r.clock.Load(), 0) })
+			type answer struct {
+				who int64
+				by  drive.Credential
+				err error
+			}
+			got := make(chan answer, 1)
+			go func() { who, by, err := d.SignIn(r.ctx, "ann", secret); got <- answer{who, by, err} }()
+			<-held.looked
+			r.must(r.d.RevokeDevice(r.ctx, ann, v.ID))
+			close(held.gate)
+			if a := <-got; !errors.Is(a.err, drive.ErrNotMember) || a.who != 0 || a.by.Device != 0 {
+				t.Errorf("signed in as it was revoked: %+v", a)
+			}
+		})
+	}
+}
+
+// touches is a store that holds every change until its gate opens, and counts
+// how often a device's last use is written.
+type touches struct {
+	drive.Store
+	looked chan struct{}
+	gate   chan struct{}
+	wrote  atomic.Int64
+}
+
+func (s *touches) Change(ctx context.Context, owner, allowed int64, fn func(drive.Tx) error) error {
+	s.looked <- struct{}{}
+	<-s.gate
+	return s.Store.Change(ctx, owner, allowed, func(tx drive.Tx) error { return fn(countingTx{tx, &s.wrote}) })
+}
+
+type countingTx struct {
+	drive.Tx
+	wrote *atomic.Int64
+}
+
+func (t countingTx) TouchDevice(id, at int64) { t.wrote.Add(1); t.Tx.TouchDevice(id, at) }

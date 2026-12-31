@@ -66,11 +66,7 @@ func (m *Module) deviceAdd(ctx context.Context, p DeviceAsk) (MadeDevice, error)
 	if p.Days > 0 {
 		ask.Ends = m.drive.at() + p.Days*24*60*60
 	}
-	v, secret, err := m.drive.AddDevice(ctx, who.ID, ask)
-	if err != nil {
-		return MadeDevice{}, err
-	}
-	user, err := m.drive.nameOf(ctx, who.ID)
+	v, user, secret, err := m.drive.AddDevice(ctx, who.ID, ask)
 	if err != nil {
 		return MadeDevice{}, err
 	}
