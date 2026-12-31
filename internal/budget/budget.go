@@ -32,6 +32,7 @@ var (
 	Gate  = Process{Unit: "autopanel-gate.service", Ceiling: 464 * mib, High: 420 * mib, Heap: 180 * mib, Outside: 230 * mib, How: "arithmetic: host/gate's ledger"}
 	Site  = Process{Unit: "autopanel-site.service", Ceiling: 24 * mib, High: 20 * mib, Heap: 12 * mib, Outside: 8 * mib, How: "not measured under a load yet"}
 	Drive = Process{Unit: "autopanel-drive.service", Ceiling: 192 * mib, Heap: 160 * mib, Outside: 24 * mib, Seen: 161 * mib, How: "measured: every transfer's place taken"}
+	Mail  = Process{Unit: "autopanel-mail.service", Ceiling: 64 * mib, Heap: 40 * mib, Outside: 16 * mib, Seen: 40 * mib, How: "measured: twelve of the worst messages opened at once"}
 	Agent = Process{Unit: "autopanel-agent.service", Ceiling: 64 * mib, Heap: 48 * mib, Outside: 12 * mib, How: "not measured under a load yet"}
 
 	// DriveCheck tries a bucket's settings with the drive's own program.
@@ -49,7 +50,7 @@ var (
 )
 
 // Units are the processes with a unit of their own in deploy/.
-func Units() []Process { return []Process{Core, Gate, Site, Drive, Agent} }
+func Units() []Process { return []Process{Core, Gate, Site, Drive, Mail, Agent} }
 
 // Transients are the ones the code starts, by the name a test calls them.
 func Transients() map[string]Process {
