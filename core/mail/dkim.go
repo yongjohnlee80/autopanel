@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,7 @@ var (
 
 // The steps of a key's rotation, as mail_dkim keeps them.
 const (
+	stepIntended  = "intended"  // written before the mail server is asked for it: the key of this name is AutoPanel's
 	stepCreated   = "created"   // in the mail server, pending; its record not yet published
 	stepPublished = "published" // its record is in the zone; not signing
 	stepSigning   = "signing"   // the mail server signs with it
@@ -45,13 +47,25 @@ type DKIMRow struct {
 	Since    int64  `json:"since"` // when it reached Step, Unix seconds
 }
 
-// algorithms are the key pair each rotation makes: one selector each (L2).
-var algorithms = []struct {
+// dkimAlgorithm is one key of a pair: its selector's letter and its algorithm.
+type dkimAlgorithm struct {
 	suffix string
 	alg    provider.DKIMAlg
-}{
+}
+
+// algorithms are the key pair each rotation makes: one selector each (L2).
+var algorithms = []dkimAlgorithm{
 	{"e", provider.Ed25519},
 	{"r", provider.RSA},
+}
+
+// algorithmOf is a selector's letter: ap202611e2 is "e" (selectorFor).
+func algorithmOf(selector string) string {
+	rest := strings.TrimPrefix(selector, "ap")
+	if len(rest) < 7 {
+		return ""
+	}
+	return rest[6:7]
 }
 
 // newKey makes a private key of alg, PEM (PKCS #8).
@@ -106,14 +120,20 @@ func (m *Module) rotate(ctx context.Context, c provider.Server, domain, domainID
 		return nil, err
 	}
 	keyID := map[string]string{}
+	taken := map[string]bool{}
+	held := map[string]provider.DKIMKey{} // the domain's keys at the server, by selector
 	for _, k := range keys {
 		if k.DomainID == domainID {
 			keyID[k.Selector] = k.ID
+			held[k.Selector] = k
+			// A selector the server holds is taken, row or no row: a key it
+			// took whose row was not written would otherwise be asked for
+			// again under the same name, and refused at every pass.
+			taken[k.Selector] = true
 		}
 	}
 	now := m.now()
 	by := map[string][]DKIMRow{}
-	taken := map[string]bool{}
 	for _, r := range rows {
 		by[r.Step] = append(by[r.Step], r)
 		taken[r.Selector] = true
@@ -128,22 +148,81 @@ func (m *Module) rotate(ctx context.Context, c provider.Server, domain, domainID
 		return t
 	}
 
-	// A new pair: for a domain with none, and for one whose signing pair is due.
-	inFlight := len(by[stepCreated]) + len(by[stepPublished])
-	if inFlight == 0 && (len(by[stepSigning]) == 0 || now.Sub(oldest(by[stepSigning])) >= rotateAfter) {
-		for _, a := range algorithms {
-			sel := selectorFor(now, a.suffix, taken)
+	// A new pair: for a domain with none, and for one whose signing pair is
+	// due. And a pair left half made, by a rotation that stopped between its
+	// two keys, is made whole: with one key in flight and its mate never
+	// made, no later pass would make a pair, and the one key would sign
+	// alone until the next rotation.
+	// makeKey asks the server for the key sel of a, whose intent row is
+	// written. A key the server holds under that name is the one an earlier
+	// pass asked for, whose next row was not written; it is taken only when
+	// its algorithm is a's. The row then says created.
+	makeKey := func(sel string, a dkimAlgorithm) error {
+		if k, ok := held[sel]; ok {
+			if k.Alg != a.alg {
+				return fmt.Errorf("a DKIM key for %s: the mail server holds %s as %s, not %s; remove it there", domain, sel, k.Alg, a.alg)
+			}
+		} else {
 			pemKey, err := newKey(a.alg)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			id, err := c.AddDKIMKey(ctx, domainID, sel, a.alg, pemKey)
 			if err != nil {
-				return nil, fmt.Errorf("a DKIM key for %s: %w", domain, err)
+				return fmt.Errorf("a DKIM key for %s: %w", domain, err)
 			}
 			keyID[sel] = id
-			taken[sel] = true
-			if err := m.store.PutDKIM(ctx, domain, DKIMRow{Selector: sel, Step: stepCreated, Since: now.Unix()}); err != nil {
+			held[sel] = provider.DKIMKey{ID: id, DomainID: domainID, Selector: sel, Alg: a.alg, Stage: provider.Pending}
+		}
+		return m.store.PutDKIM(ctx, domain, DKIMRow{Selector: sel, Step: stepCreated, Since: now.Unix()})
+	}
+	// add writes the intent of a new key, then asks for it. Its row comes
+	// before the server is asked: a key the server takes whose next row is
+	// not written is known as AutoPanel's by it, and a store that refuses
+	// the intent has nothing asked of the server.
+	add := func(a dkimAlgorithm) error {
+		sel := selectorFor(now, a.suffix, taken)
+		if err := m.store.PutDKIM(ctx, domain, DKIMRow{Selector: sel, Step: stepIntended, Since: now.Unix()}); err != nil {
+			return err
+		}
+		taken[sel] = true
+		return makeKey(sel, a)
+	}
+	// The intents an earlier pass wrote and did not see through: each is
+	// asked for again, or taken from the server, before anything is new.
+	if len(by[stepIntended]) > 0 {
+		for _, r := range by[stepIntended] {
+			i := slices.IndexFunc(algorithms, func(a dkimAlgorithm) bool { return a.suffix == algorithmOf(r.Selector) })
+			if i < 0 {
+				return nil, fmt.Errorf("a DKIM key for %s: %s names no algorithm", domain, r.Selector)
+			}
+			if err := makeKey(r.Selector, algorithms[i]); err != nil {
+				return nil, err
+			}
+		}
+		if rows, err = m.store.DKIM(ctx, domain); err != nil {
+			return nil, err
+		}
+		by = map[string][]DKIMRow{}
+		for _, r := range rows {
+			by[r.Step] = append(by[r.Step], r)
+		}
+	}
+	inFlight := append(append([]DKIMRow{}, by[stepCreated]...), by[stepPublished]...)
+	var missing []dkimAlgorithm
+	switch {
+	case len(inFlight) == 0 && (len(by[stepSigning]) == 0 || now.Sub(oldest(by[stepSigning])) >= rotateAfter):
+		missing = algorithms
+	case len(inFlight) > 0:
+		for _, a := range algorithms {
+			if !slices.ContainsFunc(inFlight, func(r DKIMRow) bool { return algorithmOf(r.Selector) == a.suffix }) {
+				missing = append(missing, a)
+			}
+		}
+	}
+	if len(missing) > 0 {
+		for _, a := range missing {
+			if err := add(a); err != nil {
 				return nil, err
 			}
 		}
@@ -164,10 +243,17 @@ func (m *Module) rotate(ctx context.Context, c provider.Server, domain, domainID
 		}
 	}
 
-	// Published keys switch once their records have settled and resolve.
-	if pub := by[stepPublished]; len(pub) > 0 && now.Sub(oldest(pub)) >= settleBefore {
+	// Published keys switch once every one's record has settled and
+	// resolves, each by its own time: a pair's second key may be made passes
+	// after its first. A pass that publishes a key switches none, so a key
+	// published alone waits for the mate this pass made.
+	if pub := by[stepPublished]; len(pub) > 0 && len(by[stepCreated]) == 0 {
 		ready := true
 		for _, r := range pub {
+			if now.Sub(time.Unix(r.Since, 0)) < settleBefore {
+				ready = false
+				break
+			}
 			want := dkimFromZone(zone, domain, []string{r.Selector})
 			if len(want) != 1 || !m.resolves(ctx, want[0]) {
 				ready = false
@@ -219,10 +305,22 @@ func (m *Module) rotate(ctx context.Context, c provider.Server, domain, domainID
 		return nil, err
 	}
 	var publish []string
-	for _, r := range rows {
+	for _, r := range keyRows(rows) {
 		publish = append(publish, r.Selector)
 	}
 	return publish, nil
+}
+
+// keyRows are the rows of keys there are: an intent's row names a key the
+// mail server may never have made, whose record is nobody's to publish.
+func keyRows(rows []DKIMRow) []DKIMRow {
+	out := make([]DKIMRow, 0, len(rows))
+	for _, r := range rows {
+		if r.Step != stepIntended {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // resolves reports whether public resolvers answer a DKIM record with the key
