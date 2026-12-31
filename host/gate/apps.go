@@ -299,7 +299,12 @@ func (a *apiServer) serveApp(w http.ResponseWriter, r *http.Request, app appHost
 		apiError(w, http.StatusUnauthorized, 0, "app.unauthorized", "this host takes a session, not an API token")
 		return
 	}
-	if wait, ok := a.rate.take(rateKey(client)); !ok {
+	forMail := app.kind == HostApp && strings.HasPrefix(path, mailPrefix)
+	rate := a.rate
+	if forMail {
+		rate = a.mails
+	}
+	if wait, ok := rate.take(rateKey(client)); !ok {
 		h.Set("Retry-After", strconv.Itoa(wait))
 		apiError(w, http.StatusTooManyRequests, 0, "api.rate", "too many requests; wait and try again")
 		return
@@ -308,7 +313,7 @@ func (a *apiServer) serveApp(w http.ResponseWriter, r *http.Request, app appHost
 		a.serveDrive(w, r, id)
 		return
 	}
-	if app.kind == HostApp && strings.HasPrefix(path, mailPrefix) {
+	if forMail {
 		a.serveMail(w, r, id)
 		return
 	}

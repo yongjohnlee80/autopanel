@@ -245,7 +245,7 @@ func TestWhatAStrangerSentIsNeverThisHostsPage(t *testing.T) {
 // TestTheBoundsOfASession: requests a minute, transfers at once, a request's
 // size, a file's size, and a file whose bytes stop coming.
 func TestTheBoundsOfASession(t *testing.T) {
-	b := newBench(t, Limits{Minute: 3, Each: 1, All: 1, Calls: 1, Stall: time.Second})
+	b := newBench(t, Limits{Minute: 3, Each: 1, All: 1, Calls: 1, Waiting: 4 << 20, WaitingAll: 12 << 20, Stall: time.Second})
 	at := time.Unix(1_000_000, 0)
 	b.srv.now = func() time.Time { return at }
 	for i := range 5 {
@@ -261,7 +261,7 @@ func TestTheBoundsOfASession(t *testing.T) {
 		t.Errorf("the next minute: %d", resp.StatusCode)
 	}
 
-	b = newBench(t, Limits{Minute: 100, Each: 1, All: 2, Calls: 1, Stall: 300 * time.Millisecond})
+	b = newBench(t, Limits{Minute: 100, Each: 1, All: 2, Calls: 1, Waiting: 4 << 20, WaitingAll: 12 << 20, Stall: 300 * time.Millisecond})
 	if resp, body := b.do("POST", "list", "ana", `{"query":"`+strings.Repeat("a", maxBody)+`"}`); resp.StatusCode != 413 {
 		t.Errorf("a request too large: %d %s", resp.StatusCode, body)
 	}
@@ -347,7 +347,7 @@ func TestTheSocketToTheCore(t *testing.T) {
 // TestASlowBrowserHoldsNoPlace: an answer that nobody takes is given up, and
 // its place among the calls is free while it waits.
 func TestASlowBrowserHoldsNoPlace(t *testing.T) {
-	b := newBench(t, Limits{Minute: 100, Each: 1, All: 1, Calls: 1, Stall: 2 * time.Second})
+	b := newBench(t, Limits{Minute: 100, Each: 1, All: 1, Calls: 1, Waiting: 4 << 20, WaitingAll: 12 << 20, Stall: 2 * time.Second})
 	b.box.html = "<p>" + strings.Repeat("words ", 100_000) + "</p>"
 	c, err := net.Dial("tcp", b.ts.Listener.Addr().String())
 	if err != nil {
@@ -379,5 +379,61 @@ func TestWhoAsksIsKnownBeforeTheBodyIsRead(t *testing.T) {
 	got := make([]byte, 12)
 	if _, err := io.ReadFull(c, got); err != nil || string(got) != "HTTP/1.1 401" {
 		t.Errorf("answered %q, %v", got, err)
+	}
+}
+
+// TestAnswersThatWaitAreCounted: slow browsers of one session hold its share of
+// bytes and no more, others are answered meanwhile, and all is given back when
+// they leave.
+func TestAnswersThatWaitAreCounted(t *testing.T) {
+	l := DefaultLimits()
+	l.Minute, l.Stall = 1000, 3*time.Second
+	b := newBench(t, l)
+	b.box.html = strings.Repeat("words ", 170_000) // 1 MB
+	ts := httptest.NewUnstartedServer(b.srv)
+	ts.Config.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
+		_ = c.(*net.TCPConn).SetWriteBuffer(16 << 10) // or the kernel would take a whole answer at once
+		return ctx
+	}
+	ts.Start()
+	defer ts.Close()
+	var slow []net.Conn
+	for range 12 {
+		c, err := net.Dial("tcp", ts.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = c.(*net.TCPConn).SetReadBuffer(4096)
+		_, _ = io.WriteString(c, "GET "+Prefix+"message/m1/html HTTP/1.1\r\nHost: x\r\nCookie: "+sessionCookie+"=ana\r\n\r\n")
+		slow = append(slow, c)
+	}
+	held := func() (int, int) {
+		b.srv.mu.Lock()
+		defer b.srv.mu.Unlock()
+		return b.srv.heldBy, len(b.srv.held)
+	}
+	most := 0
+	for range 100 {
+		n, _ := held()
+		most = max(most, n)
+		time.Sleep(5 * time.Millisecond)
+	}
+	if most > l.Waiting || most < 1<<20 {
+		t.Errorf("one session's answers held %d bytes; want some, and %d at most", most, l.Waiting)
+	}
+	if resp, _ := b.do("GET", "message/m1/html", "ben", ""); resp.StatusCode != 200 {
+		t.Errorf("another session meanwhile: %d", resp.StatusCode)
+	}
+	for _, c := range slow {
+		_ = c.Close()
+	}
+	for range 200 {
+		if n, _ := held(); n == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n, who := held(); n != 0 || who != 0 {
+		t.Errorf("after they left %d bytes are still counted, of %d sessions", n, who)
 	}
 }

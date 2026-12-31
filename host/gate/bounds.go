@@ -113,7 +113,7 @@ const (
 	costTunnelStream = 448 << 10
 	costTunnelHeap   = 384 << 10
 	costAPI          = 21 << 20 // the API's calls in flight, each at its largest: all heap
-	costRates        = 1 << 20  // the API's rate table and the sign-ins', each full
+	costRates        = 2 << 20  // the API's rate table, the sign-ins' and the mailboxes', each full
 
 	// A forwarded TCP connection: its two sockets, and its goroutines.
 	forwardedConns  = 200 // core/forward's Connections and mail's share together

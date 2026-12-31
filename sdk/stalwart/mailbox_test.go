@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -391,5 +392,43 @@ func TestOneMessageDoesNotHideAPage(t *testing.T) {
 	}
 	if calls > 45 {
 		t.Errorf("%d calls for a page", calls)
+	}
+}
+
+// TestAPageOfCrowdsIsNotKeptWhole: fifty messages, each to as many people as an
+// answer holds, cost the memory of a few answers and not of fifty.
+func TestAPageOfCrowdsIsNotKeptWhole(t *testing.T) {
+	ids := make([]string, provider.PageSize)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("m%02d", i)
+	}
+	crowd := make([]any, 20_000)
+	for i := range crowd {
+		crowd[i] = map[string]any{"email": "a@b.c"}
+	}
+	var live uint64
+	m, _ := fakeMailbox(t, func(method string, args map[string]any) any {
+		if method == "Email/query" {
+			return map[string]any{"ids": ids, "total": len(ids)}
+		}
+		asked := args["ids"].([]any)
+		if len(asked) > 1 { // larger than an answer may be, without the cost of making it
+			return map[string]any{"list": []any{map[string]any{"id": asked[0], "preview": strings.Repeat("x", mailboxAnswer)}}}
+		}
+		var s runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&s)
+		live = max(live, s.HeapAlloc)
+		return map[string]any{"list": []any{map[string]any{"id": asked[0], "to": crowd}}}
+	})
+	var before runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	p, err := m.List(context.Background(), "", "", 0)
+	if err != nil || len(p.Messages) != len(ids) || len(p.Messages[9].To) != provider.MaxPeople || p.Messages[9].Bare {
+		t.Fatalf("%d messages, %v", len(p.Messages), err)
+	}
+	if grown := int64(live) - int64(before.HeapAlloc); grown > 12<<20 {
+		t.Errorf("%d MiB were live while the page was read", grown>>20)
 	}
 }

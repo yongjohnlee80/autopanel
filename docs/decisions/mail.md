@@ -796,18 +796,24 @@ host, and the core every key; neither should parse a message.
   by its source: it opens every formatting element left open again in each block that follows, so
   40 KB of such HTML allocated 341 MiB. Read by token, a message costs memory of the order of its own
   size. An element that is dropped and never ended drops what follows it.
+- **The copy is what a browser makes of it:** what a parser would close by itself is closed, the parts
+  of a table it would add are written, and an end tag ends nothing outside its cell. So the message
+  does not grow in the member's browser either, and a list or a table without end tags keeps its
+  shape.
 - **One message does not hide a page of the list.** The mail server can cut a body and no header, and
   a sender may name thousands of recipients. A list too large for an answer is asked again in halves,
   and a message too large alone is listed without its headers.
 - **Who asks is known before what is asked is read,** and a place among the calls is given back when
-  the answer is ready, not when the browser has taken it.
+  the answer is ready, not when the browser has taken it. The answers that wait are counted by their
+  bytes: 4 MiB a session, 12 MiB in all.
 - **A file is a download,** under its sender's name with every byte that could end a header or name a
   path taken out, and never of a type a browser would show.
 - **It can reach** the mail server on loopback, the gate's socket and the core's, and nothing else:
   its unit denies every other address, and the store, the keys and the other sockets are out of its
   sight.
-- **Bounds:** a request 16 KiB; 120 requests a minute a session; two transfers at once a session and
-  eight in all, each ended when no byte moves for 30 seconds; four operations at once that hold an
+- **Bounds:** 300 requests a minute from one address at the gate, apart from the API's own rate; a
+  request 16 KiB; 120 requests a minute a session; two transfers at once a session and
+  eight in all, each ended when no byte moves for 30 seconds; three operations at once that hold an
   answer of the mail server's, each at most 2 MiB; 256 KiB of a message's text and 1 MiB of its HTML,
   from eight parts, more being cut and said so; a download 50 MiB; the process 64 MiB.
 - **The core runs it** once mail is set up, while the applications have a host, and stops it
@@ -820,7 +826,8 @@ no other, and signs in to neither IMAP nor SMTP.
 **In the code:** `host/webmail` (`ask.go`, `server.go`), `app/mailauth.go`, `app/mailunit.go`,
 `core/mail/provider/mailbox.go`, `sdk/stalwart/mailbox.go`, `core/site/cleanmail.go`,
 `host/gate/apps.go` (`serveMail`), `deploy/autopanel-mail.service`; `TestAMailboxIsItsSessionsUsers`,
-`TestAGetIsThisPagesOwn`, `TestCleanMailIsBoundedByItsSource`, `TestOneMessageDoesNotHideAPage`,
+`TestAGetIsThisPagesOwn`, `TestCleanMailIsBoundedByItsSource`, `TestCleanMailIsWhatABrowserMakesOfIt`,
+`TestAnswersThatWaitAreCounted`, `TestAPageOfCrowdsIsNotKeptWhole`, `TestOneMessageDoesNotHideAPage`,
 `TestASlowBrowserHoldsNoPlace`, `TestWhoAsksIsKnownBeforeTheBodyIsRead`, `TestWhatAStrangerSentIsNeverThisHostsPage`, `TestCleanMail`,
 `TestTheBoundsOfASession`, `TestEveryCallIsOfTheMailboxsOwnAccount`,
 `TestTheMailboxsPathsGoToTheMailPage`, `TestTheMailPagesUnit`.

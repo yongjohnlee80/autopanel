@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"runtime"
 	"slices"
 	"strings"
@@ -237,4 +238,101 @@ func TestCleanMailMendsNothingIntoSomethingElse(t *testing.T) {
 			t.Errorf("%.50q: the message's own words are gone:\n%s", src, out)
 		}
 	}
+}
+
+// sameShape fails unless a parser makes of the cleaned copy the elements its
+// tags say, in their order, and no other.
+func sameShape(t *testing.T, src string) {
+	t.Helper()
+	out, _, err := CleanMail([]byte(src))
+	if err != nil {
+		t.Fatalf("%.80q: %v", src, err)
+	}
+	var tags, made []string
+	for z := html.NewTokenizer(bytes.NewReader(out)); ; {
+		k := z.Next()
+		if k == html.ErrorToken {
+			break
+		}
+		if k == html.StartTagToken || k == html.SelfClosingTagToken {
+			n, _ := z.TagName()
+			tags = append(tags, string(n))
+		}
+	}
+	doc, err := html.Parse(bytes.NewReader(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var look func(n *html.Node)
+	look = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			made = append(made, n.Data)
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			look(c)
+		}
+	}
+	look(doc)
+	if !slices.Equal(tags, made) {
+		t.Fatalf("%q\nis copied as\n%s\nof which a parser makes\n%v", src, out, made)
+	}
+}
+
+// TestCleanMailIsWhatABrowserMakesOfIt: over HTML put together at random, and
+// the shapes messages have: end tags left out, or in the wrong place.
+func TestCleanMailIsWhatABrowserMakesOfIt(t *testing.T) {
+	names := make([]string, 0, len(cleanElements)+4)
+	for n := range cleanElements {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	names = append(names, "form", "center", "font", "svg", "table", "td", "tr", "p", "li", "b", "a")
+	rnd := rand.New(rand.NewPCG(1, 2))
+	for range 20_000 {
+		var b strings.Builder
+		for range 1 + rnd.IntN(25) {
+			switch n := names[rnd.IntN(len(names))]; rnd.IntN(5) {
+			case 0, 1, 2:
+				b.WriteString("<" + n + ">")
+			case 3:
+				b.WriteString("</" + n + ">")
+			default:
+				b.WriteString("x")
+			}
+		}
+		sameShape(t, b.String())
+	}
+
+	has := func(src string, want ...string) {
+		t.Helper()
+		sameShape(t, src)
+		out, _, _ := CleanMail([]byte(src))
+		for _, w := range want {
+			if !strings.Contains(string(out), w) {
+				t.Errorf("%.80q lacks %q:\n%.600s", src, w, out)
+			}
+		}
+	}
+	has("<ul><li><p>x<li><p>y</ul>z", "<ul><li><p>x</p></li><li><p>y</p></li></ul>z")
+	has("<table><tr><td>x<tr><td>y</table>z", "<table><tbody><tr><td>x</td></tr><tr><td>y</td></tr></tbody></table>z")
+	has("<p><table><tr><td>x</p></td><td>y</table>", "<td>x</td><td>y</td>")
+	has("<div><b><table><tr><td>x</b></div></td><td>y</table>", "<td>x</td><td>y</td>")
+	has("<table><tr><td><ul><li>a</td></tr></table></li></ul>b", "<li>a</li></ul></td></tr></tbody></table>b")
+	has("<dl><dt>a<dd>b<dt>c</dl>", "<dl><dt>a</dt><dd>b</dd><dt>c</dt></dl>")
+	has("<b><p>x<p>y</b>z", "<b><p>x</p><p>y</p></b>z")
+	has("<table><tr><td><table><tr><td>in</table>out</table>", "in</td></tr></tbody></table>out</td>")
+
+	// A table of a thousand rows without an end tag keeps every row; and the
+	// formatting left open does not come back in each block.
+	rows := "<table>" + strings.Repeat("<tr><td>x", 1000)
+	has(rows)
+	if out, _, _ := CleanMail([]byte(rows)); strings.Count(string(out), "<td>") != 1000 {
+		t.Errorf("a thousand rows are %d", strings.Count(string(out), "<td>"))
+	}
+	var left strings.Builder
+	left.WriteString("<p>")
+	for i := range 100 {
+		fmt.Fprintf(&left, "<b id=%d>", i)
+	}
+	has(left.String() + strings.Repeat("<p>x", 1000))
 }

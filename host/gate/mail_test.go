@@ -70,6 +70,18 @@ func TestTheMailboxsPathsGoToTheMailPage(t *testing.T) {
 	refused("a token", func(q *appReq) { q.cookie = ""; q.header["Authorization"] = "Bearer x" }, 401, "app.unauthorized")
 	refused("a path that only starts", func(q *appReq) { q.path = "/v1/mailbox/list" }, 404, "api.not_found")
 	refused("a request too large", func(q *appReq) { q.body = strings.Repeat("a", mailBody+1) }, 413, "mail.too_large")
+	// A mailbox's requests have a rate of their own, and leave the API's alone.
+	f.api.rate = newRateTable(1, 1, 16, time.Now)
+	taken := 0
+	for ; taken < 2000 && f.do(good).Code == 200; taken++ {
+	}
+	if rec := f.do(good); taken < apiBurst+1 || rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("%d requests for a mailbox were taken, then %d", taken, rec.Code)
+	}
+	if _, ok := f.api.rate.take("192.0.2.1"); !ok {
+		t.Error("they are counted as the API's")
+	}
+	f.api.mails = newRateTable(600, 100, 16, time.Now)
 	f.api.mail = nil
 	refused("a gate with no mail page", func(*appReq) {}, 404, "app.not_found")
 

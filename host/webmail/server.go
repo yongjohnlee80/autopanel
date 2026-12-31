@@ -47,15 +47,18 @@ const framePolicy = "sandbox allow-popups allow-popups-to-escape-sandbox; defaul
 
 // Limits are what a session, and all of them, may ask.
 type Limits struct {
-	Minute    int           // requests a minute a session
-	Each, All int           // transfers at once, a session's and in all
-	Calls     int           // operations at once in all: each may hold an answer of the mail server's
-	Stall     time.Duration // a transfer in which no byte moved
+	Minute    int // requests a minute a session
+	Each, All int // transfers at once, a session's and in all
+	Calls     int // operations at once in all: each may hold an answer of the mail server's
+	// Waiting are the bytes of answers that are ready and not taken yet, a
+	// session's and in all.
+	Waiting, WaitingAll int
+	Stall               time.Duration // a transfer in which no byte moved
 }
 
 // DefaultLimits are what the unit's memory carries.
 func DefaultLimits() Limits {
-	return Limits{Minute: 120, Each: 2, All: 8, Calls: 4, Stall: 30 * time.Second}
+	return Limits{Minute: 120, Each: 2, All: 8, Calls: 3, Waiting: 4 << 20, WaitingAll: 12 << 20, Stall: 30 * time.Second}
 }
 
 // Server is the process.
@@ -72,6 +75,8 @@ type Server struct {
 	asked  map[session]int
 	moving map[session]int
 	all    int
+	held   map[session]int // the bytes of each session's answers that wait
+	heldBy int             // and of all
 }
 
 // session is what a session is counted by: its cookie's hash, never the
@@ -80,7 +85,7 @@ type session [sha256.Size]byte
 
 // NewServer answers with the mailboxes open makes of the core's answers.
 func NewServer(core Core, open func(Answer) provider.Mailbox, limits Limits, log *slog.Logger) *Server {
-	return &Server{core: core, open: open, limits: limits, log: log, calls: make(chan struct{}, limits.Calls), now: time.Now, asked: map[session]int{}, moving: map[session]int{}}
+	return &Server{core: core, open: open, limits: limits, log: log, calls: make(chan struct{}, limits.Calls), now: time.Now, asked: map[session]int{}, moving: map[session]int{}, held: map[session]int{}}
 }
 
 // Serve answers on l until ctx ends.
@@ -181,7 +186,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if what == "html" {
-		s.html(w, r, box, id)
+		s.html(w, r, box, who, id)
 		return
 	}
 	s.transfer(w, r, box, who, id, n, isFile)
@@ -239,7 +244,7 @@ func (s *Server) operate(w http.ResponseWriter, r *http.Request, op operation) {
 	// Who asks is known before a byte of what is asked is held. A refusal is
 	// sent at once: without this the server would first wait for the body.
 	w.Header().Set("Connection", "close")
-	box, _, ok := s.enter(w, r, true)
+	box, who, ok := s.enter(w, r, true)
 	if !ok {
 		return
 	}
@@ -249,7 +254,7 @@ func (s *Server) operate(w http.ResponseWriter, r *http.Request, op operation) {
 		refuse(w, http.StatusRequestEntityTooLarge, "mail.too_large", "the request is too large")
 		return
 	}
-	got, err := s.called(r, func(ctx context.Context) ([]byte, error) {
+	got, err := s.called(r, who, func(ctx context.Context) ([]byte, error) {
 		v, err := op(ctx, box, body)
 		if err != nil {
 			return nil, err
@@ -261,20 +266,34 @@ func (s *Server) operate(w http.ResponseWriter, r *http.Request, op operation) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	s.answer(w, got)
+	s.answer(w, who, got)
 }
 
 // called runs one call that may hold an answer of the mail server's, within a
 // place and a time of its own. The place is given back when what it made is
-// ready, and not when the browser has taken it.
-func (s *Server) called(r *http.Request, do func(ctx context.Context) ([]byte, error)) ([]byte, error) {
+// ready, and not when the browser has taken it. From then its bytes are counted
+// among those that wait, until answer has sent them; one there is no room for
+// is dropped, and the browser asks again.
+func (s *Server) called(r *http.Request, who session, do func(ctx context.Context) ([]byte, error)) ([]byte, error) {
 	if !s.slot(r) {
 		return nil, errBusy
 	}
 	defer func() { <-s.calls }()
 	ctx, cancel := context.WithTimeout(r.Context(), callsTime)
 	defer cancel()
-	return do(ctx)
+	b, err := do(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b = bytes.Clone(b) // of its own length: what made it may have been given more
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.held[who]+len(b) > s.limits.Waiting || s.heldBy+len(b) > s.limits.WaitingAll {
+		return nil, errBusy
+	}
+	s.held[who] += len(b)
+	s.heldBy += len(b)
+	return b, nil
 }
 
 // callsTime is how long the calls of one operation may take, all together.
@@ -282,9 +301,18 @@ const callsTime = 45 * time.Second
 
 var errBusy = errors.New("webmail: no place for the call")
 
-// answer sends what is ready. A browser that takes none of it for the stall's
-// time is given up.
-func (s *Server) answer(w http.ResponseWriter, b []byte) {
+// answer sends what called made. A browser that takes none of it for the
+// stall's time is given up.
+func (s *Server) answer(w http.ResponseWriter, who session, b []byte) {
+	n := len(b)
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.heldBy -= n
+		if s.held[who] -= n; s.held[who] == 0 {
+			delete(s.held, who)
+		}
+	}()
 	rc := http.NewResponseController(w)
 	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
 	for len(b) > 0 {
@@ -444,8 +472,8 @@ func message(ctx context.Context, box provider.Mailbox, body []byte) (any, error
 }
 
 // html is a message's HTML, cleaned, for the page's frame.
-func (s *Server) html(w http.ResponseWriter, r *http.Request, box provider.Mailbox, id string) {
-	page, err := s.called(r, func(ctx context.Context) ([]byte, error) {
+func (s *Server) html(w http.ResponseWriter, r *http.Request, box provider.Mailbox, who session, id string) {
+	page, err := s.called(r, who, func(ctx context.Context) ([]byte, error) {
 		src, err := box.HTML(ctx, id)
 		if err != nil {
 			return nil, err
@@ -463,7 +491,7 @@ func (s *Server) html(w http.ResponseWriter, r *http.Request, box provider.Mailb
 	h := w.Header()
 	h.Set("Content-Security-Policy", framePolicy)
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	s.answer(w, page)
+	s.answer(w, who, page)
 }
 
 // transfer sends a file of a message, or the message as received, to be saved

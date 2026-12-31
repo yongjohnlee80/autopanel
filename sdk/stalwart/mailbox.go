@@ -187,7 +187,6 @@ type email struct {
 	TextBody      []bodyPart      `json:"textBody"`
 	HTMLBody      []bodyPart      `json:"htmlBody"`
 	Attachments   []bodyPart      `json:"attachments"`
-	bare          bool            // read without its headers
 	BodyValues    map[string]struct {
 		Value       string `json:"value"`
 		IsTruncated bool   `json:"isTruncated"`
@@ -225,19 +224,17 @@ func (m *mailbox) List(ctx context.Context, folder, query string, from int) (pro
 		return out, nil
 	}
 	asked := ids.IDs[:min(len(ids.IDs), provider.PageSize)]
-	es, err := m.heads(ctx, asked)
+	hs, err := m.heads(ctx, asked)
 	if err != nil {
 		return provider.Page{}, err
 	}
 	// The query has the order; a message gone between the two calls is left out.
-	byID := make(map[string]email, len(es))
-	for _, e := range es {
-		byID[e.ID] = e
+	byID := make(map[string]provider.Head, len(hs))
+	for _, h := range hs {
+		byID[h.ID] = h
 	}
 	for _, id := range asked {
-		if e, ok := byID[id]; ok {
-			h := e.head()
-			h.Bare = e.bare
+		if h, ok := byID[id]; ok {
 			out.Messages = append(out.Messages, h)
 		}
 	}
@@ -248,24 +245,30 @@ func (m *mailbox) List(ctx context.Context, folder, query string, from int) (pro
 // header, and a sender may write thousands of recipients in one: an answer that
 // is too large is asked again in halves, and a message that is too large alone
 // is read without its headers. So one such message never hides a page.
-func (m *mailbox) heads(ctx context.Context, ids []string) ([]email, error) {
+//
+// Each answer is made heads, of MaxPeople at most, before the next is asked:
+// what is kept of a page does not grow with what was in its answers.
+func (m *mailbox) heads(ctx context.Context, ids []string) ([]provider.Head, error) {
 	es, err := m.emails(ctx, ids, map[string]any{"properties": headProperties})
-	if !errors.Is(err, provider.ErrTooLarge) {
-		return es, err
-	}
-	if len(ids) == 1 {
-		es, err = m.emails(ctx, ids, map[string]any{"properties": bareProperties})
-		for i := range es {
-			es[i].bare = true
+	bare := errors.Is(err, provider.ErrTooLarge)
+	switch {
+	case bare && len(ids) > 1:
+		first, err := m.heads(ctx, ids[:len(ids)/2])
+		if err != nil {
+			return nil, err
 		}
-		return es, err
+		rest, err := m.heads(ctx, ids[len(ids)/2:])
+		return append(first, rest...), err
+	case bare:
+		es, err = m.emails(ctx, ids, map[string]any{"properties": bareProperties})
 	}
-	first, err := m.heads(ctx, ids[:len(ids)/2])
-	if err != nil {
-		return nil, err
+	hs := make([]provider.Head, 0, len(es))
+	for _, e := range es {
+		h := e.head()
+		h.Bare = bare
+		hs = append(hs, h)
 	}
-	rest, err := m.heads(ctx, ids[len(ids)/2:])
-	return append(first, rest...), err
+	return hs, err
 }
 
 var bareProperties = []string{"id", "keywords", "size", "receivedAt", "hasAttachment"}

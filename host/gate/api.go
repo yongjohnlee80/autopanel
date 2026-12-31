@@ -42,6 +42,12 @@ const (
 	apiPerMinute     = 60 // requests a minute from one client
 	apiBurst         = 20
 	apiClients       = 4096 // clients whose rate is remembered
+
+	// A mailbox's requests have a rate of their own: opening a message is two
+	// or three, and a household reads its mail from one address. A session is
+	// held to less by the mail page's process.
+	mailPerMinute = 300
+	mailBurst     = 60
 )
 
 // apiCaller is the link, as the API uses it.
@@ -72,13 +78,14 @@ type apiServer struct {
 	large   chan struct{}                      // those with a larger body
 	rate    *rateTable
 	logins  *rateTable // sign-ins on the applications' hosts
+	mails   *rateTable // requests for a mailbox there
 	devices *davGuard  // who is let through to the devices' host
 }
 
 func newAPIServer(l apiCaller, log *slog.Logger, trusted func() Trusted, up func() bool) *apiServer {
 	return &apiServer{link: l, log: log, trusted: trusted, up: up,
 		slots: make(chan struct{}, apiInFlight), large: make(chan struct{}, apiLargeInFlight),
-		rate: newRateTable(apiPerMinute, apiBurst, apiClients, time.Now), logins: newLoginRate(time.Now), devices: newDavGuard(time.Now)}
+		rate: newRateTable(apiPerMinute, apiBurst, apiClients, time.Now), logins: newLoginRate(time.Now), mails: newRateTable(mailPerMinute, mailBurst, apiClients, time.Now), devices: newDavGuard(time.Now)}
 }
 
 // set takes the core's settings; nil turns the API off.
