@@ -1,10 +1,13 @@
 package drive
 
 import (
+	"context"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // THE DEVICES' HOST — the requests the gate took on the name where a laptop
@@ -45,6 +48,47 @@ type Device struct {
 	Member int64 `json:"member"`
 }
 
+// The questions of a device that signed in. Each carries its credentials,
+// which the core checks again.
+type (
+	// LookAsk is what is at a path, from the device's root, name by name.
+	// With List it answers a page of a folder, after the name given.
+	LookAsk struct {
+		Device DeviceAsk `json:"device"`
+		Path   []string  `json:"path"`
+		List   bool      `json:"list,omitempty"`
+		After  string    `json:"after,omitempty"`
+	}
+	// GetAsk is a file to read: by its path at first, and while its bytes move
+	// by the file and the content that were answered.
+	GetAsk struct {
+		Device  DeviceAsk `json:"device"`
+		Path    []string  `json:"path,omitempty"`
+		File    int64     `json:"file,omitempty"`
+		Content int64     `json:"content,omitempty"`
+	}
+)
+
+// Spot is a folder or a file as a device sees it.
+type Spot struct {
+	Name    string `json:"name"`
+	Folder  bool   `json:"folder,omitempty"`
+	Content int64  `json:"content,omitempty"` // a file's
+	Size    int64  `json:"size,omitempty"`
+	Made    int64  `json:"made,omitempty"`
+	Changed int64  `json:"changed,omitempty"`
+}
+
+// Look is what is at a path.
+type Look struct {
+	Spot
+	Room  bool   `json:"room,omitempty"` // whether the two figures are said: in the member's own drive
+	Used  int64  `json:"used,omitempty"`
+	Free  int64  `json:"free,omitempty"`
+	Nodes []Spot `json:"nodes,omitempty"`
+	Next  string `json:"next,omitempty"`
+}
+
 // device serves a request of the devices' host.
 func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
@@ -74,13 +118,113 @@ func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 		tooMany(w, wait)
 		return
 	}
-	// What a device can do with its folder comes with the methods that do it.
-	h.Set("Allow", "OPTIONS")
+	h.Set("DAV", "1") // no locks
+	h.Set("Allow", deviceMethods)
+	path, ok := devicePath(r.URL.EscapedPath())
 	if r.Method == http.MethodOptions {
+		h.Set("MS-Author-Via", "DAV") // Windows looks for it
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	refuse(w, http.StatusMethodNotAllowed, "drive.method", "that can't be done here yet")
+	if !ok {
+		refuse(w, http.StatusNotFound, "drive.not_found", "no such file")
+		return
+	}
+	ask := DeviceAsk{Method: r.Method, Authority: r.Host, Client: r.Header.Get("X-Forwarded-For"), User: user, Secret: secret, ID: r.Header.Get("X-Request-Id")}
+	switch r.Method {
+	case "PROPFIND":
+		s.propfind(w, r, ask, path)
+	case http.MethodGet, http.MethodHead:
+		s.get(w, r, ask, path)
+	default:
+		refuse(w, http.StatusMethodNotAllowed, "drive.method", "a device can read here, and change nothing yet")
+	}
+}
+
+// deviceMethods is what is answered to a device.
+const deviceMethods = "OPTIONS, PROPFIND, GET, HEAD"
+
+// deviceNames is the most names a path has: the drive's folders nest 16 deep,
+// under two or three names of the path's own, with a file at the end.
+const deviceNames = 20
+
+// devicePath is the names of a path of the devices' host, each decoded by
+// itself: an encoded slash is a byte of a name, and no name has one. ok is
+// false for a path that can name nothing: "..", an empty name in the middle.
+func devicePath(escaped string) (names []string, ok bool) {
+	rest := strings.Trim(strings.TrimPrefix(escaped, DevicePath), "/")
+	if rest == "" {
+		return nil, true
+	}
+	for _, part := range strings.Split(rest, "/") {
+		name, err := url.PathUnescape(part)
+		if err != nil || name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") || len(name) > 255 || !utf8.ValidString(name) {
+			return nil, false
+		}
+		if names = append(names, name); len(names) > deviceNames {
+			return nil, false
+		}
+	}
+	return names, true
+}
+
+// href is the path of names as a device is told it.
+func href(names []string, folder bool) string {
+	var b strings.Builder
+	for _, n := range names {
+		b.WriteByte('/')
+		b.WriteString(url.PathEscape(n))
+	}
+	if folder || len(names) == 0 {
+		b.WriteByte('/')
+	}
+	return b.String()
+}
+
+// get answers a file's bytes, or their head.
+func (s *Server) get(w http.ResponseWriter, r *http.Request, who DeviceAsk, path []string) {
+	src, st, err := s.core.Get(r.Context(), GetAsk{Device: who, Path: path})
+	if err != nil || st != OK {
+		refusedDevice(w, st, err)
+		return
+	}
+	h, mark := w.Header(), markOf(src.Content)
+	if m := r.Header.Get("If-Match"); m != "" && !names(m, mark) {
+		refuse(w, http.StatusPreconditionFailed, "drive.changed", "the file is another one now")
+		return
+	}
+	if m := r.Header.Get("If-None-Match"); m != "" && names(m, mark) {
+		h.Set("ETag", mark)
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	h.Set("Last-Modified", time.Unix(src.Changed, 0).UTC().Format(http.TimeFormat))
+	h.Set("Content-Disposition", disposition(src.Name))
+	s.send(w, r, src, func(ctx context.Context) bool {
+		_, st, err := s.core.Get(ctx, GetAsk{Device: who, File: src.File, Content: src.Content})
+		return err == nil && st == OK
+	})
+}
+
+// names reports whether a header of marks (If-Match, If-None-Match) names
+// this one, or any.
+func names(header, mark string) bool {
+	for _, m := range strings.Split(header, ",") {
+		if m = strings.TrimSpace(m); m == "*" || strings.TrimPrefix(m, "W/") == mark {
+			return true
+		}
+	}
+	return false
+}
+
+// refusedDevice is refused, where no sign-in page is near: credentials that
+// ended meanwhile are asked for again.
+func refusedDevice(w http.ResponseWriter, st Status, err error) {
+	if err == nil && st == SignIn {
+		signIn(w)
+		return
+	}
+	refused(w, st, err)
 }
 
 // signIn asks for a device's name and secret.

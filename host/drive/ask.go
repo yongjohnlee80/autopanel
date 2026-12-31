@@ -8,6 +8,7 @@ package drive
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -146,6 +147,8 @@ type File struct {
 // Source is a file's content, for a download.
 type Source struct {
 	Name    string `json:"name"`
+	File    int64  `json:"file,omitempty"`    // of Get: what the question is asked again by
+	Changed int64  `json:"changed,omitempty"` // of Get: when the file was
 	Content int64  `json:"content"`
 	Object  string `json:"object"`
 	Size    int64  `json:"size"`
@@ -200,6 +203,10 @@ type Core interface {
 	// Device is the device a request on the devices' host is from: SignIn
 	// for credentials that are none's, whatever is wrong with them.
 	Device(ctx context.Context, q DeviceAsk) (Device, Status)
+	// Look is what a device sees at a path, and a page of it; Get a file it
+	// reads there. Each asks the device's credentials again.
+	Look(ctx context.Context, q LookAsk) (Look, Status)
+	Get(ctx context.Context, q GetAsk) (Source, Status)
 
 	// The sweep's. Owed are the dead; Gone says that the bucket holds nothing
 	// of one. Of the names given, Unsent are those no content being sent has,
@@ -220,6 +227,8 @@ type question struct {
 	Abort    *AttemptAsk `json:"abort,omitempty"`
 	Read     *ReadAsk    `json:"read,omitempty"`
 	Device   *DeviceAsk  `json:"device,omitempty"`
+	Look     *LookAsk    `json:"look,omitempty"`
+	Get      *GetAsk     `json:"get,omitempty"`
 	Owed     *OwedAsk    `json:"owed,omitempty"`
 	Gone     *int64      `json:"gone,omitempty"`
 	Unsent   *NamesAsk   `json:"unsent,omitempty"`
@@ -228,7 +237,7 @@ type question struct {
 }
 
 func (q question) asked() (n int) {
-	for _, is := range []bool{q.Settings != nil, q.Claim != nil, q.Renew != nil, q.Commit != nil, q.Abort != nil, q.Read != nil, q.Device != nil,
+	for _, is := range []bool{q.Settings != nil, q.Claim != nil, q.Renew != nil, q.Commit != nil, q.Abort != nil, q.Read != nil, q.Device != nil, q.Look != nil, q.Get != nil,
 		q.Owed != nil, q.Gone != nil, q.Unsent != nil, q.Unknown != nil, q.Swept != nil} {
 		if is {
 			n++
@@ -245,6 +254,7 @@ type answer struct {
 	File   *File    `json:"file,omitempty"`
 	Read   *Source  `json:"read,omitempty"`
 	Device *Device  `json:"device,omitempty"`
+	Look   *Look    `json:"look,omitempty"`
 	Owed   *Owed    `json:"owed,omitempty"`
 	Names  []string `json:"names,omitempty"` // of Unsent and Unknown; none is an answer
 
@@ -281,7 +291,9 @@ func ServeCore(l net.Listener, core Core) error {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), AskTime)
 			defer cancel()
-			_ = json.NewEncoder(c).Encode(answered(ctx, core, q))
+			if said, err := oneLine(answered(ctx, core, q)); err == nil {
+				_, _ = c.Write(said)
+			}
 		}()
 	}
 }
@@ -317,6 +329,16 @@ func answered(ctx context.Context, core Core, q question) (a answer) {
 		if d, a.Status = core.Device(ctx, *q.Device); a.Status == OK {
 			a.Device = &d
 		}
+	case q.Look != nil:
+		var l Look
+		if l, a.Status = core.Look(ctx, *q.Look); a.Status == OK {
+			a.Look = &l
+		}
+	case q.Get != nil:
+		var s Source
+		if s, a.Status = core.Get(ctx, *q.Get); a.Status == OK {
+			a.Read = &s
+		}
 	case q.Owed != nil:
 		var o Owed
 		if o, a.Status = core.Owed(ctx, *q.Owed); a.Status == OK {
@@ -334,11 +356,41 @@ func answered(ctx context.Context, core Core, q question) (a answer) {
 	return a
 }
 
+// errTooLong is a question or an answer that is more than a line may be.
+var errTooLong = errors.New("drive: a message too long")
+
+// oneLine is v as a line of the socket. A name is written as it is, not with
+// its "&" and "<" made six bytes each: a path of the longest names fits.
+func oneLine(v any) ([]byte, error) {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	if err := e.Encode(v); err != nil {
+		return nil, err
+	}
+	if b.Len() > AskMessage {
+		return nil, errTooLong
+	}
+	return b.Bytes(), nil
+}
+
+// Fits is as much of nodes, from the first, as one answer holds.
+func Fits(nodes []Spot) []Spot {
+	left := AskMessage - 4<<10 // what else is in the line
+	for i, n := range nodes {
+		line, err := oneLine(n)
+		if left -= len(line); err != nil || left < 0 {
+			return nodes[:i]
+		}
+	}
+	return nodes
+}
+
 // readLine is one line of at most AskMessage bytes.
 func readLine(r io.Reader) ([]byte, error) {
 	line, err := bufio.NewReader(io.LimitReader(r, AskMessage+1)).ReadBytes('\n')
 	if err == nil && len(line) > AskMessage {
-		err = errors.New("drive: a message too long")
+		err = errTooLong
 	}
 	return line, err
 }
@@ -357,8 +409,8 @@ func NewClient(sock string) Client { return Client{sock} }
 // ask sends one question and reads its answer. Any failure, and an answer
 // that lacks what its status promises, is ErrCoreDown.
 func (k Client) ask(ctx context.Context, q question) (a answer, err error) {
-	line, err := json.Marshal(q)
-	if err != nil || len(line)+1 > AskMessage {
+	line, err := oneLine(q)
+	if err != nil {
 		return answer{}, ErrCoreDown
 	}
 	ctx, cancel := context.WithTimeout(ctx, AskTime)
@@ -371,12 +423,12 @@ func (k Client) ask(ctx context.Context, q question) (a answer, err error) {
 	defer c.Close()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
-	if _, err := c.Write(append(line, '\n')); err != nil {
+	if _, err := c.Write(line); err != nil {
 		return answer{}, ErrCoreDown
 	}
 	got, err := readLine(c)
 	if err != nil || json.Unmarshal(got, &a) != nil || a.Status == "" || a.Status == statusBusy ||
-		a.Status == OK && (q.Settings != nil && a.Settings == nil || q.Claim != nil && a.Claim == nil || q.Commit != nil && a.File == nil || q.Read != nil && a.Read == nil || q.Device != nil && a.Device == nil || q.Owed != nil && a.Owed == nil) {
+		a.Status == OK && (q.Settings != nil && a.Settings == nil || q.Claim != nil && a.Claim == nil || q.Commit != nil && a.File == nil || q.Read != nil && a.Read == nil || q.Device != nil && a.Device == nil || q.Look != nil && a.Look == nil || q.Get != nil && a.Read == nil || q.Owed != nil && a.Owed == nil) {
 		return answer{}, ErrCoreDown
 	}
 	return a, nil
@@ -431,6 +483,22 @@ func (k Client) Device(ctx context.Context, q DeviceAsk) (Device, Status, error)
 		return Device{}, a.Status, err
 	}
 	return *a.Device, OK, nil
+}
+
+func (k Client) Look(ctx context.Context, q LookAsk) (Look, Status, error) {
+	a, err := k.ask(ctx, question{Look: &q})
+	if err != nil || a.Status != OK {
+		return Look{}, a.Status, err
+	}
+	return *a.Look, OK, nil
+}
+
+func (k Client) Get(ctx context.Context, q GetAsk) (Source, Status, error) {
+	a, err := k.ask(ctx, question{Get: &q})
+	if err != nil || a.Status != OK {
+		return Source{}, a.Status, err
+	}
+	return *a.Read, OK, nil
 }
 
 func (k Client) Owed(ctx context.Context, q OwedAsk) (Owed, Status, error) {

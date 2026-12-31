@@ -217,11 +217,38 @@ request whose device it is.
   without knowing. An empty `dav_host` turns it off. All of the hosts' names and sources are kept in
   one transaction, so none is ever on for other addresses than were asked for.
 
-So far only `OPTIONS` is answered, with `Allow: OPTIONS`, and only to a device that signs in: anyone else
-gets the `401`. It does not say `DAV: 1` yet, since a client would take the host for one it can use. That
-header, and the methods that read and write, come next.
+A device can read so far: `OPTIONS` (with `DAV: 1`, no locks), `PROPFIND`, `GET` and `HEAD`, each only to
+one that signs in. The methods that write come next, and are answered `405` until then.
 
 **In the code:** `host/gate/dav.go`, `host/drive/device.go`, `app/driveask.go` (`Device`), their tests.
+
+## The drive by path
+
+**Decided:** a device names a thing by its path, name by name from the device's root. The core walks the
+path at every request, in the transaction that answers it. Nothing in a path is a number, and nothing a
+device kept from before gives it a right.
+
+| Path | Is |
+| --- | --- |
+| `/` | two folders, `My files` and `Shared with me`; for a device of one folder, that folder |
+| `/My files/...` | the member's own drive |
+| `/Shared with me/<owner>/<name>/...` | what another member shared with this one |
+
+- **What is not there, what is in the trash and what the member may not know of are one answer,** `404`,
+  by every method. The right is asked of the node the path ends at, never taken from the way to it.
+- **Two shared nodes of one owner can have one name,** being in different folders. The one made first
+  keeps it, and the others are numbered as a taken name is (`report (2).pdf`), past any name that is
+  there. When the first share ends, the next one has the plain name.
+- **A name is found as it was sent, then with its accents composed:** a Mac sends them apart. Case
+  counts for nothing, as in the page.
+- **A folder is listed one level deep.** `Depth: infinity`, which is also what no `Depth` means, is refused by
+  the RFC's own name for it. The core is asked a page at a time, and each page is written as it comes. A
+  list that breaks half way is cut, so that no client takes it for whole.
+- **The quota's figures are said in the member's own drive alone,** and only when they are asked for by name.
+- **A download is the page's in every other way:** the core is asked again every 30 seconds, with the
+  device's own credentials, so a revoked device loses a file half way.
+
+**In the code:** `core/drive/path.go`, `host/drive/propfind.go`, `host/drive/device.go`, their tests.
 
 ## What the commit does
 
@@ -669,6 +696,9 @@ members sign in at.
 | A list | a page of 200 |
 | A node's shares | 64 members |
 | A member's devices | 20 |
+| A `PROPFIND`'s XML | 64 KiB, 16 levels, 64 properties, no `DOCTYPE` |
+| Its answer | 8 MiB |
+| A path's names | 20 |
 
 - **A move is checked with everything the node carries:** a folder is no deeper at its new place
   than folders may be.

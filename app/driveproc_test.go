@@ -126,6 +126,20 @@ func (l *wire) Device(ctx context.Context, q hostdrive.DeviceAsk) (hostdrive.Dev
 	return l.Client.Device(ctx, q)
 }
 
+func (l *wire) Look(ctx context.Context, q hostdrive.LookAsk) (hostdrive.Look, hostdrive.Status, error) {
+	if l.isDown() {
+		return hostdrive.Look{}, "", hostdrive.ErrCoreDown
+	}
+	return l.Client.Look(ctx, q)
+}
+
+func (l *wire) Get(ctx context.Context, q hostdrive.GetAsk) (hostdrive.Source, hostdrive.Status, error) {
+	if l.isDown() {
+		return hostdrive.Source{}, "", hostdrive.ErrCoreDown
+	}
+	return l.Client.Get(ctx, q)
+}
+
 // process is the drive's process over the real core and a bucket in memory.
 type process struct {
 	*driveAsks
@@ -1241,5 +1255,103 @@ func TestADownloadThatNeverBeganIsAnswered(t *testing.T) {
 	p.line.cut(true)
 	if a := <-got; a.status != http.StatusServiceUnavailable || a.err != nil {
 		t.Errorf("a core that went: %d %s %v", a.status, a.body, a.err)
+	}
+}
+
+// dav is a request of a device's, as the gate passes it on.
+func (p *process) dav(method, path, user, secret string, header map[string]string) (*http.Response, []byte) {
+	p.t.Helper()
+	r, err := http.NewRequest(method, "http://"+davHost+hostdrive.DevicePath+path, nil)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	r.SetBasicAuth(user, secret)
+	r.Header.Set("X-Forwarded-For", "203.0.113.9")
+	for k, v := range header {
+		r.Header.Set(k, v)
+	}
+	resp, err := p.client.Do(r)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp, b
+}
+
+// TestADeviceReadsTheDrive: over the real core, store and bucket: it lists,
+// reads a file whole and in part, and is cut off when it is revoked.
+func TestADeviceReadsTheDrive(t *testing.T) {
+	p := newProcess(t, quick(), nil)
+	ctx := context.Background()
+	if _, err := p.m.appSet(ctx, AppSettings{Host: webHost, AdminHost: adminHost, AdminAllow: []string{"198.51.100.0/24"}, DavHost: davHost}); err != nil {
+		t.Fatal(err)
+	}
+	vera := p.member("vera")
+	body := bytes.Repeat([]byte("0123456789"), 5000)
+	p.kept(vera, "Tax & more.txt", body)
+	v, user, secret, err := p.drive.AddDevice(ctx, p.ids["vera"], coredrive.NewDevice{Name: "laptop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, list := p.dav("PROPFIND", "/My%20files/", user, secret, map[string]string{"Depth": "1"})
+	const at = "/My%20files/Tax%20&%20more.txt"
+	if resp.StatusCode != http.StatusMultiStatus || !bytes.Contains(list, []byte("<D:href>/My%20files/Tax%20&amp;%20more.txt</D:href>")) || !bytes.Contains(list, []byte("<D:getcontentlength>50000</D:getcontentlength>")) {
+		t.Fatalf("the listing: %d %s", resp.StatusCode, list)
+	}
+	resp, got := p.dav("GET", at, user, secret, nil)
+	mark := resp.Header.Get("ETag")
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(got, body) || mark == "" || resp.Header.Get("Last-Modified") == "" || !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "attachment") {
+		t.Fatalf("the file: %d, %d bytes, %v", resp.StatusCode, len(got), resp.Header)
+	}
+	for what, c := range map[string]struct {
+		method string
+		header map[string]string
+		code   int
+		body   []byte
+	}{
+		"a range":                 {"GET", map[string]string{"Range": "bytes=49995-"}, http.StatusPartialContent, body[49995:]},
+		"a range of another one":  {"GET", map[string]string{"Range": "bytes=1-2", "If-Range": `"1000"`}, http.StatusOK, body},
+		"what it has already":     {"GET", map[string]string{"If-None-Match": mark}, http.StatusNotModified, nil},
+		"only if it is that one":  {"GET", map[string]string{"If-Match": `"1000"`}, http.StatusPreconditionFailed, nil},
+		"and it is":               {"GET", map[string]string{"If-Match": `"1000", ` + mark}, http.StatusOK, body},
+		"its head":                {"HEAD", nil, http.StatusOK, nil},
+		"the wrong secret's file": {"GET", map[string]string{"Authorization": "Basic dmVyYTp3cm9uZw=="}, http.StatusUnauthorized, nil},
+	} {
+		resp, got := p.dav(c.method, at, user, secret, c.header)
+		if resp.StatusCode != c.code || c.body != nil && !bytes.Equal(got, c.body) || c.code == http.StatusNotModified && len(got) != 0 {
+			t.Errorf("%s: %d, %d bytes", what, resp.StatusCode, len(got))
+		}
+	}
+	for _, path := range []string{"/", "/My%20files", "/My%20files/nothing"} {
+		if resp, _ := p.dav("GET", path, user, secret, nil); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("GET %s: %d", path, resp.StatusCode)
+		}
+	}
+
+	// Revoked while the bytes move: the transfer breaks.
+	r, _ := http.NewRequest("GET", "http://"+davHost+hostdrive.DevicePath+at, nil)
+	r.SetBasicAuth(user, secret)
+	r.Header.Set("X-Forwarded-For", "203.0.113.9")
+	big := bytes.Repeat([]byte("x"), 8<<20)
+	p.kept(vera, "big", big)
+	r.URL.Path, r.URL.RawPath = hostdrive.DevicePath+"/My files/big", ""
+	slow, err := p.client.Do(r)
+	if err != nil || slow.StatusCode != http.StatusOK {
+		t.Fatalf("the big file: %v, %v", slow, err)
+	}
+	defer slow.Body.Close()
+	if _, err := io.ReadFull(slow.Body, make([]byte, 1000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.drive.RevokeDevice(ctx, p.ids["vera"], v.ID); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond) // past the next question
+	if n, err := io.Copy(io.Discard, slow.Body); err == nil {
+		t.Errorf("a revoked device read the file to its end, %d bytes more", n)
+	}
+	if resp, _ := p.dav("PROPFIND", "/", user, secret, map[string]string{"Depth": "0"}); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("a revoked device: %d", resp.StatusCode)
 	}
 }
