@@ -97,7 +97,9 @@ func Transient(tool hostcmd.Tool, args ...string) []string {
 // the caller reads the firewall back to know what happened.
 func (h *Host) change(ctx context.Context, tool hostcmd.Tool, args []string) error {
 	_, err := h.Run(ctx, hostcmd.SystemdRun, Transient(tool, args...)...)
-	if _, ok := hostcmd.ExitCode(err); ok {
+	// A tool that was killed, as one at its time limit is, exited with no code:
+	// it said nothing of the change, and its unit can be at work still.
+	if code, ok := hostcmd.ExitCode(err); ok && code > 0 {
 		return &toolFailed{err: err}
 	}
 	return err
@@ -106,8 +108,9 @@ func (h *Host) change(ctx context.Context, tool hostcmd.Tool, args []string) err
 // ErrTool is a change the manager's own tool did not make.
 var ErrTool = errors.New("firewall: the manager's tool failed")
 
-// toolFailed is ErrTool with what the tool said, for the administrator: the
-// reason is the host's, and only the tool knows it.
+// toolFailed is ErrTool with what the tool said, for whoever made the change:
+// an administrator, or an operator whose stack or mail opens or closes a port.
+// The reason is the host's, and only the tool knows it.
 type toolFailed struct{ err error }
 
 func (e *toolFailed) Error() string   { return ErrTool.Error() + ": " + e.err.Error() }

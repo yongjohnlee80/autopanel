@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
 	"github.com/yongjohnlee80/autopanel/internal/sysinfo"
@@ -38,5 +39,22 @@ func TestAToolsOwnWordsAreSaid(t *testing.T) {
 		if c.want != "" && (!errors.As(err, &said) || said.PublicDetail() != c.want) {
 			t.Errorf("%v says %q; want %q", c.err, said.PublicDetail(), c.want)
 		}
+	}
+}
+
+// TestAToolAtItsTimeLimitSaidNothing: killed by its context, as hostcmd.Run
+// kills one, it is no refusal of the change.
+func TestAToolAtItsTimeLimitSaidNothing(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	killed := exec.CommandContext(ctx, "/bin/sleep", "5").Run()
+	if _, ok := hostcmd.ExitCode(killed); !ok {
+		t.Fatalf("a killed tool's error is %v: this shows nothing", killed)
+	}
+	h := &Host{Run: func(context.Context, hostcmd.Tool, ...string) ([]byte, error) {
+		return nil, fmt.Errorf("/usr/bin/systemd-run: %w", killed)
+	}}
+	if err := h.Enable(context.Background(), sysinfo.Firewall{Manager: "ufw"}, true); err == nil || errors.Is(err, ErrTool) {
+		t.Errorf("an enable at its time limit = %v; want no word of the tool's", err)
 	}
 }
