@@ -924,7 +924,8 @@ ask() {
     -H "Content-Type: application/json" -d "$2"
 }
 
-id=$(ask services.deploy '{"name":"shop"}' | jq -r .id)
+started=$(ask services.deploy '{"name":"shop"}') || exit 1     # refused: nothing was deployed
+id=$(printf %s "$started" | jq -er .id) || exit 1
 outcome=running
 for _ in $(seq 120); do                      # ten minutes at most
   sleep 5

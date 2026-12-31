@@ -170,6 +170,9 @@ func TestATokenOfOneStackDeploysItAndNothingElse(t *testing.T) {
 			} else if *first != *a.Error {
 				t.Errorf("%s %q answers %+v, the first %+v", verb, name, a.Error, first)
 			}
+			if e := f.aud.all(); len(e) == 0 || !strings.Contains(e[len(e)-1], verb) || !strings.Contains(e[len(e)-1], "auth.forbidden") {
+				t.Errorf("%s %q is not on the audit log as a refusal: %q", verb, name, e)
+			}
 			if err := f.verb(principal, verb, services.Ref{Name: name}, nil); !errors.Is(err, auth.ErrForbidden) {
 				t.Errorf("%s %q over the socket = %v", verb, name, err)
 			}
