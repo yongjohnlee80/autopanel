@@ -186,6 +186,21 @@ alone. Every step of what it does asks the store about the device again.
 **In the code:** `core/drive/device.go`, `core/drive/deviceverbs.go`, `apps/src/drive/Devices.svelte` and what it opens,
 their tests, migration 000015.
 
+## An administrator and the members' drives
+
+**Decided:** Users › Drives… in the panel lists the members who have used their drive, with what each holds and may
+hold, and says how the drive itself stands: on or off, its bucket, what is still to be deleted there, how the last
+clean-up went, and whose figures don't add up.
+
+- **No file, folder or device is named,** and none can be: the verbs behind it answer sizes and counts. A member's
+  devices are told by when they were added and last used.
+- **A quota is a size with its unit** (`50 GiB`). A number alone is refused: it could be bytes or gigabytes. What is left as it
+  is shown stays exactly what it was, though it is shown rounded.
+- **Removing a drive wants the member's name typed,** for nothing brings it back.
+- **The bucket is not set here:** its secret is typed on the host, into a file (`drive.bucket.set`).
+
+**In the code:** `internal/ui/drives.go`, `internal/ui/qml/dialogs/DriveDevicesDialog.qml`, `internal/ui/drives_test.go`.
+
 ## The devices' host
 
 **Decided:** devices open the drive on a host name of its own (`sys.app.set`, `dav_host`), off until

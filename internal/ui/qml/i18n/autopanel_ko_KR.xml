@@ -4543,5 +4543,225 @@
         <source>changes</source>
         <translation>변경</translation>
     </message>
+    <message id="autopanel.menu.users.drives">
+        <source>&amp;Drives…</source>
+        <translation>드라이브(&amp;d)…</translation>
+    </message>
+    <message id="autopanel.title.panel.drives">
+        <source>Drives</source>
+        <translation>드라이브</translation>
+    </message>
+    <message id="autopanel.title.list.drives">
+        <source>Members’ drives</source>
+        <translation>구성원의 드라이브</translation>
+    </message>
+    <message id="autopanel.title.list.driveDevices">
+        <source>Devices of %1 · %2</source>
+        <translation>%1의 기기 · %2</translation>
+    </message>
+    <message id="autopanel.title.dialog.driveDevices">
+        <source>A member’s devices</source>
+        <translation>구성원의 기기</translation>
+    </message>
+    <message id="autopanel.title.pane.driveItself">
+        <source>The drive itself</source>
+        <translation>드라이브 자체</translation>
+    </message>
+    <message id="autopanel.title.prompt.driveQuota">
+        <source>What may this drive hold?</source>
+        <translation>이 드라이브에 얼마나 담을 수 있게 할까요?</translation>
+    </message>
+    <message id="autopanel.title.prompt.driveRemove">
+        <source>Remove this drive for good</source>
+        <translation>이 드라이브를 영구히 삭제</translation>
+    </message>
+    <message id="autopanel.title.confirm.driveDevice">
+        <source>Remove this device?</source>
+        <translation>이 기기를 제거할까요?</translation>
+    </message>
+    <message id="autopanel.label.prompt.driveQuota">
+        <source>A size with its unit, such as 50 GiB</source>
+        <translation>단위를 붙인 크기 (예: 50 GiB)</translation>
+    </message>
+    <message id="autopanel.label.prompt.driveRemove">
+        <source>Every file and folder in it goes, and cannot be brought back. Type the member’s name</source>
+        <translation>모든 파일과 폴더가 지워지며 되돌릴 수 없습니다. 구성원의 이름을 입력하세요</translation>
+    </message>
+    <message id="autopanel.button.drives.quota">
+        <source>Q&amp;uota…</source>
+        <translation>한도(&amp;u)…</translation>
+    </message>
+    <message id="autopanel.button.drives.devices">
+        <source>De&amp;vices…</source>
+        <translation>기기(&amp;v)…</translation>
+    </message>
+    <message id="autopanel.button.drives.remove">
+        <source>&amp;Remove drive…</source>
+        <translation>드라이브 삭제(&amp;r)…</translation>
+    </message>
+    <message id="autopanel.button.drives.device">
+        <source>&amp;Remove</source>
+        <translation>제거(&amp;r)</translation>
+    </message>
+    <message id="autopanel.tip.drives.quota">
+        <source>Set how much the selected drive may hold</source>
+        <translation>선택한 드라이브에 담을 수 있는 양을 정합니다</translation>
+    </message>
+    <message id="autopanel.tip.drives.devices">
+        <source>The devices that open the selected drive</source>
+        <translation>선택한 드라이브를 여는 기기</translation>
+    </message>
+    <message id="autopanel.tip.drives.remove">
+        <source>Remove the selected drive with everything in it</source>
+        <translation>선택한 드라이브를 내용과 함께 삭제합니다</translation>
+    </message>
+    <message id="autopanel.tip.drives.device">
+        <source>End the selected device</source>
+        <translation>선택한 기기의 접근을 끝냅니다</translation>
+    </message>
+    <message id="autopanel.key.section.drives">
+        <source>Drives</source>
+        <translation>드라이브</translation>
+    </message>
+    <message id="autopanel.key.drives.quota">
+        <source>Set a quota</source>
+        <translation>한도 정하기</translation>
+    </message>
+    <message id="autopanel.key.drives.devices">
+        <source>A member’s devices</source>
+        <translation>구성원의 기기</translation>
+    </message>
+    <message id="autopanel.key.drives.remove">
+        <source>Remove a drive</source>
+        <translation>드라이브 삭제</translation>
+    </message>
+    <message id="autopanel.label.drives.used">
+        <source>Used</source>
+        <translation>사용량</translation>
+    </message>
+    <message id="autopanel.label.drives.quota">
+        <source>Quota</source>
+        <translation>한도</translation>
+    </message>
+    <message id="autopanel.label.drives.trash">
+        <source>In the trash</source>
+        <translation>휴지통</translation>
+    </message>
+    <message id="autopanel.label.drives.kept">
+        <source>Earlier versions</source>
+        <translation>이전 버전</translation>
+    </message>
+    <message id="autopanel.label.drives.nodes">
+        <source>Files and folders</source>
+        <translation>파일과 폴더</translation>
+    </message>
+    <message id="autopanel.label.drives.state">
+        <source>The drive</source>
+        <translation>드라이브</translation>
+    </message>
+    <message id="autopanel.label.drives.bucket">
+        <source>Bucket</source>
+        <translation>버킷</translation>
+    </message>
+    <message id="autopanel.label.drives.owed">
+        <source>Still to delete</source>
+        <translation>아직 지울 것</translation>
+    </message>
+    <message id="autopanel.label.drives.sweep">
+        <source>Last clean-up</source>
+        <translation>마지막 정리</translation>
+    </message>
+    <message id="autopanel.label.drives.astray">
+        <source>Figures don’t add up</source>
+        <translation>맞지 않는 수치</translation>
+    </message>
+    <message id="autopanel.value.drives.none">
+        <source>No member has used a drive yet.</source>
+        <translation>아직 드라이브를 쓴 구성원이 없습니다.</translation>
+    </message>
+    <message id="autopanel.value.drives.on">
+        <source>on</source>
+        <translation>켜짐</translation>
+    </message>
+    <message id="autopanel.value.drives.off">
+        <source>off</source>
+        <translation>꺼짐</translation>
+    </message>
+    <message id="autopanel.value.drives.noBucket">
+        <source>none is set</source>
+        <translation>설정되지 않음</translation>
+    </message>
+    <message id="autopanel.value.drives.nothing">
+        <source>nothing</source>
+        <translation>없음</translation>
+    </message>
+    <message id="autopanel.value.drives.late">
+        <source>%1, and %2 of them for over a day</source>
+        <translation>%1개, 그중 %2개는 하루 넘게</translation>
+    </message>
+    <message id="autopanel.value.drives.notYet">
+        <source>not since the start</source>
+        <translation>시작 후 아직 없음</translation>
+    </message>
+    <message id="autopanel.value.drives.never">
+        <source>never</source>
+        <translation>없음</translation>
+    </message>
+    <message id="autopanel.value.drives.whyKeepsOld">
+        <source>the bucket keeps old versions of what is removed</source>
+        <translation>버킷이 지운 것의 이전 버전을 보관합니다</translation>
+    </message>
+    <message id="autopanel.value.drives.whyBucket">
+        <source>the bucket refused or did not answer</source>
+        <translation>버킷이 거부했거나 응답하지 않았습니다</translation>
+    </message>
+    <message id="autopanel.value.drives.whyCore">
+        <source>the core did not answer</source>
+        <translation>코어가 응답하지 않았습니다</translation>
+    </message>
+    <message id="autopanel.value.drives.whyTime">
+        <source>it ran out of time and goes on at the next</source>
+        <translation>시간이 다 되어 다음에 이어서 합니다</translation>
+    </message>
+    <message id="autopanel.notice.drives.none">
+        <source>Select a drive first</source>
+        <translation>먼저 드라이브를 선택하세요</translation>
+    </message>
+    <message id="autopanel.notice.drives.size">
+        <source>Give a size with its unit, such as 50 GiB or 1.5 TiB</source>
+        <translation>50 GiB, 1.5 TiB처럼 단위를 붙여 크기를 입력하세요</translation>
+    </message>
+    <message id="autopanel.notice.drives.inUse">
+        <source>The drive already holds more than that</source>
+        <translation>드라이브에 이미 그보다 많이 들어 있습니다</translation>
+    </message>
+    <message id="autopanel.notice.drives.quota">
+        <source>%1 may keep %2 now</source>
+        <translation>이제 %1 님은 %2까지 담을 수 있습니다</translation>
+    </message>
+    <message id="autopanel.notice.drives.name">
+        <source>That is not %1. Nothing was removed</source>
+        <translation>%1이 아닙니다. 아무것도 지우지 않았습니다</translation>
+    </message>
+    <message id="autopanel.notice.drives.removed">
+        <source>The drive of %1 was removed</source>
+        <translation>%1의 드라이브를 삭제했습니다</translation>
+    </message>
+    <message id="autopanel.notice.drives.noDevice">
+        <source>Select a device first</source>
+        <translation>먼저 기기를 선택하세요</translation>
+    </message>
+    <message id="autopanel.notice.drives.device">
+        <source>The device of %1 was signed out</source>
+        <translation>%1의 기기가 로그아웃되었습니다</translation>
+    </message>
+    <message id="autopanel.question.drives.device">
+        <source>A device of %1, added %2. It is signed out at once; a file on its way may go on for up to a minute. The files stay.</source>
+        <translation>%1의 기기, %2에 추가됨. 바로 로그아웃되지만, 전송 중인 파일은 최대 1분까지 이어질 수 있습니다. 파일은 그대로 남습니다.</translation>
+    </message>
+    <message id="autopanel.label.drives.endpoint">
+        <source>At</source>
+        <translation>주소</translation>
+    </message>
 </context>
 </TS>

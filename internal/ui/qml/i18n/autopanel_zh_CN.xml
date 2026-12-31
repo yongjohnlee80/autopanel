@@ -4543,5 +4543,225 @@
         <source>changes</source>
         <translation>变更</translation>
     </message>
+    <message id="autopanel.menu.users.drives">
+        <source>&amp;Drives…</source>
+        <translation>云盘(&amp;d)…</translation>
+    </message>
+    <message id="autopanel.title.panel.drives">
+        <source>Drives</source>
+        <translation>云盘</translation>
+    </message>
+    <message id="autopanel.title.list.drives">
+        <source>Members’ drives</source>
+        <translation>成员的云盘</translation>
+    </message>
+    <message id="autopanel.title.list.driveDevices">
+        <source>Devices of %1 · %2</source>
+        <translation>%1 的设备 · %2</translation>
+    </message>
+    <message id="autopanel.title.dialog.driveDevices">
+        <source>A member’s devices</source>
+        <translation>成员的设备</translation>
+    </message>
+    <message id="autopanel.title.pane.driveItself">
+        <source>The drive itself</source>
+        <translation>云盘本身</translation>
+    </message>
+    <message id="autopanel.title.prompt.driveQuota">
+        <source>What may this drive hold?</source>
+        <translation>此云盘可以存放多少内容？</translation>
+    </message>
+    <message id="autopanel.title.prompt.driveRemove">
+        <source>Remove this drive for good</source>
+        <translation>永久删除此云盘</translation>
+    </message>
+    <message id="autopanel.title.confirm.driveDevice">
+        <source>Remove this device?</source>
+        <translation>移除此设备？</translation>
+    </message>
+    <message id="autopanel.label.prompt.driveQuota">
+        <source>A size with its unit, such as 50 GiB</source>
+        <translation>带单位的大小，例如 50 GiB</translation>
+    </message>
+    <message id="autopanel.label.prompt.driveRemove">
+        <source>Every file and folder in it goes, and cannot be brought back. Type the member’s name</source>
+        <translation>其中所有文件和文件夹都会删除，无法恢复。请输入成员的名称</translation>
+    </message>
+    <message id="autopanel.button.drives.quota">
+        <source>Q&amp;uota…</source>
+        <translation>配额(&amp;u)…</translation>
+    </message>
+    <message id="autopanel.button.drives.devices">
+        <source>De&amp;vices…</source>
+        <translation>设备(&amp;v)…</translation>
+    </message>
+    <message id="autopanel.button.drives.remove">
+        <source>&amp;Remove drive…</source>
+        <translation>删除云盘(&amp;r)…</translation>
+    </message>
+    <message id="autopanel.button.drives.device">
+        <source>&amp;Remove</source>
+        <translation>移除(&amp;r)</translation>
+    </message>
+    <message id="autopanel.tip.drives.quota">
+        <source>Set how much the selected drive may hold</source>
+        <translation>设置所选云盘可存放的容量</translation>
+    </message>
+    <message id="autopanel.tip.drives.devices">
+        <source>The devices that open the selected drive</source>
+        <translation>打开所选云盘的设备</translation>
+    </message>
+    <message id="autopanel.tip.drives.remove">
+        <source>Remove the selected drive with everything in it</source>
+        <translation>删除所选云盘及其全部内容</translation>
+    </message>
+    <message id="autopanel.tip.drives.device">
+        <source>End the selected device</source>
+        <translation>终止所选设备的访问</translation>
+    </message>
+    <message id="autopanel.key.section.drives">
+        <source>Drives</source>
+        <translation>云盘</translation>
+    </message>
+    <message id="autopanel.key.drives.quota">
+        <source>Set a quota</source>
+        <translation>设置配额</translation>
+    </message>
+    <message id="autopanel.key.drives.devices">
+        <source>A member’s devices</source>
+        <translation>成员的设备</translation>
+    </message>
+    <message id="autopanel.key.drives.remove">
+        <source>Remove a drive</source>
+        <translation>删除云盘</translation>
+    </message>
+    <message id="autopanel.label.drives.used">
+        <source>Used</source>
+        <translation>已用</translation>
+    </message>
+    <message id="autopanel.label.drives.quota">
+        <source>Quota</source>
+        <translation>配额</translation>
+    </message>
+    <message id="autopanel.label.drives.trash">
+        <source>In the trash</source>
+        <translation>回收站</translation>
+    </message>
+    <message id="autopanel.label.drives.kept">
+        <source>Earlier versions</source>
+        <translation>早期版本</translation>
+    </message>
+    <message id="autopanel.label.drives.nodes">
+        <source>Files and folders</source>
+        <translation>文件和文件夹</translation>
+    </message>
+    <message id="autopanel.label.drives.state">
+        <source>The drive</source>
+        <translation>云盘</translation>
+    </message>
+    <message id="autopanel.label.drives.bucket">
+        <source>Bucket</source>
+        <translation>存储桶</translation>
+    </message>
+    <message id="autopanel.label.drives.owed">
+        <source>Still to delete</source>
+        <translation>待删除</translation>
+    </message>
+    <message id="autopanel.label.drives.sweep">
+        <source>Last clean-up</source>
+        <translation>上次清理</translation>
+    </message>
+    <message id="autopanel.label.drives.astray">
+        <source>Figures don’t add up</source>
+        <translation>对不上的数据</translation>
+    </message>
+    <message id="autopanel.value.drives.none">
+        <source>No member has used a drive yet.</source>
+        <translation>还没有成员使用过云盘。</translation>
+    </message>
+    <message id="autopanel.value.drives.on">
+        <source>on</source>
+        <translation>已开启</translation>
+    </message>
+    <message id="autopanel.value.drives.off">
+        <source>off</source>
+        <translation>已关闭</translation>
+    </message>
+    <message id="autopanel.value.drives.noBucket">
+        <source>none is set</source>
+        <translation>未设置</translation>
+    </message>
+    <message id="autopanel.value.drives.nothing">
+        <source>nothing</source>
+        <translation>无</translation>
+    </message>
+    <message id="autopanel.value.drives.late">
+        <source>%1, and %2 of them for over a day</source>
+        <translation>%1 个，其中 %2 个已超过一天</translation>
+    </message>
+    <message id="autopanel.value.drives.notYet">
+        <source>not since the start</source>
+        <translation>启动后尚未进行</translation>
+    </message>
+    <message id="autopanel.value.drives.never">
+        <source>never</source>
+        <translation>从未</translation>
+    </message>
+    <message id="autopanel.value.drives.whyKeepsOld">
+        <source>the bucket keeps old versions of what is removed</source>
+        <translation>存储桶保留了已删除内容的旧版本</translation>
+    </message>
+    <message id="autopanel.value.drives.whyBucket">
+        <source>the bucket refused or did not answer</source>
+        <translation>存储桶拒绝或没有响应</translation>
+    </message>
+    <message id="autopanel.value.drives.whyCore">
+        <source>the core did not answer</source>
+        <translation>核心没有响应</translation>
+    </message>
+    <message id="autopanel.value.drives.whyTime">
+        <source>it ran out of time and goes on at the next</source>
+        <translation>时间用完，下次继续</translation>
+    </message>
+    <message id="autopanel.notice.drives.none">
+        <source>Select a drive first</source>
+        <translation>请先选择一个云盘</translation>
+    </message>
+    <message id="autopanel.notice.drives.size">
+        <source>Give a size with its unit, such as 50 GiB or 1.5 TiB</source>
+        <translation>请输入带单位的大小，例如 50 GiB 或 1.5 TiB</translation>
+    </message>
+    <message id="autopanel.notice.drives.inUse">
+        <source>The drive already holds more than that</source>
+        <translation>云盘中已有更多内容</translation>
+    </message>
+    <message id="autopanel.notice.drives.quota">
+        <source>%1 may keep %2 now</source>
+        <translation>%1 现在可以存放 %2</translation>
+    </message>
+    <message id="autopanel.notice.drives.name">
+        <source>That is not %1. Nothing was removed</source>
+        <translation>这不是 %1。没有删除任何内容</translation>
+    </message>
+    <message id="autopanel.notice.drives.removed">
+        <source>The drive of %1 was removed</source>
+        <translation>已删除 %1 的云盘</translation>
+    </message>
+    <message id="autopanel.notice.drives.noDevice">
+        <source>Select a device first</source>
+        <translation>请先选择一个设备</translation>
+    </message>
+    <message id="autopanel.notice.drives.device">
+        <source>The device of %1 was signed out</source>
+        <translation>%1 的设备已退出登录</translation>
+    </message>
+    <message id="autopanel.question.drives.device">
+        <source>A device of %1, added %2. It is signed out at once; a file on its way may go on for up to a minute. The files stay.</source>
+        <translation>%1 的设备，添加于 %2。它会立即退出登录；正在传输的文件最多可能再持续一分钟。文件会保留。</translation>
+    </message>
+    <message id="autopanel.label.drives.endpoint">
+        <source>At</source>
+        <translation>地址</translation>
+    </message>
 </context>
 </TS>

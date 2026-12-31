@@ -169,14 +169,14 @@ func (h *host) endSession() {
 // sessionDialogs are the dialogs that show or ask for something of a session's:
 // all but the login's own, the keys and About.
 var sessionDialogs = []string{"routeDialog", "browseDialog", "reviewDialog", "planDialog", "promptDialog",
-	"secretDialog", "totpDialog", "onceDialog", "appPasswordDialog", "dnsDialog", "confirmDialog"}
+	"secretDialog", "totpDialog", "onceDialog", "appPasswordDialog", "dnsDialog", "driveDevicesDialog", "confirmDialog"}
 
 // cleanSlate puts what the panels and the widgets were read into back to its
 // start. The lists are the models on screen, so they are emptied and kept.
 func (h *host) cleanSlate() {
 	mon, stk, fw, wid, brw := newMonitors(), newStacks(), newFirewallView(), newWidgets(), newBrowser()
 	form, m, acct, sit := newRouteForm(), newMailPanes(), newAccountPanes(), newSitesState()
-	fwd, tun := newForwardsState(), newTunnelsState()
+	fwd, tun, drv := newForwardsState(), newTunnelsState(), newDrivesState()
 	mon.metrics, mon.audit, mon.logins, mon.ports, mon.certs = h.mon.metrics, h.mon.audit, h.mon.logins, h.mon.ports, h.mon.certs
 	stk.model, stk.logs, stk.review = h.stk.model, h.stk.logs, h.stk.review
 	fw.rules, fw.checks, fw.planM = h.fw.rules, h.fw.checks, h.fw.planM
@@ -189,7 +189,8 @@ func (h *host) cleanSlate() {
 	acct.users, acct.tokens = h.acct.users, h.acct.tokens
 	sit.model, sit.docs = h.sit.model, h.sit.docs
 	fwd.model, tun.model = h.fwd.model, h.tun.model
-	h.mon, h.stk, h.fw, h.wid, h.brw, h.form, h.mail, h.acct, h.sit, h.fwd, h.tun = mon, stk, fw, wid, brw, form, m, acct, sit, fwd, tun
+	drv.model, drv.devices, drv.seq = h.drv.model, h.drv.devices, h.drv.seq
+	h.mon, h.stk, h.fw, h.wid, h.brw, h.form, h.mail, h.acct, h.sit, h.fwd, h.tun, h.drv = mon, stk, fw, wid, brw, form, m, acct, sit, fwd, tun, drv
 	h.routes, h.domains, h.domainsRead, h.status = nil, nil, false, nil
 	h.mailWidgetDue, h.mailAskedAt = false, time.Time{}
 

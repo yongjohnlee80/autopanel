@@ -53,6 +53,7 @@ func sessionLeftovers(h *host) (left []string) {
 		left = append(left, leftovers(pane)...)
 	}
 	left = append(left, leftovers(h.brw, "start", "seq", "preview")...)
+	left = append(left, leftovers(h.drv, "seq")...)
 	for name, held := range map[string]bool{"routes": len(h.routes) > 0, "domains": len(h.domains) > 0, "status": h.status != nil,
 		"busy": h.busy, "confirmed": h.confirmed != nil, "prompted": h.prompted != nil, "secreted": h.secreted != nil, "appShown": h.appShown != nil} {
 		if held {
@@ -66,7 +67,7 @@ func sessionLeftovers(h *host) (left []string) {
 // sessionLeftovers looks at, so that a panel added later is not forgotten.
 func TestEveryPaneIsLookedAt(t *testing.T) {
 	looked := map[string]bool{"monitors": true, "stacks": true, "firewallView": true, "widgets": true, "routeForm": true, "mailPanes": true,
-		"accountPanes": true, "sitesState": true, "forwardsState": true, "tunnelsState": true, "browser": true}
+		"accountPanes": true, "sitesState": true, "forwardsState": true, "tunnelsState": true, "browser": true, "drivesState": true}
 	for i := range reflect.TypeFor[host]().NumField() {
 		f := reflect.TypeFor[host]().Field(i)
 		if f.Type.Kind() != reflect.Struct {
@@ -86,11 +87,12 @@ func TestEveryPaneIsLookedAt(t *testing.T) {
 // the login or for the next session, which reads anew.
 func TestASessionLeavesNothingBehind(t *testing.T) {
 	f := withMail()
+	f.drives, f.driveDevs = withDrives().drives, withDrives().driveDevs
 	h, s := openHost(t, f, 160, 42)
 	signIn(t, s)
 	s.WaitForText(t, "42% of 4 CPUs")
 	for _, open := range []func() error{h.openRoutes, h.openDomains, h.openForwards, h.openTunnels, h.openUsers, h.openTokens, h.openStacks,
-		h.openFirewall, h.openChecks, h.openMailDomains, h.openMailAccounts, h.openMailServer, h.openSites} {
+		h.openFirewall, h.openChecks, h.openMailDomains, h.openMailAccounts, h.openMailServer, h.openSites, h.openDrives, func() error { h.loadDriveDevices("ana", false); return nil }} {
 		run(t, h, open)
 	}
 	for _, m := range []string{"metrics", "audit", "logins", "ports", "certList"} {
@@ -98,7 +100,7 @@ func TestASessionLeavesNothingBehind(t *testing.T) {
 	}
 	s.WaitFor(t, "the panels read", func(string) bool {
 		return onLoop(h, func() bool {
-			return h.routesModel.Len() > 0 && h.mon.audit.Len() > 0 && h.mail.accounts.Len() > 0 && h.wid.activity.Len() > 0 && len(h.panelOpen) > 10
+			return h.routesModel.Len() > 0 && h.mon.audit.Len() > 0 && h.mail.accounts.Len() > 0 && h.wid.activity.Len() > 0 && h.drv.model.Len() > 0 && h.drv.devices.Len() > 0 && len(h.panelOpen) > 10
 		})
 	})
 	if n := onLoop(h, func() int { return len(sessionLeftovers(h)) }); n < 20 {

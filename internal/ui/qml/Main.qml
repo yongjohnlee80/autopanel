@@ -155,6 +155,7 @@ Window {
             MenuItem { text: qsTrId("autopanel.menu.users.passphrase"); onTriggered: App.changePassphrase() }
             MenuItem { text: qsTrId("autopanel.menu.users.totp"); onTriggered: App.openTwoFactor() }
             MenuItem { text: qsTrId("autopanel.menu.users.tokens"); onTriggered: App.openTokens() }
+            MenuItem { text: qsTrId("autopanel.menu.users.drives"); enabled: App.isAdmin; onTriggered: App.openDrives() }
         }
         Menu {
             title: qsTrId("autopanel.menu.go.title")
@@ -735,6 +736,59 @@ Window {
                 Button { text: qsTrId("autopanel.button.users.remove"); toolTipText: App.tipUsersRemove; onClicked: App.userRemove(usersTable.currentIndex) }
                 Text { text: " " }
                 Button { text: qsTrId("autopanel.button.panel.close"); toolTipText: App.tipPanelClose; onClicked: App.closePanel("users") }
+                Text { text: " "; Layout.fillWidth: true }
+            }
+        }
+    }
+
+    // Users › Drives: the members' drives on the left; the selected one, and the
+    // drive itself, on the right (drives.go)
+    Panel {
+        id: drivesPanel
+        key: "drives"
+        heading: qsTrId("autopanel.title.panel.drives")
+        edge: Tui.Center; size: 75; length: 80
+        closeOnQ: true; maximizable: true; closable: true
+        onOpened: App.panelOpened("drives")
+        onClosed: App.panelClosed("drives")
+        onChanged: App.panelChanged("drives", operation)
+        Shortcut { sequence: "u"; onActivated: App.setDriveQuota(drivesTable.currentIndex) }
+        Shortcut { sequence: "v"; onActivated: App.openDriveDevices(drivesTable.currentIndex) }
+        Shortcut { sequence: "r"; onActivated: App.removeDrive(drivesTable.currentIndex) }
+        Flex {
+            direction: Tui.Vertical
+            Split {
+                Layout.fillHeight: true
+                orientation: Tui.Horizontal
+                ratio: 0.5
+                Frame {
+                    title: App.drivesTitle
+                    TableView {
+                        id: drivesTable
+                        palette.highlight: Theme.document.highlight
+                        palette.highlightedText: Theme.document.highlightedText
+                        model: App.drives
+                        onCurrentIndexChanged: App.driveMoved(index)
+                        TableViewColumn { role: "member"; title: "MEMBER"; width: 0 }
+                        TableViewColumn { role: "used"; title: "USED"; width: 11 }
+                        TableViewColumn { role: "quota"; title: "QUOTA"; width: 11 }
+                    }
+                }
+                Frame {
+                    title: qsTrId("autopanel.title.pane.details")
+                    Text { text: App.driveDetail; wrapMode: Tui.WordWrap }
+                }
+            }
+            Flex {
+                direction: Tui.Horizontal
+                Text { text: " "; Layout.fillWidth: true }
+                Button { text: qsTrId("autopanel.button.drives.quota"); toolTipText: App.tipDrivesQuota; onClicked: App.setDriveQuota(drivesTable.currentIndex) }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.drives.devices"); toolTipText: App.tipDrivesDevices; onClicked: App.openDriveDevices(drivesTable.currentIndex) }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.drives.remove"); toolTipText: App.tipDrivesRemove; onClicked: App.removeDrive(drivesTable.currentIndex) }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.panel.close"); toolTipText: App.tipPanelClose; onClicked: App.closePanel("drives") }
                 Text { text: " "; Layout.fillWidth: true }
             }
         }
@@ -1662,6 +1716,7 @@ Window {
     Login { id: loginDialog }
     RouteDialog { id: routeDialog }
     BrowseDialog { id: browseDialog }
+    DriveDevicesDialog { id: driveDevicesDialog }
     ReviewDialog { id: reviewDialog }
     PlanDialog { id: planDialog }
     PromptDialog { id: promptDialog }

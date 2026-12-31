@@ -68,6 +68,11 @@ var keySections = []keySection{
 		{"a", "autopanel.key.domains.add"},
 		{"r", "autopanel.key.domains.remove"},
 	}},
+	{"autopanel.key.section.drives", []keyRow{
+		{"u", "autopanel.key.drives.quota"},
+		{"v", "autopanel.key.drives.devices"},
+		{"r", "autopanel.key.drives.remove"},
+	}},
 	{"autopanel.key.section.monitors", []keyRow{
 		{"r", "autopanel.key.monitors.reload"},
 	}},
@@ -206,6 +211,10 @@ var tips = map[string]string{
 	"App.tipUsersDisable":       "autopanel.tip.users.disable",
 	"App.tipUsersUnlock":        "autopanel.tip.users.unlock",
 	"App.tipUsersRemove":        "autopanel.tip.users.remove",
+	"App.tipDrivesQuota":        "autopanel.tip.drives.quota",
+	"App.tipDrivesDevices":      "autopanel.tip.drives.devices",
+	"App.tipDrivesRemove":       "autopanel.tip.drives.remove",
+	"App.tipDrivesDevice":       "autopanel.tip.drives.device",
 	"App.tipTokensNew":          "autopanel.tip.tokens.new",
 	"App.tipTokensRevoke":       "autopanel.tip.tokens.revoke",
 	"App.tipTotpConfirm":        "autopanel.tip.totp.confirm",

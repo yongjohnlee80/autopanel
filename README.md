@@ -823,6 +823,8 @@ sudo autopanel --call drive.usage
 sudo autopanel --call drive.quota.set '{"name": "ana", "allowed": 53687091200}'   # 50 GiB, in bytes
 ```
 
+In the panel this is **Users › Drives…**, with each member's devices and how the bucket's clean-up stands.
+
 No verb shows an administrator a member's file, or its name. A member whose drive holds anything can't be
 removed from the users: `drive.remove '{"name": "ana"}'` removes the drive first, for good.
 
