@@ -352,11 +352,19 @@ var ErrMemory = errors.New("services: it needed more memory than it may use, and
 // says why the unit ended and tells its own story around it: the reason is
 // taken from there, and the rest is left out.
 func transientError(err error, props []string) error {
-	if err == nil {
-		return nil
+	var f *hostcmd.Failure
+	if !errors.As(err, &f) {
+		return err
 	}
-	head, rest, _ := strings.Cut(err.Error(), "Running as unit: ")
-	if strings.Contains(rest, "Finished with result: oom-kill") {
+	var said []string
+	memory := false
+	for _, l := range strings.Split(f.Said, "\n") {
+		memory = memory || l == "Finished with result: oom-kill"
+		if !slices.ContainsFunc(unitLines, func(p string) bool { return strings.HasPrefix(l, p) }) {
+			said = append(said, l)
+		}
+	}
+	if memory {
 		limit := ""
 		for _, p := range props {
 			if v, ok := strings.CutPrefix(p, "MemoryMax="); ok {
@@ -365,25 +373,11 @@ func transientError(err error, props []string) error {
 		}
 		return fmt.Errorf("%w%s", ErrMemory, limit)
 	}
-	var said []string
-	for i, l := range strings.Split(rest, "\n") {
-		if i == 0 && rest != "" || slices.ContainsFunc(unitLines, func(p string) bool { return strings.HasPrefix(l, p) }) {
-			continue // the unit's name, and what systemd adds at its end
-		}
-		said = append(said, l)
-	}
-	return &unitError{err: err, says: strings.TrimSpace(head + strings.Join(said, "\n"))}
+	return &hostcmd.Failure{Tool: f.Tool, Err: f.Err, Said: strings.TrimSpace(strings.Join(said, "\n"))}
 }
 
-var unitLines = []string{"Finished with result: ", "Main processes terminated with: ", "Service runtime: ", "CPU time consumed: ", "Memory peak: ", "Memory swap peak: ", "IP traffic ", "IO bytes "}
-
-type unitError struct {
-	err  error
-	says string
-}
-
-func (e *unitError) Error() string { return e.says }
-func (e *unitError) Unwrap() error { return e.err }
+// unitLines are how the lines begin that systemd-run writes around a command.
+var unitLines = []string{"Running as unit: ", "Finished with result: ", "Main processes terminated with: ", "Service runtime: ", "CPU time consumed: ", "Memory peak: ", "Memory swap peak: ", "IP traffic ", "IO bytes "}
 
 // Pull pulls ref as the stack's user and answers the digest it resolved.
 func (h *Host) Pull(ctx context.Context, name, ref string) (string, error) {

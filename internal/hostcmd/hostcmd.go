@@ -93,15 +93,33 @@ func Feed(ctx context.Context, tool Tool, input []byte, args ...string) ([]byte,
 	case errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist):
 		return nil, fmt.Errorf("%w: %s", ErrNoTool, tool.path)
 	}
-	msg := strings.TrimSpace(errOut.String())
-	if len(msg) > 300 {
-		msg = msg[:300]
-	}
-	if msg == "" {
-		return out.Bytes(), fmt.Errorf("%s: %w", tool.path, err)
-	}
-	return out.Bytes(), fmt.Errorf("%s: %w: %s", tool.path, err, msg)
+	return out.Bytes(), &Failure{Tool: tool.path, Err: err, Said: strings.TrimSpace(errOut.String())}
 }
+
+// Failure is a tool that ran and failed. Said is what it said, as much as was
+// kept of it (maxOutput); its Error is cut to a line's length or two.
+type Failure struct {
+	Tool string
+	Err  error
+	Said string
+}
+
+// saidMost is how much of a tool's words an error repeats: its beginning, and
+// its end, where many tools put the cause.
+const saidMost = 300
+
+func (f *Failure) Error() string {
+	said := f.Said
+	if len(said) > saidMost {
+		said = strings.ToValidUTF8(said[:saidMost/2], "") + " … " + strings.ToValidUTF8(said[len(said)-saidMost/2:], "")
+	}
+	if said == "" {
+		return fmt.Sprintf("%s: %v", f.Tool, f.Err)
+	}
+	return fmt.Sprintf("%s: %v: %s", f.Tool, f.Err, said)
+}
+
+func (f *Failure) Unwrap() error { return f.Err }
 
 // Stream runs tool with args in dir, its output going to stdout and stderr
 // as it comes, with env beside the fixed PATH and locale: a long run whose
