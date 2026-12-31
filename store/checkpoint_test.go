@@ -343,6 +343,37 @@ for a; do case "$a" in --file=*) echo 'SELECT 1/0;' >> "${a#--file=}" ;; esac; d
 	}
 }
 
+// TestARestoreTakesNothingOfOthersWithIt: what the look beforehand does not
+// know of still stops the restore, and is there after it.
+func TestARestoreTakesNothingOfOthersWithIt(t *testing.T) {
+	dsn, admin, schema := ownSchemaDSN(t)
+	ctx := context.Background()
+	cfg := Config{Engine: dao.DialectPostgres, DSN: dsn}
+	s, err := Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	dir := t.TempDir()
+	if err := Checkpoint(ctx, cfg, dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = admin.ExecContext(ctx, "DROP FUNCTION IF EXISTS public.theirs") })
+	if _, err := admin.ExecContext(ctx, `CREATE OR REPLACE FUNCTION public.theirs(r "Way back".setting) RETURNS text LANGUAGE sql AS 'SELECT r.key'`); err != nil {
+		t.Fatal(err)
+	}
+	before := contents(t, admin, schema)
+	if err := RestoreCheckpoint(ctx, cfg, dir); err == nil || !strings.Contains(err.Error(), "depend") {
+		t.Errorf("the restore = %v; want it stopped by what depends on a table", err)
+	}
+	if !maps.Equal(before, contents(t, admin, schema)) {
+		t.Error("the store was changed")
+	}
+	if _, err := admin.ExecContext(ctx, `SELECT public.theirs(NULL)`); err != nil {
+		t.Errorf("their function is gone: %v", err)
+	}
+}
+
 // TestASchemaSharedWithOthersIsNotKept: putting it back would undo their work.
 func TestASchemaSharedWithOthersIsNotKept(t *testing.T) {
 	dsn, admin, schema := ownSchemaDSN(t)
@@ -358,11 +389,16 @@ func TestASchemaSharedWithOthersIsNotKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	for make, drop := range map[string]string{
-		`CREATE TABLE "Way back".theirs(a int)`:                                      `DROP TABLE "Way back".theirs`,
-		`CREATE VIEW "Way back".theirs AS SELECT 1 AS a`:                             `DROP VIEW "Way back".theirs`,
-		`CREATE SEQUENCE "Way back".theirs`:                                          `DROP SEQUENCE "Way back".theirs`,
-		`CREATE FUNCTION "Way back".theirs() RETURNS int LANGUAGE sql AS 'SELECT 1'`: `DROP FUNCTION "Way back".theirs()`,
-		`CREATE TYPE "Way back".theirs AS ENUM ('a')`:                                `DROP TYPE "Way back".theirs`,
+		`CREATE TABLE "Way back".theirs(a int)`:                                        `DROP TABLE "Way back".theirs`,
+		`CREATE VIEW "Way back".theirs AS SELECT 1 AS a`:                               `DROP VIEW "Way back".theirs`,
+		`CREATE SEQUENCE "Way back".theirs`:                                            `DROP SEQUENCE "Way back".theirs`,
+		`CREATE FUNCTION "Way back".theirs() RETURNS int LANGUAGE sql AS 'SELECT 1'`:   `DROP FUNCTION "Way back".theirs()`,
+		`CREATE VIEW public.theirs AS SELECT key FROM "Way back".setting`:              `DROP VIEW public.theirs`,
+		`CREATE MATERIALIZED VIEW public.theirs AS SELECT key FROM "Way back".setting`: `DROP MATERIALIZED VIEW public.theirs`,
+		`CREATE TABLE public.theirs (k text REFERENCES "Way back".setting (key))`:      `DROP TABLE public.theirs`,
+		`CREATE TABLE public.theirs () INHERITS ("Way back".setting)`:                  `DROP TABLE public.theirs`,
+		`CREATE PUBLICATION theirs FOR TABLE "Way back".setting`:                       `DROP PUBLICATION theirs`,
+		`CREATE TYPE "Way back".theirs AS ENUM ('a')`:                                  `DROP TYPE "Way back".theirs`,
 	} {
 		if _, err := admin.ExecContext(ctx, make); err != nil {
 			t.Fatal(err)

@@ -137,7 +137,7 @@ fi
 [ "$(id -u)" -eq 0 ] || die "run as root"
 
 # The store may be half put back, and only install.sh knows from what.
-if [ "$MODE" = apply ] && [ -f "$STATE_DIR/upgrade.journal" ]; then
+if [ "$MODE" = apply ] && [ -f "$STATE_DIR/upgrade.journal" ] && ! grep -qx step=stranded "$STATE_DIR/upgrade.journal"; then
   die "an upgrade did not end: run install.sh again first, which finishes it or takes it back. Nothing was removed"
 fi
 
@@ -198,6 +198,7 @@ for u in autopanel-core autopanel-gate autopanel-site autopanel-drive autopanel-
   rm -rf "${UNIT_DIR:?}/$u.service.d"
 done
 systemctl daemon-reload
+rm -f "${STATE_DIR:?}/upgrade.journal" "${STATE_DIR:?}/upgrade.fence"
 rm -f "${BIN:?}" "${BIN:?}.previous" "${BIN:?}.upgrade"
 rm -rf "$SHARE_DIR"
 info "removed the services and $BIN"

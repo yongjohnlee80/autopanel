@@ -163,9 +163,14 @@ func writeScript(script, kept, schema string, tables []string) (err error) {
 	}
 	defer func() { err = errors.Join(err, out.Close()) }()
 	w := bufio.NewWriter(out)
-	fmt.Fprintln(w, "SET client_min_messages = warning;") // what each drop takes with it is no news
-	for _, t := range tables {
-		fmt.Fprintf(w, "DROP TABLE IF EXISTS %s.%s CASCADE;\n", quoteIdent(schema), quoteIdent(t))
+	if len(tables) > 0 {
+		// All of them in one statement, so that they may refer to each other;
+		// and not CASCADE: what somebody else built on one stops the restore.
+		named := make([]string, len(tables))
+		for i, t := range tables {
+			named[i] = quoteIdent(schema) + "." + quoteIdent(t)
+		}
+		fmt.Fprintf(w, "DROP TABLE %s RESTRICT;\n", strings.Join(named, ", "))
 	}
 	r := bufio.NewReader(in)
 	for {
@@ -228,6 +233,21 @@ UNION ALL SELECT t.typname::text FROM pg_type t JOIN pg_namespace n ON n.oid = t
 WHERE n.nspname = current_schema() AND t.typtype IN ('d', 'e', 'r')`)
 	if err != nil {
 		return "", nil, err
+	}
+	// What is elsewhere and stands on one of these tables: it is in no dump of
+	// them, and would be in the way of a restore or be lost in it.
+	leaning, err := column(ctx, tx, `WITH ours AS (SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p'))
+SELECT v.oid::regclass::text FROM pg_depend d JOIN pg_rewrite r ON d.classid = 'pg_rewrite'::regclass AND r.oid = d.objid JOIN pg_class v ON v.oid = r.ev_class
+  WHERE d.refclassid = 'pg_class'::regclass AND d.refobjid IN (SELECT oid FROM ours) AND v.oid NOT IN (SELECT oid FROM ours)
+UNION SELECT conrelid::regclass::text FROM pg_constraint WHERE contype = 'f' AND confrelid IN (SELECT oid FROM ours) AND conrelid NOT IN (SELECT oid FROM ours)
+UNION SELECT inhrelid::regclass::text FROM pg_inherits WHERE inhparent IN (SELECT oid FROM ours) AND inhrelid NOT IN (SELECT oid FROM ours)
+UNION SELECT 'the publication ' || p.pubname FROM pg_publication_rel x JOIN pg_publication p ON p.oid = x.prpubid WHERE x.prrelid IN (SELECT oid FROM ours)`)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(leaning) > 0 {
+		return "", nil, fmt.Errorf("%w alone: %s stands on its tables", ErrShared, strings.Join(leaning, ", "))
 	}
 	if others = append(others, rest...); len(others) > 0 {
 		sort.Strings(others)

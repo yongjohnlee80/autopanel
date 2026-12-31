@@ -204,9 +204,13 @@ fi
 #   standing      decided: the upgrade is finished from here, never taken back
 #   taking-back   it is being put back: from the copies, again if need be
 #   restored      all of it is back: only started from here, never copied again
+#   stranded      the version before is back and cannot open the store, which was
+#                 not kept: it stays down until the store is restored from a
+#                 backup or a later release is installed
 #
-# From the first unit's stop to the decision $FENCE is there, and no unit of
-# AutoPanel starts while it is, at a boot or by anyone's hand.
+# From the first unit's stop to the decision, and while it is stranded, $FENCE is
+# there, and no unit of AutoPanel starts while it is, at a boot or by anyone's
+# hand.
 
 ALL="autopanel-gate autopanel-site autopanel-drive autopanel-core"
 PROBATION=autopanel-probation          # the unit a new core is asked in; it is in /run, so a boot forgets it
@@ -215,12 +219,14 @@ upgrade_log() { sed -n "s/^$1=//p" "$JOURNAL" 2>/dev/null | head -n 1; }
 sum_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 
 # step <name> [key=value ...] writes the step this run takes next, on disk
-# before it answers. The file is replaced whole: a cut of power leaves the one
+# before it answers. What the journal held stays, but for a new upgrade, which
+# begins with staging. The file is replaced whole: a cut of power leaves the one
 # before or this one.
 step() {
+  name=$1
   {
     printf 'step=%s\n' "$1" && shift &&
-      { [ ! -f "$JOURNAL" ] || sed '/^step=/d' "$JOURNAL"; } &&
+      { [ "$name" = staging ] || [ ! -f "$JOURNAL" ] || sed '/^step=/d' "$JOURNAL"; } &&
       for line in "$@"; do printf '%s\n' "$line"; done
   } > "$JOURNAL.new" && sync "$JOURNAL.new" && mv -f "$JOURNAL.new" "$JOURNAL" && sync "$STATE_DIR"
 }
@@ -348,12 +354,23 @@ store_back() {
       rm -f "${STATE_DIR:?}"/autopanel.db* || return 1
       for f in $dbs; do put_back_file "$f" "$STATE_DIR/$f" || return 1; done ;;
     postgres) whole store.dump && tool --store-restore "$KEPT" ;;
-    none)
-      # Not kept: it is what it was only while no script was applied to it.
-      head=$(tool --store-head) || return 1
-      [ "$head" = "$(upgrade_log head)" ] || return 2 ;;
+    none) ;; # not kept: opens says whether the version before can use it
     *) return 1 ;;
   esac
+}
+
+# opens: the version that was put back can open the store as it is now. That
+# is only in question for one that was not kept, or that it could not open
+# before this upgrade either: needs is the last script it knows.
+opens() {
+  needs=$(upgrade_log needs)
+  [ -z "$needs" ] || [ "$(tool --store-head)" = "$needs" ]
+}
+strand() {
+  step stranded || { warn "$JOURNAL could not be written; run this again"; exit 1; }
+  tidy_apps
+  warn "AutoPanel $(upgrade_log from) is back and is NOT started, at a boot neither: a newer version changed the PostgreSQL store, which was not kept, and this one cannot open it"
+  warn "install a later release, or restore the store from a backup and run this again, which then starts $(upgrade_log from)"
 }
 
 forget_probation() {
@@ -374,7 +391,9 @@ start_ran() {
 
 # forget_staging: nothing was replaced, so what ran only has to run again.
 forget_staging() {
-  if fence_down; then
+  if [ -n "$(upgrade_log needs)" ] && ! opens; then
+    strand
+  elif fence_down; then
     start_ran
     forget_upgrade
   else
@@ -409,28 +428,17 @@ EOF
     rm -f "${APPS_DIR:?}"
   fi
   systemctl daemon-reload || not_back="$not_back (systemd did not read the units)"
-  store_back
-  case $? in
-    0) ;;
-    2)
-      if [ -z "$not_back" ]; then
-        # Nothing here can end this one, and a newer release must be able to.
-        from=$(upgrade_log from)
-        fence_down
-        forget_upgrade
-        warn "AutoPanel $from is back and was NOT started: the new version changed the PostgreSQL store, which was not kept, and the old one cannot open it"
-        warn "restore the store from a backup and start autopanel-core, or install a newer release"
-        exit 1
-      fi
-      not_back="$not_back the-PostgreSQL-store" ;;
-    *) not_back="$not_back the-store" ;;
-  esac
+  store_back || not_back="$not_back the-store"
   if [ -n "$not_back" ]; then
     warn "not put back:$not_back"
     warn "nothing of AutoPanel was started. What was kept is in $KEPT; once the cause is gone, run this again"
     exit 1
   fi
   sync
+  if ! opens; then
+    strand
+    exit 1
+  fi
   step restored || { warn "$JOURNAL could not be written, so nothing was started; run this again"; exit 1; }
   start_old
 }
@@ -523,6 +531,13 @@ resume() {
     checkpointed|probation|taking-back)
       say "An upgrade did not end. It is taken back"
       take_back ;;
+    stranded)
+      if opens; then
+        say "The store can be opened again by AutoPanel $(upgrade_log from)"
+        step restored || die "$JOURNAL could not be written; run this again"
+        start_old
+      fi
+      say "AutoPanel $(upgrade_log from) cannot open its store; a later release may" ;;
     restored)
       say "An upgrade was put back and not started"
       start_old ;;
@@ -536,7 +551,7 @@ resume() {
 }
 
 # can_upgrade refuses, before anything is changed, a host whose units or whose
-# store this could not put back. It sets STORE and STORE_HEAD.
+# store this could not put back. It sets STORE and NEEDS.
 can_upgrade() {
   for u in $ALL; do
     [ "$(systemctl show -p NeedDaemonReload --value "$u" 2>/dev/null)" != yes ] ||
@@ -552,11 +567,13 @@ can_upgrade() {
   esac
   STORE=$(env_value AUTOPANEL_STORE_ENGINE)
   STORE=${STORE:-sqlite}
-  STORE_HEAD=""
+  NEEDS=""
   why=""
   # The store is the one $ENV_FILE names, unless the unit is told otherwise.
-  if systemctl show -p Environment --value autopanel-core | grep -qE 'AUTOPANEL_(STORE_ENGINE|POSTGRES_DSN|STATE_DIR)=' ||
-    [ "$(systemctl show -p EnvironmentFiles --value autopanel-core | grep -c .)" -ne 1 ] || [ -n "$(env_value AUTOPANEL_STATE_DIR)" ]; then
+  # A backslash is refused for systemd reads one as more than itself.
+  if systemctl show -p Environment --value autopanel-core | grep -qE 'AUTOPANEL_(STORE_ENGINE|POSTGRES_DSN|STATE_DIR|SOCKET)=' ||
+    [ "$(systemctl show -p EnvironmentFiles --value autopanel-core)" != "$ENV_FILE (ignore_errors=no)" ] ||
+    grep -qE '^[[:space:]]*AUTOPANEL_(STATE_DIR=|(STORE_ENGINE|POSTGRES_DSN|SOCKET)=.*\\)' "$ENV_FILE"; then
     die "the core's unit or $ENV_FILE sets the store in a way this cannot follow: AUTOPANEL_STORE_ENGINE and AUTOPANEL_POSTGRES_DSN belong in $ENV_FILE, and the state in $STATE_DIR; nothing was changed"
   fi
   if [ "$STORE" = postgres ]; then
@@ -572,7 +589,7 @@ can_upgrade() {
     [ "$KEEP_STORE" -eq 0 ] ||
       die "the PostgreSQL store cannot be kept, to be put back if the upgrade fails: $why. Nothing was changed. --without-store-checkpoint upgrades all the same"
     STORE=none
-    STORE_HEAD=$(tool --store-head) || die "the store could not be read; nothing was changed"
+    NEEDS=$(tool --store-head) && [ -n "$NEEDS" ] || die "the store could not be read; nothing was changed"
     warn "the store is not kept: if the new version changes it and then fails, the old one cannot open it"
   fi
 }
@@ -600,13 +617,16 @@ upgrade() {
   can_upgrade
   ran=""
   for u in $ALL; do stopped "$u" || ran="$ran $u"; done
+  if [ "$(upgrade_log step)" = stranded ]; then # what the version now installed needs, and what ran, are older than this
+    ran=$(upgrade_log ran) NEEDS=$(upgrade_log needs)
+  fi
   rm -rf "${KEPT:?}" # an earlier installer's, or an ended upgrade's
   install -m 0755 "$BINARY" "$TOOL_KEPT"
   sync "$TOOL_KEPT" "$PREFIX_BIN"
   TOOL=$TOOL_KEPT
   trap on_exit EXIT
   trap 'exit 130' INT TERM HUP PIPE # a lost connection too
-  step staging "from=$from" "to=$to" "store=$STORE" "head=$STORE_HEAD" "ran=${ran# }"
+  step staging "from=$from" "to=$to" "store=$STORE" "needs=$NEEDS" "ran=${ran# }"
   info "AutoPanel stops here, and its sites with it, until the new version answers"
   fence_up || die "the units could not be kept from starting"
   stop_all || die "AutoPanel did not stop"
@@ -624,6 +644,9 @@ upgrade() {
     die "the new AutoPanel did not answer as $to"
   fi
   info "$to answers"
+  # The decision may outlive a cut of power, so what it is about has to: every
+  # file that was installed is on its disk first, whichever disk that is.
+  sync
   step standing
   stand
 }
@@ -957,6 +980,8 @@ TRIED=0
 if [ "$MIGRATE" -eq 0 ] && [ "$START" -eq 1 ] && [ -x "$PREFIX_BIN/autopanel" ] && [ -f "$CORE_UNIT" ] && [ -f "$KEYFILE" ] && [ -f "$ENV_FILE" ]; then
   if "$BINARY" --contracts 2>/dev/null | grep -q '"sys.alive"'; then
     TRIED=1
+  elif [ -f "$JOURNAL" ]; then
+    die "$VERSION is older than what changed the store, and cannot take over; nothing was changed"
   else
     warn "$VERSION is from before an upgrade could be tried first: if it does not start, it is not taken back"
   fi

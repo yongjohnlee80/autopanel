@@ -52,7 +52,7 @@ case "$cmd" in
       ActiveState) if [ -e "$s/$u.active" ]; then echo active; else echo inactive; fi ;;
       MainPID) cat "$s/$u.pid" 2>/dev/null || echo 0 ;;
       ExecStart) echo "{ path=$HOST/bin/autopanel ; argv[]=$HOST/bin/autopanel --core ; ignore_errors=no }" ;;
-      EnvironmentFiles) echo "$HOST/env (ignore_errors=no)" ;;
+      EnvironmentFiles) cat "$HOST/envfiles" 2>/dev/null || echo "$HOST/env (ignore_errors=no)" ;;
       DropInPaths) ls "$HOST/etc/autopanel-core.service.d/"* 2>/dev/null ;;
     esac ;;
   *) echo "systemctl $cmd?" >> "$HOST/wrong" ;;
@@ -79,6 +79,10 @@ case "$1" in
         echo "$(cat "$HOST/systemd/autopanel-$u.pid") $v"; exit 0
       fi
     done; exit 1 ;;
+  --store-can-keep) [ -e "$HOST/tools" ] || exit 3 ;;
+  --store-keep) cp "$db" "$2/store.dump" ;;
+  --store-restore) cp "$2/store.dump" "$db" ;;
+  --store-head) sort -n "$db" | tail -n 1 ;;
   --says) if [ "$BREAKS" = version ]; then echo v9; elif [ $V = 1 ]; then echo -; else echo v$V; fi ;;
 esac
 `
@@ -113,9 +117,10 @@ PREFIX_BIN=$HOST/bin UNIT_DIR=$HOST/etc STATE_DIR=$HOST/state RUN_UNITS=$HOST/ru
 APPS_DIR=$SHARE_DIR/apps UNINSTALLER=$HOST/bin/uninstall DROPIN=$UNIT_DIR/autopanel-core.service.d/restart.conf
 CORE_UNIT=$UNIT_DIR/autopanel-core.service GATE_UNIT=$UNIT_DIR/autopanel-gate.service SITE_UNIT=$UNIT_DIR/autopanel-site.service DRIVE_UNIT=$UNIT_DIR/autopanel-drive.service
 JOURNAL=$STATE_DIR/upgrade.journal FENCE=$STATE_DIR/upgrade.fence KEPT=$STATE_DIR/previous TOOL_KEPT=$PREFIX_BIN/autopanel.upgrade
-FILES=$HOST/new BINARY=$FILES/autopanel VERSION="autopanel v2" RESTART=${RESTART:-always} START=1 KEEP_STORE=1
+FILES=$HOST/new BINARY=$FILES/autopanel VERSION="autopanel v2" RESTART=${RESTART:-always} START=1 KEEP_STORE=${KEEP_STORE:-1}
 say() { echo "$*"; }; info() { echo "$*"; }; warn() { echo "warning: $*"; }; die() { echo "error: $*"; exit 1; }
-cleanup() { :; }; chown() { :; }; sleep() { :; }; sync() { :; }
+cleanup() { :; }; chown() { :; }; sleep() { :; }
+sync() { [ $# != 0 ] || cat "$PREFIX_BIN/autopanel" "$CORE_UNIT" "$GATE_UNIT" "$SITE_UNIT" "$DRIVE_UNIT" "$UNINSTALLER" "$APPS_DIR/app" > "$HOST/synced" 2>/dev/null || :; }
 echo 0 > "$HOST/n"
 set -T
 trap 'read -r n < "$HOST/n"; echo $((n+1)) > "$HOST/n"; [ "$n" != "$STOP" ] || kill -$SIGNAL -- $VICTIM$$' DEBUG
@@ -368,6 +373,9 @@ func (h *upgradeHost) between(said string) {
 			h.t.Errorf("version 2 runs at step %q\n%s", step, said)
 		}
 	}
+	if synced := h.read("synced"); step == "standing" && (!strings.Contains(synced, "V=2 ") || !strings.HasSuffix(synced, "222222")) {
+		h.t.Errorf("it stands, and what was installed may not be on the disk\n%s", said)
+	}
 	if wrong := h.never(); len(wrong) > 0 {
 		h.t.Errorf("%v\n%s", wrong, said)
 	}
@@ -450,6 +458,105 @@ func TestAUnitThatDoesNotStopIsNotCopiedOver(t *testing.T) {
 	}
 	said, _ = h.run()
 	h.mustBe(2, said)
+}
+
+// onPostgres makes the host's store a PostgreSQL one.
+func (h *upgradeHost) onPostgres(tools bool) {
+	h.write("env", "AUTOPANEL_STORE_ENGINE=postgres\nAUTOPANEL_POSTGRES_DSN=\"postgres://x\"\n", 0o600)
+	if tools {
+		h.write("tools", "", 0o600)
+	}
+}
+
+func TestAPostgreSQLStoreIsKeptOrTheUpgradeIsRefused(t *testing.T) {
+	needBash(t)
+	h := newUpgradeHost(t, "probation")
+	h.onPostgres(true)
+	said, _ := h.run()
+	h.mustBe(1, said)
+	h = newUpgradeHost(t, "")
+	h.onPostgres(false)
+	if said, ok := h.run(); ok || !strings.Contains(said, "Nothing was changed") {
+		t.Errorf("with no tools: %v\n%s", ok, said)
+	}
+	h.mustBe(1, "")
+	if said, ok := h.run("KEEP_STORE=0"); !ok {
+		t.Errorf("told to go on: %s", said)
+	}
+	h.mustBe(2, "")
+}
+
+// TestAStrandedVersionStaysDown: the store was not kept, the new version
+// changed it and failed. The old one is back and is not started, at a boot
+// neither, until its store is, or until a later release takes over. A later
+// one that fails too leaves it as it was.
+func TestAStrandedVersionStaysDown(t *testing.T) {
+	needBash(t)
+	strand := func() *upgradeHost {
+		t.Helper()
+		h := newUpgradeHost(t, "probation")
+		h.onPostgres(false)
+		said, ok := h.run("KEEP_STORE=0")
+		if ok || !strings.Contains(said, "is NOT started") {
+			t.Fatalf("%v\n%s", ok, said)
+		}
+		return h
+	}
+	down := func(h *upgradeHost, when, said string) {
+		t.Helper()
+		h.systemctl("boot")
+		h.systemctl("start", "autopanel-core")
+		if h.running() != 0 || h.installed() != 1 || !strings.HasPrefix(h.read("state/upgrade.journal"), "step=stranded\n") {
+			t.Errorf("%s: version %d runs, %d is installed, at %q\n%s", when, h.running(), h.installed(), h.read("state/upgrade.journal"), said)
+		}
+	}
+	h := strand()
+	down(h, "at first", "")
+	said, _ := h.run("KEEP_STORE=0") // the same release again
+	down(h, "after a second try", said)
+	h.write("tools", "", 0o600)
+	said, _ = h.run() // the store is kept this time, as the first try left it
+	down(h, "after a try that kept the store", said)
+	said, _ = h.run("STOP=250") // cut off
+	h.systemctl("boot")
+	if h.running() != 0 {
+		t.Errorf("version %d runs after a cut\n%s", h.running(), said)
+	}
+	h.run("ONLY_RESUME=1")
+	down(h, "after a try that was cut off", said)
+
+	h.write("new/autopanel", fmt.Sprintf(fakeAutopanel, 2, ""), 0o755) // a release that works
+	if said, ok := h.run(); !ok {
+		t.Errorf("a later release: %s", said)
+	}
+	h.mustBe(2, "")
+
+	h = strand()
+	h.write("state/autopanel.db", "1\n", 0o600) // from a backup
+	said, _ = h.run()
+	h.mustBe(1, said)
+}
+
+// TestACoreConfiguredElsewhereIsRefused: the store that would be kept has to
+// be the one the core opens.
+func TestACoreConfiguredElsewhereIsRefused(t *testing.T) {
+	needBash(t)
+	for name, spoil := range map[string]func(h *upgradeHost){
+		"another file": func(h *upgradeHost) { h.write("envfiles", "/etc/other.env (ignore_errors=no)\n", 0o600) },
+		"a file more": func(h *upgradeHost) {
+			h.write("envfiles", h.dir+"/env (ignore_errors=no)\n/x (ignore_errors=no)\n", 0o600)
+		},
+		"no file":             func(h *upgradeHost) { h.write("envfiles", "\n", 0o600) },
+		"another folder":      func(h *upgradeHost) { h.write("env", "AUTOPANEL_STATE_DIR=/x\n", 0o600) },
+		"an escaped password": func(h *upgradeHost) { h.write("env", `AUTOPANEL_POSTGRES_DSN="a\\b"`+"\n", 0o600) },
+	} {
+		h := newUpgradeHost(t, "")
+		spoil(h)
+		if said, ok := h.run(); ok || !strings.Contains(said, "nothing was changed") {
+			t.Errorf("%s: %v\n%s", name, ok, said)
+		}
+		h.mustBe(1, name)
+	}
 }
 
 func needBash(t *testing.T) {

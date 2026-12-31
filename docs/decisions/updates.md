@@ -73,6 +73,7 @@ too, and what ran is started again.
 | `standing` | decided: the new version is to be used | is finished, never taken back |
 | `taking-back` | it is being put back | is taken back again, from the same copies |
 | `restored` | all of it is back and checked | only starts what ran; nothing is copied again |
+| `stranded` | the version before is back and cannot open its store, which was not kept | stays down, until the store is restored or a later release is installed |
 
 - **Each step is on the disk before it is taken.** The installer takes back its own failure, a
   signal or a lost connection at once. After a power cut the next run of `install.sh` does.
@@ -86,6 +87,8 @@ too, and what ran is started again.
 - **Nothing is started on what is not known:** a kept copy that is missing or altered, or a store
   that cannot be put back, leaves AutoPanel stopped, says what is missing and keeps the rest for
   another try.
+- **What the decision is about is on the disk before the decision is.** The journal and the installed
+  files may be on two file systems.
 - **After the decision nothing is taken back.** The new core may have acted outside the host. One
   that answered when it was tried and then does not start is said, with where the copies are.
 - **The release's own binary asks the questions** (`--alive`, `--store-head`, `--store-keep`,
@@ -121,12 +124,19 @@ whatever stops it, the store is the one or the other. A revert undoes a script; 
 a start wrote into tables that were already there.
 
 - **The schema has to be AutoPanel's alone.** One that holds another's table, view, function or type
-  is refused before anything is stopped: putting it back would undo what they wrote since.
+  is refused before anything is stopped: putting it back would undo what they wrote since. So is one
+  whose tables somebody else's view, foreign key or publication stands on. The restore itself drops
+  no more than the tables: anything else that depends on one stops it, and nothing is changed.
+- **The store that is kept is the one the core opens:** a core whose unit reads its settings from
+  another file than the installer's, or from the unit itself, is refused.
 - **The connection's password is on no command line and in no environment:** the tools read it from
   a file of root's that is removed when they end.
 - **With no PostgreSQL client tools on the host** the installer refuses before it changes anything.
   `--without-store-checkpoint` upgrades all the same. When such an upgrade fails after it changed the
-  store, the version before is put back and left stopped, for it cannot open the store.
+  store, the version before is put back and stays down, at a boot too (`stranded`), for it cannot open
+  the store. The next run of the installer takes over with a later release, or starts the version
+  before once the store was restored from a backup.
 
 **In the code:** `store/checkpoint.go`; `TestAPostgreSQLStoreIsPutBackAsItWas`,
-`TestARestoreThatFailsPartWayLeavesTheStore`.
+`TestARestoreThatFailsPartWayLeavesTheStore`, `TestARestoreTakesNothingOfOthersWithIt`,
+`TestAStrandedVersionStaysDown`.
