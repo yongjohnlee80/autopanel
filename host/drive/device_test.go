@@ -52,7 +52,7 @@ func TestADevicesRequestIsAskedOfTheCore(t *testing.T) {
 		"a wrong secret":      {"OPTIONS", "ana", "bad", http.StatusUnauthorized, "no", 1},
 		"a very long one":     {"OPTIONS", "ana", string(make([]byte, 300)), http.StatusUnauthorized, "no", 0},
 		"a device":            {"OPTIONS", "ana", "good", http.StatusNoContent, "yes", 1},
-		"a method not served": {"PUT", "ana", "good", http.StatusMethodNotAllowed, "yes", 1},
+		"a method not served": {"LOCK", "ana", "good", http.StatusMethodNotAllowed, "yes", 1},
 	} {
 		c.asked = nil
 		w := do(g.method, DevicePath+"/v1/drive/file/1", g.user, g.secret)

@@ -138,6 +138,7 @@ type Session struct {
 // Decision: docs/decisions/drive.md#the-bounds
 type Limits struct {
 	File          int64         // the largest file
+	Ahead         int64         // what is reserved past what came of an upload that did not say its size
 	Quota         int64         // what a new drive is allowed
 	Chunk         int           // plaintext bytes a chunk
 	UploadsMember int           // uploads at once, a member
@@ -160,6 +161,7 @@ type Limits struct {
 func DefaultLimits() Limits {
 	return Limits{
 		File:          5 << 30,
+		Ahead:         64 << 20,
 		Quota:         5 << 30,
 		Chunk:         format.Chunk,
 		UploadsMember: 2,

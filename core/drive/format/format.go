@@ -172,13 +172,13 @@ func nonce(i int64) []byte {
 
 // aad is what chunk i is bound to: the format, the content, its place, and
 // whether it is the last.
-func (k sealer) aad(i int64) []byte {
+func (k sealer) aad(i int64, last bool) []byte {
 	a := make([]byte, 0, len(chunkTag)+1+8+8+1)
 	a = append(a, chunkTag...)
 	a = append(a, byte(k.shape.Format))
 	a = binary.BigEndian.AppendUint64(a, uint64(k.shape.Content))
 	a = binary.BigEndian.AppendUint64(a, uint64(i))
-	if i == k.shape.Chunks()-1 {
+	if last {
 		return append(a, 1)
 	}
 	return append(a, 0)
@@ -201,6 +201,16 @@ type Writer struct {
 	key  sealer
 	next int64 // the chunk to seal next
 	err  error // why it stopped
+
+	open *opened // of a content whose size is not known yet; nil for one whose is
+}
+
+// opened is what a Writer holds until it knows the content's size.
+type opened struct {
+	wrap  cipher.AEAD // the drive's key, for Wrap
+	key   []byte
+	ahead []byte // the byte read past the last chunk, which says that it was not the last
+	ended bool
 }
 
 // New makes a key for the content and wraps it with the drive's key. The
@@ -213,18 +223,97 @@ func New(driveKey []byte, s Shape) (w *Writer, wrapped []byte, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	// crypto/rand.Read never fails: it ends the process when the system
-	// gives no random bytes.
-	key := make([]byte, KeySize)
-	_, _ = rand.Read(key)
-	wrapped = make([]byte, nonceSize, Wrapped)
-	_, _ = rand.Read(wrapped)
-	wrapped = wrap.Seal(wrapped, wrapped[:nonceSize], key, keyAAD(s))
+	key := newKey()
 	k, err := newSealer(s, key)
 	if err != nil {
 		return nil, nil, err
 	}
-	return &Writer{key: k}, wrapped, nil
+	return &Writer{key: k}, wrapKey(wrap, key, s), nil
+}
+
+// newKey is a content's key. crypto/rand.Read never fails: it ends the process
+// when the system gives no random bytes.
+func newKey() []byte {
+	key := make([]byte, KeySize)
+	_, _ = rand.Read(key)
+	return key
+}
+
+func wrapKey(wrap cipher.AEAD, key []byte, s Shape) []byte {
+	wrapped := make([]byte, nonceSize, Wrapped)
+	_, _ = rand.Read(wrapped)
+	return wrap.Seal(wrapped, wrapped[:nonceSize], key, keyAAD(s))
+}
+
+// NewOpen is New for a content whose size is known when its bytes end: s.Size
+// is not read. What it writes is the same format: a chunk says only whether it
+// is the last, which one byte read ahead tells, and the size is bound into the
+// wrapped key, which Wrap makes at the end.
+func NewOpen(driveKey []byte, s Shape) (*Writer, error) {
+	s.Size = 0
+	if err := s.check(); err != nil {
+		return nil, err
+	}
+	wrap, err := gcm(driveKey)
+	if err != nil {
+		return nil, err
+	}
+	key := newKey()
+	k, err := newSealer(s, key)
+	return &Writer{key: k, open: &opened{wrap: wrap, key: key}}, err
+}
+
+// Size is the plaintext sealed so far of a content begun with NewOpen, and the
+// size any other was begun with.
+func (w *Writer) Size() int64 { return w.key.shape.Size }
+
+// Done reports whether the content is sealed whole.
+func (w *Writer) Done() bool {
+	if w.open != nil {
+		return w.err == nil && w.open.ended
+	}
+	return w.err == nil && w.next == w.key.shape.Chunks()
+}
+
+// Wrap is the wrapped key of a content begun with NewOpen, once it is Done and
+// is of a size a content can have.
+func (w *Writer) Wrap() ([]byte, error) {
+	if w.open == nil || !w.Done() || w.key.shape.check() != nil {
+		return nil, ErrShape
+	}
+	return wrapKey(w.open.wrap, w.open.key, w.key.shape), nil
+}
+
+// openPart is Part of a content whose size is not known yet.
+func (w *Writer) openPart(dst []byte, src io.Reader) ([]byte, error) {
+	o := w.open
+	if o.ended {
+		return nil, io.EOF
+	}
+	for n := 0; n < ChunksAPart && !o.ended; n++ {
+		at, most := len(dst), w.key.shape.Chunk
+		dst = append(slices.Grow(dst, most+Tag), o.ahead...)
+		got, err := some(src, dst[at+len(o.ahead):at+most])
+		if err != nil {
+			w.err = err
+			return nil, err
+		}
+		dst = dst[:at+len(o.ahead)+got]
+		if len(dst)-at < most {
+			o.ahead, o.ended = nil, true
+		} else {
+			var one [1]byte
+			if got, err = some(src, one[:]); err != nil {
+				w.err = err
+				return nil, err
+			}
+			o.ahead, o.ended = one[:got], got == 0
+		}
+		w.key.shape.Size += int64(len(dst) - at)
+		dst = w.key.aead.Seal(dst[:at], nonce(w.next), dst[at:], w.key.aad(w.next, o.ended))
+		w.next++
+	}
+	return dst, nil
 }
 
 // Part reads the next part's plaintext from src, seals it and appends it to
@@ -242,6 +331,9 @@ func New(driveKey []byte, s Shape) (w *Writer, wrapped []byte, err error) {
 func (w *Writer) Part(dst []byte, src io.Reader) ([]byte, error) {
 	if w.err != nil {
 		return nil, w.err
+	}
+	if w.open != nil {
+		return w.openPart(dst, src)
 	}
 	s := w.key.shape
 	n := s.Chunks()
@@ -261,7 +353,7 @@ func (w *Writer) Part(dst []byte, src io.Reader) ([]byte, error) {
 			w.err = err
 			return nil, err
 		}
-		dst = w.key.aead.Seal(dst[:at], nonce(w.next), dst[at:], w.key.aad(w.next))
+		dst = w.key.aead.Seal(dst[:at], nonce(w.next), dst[at:], w.key.aad(w.next, w.next == n-1))
 		w.next++
 	}
 	if w.next == n {
@@ -351,7 +443,7 @@ func (r *Reader) Copy(w io.Writer, src Source, from, to int64) (written int64, e
 			}
 			return written, err
 		}
-		plain, err := r.key.aead.Open(buf[:0], nonce(i), buf, r.key.aad(i))
+		plain, err := r.key.aead.Open(buf[:0], nonce(i), buf, r.key.aad(i, i == s.Chunks()-1))
 		if err != nil {
 			return written, ErrDamaged
 		}
@@ -393,6 +485,21 @@ func fill(src io.Reader, b []byte) error {
 		}
 	}
 	return nil
+}
+
+// some reads until b is full or src has ended, and answers how many it read.
+func some(src io.Reader, b []byte) (n int, err error) {
+	for n < len(b) {
+		m, err := src.Read(b[n:])
+		n += m
+		if err == io.EOF {
+			return n, nil
+		}
+		if err != nil && n < len(b) {
+			return n, err
+		}
+	}
+	return n, nil
 }
 
 // ended answers nil when src has no byte left, and errMore when it has one.
