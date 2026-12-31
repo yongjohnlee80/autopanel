@@ -153,6 +153,7 @@ func (h *host) loadMail() {
 			return
 		}
 		h.mail.status, h.mail.statusRead = st, true
+		h.offerMailWidget(st)
 		// The domains, then the mail host: its own records (its address, its
 		// SPF) are published as theirs are, and by hand without a DNS token.
 		h.mail.domainList = append([]string(nil), st.Domains...)

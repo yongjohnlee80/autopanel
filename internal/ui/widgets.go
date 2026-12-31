@@ -37,8 +37,9 @@ import (
 //
 // Decision: docs/decisions/ui.md#the-main-screen-is-tiled-widgets
 
-// barCells is how wide a widget's gauge is.
-const barCells = 16
+// barCells is how wide a widget's gauge is: beside it a figure such as
+// "256.0 MiB of 1.0 GiB" fits a third of a 120-column terminal.
+const barCells = 8
 
 // hotPercent is the share of a gauge at which it shows in the alert colour.
 const hotPercent = 85
@@ -537,7 +538,13 @@ func (h *host) poll() {
 	wantLogins := h.panelShown("logins")
 	wantCerts := h.panelShown("certList")
 	wantMail := h.shown("mailWidget") && time.Since(h.wid.mailReadAt) >= h.mailEvery
+	// The Mail widget hidden and not yet offered: whether mail is set up now,
+	// from here or by anyone else. Its queue is read only while it is shown.
+	who := h.me.User
+	wantMailState := !wantMail && !h.mailWidgetAsked && time.Since(h.mailAskedAt) >= h.mailEvery
 	var (
+		mailState                                         mail.Status
+		mailStateErr                                      error
 		metrics                                           Metrics
 		views                                             []services.View
 		ports                                             []Port
@@ -575,6 +582,9 @@ func (h *host) poll() {
 			if mailStatus, mailErr = h.client.MailStatus(ctx); mailErr == nil && mailStatus.SetUp && mailStatus.Bootstrapped != 0 {
 				mailQueued, mailAllowed, mailErr = h.client.MailQueue(ctx)
 			}
+		}
+		if wantMailState {
+			mailState, mailStateErr = h.client.MailStatus(ctx)
 		}
 		return nil
 	}, func(error) {
@@ -639,6 +649,12 @@ func (h *host) poll() {
 			}
 		}
 		h.mon.render(h)
+		if wantMailState {
+			h.mailAskedAt = now
+			if mailStateErr == nil && h.me.User == who { // a role that may not read it is not told
+				h.offerMailWidget(mailState)
+			}
+		}
 	})
 }
 

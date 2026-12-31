@@ -97,7 +97,7 @@ It opens on a sign-in dialog. The user is `root`; type the master passphrase, pr
 the two-factor code empty until you have enrolled one (below), and press Enter again. Quit or Esc
 leaves.
 
-**The main screen** is a set of tiled widgets that read the server every five seconds:
+**The main screen** is nine tiled widgets in three rows, which read the server every five seconds:
 
 | Widget | What it shows |
 | --- | --- |
@@ -108,11 +108,12 @@ leaves.
 | Ports | the sockets listening on the server |
 | Certificates | the certificate service in use, and the names it certifies |
 | Activity | the newest entries of the audit log |
-| Mail | hidden at first: whether mail is ready, what waits to leave, the DNS records not ok |
+| Mail | shown once mail is set up: whether mail is ready, what waits to leave, the DNS records not ok |
 | Newsletter | hidden at first: what the project says about AutoPanel. Samples for now; nothing is fetched |
 
-Drag a widget with Alt (Option) and the left mouse button to put it elsewhere or swap it with
-another; drag the border between two with Alt and the right button. The icons at the right of the
+Drag a widget with Alt (Option) and the left mouse button to move it in its row or swap it with
+another there; drag the border between two with Alt and the right button. The rows keep one height.
+The widgets left in a row share its width, and a row with none leaves its height to the others. The icons at the right of the
 menu bar are the dock: one per widget and per open panel, dimmed while it is hidden; a click hides
 or shows it. **View** does the same by name, hides the status bar, and puts the layout back.
 

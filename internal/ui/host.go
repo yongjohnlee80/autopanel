@@ -70,6 +70,16 @@ type host struct {
 	panelOpen map[string]bool    // the panels open, hidden or not, by key
 	lastPanel []string           // the panels open, the one opened last at the end
 	place     map[string]tilePlace
+	// activityDragged: Activity's border was moved by hand, so its size is no
+	// longer set by what is shown beside it.
+	activityDragged bool
+	// mailWidgetAsked: the Mail widget was shown by itself, or shown or hidden
+	// by hand; it is not shown by itself again.
+	mailWidgetAsked bool
+	// mailWidgetDue: mail was set up when the daemon last said.
+	mailWidgetDue bool
+	// mailAskedAt is when mail's state was last read for the hidden widget.
+	mailAskedAt time.Time
 
 	routesModel *tuidecl.ListModel // App.routes: the routes panel's rows
 	routes      []gate.RouteView   // the same rows, as the daemon gave them
