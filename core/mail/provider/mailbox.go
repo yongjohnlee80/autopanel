@@ -36,6 +36,7 @@ const (
 // browser: one that is not of the server's form, and one of another account's,
 // is ErrNoMessage.
 type Mailbox interface {
+	Address() string // the mailbox's own
 	Folders(ctx context.Context) ([]Folder, error)
 	// List is a page of messages, newest first: of a folder, or of all with
 	// folder "". query, when not "", keeps those holding its words. from is how

@@ -295,10 +295,10 @@ func (m *Module) passBox(ctx context.Context, c provider.Server, userID int64) e
 // one request. Secret is the mailbox's app password: used for that request,
 // then dropped.
 type BoxAnswer struct {
-	Status  string
-	Account string // the mail server's account id
-	Address string
-	Secret  string
+	Status  string `json:"status"`
+	Account string `json:"account,omitempty"` // the mail server's account id
+	Address string `json:"address,omitempty"`
+	Secret  string `json:"secret,omitempty"`
 }
 
 // BoxAnswer's statuses that are the mailbox's own; the caller adds those of

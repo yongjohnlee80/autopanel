@@ -41,6 +41,8 @@ func (Product) Mailbox(base, accountID, address, secret string) provider.Mailbox
 
 type mailbox struct{ base, account, address, secret string }
 
+func (m *mailbox) Address() string { return m.address }
+
 // mailboxHTTP is every mailbox's client. It has no time of its own over a whole
 // answer, since a download may take long: call bounds the calls, and the
 // caller's context a download. A redirect is not followed: it would carry the
