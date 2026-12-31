@@ -11,10 +11,12 @@ LDFLAGS := -s -w -X github.com/yongjohnlee80/autopanel/app.Version=$(VERSION) \
 GO      ?= go
 GOIMAGE ?= golang:1.26
 ARCH    ?= amd64
+# What the browser applications are built in: the site kit's Node, by its digest.
+NODEIMAGE ?= docker.io/library/node:24-bookworm-slim@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54
 DIST    := bin/autopanel-$(VERSION)-linux-$(ARCH)
 AGENT   := bin/autopanel-agent-$(VERSION)-linux-$(ARCH)
 
-.PHONY: build build-linux dist dist-agent release vet fmt fmt-check test shellcheck check clean
+.PHONY: build build-linux apps dist dist-agent release vet fmt fmt-check test shellcheck check clean
 
 build:
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o bin/autopanel ./cmd/autopanel
@@ -22,11 +24,20 @@ build:
 build-linux:
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(DIST)/autopanel ./cmd/autopanel
 
+# The browser applications' pages (apps/), tested, built and checked in a container, from the
+# lock file's packages alone and with no package's install script run. They are left in
+# apps/dist, where dist takes them from.
+apps:
+	docker run --rm -u "$$(id -u):$$(id -g)" -e HOME=/tmp -v "$(CURDIR)/apps":/apps -w /apps $(NODEIMAGE) \
+	  sh -ec 'npm ci --no-audit --no-fund; npm test; npm run build'
+
 # The release tarball install.sh downloads or runs from: binary, scripts and units side by
 # side, with the checksum install.sh verifies.
 dist: build-linux
 	install -m 0755 install.sh uninstall.sh $(DIST)/
 	install -m 0644 deploy/autopanel-core.service deploy/autopanel-gate.service deploy/autopanel-site.service deploy/autopanel-drive.service deploy/autopanel.env.example $(DIST)/
+	if [ -f apps/dist/app/index.html ]; then mkdir -p $(DIST)/apps && cp -R apps/dist/. $(DIST)/apps/; \
+	  else echo "no pages: run 'make apps' first to have them in the tarball" >&2; fi
 	tar -C bin -czf $(DIST).tar.gz $(notdir $(DIST))
 	cd bin && sha256sum $(notdir $(DIST)).tar.gz > $(notdir $(DIST)).tar.gz.sha256
 	@echo $(DIST).tar.gz
@@ -43,6 +54,7 @@ dist-agent:
 
 # Every tarball a release publishes (the release workflow runs this with VERSION set to the tag).
 release:
+	test -f apps/dist/app/index.html # make apps, first: a release has its pages
 	$(MAKE) dist ARCH=amd64
 	$(MAKE) dist ARCH=arm64
 	$(MAKE) dist-agent ARCH=amd64
