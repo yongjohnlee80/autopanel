@@ -869,6 +869,55 @@ func TestAKeyTheStoreDidNotNoteIsNoNameToTakeAgain(t *testing.T) {
 			}
 			seen[sel] = true
 		}
+		if len(sels) != 2 {
+			t.Fatalf("%s holds the keys %v: want one pair, the key the store did not note among them", d, sels)
+		}
+	}
+}
+
+// TestAStoreThatKeepsRefusingAKeysRowGrowsNoKeys: the mail server takes each
+// key and the store refuses its row, pass after pass. Each pass made a key
+// afresh under a new name, as the one before had no row: the server's keys
+// grew by one a pass. The key it holds is taken as the rotation's, and once
+// the store takes rows the pair is made whole from it.
+func TestAStoreThatKeepsRefusingAKeysRowGrowsNoKeys(t *testing.T) {
+	m, st, _, state := passFixture(t)
+	ctx := context.Background()
+	st.mu.Lock()
+	st.putHook = func(string, DKIMRow) error { return errors.New("the store does not answer") }
+	st.mu.Unlock()
+	for pass := 1; pass <= 5; pass++ {
+		m.syncAll(ctx, state)
+		for _, d := range []string{"example.net", "example.org"} {
+			if sels := keysAt(t, m, d); len(sels) != 1 {
+				t.Fatalf("after pass %d with the store refusing, %s holds the keys %v: want the one first made", pass, d, sels)
+			}
+		}
+	}
+	first := keysAt(t, m, "example.net")[0]
+	st.mu.Lock()
+	st.putHook = nil
+	st.mu.Unlock()
+	out := m.syncAll(ctx, state)
+	for _, d := range []string{"example.net", "example.org"} {
+		if saidOf(out, d+" DKIM") {
+			t.Fatalf("the pass once the store answers says of %s's keys: %v", d, out.Errors)
+		}
+		sels := keysAt(t, m, d)
+		rows, err := st.DKIM(ctx, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		letters := map[string]bool{}
+		for _, sel := range sels {
+			letters[algorithmOf(sel)] = true
+		}
+		if len(sels) != 2 || !letters["e"] || !letters["r"] || len(rows) != 2 {
+			t.Fatalf("%s once the store answers: keys %v, rows %+v; want one pair, each with its row", d, sels, rows)
+		}
+	}
+	if !slices.Contains(keysAt(t, m, "example.net"), first) {
+		t.Fatalf("the key the server took first, %s, was not the pair's", first)
 	}
 }
 

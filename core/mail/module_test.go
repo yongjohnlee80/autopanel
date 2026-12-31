@@ -28,13 +28,14 @@ type fakeStore struct {
 	domains  []string
 	owned    map[string]map[string]Owned
 	dkim     map[string]map[string]DKIMRow
-	dkimErr  error            // what DKIM answers, when set
-	domsErr  error            // what Domains answers, when set
-	stateErr func() error     // what State answers, when set and not nil
-	putOnce  error            // what the next PutDKIM answers, once
-	removed  bool             // RemoveDomain was called
-	ownErr   error            // what Owned answers, when set
-	users    map[string]int64 // the users a join may name, by name
+	dkimErr  error                       // what DKIM answers, when set
+	domsErr  error                       // what Domains answers, when set
+	stateErr func() error                // what State answers, when set and not nil
+	putOnce  error                       // what the next PutDKIM answers, once
+	putHook  func(string, DKIMRow) error // when set, what PutDKIM answers of each row first
+	removed  bool                        // RemoveDomain was called
+	ownErr   error                       // what Owned answers, when set
+	users    map[string]int64            // the users a join may name, by name
 	boxes    []Box
 	boxSeq   int // the next join's id: never given twice, as the store's are not
 	// onUserID, when set, is called as UserID is asked, before it answers: a
@@ -221,6 +222,11 @@ func (f *fakeStore) PutDKIM(_ context.Context, d string, r DKIMRow) error {
 	if err := f.putOnce; err != nil {
 		f.putOnce = nil
 		return err
+	}
+	if f.putHook != nil {
+		if err := f.putHook(d, r); err != nil {
+			return err
+		}
 	}
 	if f.dkim == nil {
 		f.dkim = map[string]map[string]DKIMRow{}

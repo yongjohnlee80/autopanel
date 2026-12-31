@@ -67,6 +67,27 @@ func algorithmOf(selector string) string {
 	return rest[6:7]
 }
 
+// ourSelector says whether sel is of selectorFor's form: "ap", a year and
+// month, an algorithm's letter, and a number when the name was taken.
+func ourSelector(sel string) bool {
+	rest, ok := strings.CutPrefix(sel, "ap")
+	if !ok || len(rest) < 7 {
+		return false
+	}
+	if _, err := strconv.ParseUint(rest[:6], 10, 32); err != nil {
+		return false
+	}
+	if !slices.ContainsFunc(algorithms, func(a dkimAlgorithm) bool { return a.suffix == rest[6:7] }) {
+		return false
+	}
+	if n := rest[7:]; n != "" {
+		if _, err := strconv.ParseUint(n, 10, 32); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 // newKey makes a private key of alg, PEM (PKCS #8).
 func newKey(alg provider.DKIMAlg) (string, error) {
 	var key any
@@ -131,9 +152,26 @@ func (m *Module) rotate(ctx context.Context, c provider.Server, domain, domainID
 	}
 	now := m.now()
 	by := map[string][]DKIMRow{}
+	rowed := map[string]bool{}
 	for _, r := range rows {
 		by[r.Step] = append(by[r.Step], r)
 		taken[r.Selector] = true
+		rowed[r.Selector] = true
+	}
+	// A key the server took whose row the store did not write: one of
+	// AutoPanel's by its name, and pending, so it has never signed. Its row
+	// is written now, as created, and it is not made again: a store that
+	// went on refusing the row would otherwise have a new key made at the
+	// server at every pass.
+	for _, k := range keys {
+		if k.DomainID != domainID || rowed[k.Selector] || k.Stage != provider.Pending || !ourSelector(k.Selector) {
+			continue
+		}
+		r := DKIMRow{Selector: k.Selector, Step: stepCreated, Since: now.Unix()}
+		if err := m.store.PutDKIM(ctx, domain, r); err != nil {
+			return nil, err
+		}
+		by[stepCreated] = append(by[stepCreated], r)
 	}
 	oldest := func(rs []DKIMRow) time.Time {
 		t := now

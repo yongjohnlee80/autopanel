@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"slices"
@@ -468,5 +469,74 @@ func TestAKeyMadeLateSettlesBeforeItsPairSigns(t *testing.T) {
 		if stage != "active" {
 			t.Fatalf("%s is %s once both have settled: %v", sel, stage, fake.Stages())
 		}
+	}
+}
+
+// TestASwitchThatStopsHalfWayEndsWithAWholePair: the store refuses the
+// second key's write as signing, in the pass that switches a new pair in.
+// The old pair is retiring and the first new key signs, while the second's
+// row still says published. The next pass made that one key the pair and
+// retired its mate, which had just begun to sign: the domain signed with one
+// algorithm until the next rotation. Now the pass makes the lacking key
+// again, and the pair it makes is the one that signs.
+func TestASwitchThatStopsHalfWayEndsWithAWholePair(t *testing.T) {
+	m, st, _, _, h, _ := newTestModule(t)
+	ctx := context.Background()
+	fake := memory.New()
+	now := time.Date(2026, 11, 14, 12, 0, 0, 0, time.UTC)
+	m.now = func() time.Time { return now }
+	h.txt = map[string][]string{}
+	zoneFor := func() []Record {
+		var z []Record
+		for sel := range fake.Stages() {
+			z = append(z, Record{Name: sel + "._domainkey.example.net", Type: "TXT", Value: "v=DKIM1; k=x; p=KEY" + sel})
+			h.txt[sel+"._domainkey.example.net"] = []string{"v=DKIM1; k=x; p=KEY" + sel}
+		}
+		return z
+	}
+	pass := func() ([]string, error) { return m.rotate(ctx, fake, "example.net", "b", zoneFor()) }
+	for _, step := range []time.Duration{0, settleBefore + time.Minute, rotateAfter + time.Hour, settleBefore + time.Minute} {
+		now = now.Add(step)
+		if step == settleBefore+time.Minute && len(fake.Stages()) == 4 { // the second pair's switch
+			signing := 0
+			st.mu.Lock()
+			st.putHook = func(_ string, r DKIMRow) error {
+				if r.Step == stepSigning {
+					if signing++; signing == 2 {
+						return errors.New("the store does not answer")
+					}
+				}
+				return nil
+			}
+			st.mu.Unlock()
+		}
+		if _, err := pass(); err != nil && len(fake.Stages()) != 4 {
+			t.Fatal(err)
+		}
+	}
+	st.mu.Lock()
+	st.putHook = nil
+	st.mu.Unlock()
+	for range 3 { // the pass after, its key settled, and one more
+		now = now.Add(settleBefore + time.Minute)
+		if _, err := pass(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := st.DKIM(ctx, "example.net")
+	if err != nil {
+		t.Fatal(err)
+	}
+	letters := map[string]int{}
+	for _, r := range rows {
+		if r.Step == stepSigning {
+			letters[algorithmOf(r.Selector)]++
+			if fake.Stages()[r.Selector] != "active" {
+				t.Fatalf("%s is signing in the store and %s at the server", r.Selector, fake.Stages()[r.Selector])
+			}
+		}
+	}
+	if letters["e"] != 1 || letters["r"] != 1 {
+		t.Fatalf("the keys signing after a switch that stopped half way: %+v; want one of each algorithm", rows)
 	}
 }
