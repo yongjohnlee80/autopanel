@@ -1,7 +1,8 @@
-# AutoPanel's serving process: it reads the sites' live pages and answers the
-# gate on a unix socket. It holds no secret and decides nothing but which file
-# a request names. The core starts it while a site exists and stops it after
-# the last one goes (docs/decisions/site.md).
+# AutoPanel's serving process: it reads the sites' live pages and the browser
+# applications' files, and answers the gate on a unix socket. It holds no
+# secret and decides nothing but which file a request names. The core starts
+# it while a site exists or an application has a host, and stops it when there
+# is neither (docs/decisions/site.md).
 #
 # Its socket's directory belongs to the gate's group (autopanel), mode 2750:
 # the gate passes through it, nobody else does, and the socket made in it
@@ -33,7 +34,7 @@ MemorySwapMax=0
 LimitNOFILE=4096
 TasksMax=64
 UMask=0077
-ReadOnlyPaths=/var/lib/autopanel-site
+ReadOnlyPaths=/var/lib/autopanel-site -/usr/local/share/autopanel
 InaccessiblePaths=-/var/lib/autopanel -/etc/autopanel -/run/autopanel-core -/var/lib/autopanel-services
 PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX

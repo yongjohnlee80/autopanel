@@ -69,6 +69,9 @@ type apiModule struct {
 	covered func(ctx context.Context, host string) (bool, error) // a registered domain covers it
 	taken   func(host string) bool                               // a route or mail holds it
 	changed func()                                               // the gate is told
+	// hosted is run once the applications' hosts were set: the serving process
+	// runs while one is named. nil: nothing to run.
+	hosted func(ctx context.Context)
 
 	mu    sync.RWMutex
 	host  string

@@ -175,8 +175,39 @@ func (h appHost) admits(ip netip.Addr) bool {
 	return h.open || allowed(h.allow, ip)
 }
 
-// serveApp serves an application's host. The applications' files are not
-// served yet: every path but the API's is 404.
+// serveAppFile passes a request for one of the application's own files (its
+// page, its scripts, its styles) to the serving process, under a path of the
+// gate's own making. They are the release's files and the same for everyone,
+// so no credential is read and none is passed on. They count against no rate
+// of the API's: a page is several files, as a site's is.
+func (a *apiServer) serveAppFile(w http.ResponseWriter, r *http.Request, kind string) {
+	h := w.Header()
+	if a.site == nil {
+		apiError(w, http.StatusNotFound, 0, "app.not_found", "not found")
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		h.Set("Allow", "GET, HEAD")
+		apiError(w, http.StatusMethodNotAllowed, 0, "app.method", "a page is read with GET")
+		return
+	}
+	for _, k := range []string{"Cache-Control", "X-Content-Type-Options", "Referrer-Policy", "Content-Security-Policy"} {
+		h.Del(k) // the serving process sets its own
+	}
+	r = r.Clone(r.Context())
+	r.URL.Path, r.URL.RawPath = appFiles+kind+r.URL.Path, ""
+	r.URL.RawQuery = ""
+	r.Header.Del("Cookie")
+	r.Header.Del("Authorization")
+	a.site.ServeHTTP(w, r)
+}
+
+// appFiles is the serving process's prefix for the applications' files
+// (core/site.AppFilesPrefix).
+const appFiles = "/.autopanel-apps/"
+
+// serveApp serves an application's host: the API's paths, the sites' held
+// documents, and for every other path the application's own files.
 func (a *apiServer) serveApp(w http.ResponseWriter, r *http.Request, app appHost) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
@@ -200,8 +231,8 @@ func (a *apiServer) serveApp(w http.ResponseWriter, r *http.Request, app appHost
 		a.serveSiteDoc(w, r, client)
 		return
 	}
-	if !strings.HasPrefix(path, "/v1/") {
-		apiError(w, http.StatusNotFound, 0, "app.not_found", "not found")
+	if path != "/v1" && !strings.HasPrefix(path, "/v1/") {
+		a.serveAppFile(w, r, app.kind)
 		return
 	}
 	// One credential a host: a token here is refused, and a token with a

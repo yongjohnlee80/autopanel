@@ -52,6 +52,8 @@ type Store interface {
 	Living(ctx context.Context) (bool, error)
 	// DeadCount is how many contents are dead.
 	DeadCount(ctx context.Context) (int64, error)
+	// DeadSince is how many have been dead since before or longer.
+	DeadSince(ctx context.Context, before int64) (int64, error)
 	// ForgetDead deletes the rows of every dead content, when they are
 	// exactly count and no content in another state has a row, with an entry
 	// of the audit log; else it changes nothing. It answers how many are
@@ -108,6 +110,12 @@ type Reads interface {
 
 	Content(id int64) (Content, bool)
 	ContentByTicket(ticket []byte) (Content, bool)
+	// Previous are the kept contents of a file that were replaced after a time,
+	// the latest first (by when, then by ID), after the one given by both (0:
+	// from the first), at most limit. PreviousOver are those beyond the latest
+	// keep of them.
+	Previous(node, since, kept, id int64, limit int) []Content
+	PreviousOver(node int64, keep int) []Content
 	// Uploads are the uploads asked for and not yet whole or dead: member's,
 	// and everyone's.
 	Uploads(member int64) (mine, all int)
