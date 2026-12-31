@@ -18,6 +18,7 @@ import (
 
 	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
 	hostdrive "github.com/yongjohnlee80/autopanel/host/drive"
+	"github.com/yongjohnlee80/autopanel/internal/budget"
 	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
 )
 
@@ -129,10 +130,10 @@ func (p driveProbe) Probe(ctx context.Context, s coredrive.Settings) error {
 // the confinement of the drive's own unit that a minute's work needs.
 func driveCheckUnit(self string) []string {
 	args := []string{"--pipe", "--wait", "--collect", "--quiet", "--service-type=exec"}
-	for _, p := range []string{"User=" + driveUser, "Group=" + driveUser, "MemoryMax=128M", "MemorySwapMax=0", "TasksMax=64", "RuntimeMaxSec=90",
+	for _, p := range append(budget.DriveCheck.Props(), "User="+driveUser, "Group="+driveUser, "TasksMax=64", "RuntimeMaxSec=90",
 		"CapabilityBoundingSet=", "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes", "PrivateDevices=yes",
 		"ProtectProc=invisible", "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6", "RestrictNamespaces=yes",
-		"InaccessiblePaths=-/var/lib/autopanel -/etc/autopanel -/run/autopanel-core -/run/autopanel-link"} {
+		"InaccessiblePaths=-/var/lib/autopanel -/etc/autopanel -/run/autopanel-core -/run/autopanel-link") {
 		args = append(args, "--property="+p)
 	}
 	return append(args, "--", self, "--drive-check")

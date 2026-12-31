@@ -28,6 +28,7 @@ func (h *Host) ArmUndo(ctx context.Context, fw sysinfo.Firewall, previous string
 	args := []string{"--unit=" + UndoUnit, "--on-active=" + strconv.Itoa(int(d/time.Second)) + "s",
 		"--timer-property=AccuracySec=1s", "--collect", "--setenv=LC_ALL=C",
 		"--description=AutoPanel: turn off a firewall enable nobody confirmed"}
+	args = append(args, bounded()...)
 	if def, err := UfwDefault(previous); err == nil && previous != "deny" {
 		args = append(args, "--property=ExecStartPost="+hostcmd.Ufw.Path()+" "+strings.Join(def, " "))
 	}

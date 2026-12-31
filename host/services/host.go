@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/services"
+	"github.com/yongjohnlee80/autopanel/internal/budget"
 	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
 )
 
@@ -159,7 +160,7 @@ func (h *Host) namespace(ctx context.Context, name string, uid int) error {
 	if namespaceUp(filepath.Join(h.runtime, strconv.Itoa(uid)), h.proc, uid) {
 		return nil
 	}
-	_, err := h.Transient(ctx, name, nil, "/usr/bin/podman", "unshare", "/usr/bin/true")
+	_, err := h.Transient(ctx, name, budget.Namespace.Props(), "/usr/bin/podman", "unshare", "/usr/bin/true")
 	return err
 }
 
@@ -314,9 +315,9 @@ func (h *Host) HasImage(ctx context.Context, name, ref string) (bool, error) {
 
 // pull runs "podman pull" as a transient unit of the stack user's own systemd,
 // and waits for it. Run as the core's own child it would count against the
-// core's memory limit, and unpacking an image takes more than the core has.
+// core's memory limit; the unit has one of its own.
 func (h *Host) pull(ctx context.Context, name, ref string) error {
-	_, err := h.Transient(ctx, name, nil, "/usr/bin/podman", "pull", "--quiet", ref)
+	_, err := h.Transient(ctx, name, budget.Pull.Props(), "/usr/bin/podman", "pull", "--quiet", ref)
 	return err
 }
 

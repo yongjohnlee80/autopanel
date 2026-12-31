@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	corefw "github.com/yongjohnlee80/autopanel/core/firewall"
+	"github.com/yongjohnlee80/autopanel/internal/budget"
 	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
 	"github.com/yongjohnlee80/autopanel/internal/sysinfo"
 )
@@ -102,8 +103,17 @@ func (h *Host) ufwSetOn() bool {
 //
 // Decision: docs/decisions/firewall.md#writes-run-outside-the-sandbox
 func Transient(tool hostcmd.Tool, args ...string) []string {
-	return append([]string{"--wait", "--pipe", "--collect", "--quiet", "--service-type=exec",
-		"--setenv=LC_ALL=C", "--description=AutoPanel: a firewall change", "--", tool.Path()}, args...)
+	out := append([]string{"--wait", "--pipe", "--collect", "--quiet", "--service-type=exec",
+		"--setenv=LC_ALL=C", "--description=AutoPanel: a firewall change"}, bounded()...)
+	return append(append(out, "--", tool.Path()), args...)
+}
+
+// bounded are the memory limits of a change's unit, as systemd-run's options.
+func bounded() (out []string) {
+	for _, p := range budget.Firewall.Props() {
+		out = append(out, "--property="+p)
+	}
+	return out
 }
 
 // change runs one manager command outside the core's sandbox. Its exit code
