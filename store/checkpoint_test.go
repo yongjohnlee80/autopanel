@@ -8,7 +8,6 @@ import (
 	"maps"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -33,7 +32,11 @@ func TestADSNIsGivenToPostgreSQLsTools(t *testing.T) {
 		"password='two\nlines'":                                                                                 "",
 		"postgres://u:p%0Aq@h/d":                                                                                "",
 	} {
-		got, err := serviceFile(dsn)
+		got := ""
+		set, err := dsnSettings(dsn)
+		if err == nil {
+			got, err = serviceFile(set)
+		}
 		if want == "" {
 			if err == nil {
 				t.Errorf("%q was read as %q", dsn, got)
@@ -119,9 +122,6 @@ func ownSchemaDSN(t *testing.T) (dsn string, admin dao.DataConn, schema string) 
 	if base == "" {
 		t.Skip("no AUTOPANEL_TEST_POSTGRES_DSN")
 	}
-	if _, err := exec.LookPath("pg_dump"); err != nil {
-		t.Skip("no pg_dump")
-	}
 	ctx := context.Background()
 	schema = "Way back"
 	u, err := url.Parse(base)
@@ -142,6 +142,15 @@ func ownSchemaDSN(t *testing.T) (dsn string, admin dao.DataConn, schema string) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { drop(); _ = admin.Close() })
+	// The tools have to be there and as new as the server. A run of the
+	// project's own checks has them.
+	err = CanCheckpoint(ctx, Config{Engine: dao.DialectPostgres, DSN: dsn})
+	if errors.Is(err, ErrNoTools) || err != nil && strings.Contains(err.Error(), "server version mismatch") {
+		if os.Getenv("CI") != "" {
+			t.Fatal(err)
+		}
+		t.Skip(err)
+	}
 	return dsn, admin, schema
 }
 
@@ -317,24 +326,12 @@ func TestARestoreThatFailsPartWayLeavesTheStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := contents(t, admin, schema)
-	real, err := exec.LookPath("pg_restore")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin, path := t.TempDir(), os.Getenv("PATH")
-	if err := os.WriteFile(filepath.Join(bin, "pg_restore"), []byte("#!/bin/sh\n"+real+` "$@" || exit
-for a; do case "$a" in --file=*) echo 'SELECT 1/0;' >> "${a#--file=}" ;; esac; done
-`), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+":"+path)
-	if err := RestoreCheckpoint(ctx, cfg, dir); err == nil || !strings.Contains(err.Error(), "division by zero") {
+	if err := restore(ctx, cfg, dir, "SELECT 1/0;\n"); err == nil || !strings.Contains(err.Error(), "division by zero") {
 		t.Fatalf("the restore = %v; want it to fail at its last line", err)
 	}
 	if !maps.Equal(before, contents(t, admin, schema)) {
 		t.Error("the store is not as it was")
 	}
-	t.Setenv("PATH", path)
 	if err := RestoreCheckpoint(ctx, cfg, dir); err != nil {
 		t.Errorf("run again: %v", err)
 	}

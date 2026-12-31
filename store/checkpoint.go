@@ -2,6 +2,7 @@ package store
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,7 +10,6 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -20,6 +20,7 @@ import (
 	"github.com/yongjohnlee80/golib/dao/postgres"
 	"github.com/yongjohnlee80/golib/dao/sqlite"
 
+	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
 	"github.com/yongjohnlee80/autopanel/sql/deployments"
 )
 
@@ -94,8 +95,8 @@ func CanCheckpoint(ctx context.Context, cfg Config) error {
 	if cfg.Engine != dao.DialectPostgres {
 		return nil
 	}
-	for _, tool := range []string{"pg_dump", "pg_restore", "psql"} {
-		if _, err := exec.LookPath(tool); err != nil {
+	for _, tool := range []hostcmd.Tool{hostcmd.PgDump, hostcmd.PgRestore, hostcmd.Psql} {
+		if _, err := hostcmd.Run(ctx, tool, "--version"); err != nil {
 			return ErrNoTools
 		}
 	}
@@ -119,13 +120,19 @@ func dump(ctx context.Context, cfg Config, dir string, more ...string) error {
 	// Tables are named and not the schema: the schema is not AutoPanel's to
 	// make again, and its owner may be another.
 	args := append([]string{"--format=custom", "--no-owner", "--table=" + quoteIdent(schema) + ".*", "--file=" + filepath.Join(dir, checkpointFile)}, more...)
-	return pgTool(ctx, cfg.DSN, dir, "pg_dump", args...)
+	return pgTool(ctx, cfg.DSN, dir, hostcmd.PgDump, args...)
 }
 
 // RestoreCheckpoint makes the PostgreSQL store at cfg the one dir holds. What
 // a newer AutoPanel added goes with the rest. It is one transaction: whatever
 // stops it, the store is as it was before the call or as it was kept.
 func RestoreCheckpoint(ctx context.Context, cfg Config, dir string) error {
+	return restore(ctx, cfg, dir, "")
+}
+
+// restore is RestoreCheckpoint with a last statement, by which a test has it
+// fail at its end.
+func restore(ctx context.Context, cfg Config, dir, last string) error {
 	file := filepath.Join(dir, checkpointFile)
 	if fi, err := os.Stat(file); err != nil || fi.Size() == 0 {
 		return fmt.Errorf("store: no checkpoint in %s", dir)
@@ -136,22 +143,22 @@ func RestoreCheckpoint(ctx context.Context, cfg Config, dir string) error {
 	}
 	defer os.RemoveAll(work)
 	kept, script := filepath.Join(work, "kept.sql"), filepath.Join(work, "script.sql")
-	if err := pgTool(ctx, cfg.DSN, dir, "pg_restore", "--no-owner", "--file="+kept, file); err != nil {
+	if err := pgTool(ctx, cfg.DSN, dir, hostcmd.PgRestore, "--no-owner", "--file="+kept, file); err != nil {
 		return err // the dump is read whole before the store is touched
 	}
 	schema, tables, err := ownSchema(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	if err := writeScript(script, kept, schema, tables); err != nil {
+	if err := writeScript(script, kept, schema, tables, last); err != nil {
 		return err
 	}
-	return pgTool(ctx, cfg.DSN, dir, "psql", "--no-psqlrc", "--quiet", "--single-transaction", "--set=ON_ERROR_STOP=1", "--output=/dev/null", "--file="+script)
+	return pgTool(ctx, cfg.DSN, dir, hostcmd.Psql, "--no-psqlrc", "--quiet", "--single-transaction", "--set=ON_ERROR_STOP=1", "--output=/dev/null", "--file="+script)
 }
 
 // writeScript writes the restore: the tables there are now dropped, then what
-// was kept.
-func writeScript(script, kept, schema string, tables []string) (err error) {
+// was kept, then last.
+func writeScript(script, kept, schema string, tables []string, last string) (err error) {
 	in, err := os.Open(kept)
 	if err != nil {
 		return err
@@ -188,6 +195,7 @@ func writeScript(script, kept, schema string, tables []string) (err error) {
 	if _, err := io.Copy(w, r); err != nil {
 		return err
 	}
+	w.WriteString(last)
 	return w.Flush()
 }
 
@@ -300,12 +308,12 @@ func quoteIdent(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`)
 // pgTool runs one of PostgreSQL's tools on the server dsn names. A command
 // line and an environment can be read by others: the connection, which holds a
 // password, is in a file of dir for as long as the tool runs.
-func pgTool(ctx context.Context, dsn, dir, name string, args ...string) error {
-	bin, err := exec.LookPath(name)
+func pgTool(ctx context.Context, dsn, dir string, tool hostcmd.Tool, args ...string) error {
+	set, err := dsnSettings(dsn)
 	if err != nil {
-		return ErrNoTools
+		return err
 	}
-	conf, err := serviceFile(dsn)
+	conf, err := serviceFile(set)
 	if err != nil {
 		return err
 	}
@@ -318,15 +326,23 @@ func pgTool(ctx context.Context, dsn, dir, name string, args ...string) error {
 	if cerr := f.Close(); err != nil || cerr != nil {
 		return errors.Join(err, cerr)
 	}
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Env = append(os.Environ(), "PGSERVICEFILE="+f.Name(), "PGSERVICE="+pgService, "LC_ALL=C")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		said := strings.TrimSpace(string(out))
+	env := []string{"PGSERVICEFILE=" + f.Name(), "PGSERVICE=" + pgService}
+	if set["host"] != "" {
+		// Debian's wrapper takes the newest tools it has only for a host that is
+		// named, and those of the host's own cluster otherwise.
+		env = append(env, "PGHOST="+set["host"])
+	}
+	var out bytes.Buffer
+	err = hostcmd.Stream(ctx, tool, dir, env, &out, &out, args...)
+	switch {
+	case errors.Is(err, hostcmd.ErrNoTool):
+		return ErrNoTools
+	case err != nil:
+		said := strings.TrimSpace(out.String())
 		if len(said) > 600 { // the end says why
 			said = "…" + strings.ToValidUTF8(said[len(said)-600:], "")
 		}
-		return fmt.Errorf("store: %s: %w: %s", name, err, said)
+		return fmt.Errorf("store: %s: %w: %s", filepath.Base(tool.Path()), err, said)
 	}
 	return nil
 }
@@ -339,13 +355,8 @@ const pgService = "autopanel"
 var libpq = []string{"host", "hostaddr", "port", "user", "password", "dbname", "passfile", "connect_timeout",
 	"sslmode", "sslrootcert", "sslcert", "sslkey", "sslpassword", "sslsni", "channel_binding", "target_session_attrs", "krbsrvname"}
 
-// serviceFile is dsn, a URL or keywords and values, as libpq's service file
-// reads it.
-func serviceFile(dsn string) (string, error) {
-	set, err := dsnSettings(dsn)
-	if err != nil {
-		return "", err
-	}
+// serviceFile is a DSN's settings as libpq's service file has them.
+func serviceFile(set map[string]string) (string, error) {
 	var b strings.Builder
 	b.WriteString("[" + pgService + "]\n")
 	for _, k := range libpq {
@@ -361,7 +372,7 @@ func serviceFile(dsn string) (string, error) {
 	return b.String(), nil
 }
 
-// dsnSettings reads a DSN. Its errors do not quote it: it holds a password.
+// dsnSettings reads a DSN, a URL or keywords and values. Its errors do not quote it: it holds a password.
 func dsnSettings(dsn string) (map[string]string, error) {
 	bad := errors.New("store: the PostgreSQL connection string could not be read")
 	set := map[string]string{}

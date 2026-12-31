@@ -34,9 +34,8 @@ func TestACoreOnProbationOnlySaysWhatItIs(t *testing.T) {
 	go func() { done <- probation(ctx, cfg, log) }()
 	until(t, "it never answered", func() bool { return hostcontrol.InUse(cfg.Socket) })
 
-	pid, version, err := alive(ctx, cfg.Socket)
-	if err != nil || pid != os.Getpid() || version != Version {
-		t.Errorf("alive = %d %q, %v; want this process and %q", pid, version, err, Version)
+	if pid, a, err := alive(ctx, cfg.Socket); err != nil || pid != os.Getpid() || a != (Alive{Version: Version, Probation: true}) {
+		t.Errorf("alive = %d %+v, %v; want this process and %q, on probation", pid, a, err, Version)
 	}
 	c, err := hostcontrol.Dial(ctx, cfg.Socket)
 	if err != nil {
@@ -80,8 +79,8 @@ func TestACoreOnProbationOnlySaysWhatItIs(t *testing.T) {
 	defer cancel()
 	go func() { done <- CoreContext(ctx, cfg, log, nil) }()
 	coreUp(t, cfg, done)
-	if pid, version, err := alive(ctx, cfg.Socket); err != nil || pid != os.Getpid() || version != Version {
-		t.Errorf("the core's alive = %d %q, %v", pid, version, err)
+	if pid, a, err := alive(ctx, cfg.Socket); err != nil || pid != os.Getpid() || a != (Alive{Version: Version}) {
+		t.Errorf("the core's alive = %d %+v, %v", pid, a, err)
 	}
 	cancel()
 	<-done
@@ -103,8 +102,8 @@ func TestAnOlderCoreAnswersWithoutItsVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	go func() { _ = srv.Run(ctx) }()
-	if pid, version, err := alive(ctx, cfg.Socket); err != nil || pid != os.Getpid() || version != "-" {
-		t.Errorf("alive = %d %q, %v", pid, version, err)
+	if pid, a, err := alive(ctx, cfg.Socket); err != nil || pid != os.Getpid() || a.Version != "-" {
+		t.Errorf("alive = %d %+v, %v", pid, a, err)
 	}
 }
 

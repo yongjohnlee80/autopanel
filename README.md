@@ -48,7 +48,8 @@ the store, and starts the new version alone to see that it answers. If it does n
 back and the version before runs again. If the installer is cut off (the power, say), AutoPanel stays
 stopped until you run it again, and that run finishes the upgrade or puts it back. Your sites are down
 for these seconds; stacks keep running. A PostgreSQL store needs `pg_dump`, `pg_restore` and `psql` on
-the host.
+the host (the package `postgresql-client`), of the server's version or later; the installer checks
+that before it changes anything.
 
 **Upgrading from v0.1.4 or earlier** moves the one `autopanel` service to the two described in
 [How it runs](#how-it-runs). The sites are down for the few seconds between the old service

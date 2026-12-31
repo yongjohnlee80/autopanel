@@ -109,6 +109,11 @@ refused by one name, `sys.on_probation`. It settles nothing that was left half d
 starts no unit, and gives the gate no socket to ask on. It never becomes the working core: it is
 stopped, and the core's own unit is started.
 
+- **The trial cannot become a working core.** The core's drop-ins are copied in their order, with the
+  installer's own after them, and what systemd would then start is read before it is started: one that
+  is for every service may still change it, and then nothing is started. The answer has to say that it
+  is on probation, too.
+
 **Why:** the store is all of AutoPanel that a start changes, as long as the start reaches nothing
 else. A core that had published a DNS record or removed a file from the bucket could not be taken
 back by putting back a store.
@@ -128,10 +133,11 @@ a start wrote into tables that were already there.
   whose tables somebody else's view, foreign key or publication stands on. The restore itself drops
   no more than the tables: anything else that depends on one stops it, and nothing is changed.
 - **The store that is kept is the one the core opens:** a core whose unit reads its settings from
-  another file than the installer's, or from the unit itself, is refused.
+  another file than the installer's, or from the unit itself, or whose state is in another folder,
+  is refused.
 - **The connection's password is on no command line and in no environment:** the tools read it from
   a file of root's that is removed when they end.
-- **With no PostgreSQL client tools on the host** the installer refuses before it changes anything.
+- **With no PostgreSQL client tools on the host,** or with some older than the server, the installer refuses before it changes anything.
   `--without-store-checkpoint` upgrades all the same. When such an upgrade fails after it changed the
   store, the version before is put back and stays down, at a boot too (`stranded`), for it cannot open
   the store. The next run of the installer takes over with a later release, or starts the version
@@ -139,4 +145,4 @@ a start wrote into tables that were already there.
 
 **In the code:** `store/checkpoint.go`; `TestAPostgreSQLStoreIsPutBackAsItWas`,
 `TestARestoreThatFailsPartWayLeavesTheStore`, `TestARestoreTakesNothingOfOthersWithIt`,
-`TestAStrandedVersionStaysDown`.
+`TestAStrandedVersionStaysDown`, `TestADropInCannotMakeTheTrialAWorkingCore`.

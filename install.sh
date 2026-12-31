@@ -275,9 +275,10 @@ tool() {
   )
 }
 
-# answered <version> <unit> <seconds> waits until the unit's own process is the
-# one that answers on the control socket, as that version. A core from before
-# it could say its version answers "-", which is taken for the one put back.
+# answered <version> <unit> <seconds> <in-use|probation> [old] waits until the
+# unit's own process is the one that answers on the control socket, as that
+# version and in that part. A core from before it could say its version
+# answers "-", which is taken for the one put back (old).
 answered() {
   waited=0
   while [ "$waited" -lt "$3" ]; do
@@ -286,8 +287,8 @@ answered() {
     said=$(tool --alive 2>/dev/null)
     if [ -n "$said" ] && [ "${said%% *}" = "$pid" ]; then
       case "${said#* }" in
-        "$1") return 0 ;;
-        -) [ "${4:-}" != old ] || return 0 ;;
+        "$1 $4") return 0 ;;
+        "- in-use") [ "${5:-}" != old ] || return 0 ;;
         *) return 1 ;;
       esac
     fi
@@ -453,7 +454,7 @@ start_old() {
   if [ -z "$ran" ]; then
     forget_upgrade
     warn "the upgrade to $to was taken back: $from is installed. It was not running before, and is not started"
-  elif answered "$from" autopanel-core 90 old && gate_up; then
+  elif answered "$from" autopanel-core 90 in-use old && gate_up; then
     forget_upgrade
     warn "the upgrade to $to was taken back: $from runs again, with the store as it was"
   else
@@ -476,7 +477,7 @@ stand() {
   fence_down || { warn "$FENCE could not be removed; run this again to finish the upgrade"; exit 1; }
   systemctl enable autopanel-core >/dev/null 2>&1
   systemctl restart autopanel-core
-  if ! { answered "$(upgrade_log to)" autopanel-core 90 && gate_up; }; then
+  if ! { answered "$(upgrade_log to)" autopanel-core 90 in-use && gate_up; }; then
     systemctl --no-pager status autopanel-core autopanel-gate
     warn "AutoPanel $(upgrade_log to) answered when it was tried, was made to stand, and did not start: see journalctl -u autopanel-core -u autopanel-gate"
     warn "it is not put back, for it may have acted since. What ran before is in $KEPT. Run this again to try it once more"
@@ -550,6 +551,28 @@ resume() {
   esac
 }
 
+# runs <unit> <mode>: all that systemd starts for the unit is the installed
+# binary in that mode, as root.
+runs() {
+  shown=$(systemctl show -p ExecStart --value "$1" 2>/dev/null)
+  [ "$(printf '%s\n' "$shown" | grep -c 'argv\[\]=')" -eq 1 ] || return 1
+  case "$shown" in *"argv[]=$PREFIX_BIN/autopanel $2 ;"*) ;; *) return 1 ;; esac
+  case "$(systemctl show -p User --value "$1" 2>/dev/null)" in ""|root) ;; *) return 1 ;; esac
+}
+# same_store <unit>: the unit's core opens the store that $ENV_FILE and
+# $STATE_DIR name, which is the one that is kept, and answers where it is
+# asked. A backslash is refused for systemd reads one as more than itself.
+same_store() {
+  [ "$(systemctl show -p EnvironmentFiles --value "$1")" = "$ENV_FILE (ignore_errors=no)" ] &&
+    [ "$(systemctl show -p StateDirectory --value "$1")" = "${STATE_DIR##*/}" ] || return 1
+  case "$(systemctl show -p RuntimeDirectory --value "$1")" in "autopanel-core "*) ;; *) return 1 ;; esac
+  for p in RootDirectory RootImage BindPaths BindReadOnlyPaths TemporaryFileSystem PassEnvironment UnsetEnvironment; do
+    [ -z "$(systemctl show -p "$p" --value "$1")" ] || return 1
+  done
+  ! systemctl show -p Environment --value "$1" | grep -qE '(AUTOPANEL_(STORE_ENGINE|POSTGRES_DSN|STATE_DIR|SOCKET)|(STATE|RUNTIME)_DIRECTORY)=' &&
+    ! grep -qE '^[[:space:]]*((AUTOPANEL_STATE_DIR|STATE_DIRECTORY|RUNTIME_DIRECTORY)=|AUTOPANEL_(STORE_ENGINE|POSTGRES_DSN|SOCKET)=.*\\)' "$ENV_FILE"
+}
+
 # can_upgrade refuses, before anything is changed, a host whose units or whose
 # store this could not put back. It sets STORE and NEEDS.
 can_upgrade() {
@@ -557,25 +580,14 @@ can_upgrade() {
     [ "$(systemctl show -p NeedDaemonReload --value "$u" 2>/dev/null)" != yes ] ||
       die "$u was edited and systemd has not read it: run systemctl daemon-reload first; nothing was changed"
   done
-  case "$(systemctl show -p ExecStart --value autopanel-core 2>/dev/null)" in
-    *"argv[]=$PREFIX_BIN/autopanel --core ;"*) ;;
-    *) die "autopanel-core.service does not run $PREFIX_BIN/autopanel --core: it was set up otherwise, and this cannot upgrade it; nothing was changed" ;;
-  esac
-  case "$(systemctl show -p User --value autopanel-core 2>/dev/null)" in
-    ""|root) ;;
-    *) die "autopanel-core.service runs as another user than root: it was set up otherwise, and this cannot upgrade it; nothing was changed" ;;
-  esac
+  runs autopanel-core --core ||
+    die "autopanel-core.service does not run $PREFIX_BIN/autopanel --core as root: it was set up otherwise, and this cannot upgrade it; nothing was changed"
+  same_store autopanel-core ||
+    die "the core's unit or $ENV_FILE sets the store in a way this cannot follow: AUTOPANEL_STORE_ENGINE and AUTOPANEL_POSTGRES_DSN belong in $ENV_FILE, and the state in $STATE_DIR; nothing was changed"
   STORE=$(env_value AUTOPANEL_STORE_ENGINE)
   STORE=${STORE:-sqlite}
   NEEDS=""
   why=""
-  # The store is the one $ENV_FILE names, unless the unit is told otherwise.
-  # A backslash is refused for systemd reads one as more than itself.
-  if systemctl show -p Environment --value autopanel-core | grep -qE 'AUTOPANEL_(STORE_ENGINE|POSTGRES_DSN|STATE_DIR|SOCKET)=' ||
-    [ "$(systemctl show -p EnvironmentFiles --value autopanel-core)" != "$ENV_FILE (ignore_errors=no)" ] ||
-    grep -qE '^[[:space:]]*AUTOPANEL_(STATE_DIR=|(STORE_ENGINE|POSTGRES_DSN|SOCKET)=.*\\)' "$ENV_FILE"; then
-    die "the core's unit or $ENV_FILE sets the store in a way this cannot follow: AUTOPANEL_STORE_ENGINE and AUTOPANEL_POSTGRES_DSN belong in $ENV_FILE, and the state in $STATE_DIR; nothing was changed"
-  fi
   if [ "$STORE" = postgres ]; then
     code=0
     said=$(tool --store-can-keep 2>&1) || code=$?
@@ -595,18 +607,29 @@ can_upgrade() {
 }
 
 # start_probation starts the new core as its own unit would, drop-ins and all,
-# in a unit that a boot forgets and the fence does not name.
+# in a unit that a boot forgets and the fence does not name. The drop-ins keep
+# their order, which their names no longer decide, and the last word is this
+# script's. One that is for every service is not copied and may still have it:
+# so what systemd would start is read before it is started.
 start_probation() {
   extra=$(systemctl show -p DropInPaths --value autopanel-core)
   forget_probation
-  install -d -m 0755 "$RUN_UNITS/$PROBATION.service.d" && cp "$CORE_UNIT" "$RUN_UNITS/$PROBATION.service" || return 1
+  d=$RUN_UNITS/$PROBATION.service.d
+  install -d -m 0755 "$d" && cp "$CORE_UNIT" "$RUN_UNITS/$PROBATION.service" || return 1
+  n=100
   for f in $extra; do
     case "$f" in */fence.conf) continue ;; esac
-    cp "$f" "$RUN_UNITS/$PROBATION.service.d/" || return 1
+    cp "$f" "$d/$n-${f##*/}" || return 1
+    n=$((n + 1))
   done
   printf '[Unit]\nDescription=AutoPanel, a new version being tried by install.sh\n[Service]\nExecStart=\nExecStart=%s --probation\nRestart=no\n' \
-    "$PREFIX_BIN/autopanel" > "$RUN_UNITS/$PROBATION.service.d/zzz-probation.conf" || return 1
-  systemctl daemon-reload && systemctl start "$PROBATION"
+    "$PREFIX_BIN/autopanel" > "$d/zzz-probation.conf" || return 1
+  systemctl daemon-reload || return 1
+  if ! { runs "$PROBATION" --probation && same_store "$PROBATION" && [ "$(systemctl show -p Restart --value "$PROBATION")" = no ]; }; then
+    warn "a drop-in for the core or for every service would run something else than the trial, which was not started: $(systemctl show -p DropInPaths --value "$PROBATION")"
+    return 1
+  fi
+  systemctl start "$PROBATION"
 }
 
 upgrade() {
@@ -636,10 +659,10 @@ upgrade() {
   info "kept what is installed, and its store, in $KEPT"
   step probation
   install_files
-  start_probation || true
+  start_probation || die "the new AutoPanel could not be tried"
   # A large store takes a while to bring up to date: it is given an hour as
   # long as it runs, and one that has stopped is not waited for.
-  if ! answered "$to" "$PROBATION" 3600; then
+  if ! answered "$to" "$PROBATION" 3600 probation; then
     journalctl -u "$PROBATION" -n 15 --no-pager -o cat >&2 2>/dev/null || true
     die "the new AutoPanel did not answer as $to"
   fi

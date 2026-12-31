@@ -199,9 +199,13 @@ func upgradeAnswer(cfg Config, args []string, stdout io.Writer) error {
 	defer cancel()
 	switch args[0] {
 	case "--alive":
-		pid, version, err := alive(ctx, cfg.Socket)
+		pid, a, err := alive(ctx, cfg.Socket)
 		if err == nil {
-			fmt.Fprintln(stdout, pid, version)
+			as := "in-use"
+			if a.Probation {
+				as = "probation"
+			}
+			fmt.Fprintln(stdout, pid, a.Version, as)
 		}
 		return err
 	case "--store-head":
@@ -222,26 +226,22 @@ func upgradeAnswer(cfg Config, args []string, stdout io.Writer) error {
 	return store.RestoreCheckpoint(ctx, storeConfig(cfg), args[1])
 }
 
-// alive answers which process holds the control socket and the version it
-// says it is. "-" is a core from before it could say: it answered, and not
-// what it is.
-func alive(ctx context.Context, socket string) (pid int, version string, err error) {
+// alive answers which process holds the control socket and what it says it
+// is. The version "-" is a core from before it could say: it answered, and
+// not what it is.
+func alive(ctx context.Context, socket string) (pid int, a Alive, err error) {
 	if pid, err = hostcontrol.ServerPID(ctx, socket); err != nil {
-		return 0, "", err
+		return 0, a, err
 	}
 	c, err := hostcontrol.Dial(ctx, socket)
 	if err != nil {
-		return 0, "", err
+		return 0, a, err
 	}
 	defer c.Close()
-	var a Alive
 	err = c.Call(ctx, "sys.alive", nil, &a)
 	var refused *rpc.Error
 	if errors.As(err, &refused) && refused.Code == rpc.CodeMethodNotFound {
-		return pid, "-", nil
+		return pid, Alive{Version: "-"}, nil
 	}
-	if err != nil {
-		return 0, "", err
-	}
-	return pid, a.Version, nil
+	return pid, a, err
 }

@@ -20,6 +20,12 @@ import (
 
 const fakeSystemctl = `#!/bin/bash
 s=$HOST/systemd; mkdir -p "$s"
+says() { # <unit> <setting> <default>: the last one in the unit's drop-ins, by name, and in those for every service
+  d=$HOST/etc/$1.service.d; [ "$1" != autopanel-probation ] || d=$HOST/run/$1.service.d
+  v=$3; while read -r _ f; do x=$(grep -h "^$2=." "$f" | tail -n 1); [ -z "$x" ] || v=${x#*=}
+  done < <(for f in "$d"/*.conf "$HOST"/every/*.conf; do [ ! -f "$f" ] || echo "${f##*/} $f"; done | LC_ALL=C sort)
+  echo "$v"
+}
 stop() { rm -f "$s/$1.active" "$s/$1.pid"; }
 start() { # as systemd: a unit whose condition does not hold is not started, and that is no error
   [ ! -e "$HOST/etc/$1.service.d/fence.conf" ] || [ ! -e "$HOST/state/upgrade.fence" ] || return 0
@@ -30,7 +36,7 @@ start() { # as systemd: a unit whose condition does not hold is not started, and
     autopanel-gate) [ -e "$s/autopanel-core.active" ] || return 1; touch "$s/$1.active"; return 0 ;;
     autopanel-site|autopanel-drive) touch "$s/$1.active"; return 0 ;;
   esac
-  mode=--core; ! grep -qs -- --probation "$d/zzz-probation.conf" || mode=--probation
+  mode=$(says "$1" ExecStart "$HOST/bin/autopanel --core"); mode=${mode#* }
   other=autopanel-probation; [ "$1" = autopanel-core ] || other=autopanel-core
   [ ! -e "$s/$other.active" ] || { echo "$1 started beside $other" >> "$HOST/wrong"; }
   echo $((RANDOM + 1000)) > "$s/$1.pid"
@@ -51,7 +57,10 @@ case "$cmd" in
     case "$p" in
       ActiveState) if [ -e "$s/$u.active" ]; then echo active; else echo inactive; fi ;;
       MainPID) cat "$s/$u.pid" 2>/dev/null || echo 0 ;;
-      ExecStart) echo "{ path=$HOST/bin/autopanel ; argv[]=$HOST/bin/autopanel --core ; ignore_errors=no }" ;;
+      ExecStart) echo "{ path=$HOST/bin/autopanel ; argv[]=$(says "$u" ExecStart "$HOST/bin/autopanel --core") ; ignore_errors=no }" ;;
+      StateDirectory) says "$u" StateDirectory state ;;
+      RuntimeDirectory) says "$u" RuntimeDirectory "autopanel-core autopanel-link" ;;
+      Restart|BindPaths|User) says "$u" "$p" "" ;;
       EnvironmentFiles) cat "$HOST/envfiles" 2>/dev/null || echo "$HOST/env (ignore_errors=no)" ;;
       DropInPaths) ls "$HOST/etc/autopanel-core.service.d/"* 2>/dev/null ;;
     esac ;;
@@ -76,7 +85,8 @@ case "$1" in
     for u in probation core; do
       if [ -e "$HOST/systemd/autopanel-$u.active" ]; then
         v=$("$HOST/bin/autopanel" --says)
-        echo "$(cat "$HOST/systemd/autopanel-$u.pid") $v"; exit 0
+        part=in-use; [ $u = core ] || part=probation
+        echo "$(cat "$HOST/systemd/autopanel-$u.pid") $v $part"; exit 0
       fi
     done; exit 1 ;;
   --store-can-keep) [ -e "$HOST/tools" ] || exit 3 ;;
@@ -546,6 +556,15 @@ func TestACoreConfiguredElsewhereIsRefused(t *testing.T) {
 		"a file more": func(h *upgradeHost) {
 			h.write("envfiles", h.dir+"/env (ignore_errors=no)\n/x (ignore_errors=no)\n", 0o600)
 		},
+		"another state folder": func(h *upgradeHost) {
+			h.write("etc/autopanel-core.service.d/moved.conf", "[Service]\nStateDirectory=elsewhere\n", 0o644)
+		},
+		"a folder over it": func(h *upgradeHost) {
+			h.write("etc/autopanel-core.service.d/bind.conf", "[Service]\nBindPaths=/x:/var/lib/autopanel\n", 0o644)
+		},
+		"another command": func(h *upgradeHost) {
+			h.write("etc/autopanel-core.service.d/zzzz.conf", "[Service]\nExecStart="+h.dir+"/bin/autopanel --core --more\n", 0o644)
+		},
 		"no file":             func(h *upgradeHost) { h.write("envfiles", "\n", 0o600) },
 		"another folder":      func(h *upgradeHost) { h.write("env", "AUTOPANEL_STATE_DIR=/x\n", 0o600) },
 		"an escaped password": func(h *upgradeHost) { h.write("env", `AUTOPANEL_POSTGRES_DSN="a\\b"`+"\n", 0o600) },
@@ -557,6 +576,28 @@ func TestACoreConfiguredElsewhereIsRefused(t *testing.T) {
 		}
 		h.mustBe(1, name)
 	}
+}
+
+// TestADropInCannotMakeTheTrialAWorkingCore: one of the core's, whatever its
+// name, comes before the installer's own last word; one for every service may
+// come after it, and then nothing is started.
+func TestADropInCannotMakeTheTrialAWorkingCore(t *testing.T) {
+	needBash(t)
+	h := newUpgradeHost(t, "")
+	core := "[Service]\nExecStart=\nExecStart=" + h.dir + "/bin/autopanel --core\nRestart=always\n"
+	h.write("etc/autopanel-core.service.d/zzzz-mine.conf", core, 0o644)
+	if said, ok := h.run(); !ok {
+		t.Errorf("a drop-in of the core's: %s", said)
+	}
+	h.mustBe(2, "")
+
+	h = newUpgradeHost(t, "")
+	h.write("every/zzzz-all.conf", strings.ReplaceAll(core, core[strings.Index(core, "ExecStart=/"):], "ExecStart="+h.dir+"/bin/autopanel --core\n"), 0o644)
+	said, ok := h.run()
+	if ok || !strings.Contains(said, "which was not started") {
+		t.Errorf("a drop-in for every service: %v\n%s", ok, said)
+	}
+	h.mustBe(1, said) // nor did the new version act: mustBe looks
 }
 
 func needBash(t *testing.T) {
