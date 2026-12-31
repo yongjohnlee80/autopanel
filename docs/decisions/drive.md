@@ -269,7 +269,10 @@ there: what is changed is what the path leads to then, and a refusal leaves ever
 - **A condition is about the path it names.** `If-Match` and `If-None-Match` are the request's own path's. An `If`
   header's list is that of the path before it: the request's, the destination, or another. A path that leads
   nowhere, or to another host, is as one where nothing is.
-- **A condition that can't be read is refused,** never passed over: a client that asked for one must not get a
+- **`If-Unmodified-Since` is compared with when the thing was last changed,** in the same transaction, when no
+  `If-Match` is there. What is gone does not hold it.
+- **A `DELETE` with `Depth: 0` does not trash a folder** (`412`): it is not about what is in it.
+- **A condition that can't be read, or has nothing in it, is refused,** never passed over: a client that asked for one must not get a
   change made without it. No lock is ever held, so a list with a lock's token does not hold.
 - **A folder has no mark of its own.** Only "it is there" and "it is not there" can be asked of one.
 - **A new name is kept with its accents composed,** as the page and most clients write it.
@@ -299,8 +302,12 @@ ticket, since the request that asks is the one that sends. The path is walked at
   nothing.
 
 **A client's litter is taken and thrown away:** `.DS_Store`, `._*`, `.Spotlight-V100`, `.Trashes`, `.fseventsd`,
-`Thumbs.db`, `desktop.ini`, `~$*`. A `PUT` of one is answered as done, for some clients fail the whole save otherwise. None
-is ever there, and a listing leaves out one that the page put in a folder.
+`Thumbs.db`, `desktop.ini`, `~$*`. A `PUT` of such a file is answered as done, for some clients fail the whole save
+otherwise. None is there afterwards, and a listing leaves out one that the page put in a folder.
+
+- **Three are folders a Mac makes for itself** (`.Spotlight-V100`, `.Trashes`, `.fseventsd`), and all that is sent into one is
+  litter too. **The others are files.** A folder of such a name, which the page can make, is a folder like any other: it is
+  listed, and what is sent into it is kept. A device can't make one (`403`), since it would seem to be saved and not be.
 
 **In the code:** `core/drive/pathput.go`, `core/drive/format` (`NewOpen`), `host/drive/put.go`, `app/driveask.go`
 (`Put`, `Grow`, `Commit`), their tests.

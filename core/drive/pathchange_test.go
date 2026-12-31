@@ -118,22 +118,22 @@ func TestAPathIsPutInTheTrash(t *testing.T) {
 		by := drive.Credential{Device: w.ID}
 		for path, want := range map[string]error{"": drive.ErrNotYours, "My files": drive.ErrNotYours, "Shared with me/bob": drive.ErrNotYours, "Shared with me/bob/Give": drive.ErrNotYours,
 			"Shared with me/bob/Give/g": drive.ErrNotYours, "My files/none": drive.ErrNotFound} {
-			if err := r.d.TrashAt(r.ctx, ann, by, names(path), drive.Conditions{}); !errors.Is(err, want) {
+			if err := r.d.TrashAt(r.ctx, ann, by, names(path), false, drive.Conditions{}); !errors.Is(err, want) {
 				t.Errorf("%q: %v, want %v", path, err, want)
 			}
 		}
-		if err := r.d.TrashAt(r.ctx, ann, drive.Credential{Device: ro.ID}, names("My files/b"), drive.Conditions{}); !errors.Is(err, drive.ErrNotYours) {
+		if err := r.d.TrashAt(r.ctx, ann, drive.Credential{Device: ro.ID}, names("My files/b"), false, drive.Conditions{}); !errors.Is(err, drive.ErrNotYours) {
 			t.Errorf("a device that reads: %v", err)
 		}
-		if err := r.d.TrashAt(r.ctx, ann, drive.Credential{Device: bound.ID}, nil, drive.Conditions{}); !errors.Is(err, drive.ErrNotYours) {
+		if err := r.d.TrashAt(r.ctx, ann, drive.Credential{Device: bound.ID}, nil, false, drive.Conditions{}); !errors.Is(err, drive.ErrNotYours) {
 			t.Errorf("a device's own root: %v", err)
 		}
-		r.must(r.d.TrashAt(r.ctx, ann, drive.Credential{Device: bound.ID}, names("a"), drive.Conditions{}))
-		r.must(r.d.TrashAt(r.ctx, ann, by, names("My files/Docs"), drive.Conditions{}))
+		r.must(r.d.TrashAt(r.ctx, ann, drive.Credential{Device: bound.ID}, names("a"), false, drive.Conditions{}))
+		r.must(r.d.TrashAt(r.ctx, ann, by, names("My files/Docs"), false, drive.Conditions{}))
 		if got := r.tree("ann"); got != "b #Docs #a" && got != "b #a #Docs" {
 			t.Errorf("ann's: %s", got)
 		}
-		if err := r.d.TrashAt(r.ctx, ann, drive.Credential{Device: bound.ID}, names("a"), drive.Conditions{}); !errors.Is(err, drive.ErrNotFound) {
+		if err := r.d.TrashAt(r.ctx, ann, drive.Credential{Device: bound.ID}, names("a"), false, drive.Conditions{}); !errors.Is(err, drive.ErrNotFound) {
 			t.Errorf("a device whose folder is in the trash: %v", err)
 		}
 	})
@@ -227,6 +227,10 @@ func TestAConditionIsOfItsOwnPath(t *testing.T) {
 			"that another isn't there":   {drive.Conditions{Must: []drive.Marks{{Path: names("My files/no"), NoneAny: true}}}, true},
 			"a mark where nothing is":    {drive.Conditions{Must: []drive.Marks{{Path: names("My files/no"), Match: []int64{mx}}}}, false},
 			"that it is not this one":    {drive.Conditions{Must: []drive.Marks{{Path: px, None: []int64{mx}}}}, false},
+			"that it did not change":     {drive.Conditions{Must: []drive.Marks{{Path: px, Until: start}}}, true},
+			"that it is older":           {drive.Conditions{Must: []drive.Marks{{Path: px, Until: start - 1}}}, false},
+			"the age of what is gone":    {drive.Conditions{Must: []drive.Marks{{Path: names("My files/no"), Until: start}}}, false},
+			"the age of what has none":   {drive.Conditions{Must: []drive.Marks{{Path: names("My files"), Until: 1}}}, true},
 			"that it is not another one": {drive.Conditions{Must: []drive.Marks{{Path: px, None: []int64{my}}}}, true},
 		} {
 			// a change that changes nothing: x keeps its path
@@ -234,10 +238,13 @@ func TestAConditionIsOfItsOwnPath(t *testing.T) {
 				t.Errorf("%s: %v", what, err)
 			}
 			if !c.hold {
-				if err := r.d.TrashAt(r.ctx, ann, by, px, c.c); !errors.Is(err, drive.ErrCondition) {
+				if err := r.d.TrashAt(r.ctx, ann, by, px, false, c.c); !errors.Is(err, drive.ErrCondition) {
 					t.Errorf("%s, to the trash: %v", what, err)
 				}
 			}
+		}
+		if err := r.d.TrashAt(r.ctx, ann, by, names("My files/A"), true, drive.Conditions{}); !errors.Is(err, drive.ErrCondition) {
+			t.Errorf("a folder without what is in it: %v", err)
 		}
 		if got := r.tree("ann"); got != "A/ x y" {
 			t.Errorf("a condition that did not hold changed something: %s", got)

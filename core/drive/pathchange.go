@@ -32,6 +32,7 @@ type Marks struct {
 	Any     bool    // it is there, whatever it is
 	None    []int64 // it is none of these
 	NoneAny bool    // it is not there
+	Until   int64   // it is there, and was last changed no later: 0 asks nothing. What has no such time is as it was
 }
 
 // Conditions are what must hold for a request to be done: every one of Must,
@@ -52,6 +53,8 @@ func (d *Drive) hold(r Reads, who int64, by Credential, c Conditions) error {
 		}
 		switch {
 		case m.Any && !there, m.NoneAny && there:
+			return false
+		case m.Until != 0 && (!there || w.node && w.at.node().Changed > m.Until):
 			return false
 		case len(m.Match) > 0 && (mark == 0 || !slices.Contains(m.Match, mark)):
 			return false
@@ -173,8 +176,9 @@ func (d *Drive) MakeAt(ctx context.Context, who int64, by Credential, path []str
 }
 
 // TrashAt puts what is at a path in the trash, a folder with what is under it.
-// It is its owner's alone to do, as in the page.
-func (d *Drive) TrashAt(ctx context.Context, who int64, by Credential, path []string, c Conditions) error {
+// It is its owner's alone to do, as in the page. With alone it is asked of one
+// thing, and a folder is refused: the request is not about what is in it.
+func (d *Drive) TrashAt(ctx context.Context, who int64, by Credential, path []string, alone bool, c Conditions) error {
 	return d.atPath(ctx, who, by, path, func(tx Tx, owner int64) error {
 		w, err := d.changed(tx, who, by, path)
 		if err != nil {
@@ -190,6 +194,9 @@ func (d *Drive) TrashAt(ctx context.Context, who int64, by Credential, path []st
 			return ErrNotYours
 		}
 		n := w.at.node()
+		if alone && n.IsFolder() {
+			return ErrCondition
+		}
 		n.Trashed, n.Changed = d.at(), d.at()
 		tx.SetNode(n)
 		return nil

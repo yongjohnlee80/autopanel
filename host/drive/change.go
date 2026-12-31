@@ -37,6 +37,7 @@ type (
 		Path      []string   `json:"path"`
 		To        []string   `json:"to,omitempty"`        // of a move
 		Overwrite bool       `json:"overwrite,omitempty"` // of a move
+		Alone     bool       `json:"alone,omitempty"`     // to the trash: not with what is in it
 		If        Conditions `json:"if,omitzero"`
 	}
 	// Conditions are what must hold: all of Must, and one of Either when
@@ -53,6 +54,7 @@ type (
 		Any     bool     `json:"any,omitempty"`
 		None    []int64  `json:"none,omitempty"`
 		NoneAny bool     `json:"none_any,omitempty"`
+		Until   int64    `json:"until,omitempty"` // it is there, and was last changed no later
 	}
 	// Changed is a change that was made. Made is whether nothing was there
 	// before.
@@ -106,14 +108,16 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, who DeviceAsk, p
 		case slices.Equal(to, path):
 			refuse(w, http.StatusForbidden, "drive.same", "that is where it is")
 			return
-		case slices.ContainsFunc(to, isLitter):
+		case littered(to):
 			refuse(w, http.StatusForbidden, "drive.litter", "nothing of that name is kept")
 			return
 		}
 		q.To = to
 	}
-	// Each is about the whole of what is there, which is what none means too.
-	if q.Do != ChangeMake && depth != "" && !strings.EqualFold(depth, "infinity") && !(q.Do == ChangeTrash && depth == "0") {
+	// Each is about the whole of what is there, which is what none means too. For a
+	// file 0 says the same, and a folder is not trashed by it.
+	q.Alone = q.Do == ChangeTrash && depth == "0"
+	if q.Do != ChangeMake && depth != "" && !strings.EqualFold(depth, "infinity") && !q.Alone {
 		bad("Depth is infinity here")
 		return
 	}
@@ -124,6 +128,10 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, who DeviceAsk, p
 	}
 	done, st, err := s.core.Change(r.Context(), q)
 	if err != nil || st != OK {
+		if err == nil && st == NotFound && q.Do == ChangeTrash && isLitter(path[len(path)-1]) {
+			w.WriteHeader(http.StatusNoContent) // it was said to be saved, and thrown away
+			return
+		}
 		if st == Taken && q.Do != ChangeMake {
 			st = InTheWay
 		}
@@ -206,26 +214,34 @@ func plainHost(h string) string {
 	return strings.TrimSuffix(strings.TrimSuffix(h, ":443"), ":80")
 }
 
-// conditions reads If-Match, If-None-Match and If. ok is false for what can't be
+// conditions reads If-Match, If-None-Match, If-Unmodified-Since and If. ok is
+// false for one that is there with nothing in it, for what can't be
 // read, and for more than a request may ask: a condition that is not
 // understood is never one that holds.
 func conditions(r *http.Request, path, to []string) (c Conditions, ok bool) {
 	var own Marks
-	if h := strings.Join(r.Header.Values("If-Match"), ","); h != "" {
-		if own.Match, own.Any, ok = marks(h); !ok {
+	match, since := r.Header.Values("If-Match"), r.Header.Values("If-Unmodified-Since")
+	if len(match) > 0 {
+		if own.Match, own.Any, ok = marks(strings.Join(match, ",")); !ok {
+			return c, false
+		}
+	} else if len(since) > 0 { // with a mark the date is not asked (RFC 9110, 13.1.4)
+		at, err := http.ParseTime(since[0])
+		if err != nil || len(since) > 1 || at.Unix() <= 0 {
+			return c, false
+		}
+		own.Until = at.Unix()
+	}
+	if none := r.Header.Values("If-None-Match"); len(none) > 0 {
+		if own.None, own.NoneAny, ok = marks(strings.Join(none, ",")); !ok {
 			return c, false
 		}
 	}
-	if h := strings.Join(r.Header.Values("If-None-Match"), ","); h != "" {
-		if own.None, own.NoneAny, ok = marks(h); !ok {
-			return c, false
-		}
-	}
-	if own.Any || own.NoneAny || len(own.Match)+len(own.None) > 0 {
+	if len(match)+len(since)+len(r.Header.Values("If-None-Match")) > 0 {
 		c.Must = append(c.Must, own)
 	}
-	if h := strings.TrimSpace(strings.Join(r.Header.Values("If"), " ")); h != "" {
-		if c.Either, ok = lists(h, r.Host, path, to); !ok {
+	if h := r.Header.Values("If"); len(h) > 0 {
+		if c.Either, ok = lists(strings.Join(h, " "), r.Host, path, to); !ok {
 			return c, false
 		}
 	}

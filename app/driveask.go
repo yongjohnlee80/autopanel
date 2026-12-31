@@ -365,7 +365,7 @@ func (c driveCore) Change(ctx context.Context, q hostdrive.ChangeAsk) (hostdrive
 	case hostdrive.ChangeMake:
 		done.Made, err = true, c.drive.MakeAt(ctx, v.Member, by, q.Path, when)
 	case hostdrive.ChangeTrash:
-		err = c.drive.TrashAt(ctx, v.Member, by, q.Path, when)
+		err = c.drive.TrashAt(ctx, v.Member, by, q.Path, q.Alone, when)
 	case hostdrive.ChangeMove:
 		done.Made, err = c.drive.MoveTo(ctx, v.Member, by, q.Path, q.To, q.Overwrite, when)
 	default:
@@ -388,7 +388,7 @@ func conditionsOf(c hostdrive.Conditions, path, to []string) coredrive.Condition
 			case hostdrive.OfOther:
 				at = m.Path
 			}
-			out = append(out, coredrive.Marks{Path: at, Match: m.Match, Any: m.Any, None: m.None, NoneAny: m.NoneAny})
+			out = append(out, coredrive.Marks{Path: at, Match: m.Match, Any: m.Any, None: m.None, NoneAny: m.NoneAny, Until: m.Until})
 		}
 		return out
 	}

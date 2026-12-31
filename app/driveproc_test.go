@@ -1491,17 +1491,46 @@ func TestADeviceSavesFiles(t *testing.T) {
 	used, objects = used+7, objects+2
 	p.holds("vera", objects, 0, used, 0)
 
-	for _, name := range []string{".DS_Store", "._x", "Thumbs.db", "~$letter.docx", ".Trashes/501"} {
-		at := "/My%20files/" + name
-		put(name, at, nil, strings.NewReader("clutter"), 201)
-		for method, code := range map[string]int{"GET": 404, "PROPFIND": 404, "DELETE": 204, "MKCOL": 201} {
-			if resp, _ := p.dav(method, at, user, secret, map[string]string{"Depth": "0"}); resp.StatusCode != code {
-				if method == "DELETE" { // whose depth is another
-					continue
-				}
-				t.Errorf("%s %s: %d", method, name, resp.StatusCode)
+	date := one.Header.Get("Date")
+	past := map[string]string{"If-Unmodified-Since": "Thu, 01 Jan 2015 00:00:00 GMT"}
+	put("over what is younger", "/My%20files/x", past, strings.NewReader("three"), 412)
+	for _, method := range []string{"GET", "DELETE", "MOVE"} {
+		head := map[string]string{"If-Unmodified-Since": past["If-Unmodified-Since"], "Destination": "/My%20files/y"}
+		if resp, _ := p.dav(method, "/My%20files/x", user, secret, head); resp.StatusCode != http.StatusPreconditionFailed {
+			t.Errorf("%s of what is younger: %d", method, resp.StatusCode)
+		}
+	}
+	if resp, _ := p.dav("GET", "/My%20files/x", user, secret, map[string]string{"If-Unmodified-Since": date}); date != "" && resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPreconditionFailed {
+		t.Errorf("GET by its age: %d", resp.StatusCode)
+	}
+
+	codes := func(at, depth string, want map[string]int) {
+		t.Helper()
+		for _, method := range []string{"GET", "PROPFIND", "MKCOL", "DELETE"} {
+			if resp, _ := p.dav(method, at, user, secret, map[string]string{"Depth": depth}); resp.StatusCode != want[method] {
+				t.Errorf("%s %s: %d, want %d", method, at, resp.StatusCode, want[method])
 			}
 		}
+	}
+	for _, name := range []string{".DS_Store", "._x", "Thumbs.db", "~$letter.docx"} {
+		put(name, "/My%20files/"+name, nil, strings.NewReader("clutter"), 201)
+		codes("/My%20files/"+name, "0", map[string]int{"GET": 404, "PROPFIND": 404, "MKCOL": 403, "DELETE": 204})
+	}
+	put("a Mac's own", "/My%20files/.Trashes/501", nil, strings.NewReader("clutter"), 201)
+	codes("/My%20files/.Trashes/501", "0", map[string]int{"GET": 404, "PROPFIND": 404, "MKCOL": 201, "DELETE": 204})
+	// A folder can have a file's litter name: the page makes one, and what is sent
+	// into it is kept. Where there is none it is refused, never thrown away.
+	put("into a folder that is not there", "/My%20files/~$old/report", nil, strings.NewReader("kept"), 409)
+	if _, err := p.drive.AddFolder(ctx, p.ids["vera"], 0, "~$old"); err != nil {
+		t.Fatal(err)
+	}
+	put("into one that is", "/My%20files/~$old/report", nil, strings.NewReader("kept"), 201)
+	if _, b := p.dav("GET", "/My%20files/~$old/report", user, secret, nil); string(b) != "kept" {
+		t.Errorf("it holds %q", b)
+	}
+	used, objects = used+4, objects+1
+	if resp, _ := p.dav("DELETE", "/My%20files/~$old", user, secret, map[string]string{"Depth": "0"}); resp.StatusCode != http.StatusPreconditionFailed {
+		t.Errorf("a folder without what is in it: %d", resp.StatusCode)
 	}
 	put("too much clutter", "/My%20files/._big", nil, io.LimitReader(zeros{}, 17<<20), 413)
 	if resp, _ := p.dav("MOVE", "/My%20files/x", user, secret, map[string]string{"Destination": "/My%20files/._x"}); resp.StatusCode != http.StatusForbidden {
@@ -1510,7 +1539,7 @@ func TestADeviceSavesFiles(t *testing.T) {
 	if _, err := p.drive.AddFolder(ctx, p.ids["vera"], 0, ".Trashes"); err != nil { // as the page can
 		t.Fatal(err)
 	}
-	if _, list := p.dav("PROPFIND", "/My%20files/", user, secret, map[string]string{"Depth": "1"}); bytes.Contains(list, []byte("Trashes")) || !bytes.Contains(list, []byte("/My%20files/x<")) {
+	if _, list := p.dav("PROPFIND", "/My%20files/", user, secret, map[string]string{"Depth": "1"}); bytes.Contains(list, []byte("Trashes")) || !bytes.Contains(list, []byte("/My%20files/~$old/")) || !bytes.Contains(list, []byte("/My%20files/x<")) {
 		t.Errorf("the list: %s", list)
 	}
 	p.holds("vera", objects, 0, used, 0)

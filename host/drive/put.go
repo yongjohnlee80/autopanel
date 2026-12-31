@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -129,28 +130,44 @@ func (u *sender) grow(size int64) error {
 }
 
 // isLitter reports whether a name is one that a system or an office program
-// leaves beside a member's files for itself.
+// gives a file it leaves beside a member's for itself. A folder can have such a
+// name too, and is a folder like any other.
 func isLitter(name string) bool {
 	switch strings.ToLower(name) {
-	case ".ds_store", ".spotlight-v100", ".trashes", ".fseventsd", "thumbs.db", "desktop.ini":
+	case ".ds_store", "thumbs.db", "desktop.ini":
 		return true
 	}
 	return strings.HasPrefix(name, "._") || strings.HasPrefix(name, "~$")
 }
 
-// litter answers a request about such a name, or about what is in a folder of
-// one: what is sent is taken and thrown away, so that a client goes on with
-// what it is about, and nothing is ever there. false for any other path.
-func (s *Server) litter(w http.ResponseWriter, r *http.Request, path []string) bool {
-	is := false
-	for _, name := range path {
-		is = is || isLitter(name)
+// isSystems reports whether a name is that of a folder a Mac makes on every
+// volume for itself. Nothing in one is a member's.
+func isSystems(name string) bool {
+	switch strings.ToLower(name) {
+	case ".spotlight-v100", ".trashes", ".fseventsd":
+		return true
 	}
-	if !is {
+	return false
+}
+
+// littered reports whether nothing is kept at a path: its last name is
+// litter's, or it is in a system's folder.
+func littered(path []string) bool {
+	return len(path) > 0 && isLitter(path[len(path)-1]) || slices.ContainsFunc(path, isSystems)
+}
+
+// litter answers what is sent to such a path: a file is taken and thrown away,
+// so that a client goes on with what it is about. In a system's folder nothing
+// is ever there. A folder with a file's litter name is not made: it would be
+// said to be there, and what is sent into it is a member's. false for any other
+// request.
+func (s *Server) litter(w http.ResponseWriter, r *http.Request, path []string) bool {
+	if !littered(path) {
 		return false
 	}
-	switch r.Method {
-	case http.MethodPut:
+	systems := slices.ContainsFunc(path, isSystems)
+	switch {
+	case r.Method == http.MethodPut:
 		n, err := io.Copy(io.Discard, io.LimitReader(r.Body, litterMost+1))
 		switch {
 		case n > litterMost:
@@ -158,9 +175,13 @@ func (s *Server) litter(w http.ResponseWriter, r *http.Request, path []string) b
 		case err == nil:
 			w.WriteHeader(http.StatusCreated)
 		}
-	case "MKCOL":
+	case r.Method == "MKCOL" && !systems:
+		refuse(w, http.StatusForbidden, "drive.litter", "a folder can't be given that name here")
+	case r.Method == "MKCOL":
 		w.WriteHeader(http.StatusCreated)
-	case http.MethodDelete:
+	case !systems:
+		return false // what the page made is there, and what was thrown away is not
+	case r.Method == http.MethodDelete:
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		refuse(w, http.StatusNotFound, "drive.not_found", "no such file")
@@ -173,7 +194,7 @@ func (s *Server) litter(w http.ResponseWriter, r *http.Request, path []string) b
 func clean(nodes []Spot) []Spot {
 	out := nodes[:0:0]
 	for _, n := range nodes {
-		if !isLitter(n.Name) {
+		if !isSystems(n.Name) && (n.Folder || !isLitter(n.Name)) {
 			out = append(out, n)
 		}
 	}

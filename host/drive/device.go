@@ -209,6 +209,12 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request, who DeviceAsk, path
 		refuse(w, http.StatusPreconditionFailed, "drive.changed", "the file is another one now")
 		return
 	}
+	if t := r.Header.Get("If-Unmodified-Since"); t != "" && r.Header.Get("If-Match") == "" {
+		if at, err := http.ParseTime(t); err == nil && src.Changed > at.Unix() {
+			refuse(w, http.StatusPreconditionFailed, "drive.changed", "the file is another one now")
+			return
+		}
+	}
 	if m := r.Header.Get("If-None-Match"); m != "" && names(m, mark) {
 		h.Set("ETag", mark)
 		w.WriteHeader(http.StatusNotModified)
