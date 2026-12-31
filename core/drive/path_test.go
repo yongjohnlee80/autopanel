@@ -118,6 +118,23 @@ func TestTheDriveByPath(t *testing.T) {
 			if got := in("Shared with me/bob/Photos"); got != "p2" {
 				t.Errorf("the one that was numbered: %q", got)
 			}
+			// what its owner put in the trash, itself or with the folder it is in,
+			// is shared with nobody: its name is not said either
+			r.must(r.d.Trash(r.ctx, bob, three))
+			if got := in("Shared with me/bob"); got != "Photos/" {
+				t.Errorf("after one went to the trash: %q", got)
+			}
+			r.must(r.d.Trash(r.ctx, bob, y))
+			if got := in("Shared with me"); got != "" {
+				t.Errorf("after the other's folder went too: %q", got)
+			}
+			if _, err := look("Shared with me/bob"); !errors.Is(err, drive.ErrNotFound) {
+				t.Errorf("a member who shares nothing any more: %v", err)
+			}
+			r.must2(r.d.Restore(r.ctx, bob, y))
+			if got := in("Shared with me/bob/Photos"); got != "p2" {
+				t.Errorf("taken out of the trash again: %q", got)
+			}
 			r.disable("ann", true)
 			if _, err := look(""); !errors.Is(err, drive.ErrNotMember) {
 				t.Errorf("a disabled member: %v", err)
