@@ -96,3 +96,46 @@ func TestTheInertCopyOfAnything(t *testing.T) {
 		t.Errorf("a long title: %d bytes", len(title))
 	}
 }
+
+// TestCleanMail: a stranger's message keeps its words, its structure and its
+// links out, and nothing of it runs, loads or leads into this host.
+func TestCleanMail(t *testing.T) {
+	out, _, err := CleanMail([]byte(`<html><head><base href="https://evil.example/"><meta http-equiv="refresh" content="0;url=https://evil.example/">
+<link rel="stylesheet" href="https://evil.example/a.css"><style>p{color:red}</style><style>p{background:url(/v1/drive/file/1)}</style><style>@import "/x.css";</style></head>
+<body background="https://evil.example/b.png" onload="x()"><p style="color:blue" onclick="x()">Words</p><p style="background:url('https://evil.example/t.gif')">more</p>
+<p style="background:u\72l(/v1/mail/x)">escaped</p>
+<img src="https://evil.example/pixel.gif" alt="A chart"><img src="/v1/drive/file/2"><img src="data:image/png;base64,AA==" alt="dot">
+<a href="https://ok.example/?a=1&amp;b=2" target="_top" rel="opener" ping="https://evil.example/">out</a>
+<a href="mailto:ben@example.org">write</a><a href="/v1/session/end">in</a><a href="//evil.example/">whose</a><a href="settings">near</a>
+<a href="java&#10;script:alert(1)">js</a><a href=" JavaScript:alert(1)">js2</a><a href="data:text/html,x">data</a><a href="https:\\evil.example">odd</a><a href="#part">part</a>
+<form action="https://evil.example/"><input name="p" value="typed"><button>Send</button>kept words</form><iframe src="/"></iframe><script>x()</script>
+<svg><a href="https://evil.example/"><text>s</text></a></svg><table><tr><td colspan="2" bgcolor="red">cell</td></tr></table></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
+	for _, want := range []string{"Words", "more", "escaped", "A chart", "dot", "kept words", `<td colspan="2">cell</td>`, "p{color:red}", `style="color:blue"`, `<a href="#part">part</a>`,
+		`<a href="https://ok.example/?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">out</a>`, `<a href="mailto:ben@example.org" target="_blank" rel="noopener noreferrer">write</a>`,
+		"<a>in</a>", "<a>whose</a>", "<a>near</a>", "<a>js</a>", "<a>js2</a>", "<a>data</a>", "<a>odd</a>"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("it lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"evil.example", "<img", "url(", "u\\72l", "/v1/", "@import", "script", "onclick", "onload", "<form", "<input", "<button", "<iframe", "<svg", "<base", "http-equiv", "<link", "ping", "_top", "opener\"", "data:"} {
+		if bad == `opener"` {
+			if strings.Contains(got, `rel="opener"`) {
+				t.Error("a sender's rel is kept")
+			}
+			continue
+		}
+		if strings.Contains(strings.ToLower(got), bad) {
+			t.Errorf("it holds %q", bad)
+		}
+	}
+	// What the browser reads of the copy is what was cleaned: cleaning it again
+	// changes nothing.
+	again, _, err := CleanMail(out)
+	if err != nil || string(again) != got {
+		t.Errorf("cleaned again it differs (%v):\n%s\n%s", err, got, again)
+	}
+}

@@ -28,12 +28,26 @@ import (
 // The output check reads the copy again as it reads any page, and the frame
 // that shows it allows nothing (sandbox=""), so what this misses still cannot
 // run. title is the document's <title>, for the frame.
-func CleanHTML(src []byte) (page []byte, title string, err error) {
+func CleanHTML(src []byte) (page []byte, title string, err error) { return clean(src, cleaner{}) }
+
+// CleanMail is CleanHTML for a message a stranger sent, shown in a frame of
+// the mail page. The same list says what is kept, but for three things:
+//
+//   - no image is kept, only its alternative text: nothing is fetched by
+//     itself, from outside or from this host;
+//   - a style that names any address is not kept, a path of this host included;
+//   - a link to an http, https or mailto address keeps it, and opens a tab of
+//     its own that knows neither its opener nor where it came from. Any other
+//     address but a place in the message is dropped.
+func CleanMail(src []byte) (page []byte, title string, err error) {
+	return clean(src, cleaner{mail: true})
+}
+
+func clean(src []byte, c cleaner) (page []byte, title string, err error) {
 	doc, err := html.Parse(bytes.NewReader(src))
 	if err != nil {
 		return nil, "", err
 	}
-	c := cleaner{}
 	body := &html.Node{Type: html.ElementNode, Data: "body", DataAtom: atom.Body}
 	c.walk(doc, body, 0)
 
@@ -123,6 +137,7 @@ var cleanDropped = map[string]bool{
 var cleanGlobalAttrs = map[string]bool{"class": true, "id": true, "title": true, "lang": true, "dir": true, "role": true}
 
 type cleaner struct {
+	mail      bool // CleanMail
 	title     string
 	lang      string
 	styles    []string
@@ -156,7 +171,7 @@ func (c *cleaner) element(n, to *html.Node, depth int) {
 		}
 		return
 	case "style":
-		if css := text(n); checkCSS(css) == nil && !strings.Contains(strings.ToLower(css), "</style") {
+		if css := text(n); c.css(css) && !strings.Contains(strings.ToLower(css), "</style") {
 			c.styles = append(c.styles, css)
 		}
 		return
@@ -179,6 +194,12 @@ func (c *cleaner) element(n, to *html.Node, depth int) {
 	own, kept := cleanElements[name]
 	if !kept {
 		c.walk(n, to, depth+1) // an element the list does not know: what it holds is kept
+		return
+	}
+	if c.mail && name == "img" {
+		if alt, ok := attr(n, "alt"); ok && strings.TrimSpace(alt) != "" {
+			to.AppendChild(&html.Node{Type: html.TextNode, Data: alt})
+		}
 		return
 	}
 	out := element(name)
@@ -205,7 +226,7 @@ func (c *cleaner) attrs(n *html.Node, own []string) []html.Attribute {
 		key := a.Key
 		switch {
 		case key == "style":
-			if checkCSS(a.Val) != nil {
+			if !c.css(a.Val) {
 				continue
 			}
 		case key == "href":
@@ -213,8 +234,14 @@ func (c *cleaner) attrs(n *html.Node, own []string) []html.Attribute {
 				continue
 			}
 			v := stripURL(a.Val)
+			if c.mail && mailLink(v) {
+				out = append(out, html.Attribute{Key: "href", Val: v}, html.Attribute{Key: "target", Val: "_blank"}, html.Attribute{Key: "rel", Val: "noopener noreferrer"})
+				continue
+			}
 			if !strings.HasPrefix(v, "#") {
-				elsewhere = v
+				if !c.mail {
+					elsewhere = v
+				}
 				continue
 			}
 			a.Val = v
@@ -235,6 +262,32 @@ func (c *cleaner) attrs(n *html.Node, own []string) []html.Attribute {
 		out = append(out, html.Attribute{Key: "title", Val: elsewhere})
 	}
 	return out
+}
+
+// css reports whether a style may be kept.
+func (c *cleaner) css(s string) bool {
+	if checkCSS(s) != nil {
+		return false
+	}
+	for t := (cssTokens{s: s}); c.mail; {
+		switch kind, _, err := t.next(); {
+		case err != nil, kind == cssURL:
+			return false
+		case kind == cssEOF:
+			return true
+		}
+	}
+	return true
+}
+
+// mailLink reports whether an address leads out of a message to a place a
+// reader may open.
+func mailLink(s string) bool {
+	switch scheme(s) {
+	case "http", "https", "mailto":
+		return !strings.Contains(s, "\\")
+	}
+	return false
 }
 
 // text is the text an element holds directly.
