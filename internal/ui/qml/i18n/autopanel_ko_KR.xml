@@ -4763,6 +4763,18 @@
         <source>Ne&amp;wsletter</source>
         <translation>뉴스레터(&amp;W)</translation>
     </message>
+    <message id="autopanel.note.news.failed">
+        <source>The news could not be read.</source>
+        <translation>소식을 읽지 못했습니다.</translation>
+    </message>
+    <message id="autopanel.note.news.held">
+        <source>From the newest release's notice.</source>
+        <translation>최신 릴리스의 알림에서 가져왔습니다.</translation>
+    </message>
+    <message id="autopanel.note.news.none">
+        <source>The newest release's notice has no news.</source>
+        <translation>최신 릴리스의 알림에 소식이 없습니다.</translation>
+    </message>
     <message id="autopanel.note.news.samples">
         <source>Samples: no news is read yet.</source>
         <translation>예시입니다. 아직 소식을 가져오지 않습니다.</translation>

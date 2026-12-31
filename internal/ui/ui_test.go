@@ -31,6 +31,8 @@ type fakeClient struct {
 	whoamiHook func() // runs in each Whoami, with mu held
 	ended      func() // what the panel wants told of a connection that ends
 	mu         sync.Mutex
+	news       []NewsItem // nil: the daemon never had a notice
+	newsErr    error
 	routes     []gate.RouteView
 	domains    []gate.DomainView
 	nextID     int64
@@ -450,6 +452,12 @@ func (f *fakeClient) Prefs(context.Context) (Prefs, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.prefs, nil
+}
+
+func (f *fakeClient) News(context.Context) (bool, []NewsItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.news != nil, f.news, f.newsErr
 }
 
 func (f *fakeClient) SetPrefs(_ context.Context, p Prefs) error {

@@ -39,8 +39,7 @@ func (s *Store) PutSettings(ctx context.Context, settings ...[2]string) error {
 	now := s.now().Unix()
 	return s.tx(ctx, func(tx dao.TxConn) error {
 		for _, kv := range settings {
-			if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO setting(key, value, updated_at) VALUES (?, ?, ?)
-ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`), kv[0], kv[1], now); err != nil {
+			if _, err := tx.ExecContext(ctx, s.q(keepSetting), kv[0], kv[1], now); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, s.q("INSERT INTO audit(at, actor, action, subject, detail) VALUES (?, ?, 'setting.set', ?, ?)"),
@@ -51,6 +50,24 @@ ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.up
 		return nil
 	})
 }
+
+// Keep keeps what AutoPanel itself notes down under a setting's key, all of
+// them or none, with no audit entry: nobody chose it, and it is written as
+// often as the clock asks. What a person sets goes through PutSetting.
+func (s *Store) Keep(ctx context.Context, notes ...[2]string) error {
+	now := s.now().Unix()
+	return s.tx(ctx, func(tx dao.TxConn) error {
+		for _, kv := range notes {
+			if _, err := tx.ExecContext(ctx, s.q(keepSetting), kv[0], kv[1], now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+const keepSetting = `INSERT INTO setting(key, value, updated_at) VALUES (?, ?, ?)
+ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
 
 // AuditEntry is one row of the audit log, as it is read back.
 type AuditEntry struct {

@@ -23,30 +23,28 @@ are not ok; its table is the failing messages, oldest first, and a row's reason 
 status line. It reads every 30 seconds, not 5: the daemon asks the mail server about its queue no
 more often than that. A user whose role may not read the queue sees the state and the records.
 
-### The newsletter shows samples until there is a source
+### The newsletter reads the newest release's notice
 
 **Decided:** the main screen has a Newsletter widget for what the project says about AutoPanel: a
-release, a security notice, the changelog. **Nothing is fetched yet.** It shows three items
-compiled into the panel, one of each kind, each with "(sample)" in its title and under a line
-that says they are samples. The screen and the shape of an item (`NewsItem`: its kind, its title,
-its body's lines, when it was published) are settled before there is a source to fill them.
+release, a security notice, the changelog. It shows the news of the newest signed notice the core
+has read ([Updates](updates.md)), by `sys.news`. While no notice was ever read it shows three
+items compiled into the panel, one of each kind, each with "(sample)" in its title and under a
+line that says they are samples.
 
 - **It starts hidden,** as the Mail widget does: samples do not take the first screen. View ›
   Newsletter or its icon shows it, and it then takes the screen's left side, top to bottom.
-- **It reads nothing,** so it costs the daemon nothing, shown or hidden.
+- **It is read while it is shown,** when it first is and every ten minutes after; hidden, it costs
+  the daemon nothing. A read that fails keeps what was there and says so in its line.
 - **An item is text and nothing else.** Nothing in it is run, followed or read as markup. Control
   characters are dropped before a row is made, the escape that begins a terminal's orders among
   them, and so are the characters that turn a line's direction round; a tab is a space. A line is
-  cut at 200 characters, a body at six lines and the list at five items. A later source's words
-  are a stranger's, and the panel is often run as root.
+  cut at 200 characters, a body at six lines and the list at five items. The panel is often run
+  as root, so a signed word is still only a word.
 - **It is text that wraps, not a table.** A table cut its titles short on a terminal of 120
   columns; wrapped, the same items read whole at 90. It does not scroll, which is why the list
-  is cut at five: when there is a source, the newest come first.
+  is cut at five: the newest come first.
 - **Its own words follow the panel's language; an item's are its writer's.** The widget's title,
   its line and the three kinds are translated. A kind the panel does not know shows as written.
-- **The fetch is its own decision.** When it is designed: it runs in the core, which already
-  dials out for certificates, reads one fixed and signed source, and what it brings is shown as
-  above.
 
 **Why a failed read stays in the widget:** the screen reads every few seconds. A dialog for each
 failure would stop the screen again and again; a line in the widget says it where it applies.

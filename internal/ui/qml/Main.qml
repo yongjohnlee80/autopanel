@@ -483,7 +483,7 @@ Window {
                 }
 
                 // the newsletter: what the project says about AutoPanel. Samples
-                // compiled into the panel until there is a source; it reads nothing.
+                // compiled into the panel until the core has read a release's notice.
                 TilePanel {
                     id: newsWidget
                     heading: qsTrId("autopanel.title.widget.news")

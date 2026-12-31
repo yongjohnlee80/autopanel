@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -109,4 +110,38 @@ func TestTheNewsletterWidget(t *testing.T) {
 
 	run(t, h, h.resetLayout)
 	gone(t, s, mockNews[0].Title)
+}
+
+// TestTheNewsletterShowsWhatTheDaemonRead: a notice's items take the samples'
+// place, a notice with none says so, and a read that fails keeps what was
+// there and says it failed. Hidden, nothing is read.
+func TestTheNewsletterShowsWhatTheDaemonRead(t *testing.T) {
+	f := newFakeClient()
+	f.news = []NewsItem{{Kind: newsSecurity, Title: "Update to v0.2.21", Body: []string{"It mends the sign-in."}, At: time.Date(2027, 1, 2, 12, 0, 0, 0, time.Local).Unix()}}
+	h, s := openHost(t, f, 170, 56)
+	signIn(t, s)
+	s.WaitForText(t, "CA LE staging")
+	if !onLoop(h, func() bool { return h.wid.newsReadAt.IsZero() }) {
+		t.Error("the news was read for a widget nobody sees")
+	}
+	again := func(news []NewsItem, err error) {
+		f.mu.Lock()
+		f.news, f.newsErr = news, err
+		f.mu.Unlock()
+		run(t, h, func() error { h.wid.newsReadAt = time.Time{}; h.pollNow(); return nil })
+	}
+	run(t, h, func() error { return h.toggleWidgetNamed("newsWidget") })
+	for _, part := range []string{"From the newest release's notice.", "security · 2027-01-02", "Update to v0.2.21", "It mends the sign-in."} {
+		s.WaitForText(t, part)
+	}
+	gone(t, s, mockNews[0].Title)
+
+	again(nil, errors.New("no answer"))
+	s.WaitForText(t, "The news could not be read.")
+	s.WaitForText(t, "Update to v0.2.21")
+
+	again([]NewsItem{}, nil)
+	s.WaitForText(t, "The newest release's notice has no news.")
+	gone(t, s, "Update to v0.2.21")
+	gone(t, s, "(sample)")
 }

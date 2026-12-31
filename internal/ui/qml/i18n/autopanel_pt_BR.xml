@@ -4763,6 +4763,18 @@
         <source>Ne&amp;wsletter</source>
         <translation>Boletim (&amp;W)</translation>
     </message>
+    <message id="autopanel.note.news.failed">
+        <source>The news could not be read.</source>
+        <translation>Não foi possível ler as notícias.</translation>
+    </message>
+    <message id="autopanel.note.news.held">
+        <source>From the newest release's notice.</source>
+        <translation>Do aviso da versão mais recente.</translation>
+    </message>
+    <message id="autopanel.note.news.none">
+        <source>The newest release's notice has no news.</source>
+        <translation>O aviso da versão mais recente não traz notícias.</translation>
+    </message>
     <message id="autopanel.note.news.samples">
         <source>Samples: no news is read yet.</source>
         <translation>Exemplos: ainda não se leem notícias.</translation>
