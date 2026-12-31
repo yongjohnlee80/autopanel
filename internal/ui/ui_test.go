@@ -3,6 +3,8 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
+	"github.com/yongjohnlee80/autopanel/core/drive"
 	corefw "github.com/yongjohnlee80/autopanel/core/firewall"
 	"github.com/yongjohnlee80/autopanel/core/forward"
 	"github.com/yongjohnlee80/autopanel/core/tunnel"
@@ -52,7 +54,10 @@ type fakeClient struct {
 	api          API      // the HTTPS API's settings
 	apiAsks      []API
 	forwards     []forward.View // the port forwards
-	agents       []tunnel.View  // the tunnel agents
+	drives       Drives         // the members' drives
+	driveDevs    map[string][]drive.MemberDevice
+	driveAsks    []string
+	agents       []tunnel.View // the tunnel agents
 	forwardAdds  []forward.Apply
 	blocked      bool // the firewall blocks a forward's port, and AutoPanel can open it
 
@@ -219,6 +224,51 @@ func (f *fakeClient) RemoveAgent(_ context.Context, id int64) error {
 		}
 	}
 	return tunnel.ErrNotFound
+}
+
+func (f *fakeClient) Drives(context.Context) (Drives, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	d := f.drives
+	d.Members = slices.Clone(d.Members)
+	return d, nil
+}
+
+func (f *fakeClient) SetDriveQuota(_ context.Context, member string, allowed int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for i, u := range f.drives.Members {
+		if u.Member == member {
+			if u.Used > allowed {
+				return drive.ErrQuotaInUse
+			}
+			f.driveAsks = append(f.driveAsks, fmt.Sprint("quota ", member, " ", allowed))
+			f.drives.Members[i].Allowed = allowed
+		}
+	}
+	return nil
+}
+
+func (f *fakeClient) RemoveDrive(_ context.Context, member string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.driveAsks = append(f.driveAsks, "remove "+member)
+	f.drives.Members = slices.DeleteFunc(f.drives.Members, func(u drive.Usage) bool { return u.Member == member })
+	return nil
+}
+
+func (f *fakeClient) DriveDevices(_ context.Context, member string) ([]drive.MemberDevice, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.driveDevs[member]), nil
+}
+
+func (f *fakeClient) RemoveDriveDevice(_ context.Context, member string, id int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.driveAsks = append(f.driveAsks, fmt.Sprint("device ", member, " ", id))
+	f.driveDevs[member] = slices.DeleteFunc(f.driveDevs[member], func(v drive.MemberDevice) bool { return v.ID == id })
+	return nil
 }
 
 func (f *fakeClient) Forwards(context.Context) ([]forward.View, error) {

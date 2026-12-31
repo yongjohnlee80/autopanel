@@ -24,6 +24,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/yongjohnlee80/autopanel/core/drive"
 	"github.com/yongjohnlee80/autopanel/core/forward"
 	"github.com/yongjohnlee80/autopanel/core/tunnel"
 	"strconv"
@@ -206,6 +207,13 @@ type Client interface {
 	// Domains are the registered domains, each with its routes' count.
 	Domains(ctx context.Context) ([]gate.DomainView, error)
 	AddDomain(ctx context.Context, name string) error
+	// Drives is how the members' drives stand; the rest change one member's, by
+	// their name.
+	Drives(ctx context.Context) (Drives, error)
+	SetDriveQuota(ctx context.Context, member string, allowed int64) error
+	RemoveDrive(ctx context.Context, member string) error
+	DriveDevices(ctx context.Context, member string) ([]drive.MemberDevice, error)
+	RemoveDriveDevice(ctx context.Context, member string, id int64) error
 	// Forwards are the port forwards. CheckForward reviews one and changes
 	// nothing; AddForward applies it as reviewed.
 	Forwards(ctx context.Context) ([]forward.View, error)

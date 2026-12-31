@@ -44,6 +44,7 @@ var panelSpecs = []panelSpec{
 	{"sites", "sitesPanel", "sitesTable", "◈", "autopanel.title.panel.sites"},
 	{"siteDocs", "siteDocsPanel", "siteDocsTable", "▤", "autopanel.title.panel.siteDocs"},
 	{"users", "usersPanel", "usersTable", "☻", "autopanel.title.panel.users"},
+	{"drives", "drivesPanel", "drivesTable", "▣", "autopanel.title.panel.drives"},
 	{"tokens", "tokensPanel", "tokensTable", "⚿", "autopanel.title.panel.tokens"},
 	{"mailDomains", "mailDomainsPanel", "mailDomainsTable", "✉", "autopanel.title.panel.mailDomains"},
 	{"mailAccounts", "mailAccountsPanel", "mailAccountsTable", "☺", "autopanel.title.panel.mailAccounts"},

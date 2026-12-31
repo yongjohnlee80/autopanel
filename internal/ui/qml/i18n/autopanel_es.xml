@@ -4543,5 +4543,225 @@
         <source>changes</source>
         <translation>cambios</translation>
     </message>
+    <message id="autopanel.menu.users.drives">
+        <source>&amp;Drives…</source>
+        <translation>Unida&amp;des…</translation>
+    </message>
+    <message id="autopanel.title.panel.drives">
+        <source>Drives</source>
+        <translation>Unidades</translation>
+    </message>
+    <message id="autopanel.title.list.drives">
+        <source>Members’ drives</source>
+        <translation>Unidades de los miembros</translation>
+    </message>
+    <message id="autopanel.title.list.driveDevices">
+        <source>Devices of %1 · %2</source>
+        <translation>Dispositivos de %1 · %2</translation>
+    </message>
+    <message id="autopanel.title.dialog.driveDevices">
+        <source>A member’s devices</source>
+        <translation>Los dispositivos de un miembro</translation>
+    </message>
+    <message id="autopanel.title.pane.driveItself">
+        <source>The drive itself</source>
+        <translation>La unidad en sí</translation>
+    </message>
+    <message id="autopanel.title.prompt.driveQuota">
+        <source>What may this drive hold?</source>
+        <translation>¿Cuánto puede guardar esta unidad?</translation>
+    </message>
+    <message id="autopanel.title.prompt.driveRemove">
+        <source>Remove this drive for good</source>
+        <translation>Quitar esta unidad para siempre</translation>
+    </message>
+    <message id="autopanel.title.confirm.driveDevice">
+        <source>Remove this device?</source>
+        <translation>¿Quitar este dispositivo?</translation>
+    </message>
+    <message id="autopanel.label.prompt.driveQuota">
+        <source>A size with its unit, such as 50 GB</source>
+        <translation>Un tamaño con su unidad, como 50 GB</translation>
+    </message>
+    <message id="autopanel.label.prompt.driveRemove">
+        <source>Every file and folder in it goes, and cannot be brought back. Type the member’s name</source>
+        <translation>Se borran todos sus archivos y carpetas, sin vuelta atrás. Escribe el nombre del miembro</translation>
+    </message>
+    <message id="autopanel.button.drives.quota">
+        <source>Q&amp;uota…</source>
+        <translation>Cuota(&amp;u)…</translation>
+    </message>
+    <message id="autopanel.button.drives.devices">
+        <source>De&amp;vices…</source>
+        <translation>Dispositivos(&amp;v)…</translation>
+    </message>
+    <message id="autopanel.button.drives.remove">
+        <source>&amp;Remove drive…</source>
+        <translation>Quitar unidad(&amp;r)…</translation>
+    </message>
+    <message id="autopanel.button.drives.device">
+        <source>&amp;Remove</source>
+        <translation>Quitar(&amp;r)</translation>
+    </message>
+    <message id="autopanel.tip.drives.quota">
+        <source>Set how much the selected drive may hold</source>
+        <translation>Fijar cuánto puede guardar la unidad seleccionada</translation>
+    </message>
+    <message id="autopanel.tip.drives.devices">
+        <source>The devices that open the selected drive</source>
+        <translation>Los dispositivos que abren la unidad seleccionada</translation>
+    </message>
+    <message id="autopanel.tip.drives.remove">
+        <source>Remove the selected drive with everything in it</source>
+        <translation>Quitar la unidad seleccionada con todo su contenido</translation>
+    </message>
+    <message id="autopanel.tip.drives.device">
+        <source>End the selected device</source>
+        <translation>Dar de baja el dispositivo seleccionado</translation>
+    </message>
+    <message id="autopanel.key.section.drives">
+        <source>Drives</source>
+        <translation>Unidades</translation>
+    </message>
+    <message id="autopanel.key.drives.quota">
+        <source>Set a quota</source>
+        <translation>Fijar una cuota</translation>
+    </message>
+    <message id="autopanel.key.drives.devices">
+        <source>A member’s devices</source>
+        <translation>Los dispositivos de un miembro</translation>
+    </message>
+    <message id="autopanel.key.drives.remove">
+        <source>Remove a drive</source>
+        <translation>Quitar una unidad</translation>
+    </message>
+    <message id="autopanel.label.drives.used">
+        <source>Used</source>
+        <translation>Usado</translation>
+    </message>
+    <message id="autopanel.label.drives.quota">
+        <source>Quota</source>
+        <translation>Cuota</translation>
+    </message>
+    <message id="autopanel.label.drives.trash">
+        <source>In the trash</source>
+        <translation>En la papelera</translation>
+    </message>
+    <message id="autopanel.label.drives.kept">
+        <source>Earlier versions</source>
+        <translation>Versiones anteriores</translation>
+    </message>
+    <message id="autopanel.label.drives.nodes">
+        <source>Files and folders</source>
+        <translation>Archivos y carpetas</translation>
+    </message>
+    <message id="autopanel.label.drives.state">
+        <source>The drive</source>
+        <translation>La unidad</translation>
+    </message>
+    <message id="autopanel.label.drives.bucket">
+        <source>Bucket</source>
+        <translation>Bucket</translation>
+    </message>
+    <message id="autopanel.label.drives.owed">
+        <source>Still to delete</source>
+        <translation>Por borrar</translation>
+    </message>
+    <message id="autopanel.label.drives.sweep">
+        <source>Last clean-up</source>
+        <translation>Última limpieza</translation>
+    </message>
+    <message id="autopanel.label.drives.astray">
+        <source>Figures don’t add up</source>
+        <translation>Cifras que no cuadran</translation>
+    </message>
+    <message id="autopanel.value.drives.none">
+        <source>No member has used a drive yet.</source>
+        <translation>Ningún miembro ha usado aún una unidad.</translation>
+    </message>
+    <message id="autopanel.value.drives.on">
+        <source>on</source>
+        <translation>activada</translation>
+    </message>
+    <message id="autopanel.value.drives.off">
+        <source>off</source>
+        <translation>desactivada</translation>
+    </message>
+    <message id="autopanel.value.drives.noBucket">
+        <source>none is set</source>
+        <translation>no hay ninguno</translation>
+    </message>
+    <message id="autopanel.value.drives.nothing">
+        <source>nothing</source>
+        <translation>nada</translation>
+    </message>
+    <message id="autopanel.value.drives.late">
+        <source>%1, and %2 of them for over a day</source>
+        <translation>%1, y %2 de ellos desde hace más de un día</translation>
+    </message>
+    <message id="autopanel.value.drives.notYet">
+        <source>not since the start</source>
+        <translation>ninguna desde el inicio</translation>
+    </message>
+    <message id="autopanel.value.drives.never">
+        <source>never</source>
+        <translation>nunca</translation>
+    </message>
+    <message id="autopanel.value.drives.whyKeepsOld">
+        <source>the bucket keeps old versions of what is removed</source>
+        <translation>el bucket guarda versiones antiguas de lo que se borra</translation>
+    </message>
+    <message id="autopanel.value.drives.whyBucket">
+        <source>the bucket refused or did not answer</source>
+        <translation>el bucket se negó o no respondió</translation>
+    </message>
+    <message id="autopanel.value.drives.whyCore">
+        <source>the core did not answer</source>
+        <translation>el núcleo no respondió</translation>
+    </message>
+    <message id="autopanel.value.drives.whyTime">
+        <source>it ran out of time and goes on at the next</source>
+        <translation>se acabó el tiempo; sigue en la próxima</translation>
+    </message>
+    <message id="autopanel.notice.drives.none">
+        <source>Select a drive first</source>
+        <translation>Selecciona antes una unidad</translation>
+    </message>
+    <message id="autopanel.notice.drives.size">
+        <source>Give a size with its unit, such as 50 GB or 1.5 TB</source>
+        <translation>Da un tamaño con su unidad, como 50 GB o 1.5 TB</translation>
+    </message>
+    <message id="autopanel.notice.drives.inUse">
+        <source>The drive already holds more than that</source>
+        <translation>La unidad ya guarda más que eso</translation>
+    </message>
+    <message id="autopanel.notice.drives.quota">
+        <source>%1 may keep %2 now</source>
+        <translation>%1 puede guardar ahora %2</translation>
+    </message>
+    <message id="autopanel.notice.drives.name">
+        <source>That is not %1. Nothing was removed</source>
+        <translation>Ese no es %1. No se quitó nada</translation>
+    </message>
+    <message id="autopanel.notice.drives.removed">
+        <source>The drive of %1 was removed</source>
+        <translation>Se quitó la unidad de %1</translation>
+    </message>
+    <message id="autopanel.notice.drives.noDevice">
+        <source>Select a device first</source>
+        <translation>Selecciona antes un dispositivo</translation>
+    </message>
+    <message id="autopanel.notice.drives.device">
+        <source>The device of %1 was signed out</source>
+        <translation>El dispositivo de %1 ya no tiene acceso</translation>
+    </message>
+    <message id="autopanel.question.drives.device">
+        <source>A device of %1, added %2. It is signed out at once, also half way through a file. The files stay.</source>
+        <translation>Un dispositivo de %1, añadido el %2. Pierde el acceso al momento, también a mitad de un archivo. Los archivos se quedan.</translation>
+    </message>
+    <message id="autopanel.label.drives.endpoint">
+        <source>At</source>
+        <translation>En</translation>
+    </message>
 </context>
 </TS>

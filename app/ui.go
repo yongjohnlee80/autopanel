@@ -11,6 +11,7 @@ import (
 
 	"github.com/yongjohnlee80/golib/server/rpc"
 
+	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
 	corefw "github.com/yongjohnlee80/autopanel/core/firewall"
 	"github.com/yongjohnlee80/autopanel/core/gate"
 	"github.com/yongjohnlee80/autopanel/core/mail"
@@ -29,7 +30,7 @@ type uiClient struct{ *line }
 // publicErrors are the errors the panel tells apart by their wire codes: the
 // stacks', the routes', mail's, the users', the API's and the sites'.
 var publicErrors = slices.Concat((&services.Module{}).Errors(), (&gate.Module{}).Errors(), (&mail.Module{}).Errors(), (&auth.Module{}).Errors(), (&apiModule{}).Errors(), (&forward.Module{}).Errors(), (&coretunnel.Module{}).Errors(),
-	(&coresite.Module{}).Errors())
+	(&coresite.Module{}).Errors(), (&coredrive.Module{}).Errors())
 
 // known is err with the error its wire code names wrapped in, so the panel
 // can tell it apart (errors.Is); the daemon's message is kept beside it.
@@ -191,6 +192,39 @@ func (u uiClient) AddAgent(ctx context.Context, name string) (coretunnel.Added, 
 
 func (u uiClient) RemoveAgent(ctx context.Context, id int64) error {
 	return u.call(ctx, "gate.tunnel.agent.remove", coretunnel.Ref{ID: id}, nil)
+}
+
+// Drives reads how the drive stands in four calls. With no bucket set, the two
+// that are about one answer nothing, and that is said.
+func (u uiClient) Drives(ctx context.Context) (d ui.Drives, err error) {
+	var on coredrive.State
+	if err = u.call(ctx, "drive.get", nil, &on); err != nil {
+		return ui.Drives{}, err
+	}
+	d.On = on.On
+	for verb, into := range map[string]any{"drive.usage": &d.Members, "drive.bucket.get": &d.Bucket, "drive.sweep.get": &d.Sweep} {
+		if err = u.call(ctx, verb, nil, into); err != nil && !errors.Is(err, coredrive.ErrNoBucket) {
+			return ui.Drives{}, err
+		}
+	}
+	return d, nil
+}
+
+func (u uiClient) SetDriveQuota(ctx context.Context, member string, allowed int64) error {
+	return u.call(ctx, "drive.quota.set", coredrive.QuotaAsk{Name: member, Allowed: allowed}, nil)
+}
+
+func (u uiClient) RemoveDrive(ctx context.Context, member string) error {
+	return u.call(ctx, "drive.remove", coredrive.QuotaAsk{Name: member}, nil)
+}
+
+func (u uiClient) DriveDevices(ctx context.Context, member string) ([]coredrive.MemberDevice, error) {
+	var list []coredrive.MemberDevice
+	return list, u.call(ctx, "drive.member.devices", coredrive.DeviceAsk{Name: member}, &list)
+}
+
+func (u uiClient) RemoveDriveDevice(ctx context.Context, member string, id int64) error {
+	return u.call(ctx, "drive.member.device.revoke", coredrive.DeviceAsk{Name: member, ID: id}, nil)
 }
 
 func (u uiClient) Forwards(ctx context.Context) ([]forward.View, error) {
