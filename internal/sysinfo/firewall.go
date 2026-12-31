@@ -15,8 +15,11 @@ import (
 //
 // Decision: docs/decisions/firewall.md#what-is-read
 type Firewall struct {
-	Manager string   `json:"manager"` // "ufw", "firewalld", "none", "unknown"
-	Active  bool     `json:"active"`
+	Manager string `json:"manager"` // "ufw", "firewalld", "none", "unknown"
+	Active  bool   `json:"active"`
+	// SetOn: its settings say on, and it is not running: something else took
+	// its rules away, or it failed at a boot. ufw makes no change then.
+	SetOn   bool     `json:"set_on,omitempty"`
 	Default string   `json:"default"` // incoming: "deny", "reject" or "allow"
 	Rules   []Rule   `json:"rules"`   // each family's rules in the order the manager evaluates them (Seq4, Seq6)
 	Limits  []string `json:"limits"`  // constant ids of what this read cannot see

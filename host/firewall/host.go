@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	corefw "github.com/yongjohnlee80/autopanel/core/firewall"
 	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
 	"github.com/yongjohnlee80/autopanel/internal/sysinfo"
 )
@@ -73,11 +75,23 @@ func (h *Host) Read(ctx context.Context) (sysinfo.Firewall, error) {
 		defaults, _ := os.ReadFile(h.path("/etc/default/ufw"))
 		u := sysinfo.UfwFirewall(bytes.NewReader(status), bytes.NewReader(defaults), bytes.NewReader(v4), bytes.NewReader(v6))
 		fw.Default, fw.Rules = u.Default, u.Rules
+		fw.SetOn = !active && h.ufwSetOn()
 		fw.Limits = append(fw.Limits, u.Limits...)
 	case "firewalld":
 		return fw, ErrUnsupported
 	}
 	return fw, nil
+}
+
+// ufwSetOn reports whether ufw's own settings say on.
+func (h *Host) ufwSetOn() bool {
+	b, _ := os.ReadFile(h.path("/etc/ufw/ufw.conf"))
+	for _, line := range strings.Split(string(b), "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok && k == "ENABLED" {
+			return strings.EqualFold(strings.Trim(strings.TrimSpace(v), `"'`), "yes")
+		}
+	}
+	return false
 }
 
 // Transient is the systemd-run prefix that runs a manager's change as a
@@ -95,11 +109,14 @@ func Transient(tool hostcmd.Tool, args ...string) []string {
 // change runs one manager command outside the core's sandbox. Its exit code
 // says little (ufw exits 0 when it skipped a rule or found none to delete):
 // the caller reads the firewall back to know what happened.
-func (h *Host) change(ctx context.Context, tool hostcmd.Tool, args []string) error {
+func (h *Host) change(ctx context.Context, fw sysinfo.Firewall, tool hostcmd.Tool, args []string) error {
 	_, err := h.Run(ctx, hostcmd.SystemdRun, Transient(tool, args...)...)
 	// A tool that was killed, as one at its time limit is, exited with no code:
 	// it said nothing of the change, and its unit can be at work still.
 	if code, ok := hostcmd.ExitCode(err); ok && code > 0 {
+		if fw.SetOn { // ufw says "problem running" and no more
+			return fmt.Errorf("%w: %w", corefw.ErrSetOn, err)
+		}
 		return &toolFailed{err: err}
 	}
 	return err
@@ -148,7 +165,7 @@ func (h *Host) Allow(ctx context.Context, fw sysinfo.Firewall, r sysinfo.Rule) e
 	if err != nil {
 		return err
 	}
-	return h.change(ctx, hostcmd.Ufw, args)
+	return h.change(ctx, fw, hostcmd.Ufw, args)
 }
 
 // Revoke deletes r, a rule read back just before, by its fields.
@@ -160,7 +177,7 @@ func (h *Host) Revoke(ctx context.Context, fw sysinfo.Firewall, r sysinfo.Rule) 
 	if err != nil {
 		return err
 	}
-	return h.change(ctx, hostcmd.Ufw, args)
+	return h.change(ctx, fw, hostcmd.Ufw, args)
 }
 
 // Default sets the incoming default and answers the one it replaces.
@@ -172,7 +189,7 @@ func (h *Host) Default(ctx context.Context, fw sysinfo.Firewall, policy string) 
 	if err != nil {
 		return "", err
 	}
-	return fw.Default, h.change(ctx, hostcmd.Ufw, args)
+	return fw.Default, h.change(ctx, fw, hostcmd.Ufw, args)
 }
 
 // Enable turns the manager on or off.
@@ -180,5 +197,5 @@ func (h *Host) Enable(ctx context.Context, fw sysinfo.Firewall, on bool) error {
 	if fw.Manager != "ufw" {
 		return ErrUnsupported
 	}
-	return h.change(ctx, hostcmd.Ufw, UfwEnable(on))
+	return h.change(ctx, fw, hostcmd.Ufw, UfwEnable(on))
 }
