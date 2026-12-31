@@ -126,7 +126,6 @@ func (h *host) loadMail() {
 		joinErr  error
 	)
 	want := h.mail.recordsOf
-	session := h.session
 	h.background(func(ctx context.Context) error {
 		var err error
 		if st, err = h.client.MailStatus(ctx); err != nil {
@@ -149,9 +148,6 @@ func (h *host) loadMail() {
 		}
 		return nil
 	}, func(err error) {
-		if session != h.session {
-			return
-		}
 		if err != nil {
 			h.failed(err)
 			return
@@ -825,13 +821,18 @@ func (h *host) mailReload() error {
 	return nil
 }
 
-// later runs fn on the loop after d.
+// later runs fn on the loop after d, unless the session ended by then.
 func (h *host) later(d time.Duration, fn func()) {
+	session := h.session
 	go func() {
 		select {
 		case <-h.ctx.Done():
 		case <-time.After(d):
-			h.p.Post(fn)
+			h.p.Post(func() {
+				if session == h.session {
+					fn()
+				}
+			})
 		}
 	}()
 }

@@ -70,8 +70,7 @@ type host struct {
 	panelOpen map[string]bool    // the panels open, hidden or not, by key
 	lastPanel []string           // the panels open, the one opened last at the end
 	place     map[string]tilePlace
-	// session counts the sign-ins and sign-outs: a read keeps the number it
-	// began under, and its answer is dropped under another.
+	// session counts the sign-ins and sign-outs (background).
 	session int
 	// rowDragged are the rows a border was moved in by hand: their widths are
 	// no longer set by what is shown.
@@ -283,10 +282,19 @@ func (h *host) retext() {
 }
 
 // background runs fn off the UI loop, then done with its answer on the loop.
+// An answer that comes after its session ended (a sign-out, a sign-in) is
+// dropped, done not called: what one person asked for is not shown to the
+// next, nor to the same one in a role that may be another. endSession clears
+// the marks such a done would have cleared.
 func (h *host) background(fn func(ctx context.Context) error, done func(error)) {
+	session := h.session
 	go func() {
 		err := fn(h.ctx)
-		h.p.Post(func() { done(err) })
+		h.p.Post(func() {
+			if session == h.session {
+				done(err)
+			}
+		})
 	}()
 }
 

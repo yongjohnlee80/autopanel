@@ -528,3 +528,62 @@ func (c *deniedMail) MailStatus(ctx context.Context) (mail.Status, error) {
 	}
 	return c.fakeClient.MailStatus(ctx)
 }
+
+// MailRecords waits as MailStatus does, for the DNS records dialog's read.
+func (c *heldMail) MailRecords(ctx context.Context, domain string) (mail.RecordsAnswer, error) {
+	r, err := c.fakeClient.MailRecords(ctx, domain)
+	if c.hold.CompareAndSwap(true, false) {
+		close(c.held)
+		<-c.release
+	}
+	return r, err
+}
+
+// TestADialogOfAnEarlierSessionStaysShut: the DNS records are asked for, and
+// the answer comes after the sign-out. No row is put on screen and no dialog
+// opens.
+func TestADialogOfAnEarlierSessionStaysShut(t *testing.T) {
+	c := &heldMail{fakeClient: withMail(), held: make(chan struct{}), release: make(chan struct{})}
+	h, s := openHost(t, c, 160, 42)
+	signIn(t, s)
+	s.WaitFor(t, "mail's state read", func(string) bool { return onLoop(h, func() bool { return h.mail.statusRead && !h.polling }) })
+	c.hold.Store(true)
+	run(t, h, h.openDNSRecords)
+	<-c.held
+	run(t, h, func() error { h.signOut("idle"); return nil })
+	close(c.release)
+	signIn(t, s)
+	waitRows(t, s, "Host,Stacks,Certificates", "Network,Traffic,Ports", "Activity,Mail")
+	time.Sleep(100 * time.Millisecond) // the held answer comes
+	if n := onLoop(h, func() int { return h.mail.dns.Len() + len(h.mail.dnsList) }); n != 0 {
+		t.Errorf("%d rows of the DNS records of the session before", n)
+	}
+	waitRows(t, s, "Host,Stacks,Certificates", "Network,Traffic,Ports", "Activity,Mail")
+}
+
+// TestAnAnswerEndsWithItsSession: what runs off the loop, or later, answers
+// only in the session that asked; a change in flight at the sign-out does not
+// keep the next session from making one.
+func TestAnAnswerEndsWithItsSession(t *testing.T) {
+	h, s := openHost(t, newFakeClient(), 160, 42)
+	signIn(t, s)
+	release, answered := make(chan struct{}), atomic.Int32{}
+	ask := func() error {
+		h.background(func(context.Context) error { <-release; return nil }, func(error) { answered.Add(1) })
+		h.later(50*time.Millisecond, func() { answered.Add(1) })
+		return nil
+	}
+	run(t, h, func() error { h.busy = true; return ask() })
+	run(t, h, func() error { h.signOut("idle"); return nil })
+	signIn(t, s)
+	if onLoop(h, func() bool { return h.busy }) {
+		t.Error("the next session is told a change is in flight")
+	}
+	run(t, h, ask) // the same, asked now
+	close(release)
+	s.WaitFor(t, "this session's two answers", func(string) bool { return answered.Load() >= 2 })
+	time.Sleep(150 * time.Millisecond)
+	if n := answered.Load(); n != 2 {
+		t.Errorf("%d answers; want this session's two alone", n)
+	}
+}

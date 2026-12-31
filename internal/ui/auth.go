@@ -133,6 +133,15 @@ func (h *host) checkIdle() {
 	}
 }
 
+// endSession has every answer still on its way dropped (background), and
+// what was read of mail forgotten. A change the daemon has begun goes on
+// there, and is in the audit log.
+func (h *host) endSession() {
+	h.session++
+	h.busy, h.polling = false, false
+	h.forgetMail()
+}
+
 // newSession begins user's session. An answer asked for in an earlier one is
 // dropped when it comes (host.session), and what an earlier one read of mail
 // is gone, from the screen too: the role may be another, under the same name.
@@ -140,8 +149,7 @@ func (h *host) checkIdle() {
 // told that mail is set up. Shown or hidden by hand, it stays so for the same
 // person signing in again.
 func (h *host) newSession(user string) {
-	h.session++
-	h.forgetMail()
+	h.endSession()
 	h.mailWidgetOffered = false
 	h.mailWidgetByHand = h.mailWidgetByHand && user == h.me.User
 	if !h.mailWidgetByHand && !h.hidden(mailWidgetID) && h.p.Call(mailWidgetID, "toggle") == nil {
@@ -154,8 +162,7 @@ func (h *host) newSession(user string) {
 // replaces this connection's.
 func (h *host) signOut(why string) {
 	h.signedIn = false
-	h.session++
-	h.forgetMail()
+	h.endSession()
 	// a secret shown once leaves the screen with its person
 	_ = h.p.Call("totpDialog", "close")
 	_ = h.p.Call("onceDialog", "close")
