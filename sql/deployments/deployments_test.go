@@ -473,6 +473,37 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	}
 	checkDrive(t, ctx, db)
 	checkMailBox(t, ctx, db)
+	checkDevices(t, ctx, db)
+	if name, err := deployments.Runner().Revert(ctx, db, 15); err != nil {
+		t.Fatalf("reverting 000015 = %q, %v", name, err)
+	}
+	if err := exec("SELECT id FROM drive_device"); err == nil {
+		t.Fatal("the drive_device table outlived its revert")
+	}
+	// what a device uploaded is still there, with a session no cookie has; what
+	// it was still sending is dead, and only that one's room is given back
+	for _, rows := range []string{
+		"drive_content WHERE object = 'whole-by-device' AND state = 'whole' AND length(session) = 32",
+		"drive_content WHERE object = 'by-device' AND state = 'dead' AND owner_id IS NULL AND died_at > 0 AND length(session) = 32",
+		"drive_content WHERE object = 'sent-by-device' AND state = 'dead' AND owner_id IS NULL AND died_at > 0 AND length(session) = 32",
+		"drive_content WHERE object = 'by-session' AND state = 'pending' AND session = " + "'" + strings.Repeat("s", 32) + "'",
+		"drive_quota q JOIN app_user u ON u.id = q.owner_id WHERE u.name = 'dee' AND q.used = 1 AND q.reserved = 1",
+	} {
+		if n, err := countRows(ctx, db, rows); err != nil || n != 1 {
+			t.Fatalf("%d rows after the revert of %s, %v", n, rows, err)
+		}
+	}
+	for _, q := range []string{
+		"DELETE FROM drive_content WHERE object IN ('by-device', 'sent-by-device', 'whole-by-device', 'by-session')",
+		"DELETE FROM drive_node WHERE name = 'dees.txt'",
+	} {
+		if err := exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := exec("DELETE FROM app_user WHERE name = 'dee'"); err != nil {
+		t.Fatal(err)
+	}
 	if name, err := deployments.Runner().Revert(ctx, db, 14); err != nil {
 		t.Fatalf("reverting 000014 = %q, %v", name, err)
 	}
@@ -654,6 +685,69 @@ func checkMailBox(t *testing.T, ctx context.Context, db dao.DataConn) {
 	// The join ended, its user is removed as any.
 	must("DELETE FROM mail_box WHERE account = 'b'")
 	must("DELETE FROM app_user WHERE name IN ('mia', 'noa')")
+}
+
+// checkDevices checks what 000015 makes the store itself keep of a device, and
+// that a content is begun by a session or by a device. It leaves a content of
+// dee's device behind, for the revert.
+func checkDevices(t *testing.T, ctx context.Context, db dao.DataConn) {
+	t.Helper()
+	exec := func(q string) error { _, err := db.ExecContext(ctx, q); return err }
+	bytes := func(c string, n int) string { return "'" + strings.Repeat(c, n) + "'" }
+	dee := "(SELECT id FROM app_user WHERE name = 'dee')"
+	device := func(who, name, hash, folder string) string {
+		return "INSERT INTO drive_device(member_id, name, secret_hash, folder_id, made_at) VALUES (" + who + ", '" + name + "', " + hash + ", " + folder + ", 1)"
+	}
+	content := func(object, ticket, session, id string) string {
+		return "INSERT INTO drive_content(owner_id, by_id, object, format, size, chunk, state, ticket, session, device_id, begun_at) VALUES (" + dee + ", " + dee + ", '" + object + "', 1, 1, 4, 'pending', " + ticket + ", " + session + ", " + id + ", 0)"
+	}
+	for _, q := range []string{
+		"INSERT INTO app_user(name, created_at) VALUES ('dee', 0)",
+		"INSERT INTO drive_node(owner_id, kind, name, name_fold, created_at, changed_at) VALUES (" + dee + ", 'folder', 'Dees', 'DEES', 0, 0)",
+		device(dee, "whole", bytes("h", 32), "NULL"),
+		device(dee, "bound", bytes("i", 32), "(SELECT id FROM drive_node WHERE name = 'Dees')"),
+		content("by-device", bytes("m", 32), "''", "(SELECT id FROM drive_device WHERE name = 'whole')"),
+		content("sent-by-device", bytes("o", 32), "''", "(SELECT id FROM drive_device WHERE name = 'whole')"),
+		"UPDATE drive_content SET state = 'sending', attempt = " + bytes("x", 16) + ", lease_until = 5 WHERE object = 'sent-by-device'",
+		content("by-session", bytes("p", 32), bytes("s", 32), "0"),
+		"INSERT INTO drive_node(owner_id, kind, name, name_fold, created_at, changed_at) VALUES (" + dee + ", 'file', 'dees.txt', 'DEES.TXT', 0, 0)",
+		content("whole-by-device", bytes("q", 32), "''", "(SELECT id FROM drive_device WHERE name = 'whole')"),
+		"UPDATE drive_content SET state = 'whole', attempt = " + bytes("x", 16) + ", wrapped_key = " + bytes("k", 60) + ", committed_as = 'dees.txt', node_id = (SELECT id FROM drive_node WHERE name = 'dees.txt') WHERE object = 'whole-by-device'",
+		"INSERT INTO drive_quota(owner_id, allowed, used, reserved, nodes) VALUES (" + dee + ", 100, 1, 3, 2)",
+	} {
+		if err := exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	for what, q := range map[string]string{
+		"a device of no member":             device("999999", "x", bytes("j", 32), "NULL"),
+		"a device of no name":               device(dee, "", bytes("j", 32), "NULL"),
+		"a device of a short secret":        device(dee, "x", bytes("j", 31), "NULL"),
+		"two devices of one secret":         device(dee, "x", bytes("h", 32), "NULL"),
+		"a device of no folder there":       device(dee, "x", bytes("j", 32), "999999"),
+		"a content nobody began":            content("x", bytes("n", 32), "''", "0"),
+		"a content two began":               content("x", bytes("n", 32), bytes("s", 32), "1"),
+		"a content of a short session":      content("x", bytes("n", 32), bytes("s", 31), "0"),
+		"a content of a ticket's half":      content("x", bytes("n", 16), bytes("s", 32), "0"),
+		"two contents of one ticket":        content("x", bytes("m", 32), bytes("s", 32), "0"),
+		"two contents of one object's name": content("by-device", bytes("n", 32), bytes("s", 32), "0"),
+	} {
+		if err := exec(q); err == nil {
+			t.Errorf("the store accepted %s", what)
+		}
+	}
+	if err := exec("DELETE FROM drive_node WHERE name = 'Dees'"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := countRows(ctx, db, "drive_device"); err != nil || n != 1 {
+		t.Errorf("%d devices once a folder went, %v", n, err)
+	}
+	if err := exec("DELETE FROM drive_device"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := countRows(ctx, db, "drive_content WHERE object = 'by-device'"); err != nil || n != 1 {
+		t.Errorf("%d contents once their device went, %v", n, err)
+	}
 }
 
 // checkDrive checks what 000013 makes the store itself keep of the drive:

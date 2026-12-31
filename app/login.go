@@ -88,7 +88,7 @@ func tokenLogin(ctx context.Context, c *hostcontrol.Client, path string) (auth.L
 
 // asksAgain are the verbs that make or change a credential and so take the
 // caller's passphrase again (docs/decisions/auth.md#browser-sessions).
-var asksAgain = map[string]bool{"auth.token.create": true, "auth.totp.begin": true, "auth.totp.disable": true}
+var asksAgain = map[string]bool{"auth.token.create": true, "auth.totp.begin": true, "auth.totp.disable": true, "drive.device.add": true}
 
 // passphraseAgain asks for the passphrase on the terminal and puts it into
 // param, which must be a JSON object or nothing: a passphrase is never read
