@@ -139,11 +139,24 @@ func (s *Server) send(ctx context.Context, box provider.Mailbox, body []byte) (a
 	// The browser that goes away does not end a message half way.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTime)
 	defer cancel()
-	if err := box.Send(ctx, q.ID); err != nil {
+	filed, err := box.Send(ctx, q.ID)
+	if !refusedToSend(err) {
+		s.didSend(who) // what went out, and what may have: its answer was lost
+	}
+	if err != nil {
 		return nil, err
 	}
-	s.didSend(who)
-	return map[string]bool{"sent": true}, nil
+	return map[string]bool{"sent": true, "filed": filed}, nil
+}
+
+// refusedToSend reports an error that says nothing was sent.
+func refusedToSend(err error) bool {
+	for _, e := range []error{provider.ErrNoMessage, provider.ErrNotADraft, provider.ErrNotOwnDraft, provider.ErrNoRecipient, provider.ErrTooMany, provider.ErrTooBig, provider.ErrUnauthorized} {
+		if errors.Is(err, e) {
+			return true
+		}
+	}
+	return false
 }
 
 // sendTime is how long the calls of one send may take.

@@ -83,40 +83,46 @@ func (m *mailbox) do(ctx context.Context, method, path string, body []byte) (*ht
 
 // call is one method, as the mailbox, on its own account.
 func (m *mailbox) call(ctx context.Context, method string, args map[string]any, out any) error {
+	_, err := m.calls(ctx, method, args, out)
+	return err
+}
+
+// calls is call, and answers what followed the method's own answer: a
+// submission is followed by one of what it did to the message.
+func (m *mailbox) calls(ctx context.Context, method string, args map[string]any, out any) (after [][3]json.RawMessage, err error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	args["accountId"] = m.account
 	body, err := json.Marshal(map[string]any{"using": mailUsing, "methodCalls": []any{[]any{method, args, "c"}}})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	resp, err := m.do(ctx, http.MethodPost, "/jmap/", body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, mailboxAnswer+1))
 	switch {
 	case err != nil:
-		return err
+		return nil, err
 	case len(raw) > mailboxAnswer:
-		return provider.ErrTooLarge
+		return nil, provider.ErrTooLarge
 	}
 	var env struct {
 		MethodResponses [][3]json.RawMessage `json:"methodResponses"`
 	}
-	// A submission's answer is followed by one of what it did to the message.
 	if err := json.Unmarshal(raw, &env); err != nil || len(env.MethodResponses) == 0 {
-		return fmt.Errorf("mail: %s: an answer that is no JMAP response", method)
+		return nil, fmt.Errorf("mail: %s: an answer that is no JMAP response", method)
 	}
 	var name string
 	_ = json.Unmarshal(env.MethodResponses[0][0], &name)
 	if name == "error" {
 		var e struct{ Type, Description string }
 		_ = json.Unmarshal(env.MethodResponses[0][1], &e)
-		return refused(&MethodError{Method: method, Type: e.Type, Description: e.Description})
+		return nil, refused(&MethodError{Method: method, Type: e.Type, Description: e.Description})
 	}
-	return json.Unmarshal(env.MethodResponses[0][1], out)
+	return env.MethodResponses[1:], json.Unmarshal(env.MethodResponses[0][1], out)
 }
 
 func (m *mailbox) Folders(ctx context.Context) ([]provider.Folder, error) {

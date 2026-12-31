@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/yongjohnlee80/autopanel/core/mail/provider"
 )
@@ -502,10 +503,10 @@ func TestAStalwartMailboxIsWritten(t *testing.T) {
 		len(m.From) != 1 || m.From[0].Address != "ana"+at || len(m.Bcc) != 1 {
 		t.Fatalf("the draft: %+v, %v", m, err)
 	}
-	if err := ana.Send(ctx, second); err != nil {
-		t.Fatalf("sending: %v", err)
+	if filed, err := ana.Send(ctx, second); err != nil || !filed {
+		t.Fatalf("sending: filed %v, %v", filed, err)
 	}
-	if err := ana.Send(ctx, second); !errors.Is(err, provider.ErrNotADraft) {
+	if _, err := ana.Send(ctx, second); !errors.Is(err, provider.ErrNotADraft) {
 		t.Errorf("sending it again: %v; want ErrNotADraft", err)
 	}
 	if m, err := ana.Message(ctx, second); err != nil || m.Draft || len(m.Folders) != 1 || m.Folders[0] != folder(ana, "sent") {
@@ -566,11 +567,11 @@ func TestAStalwartMailboxIsWritten(t *testing.T) {
 		"with answers elsewhere": {"From: ana" + at + "\nReply-To: boss@example.org\n" + forged, provider.ErrNotOwnDraft},
 		"to nobody":              {"From: ana" + at + "\nSubject: x\nMIME-Version: 1.0\nContent-Type: text/plain\n\nx\n", provider.ErrNoRecipient},
 	} {
-		if err := ana.Send(ctx, put(c.msg, "$draft")); !errors.Is(err, c.want) {
+		if _, err := ana.Send(ctx, put(c.msg, "$draft")); !errors.Is(err, c.want) {
 			t.Errorf("a draft %s: %v; want %v", what, err, c.want)
 		}
 	}
-	if err := ana.Send(ctx, asked); !errors.Is(err, provider.ErrNotADraft) {
+	if _, err := ana.Send(ctx, asked); !errors.Is(err, provider.ErrNotADraft) {
 		t.Errorf("a message that is no draft: %v", err)
 	}
 	if _, err := ana.SaveDraft(ctx, provider.Draft{Replaces: asked}); !errors.Is(err, provider.ErrNotADraft) {
@@ -606,6 +607,12 @@ func TestAStalwartMailboxIsWritten(t *testing.T) {
 	if m, _ := ana.Message(ctx, asked); len(m.Folders) != 1 || m.Folders[0] != folder(ana, "junk") {
 		t.Errorf("moved: %v", m.Folders)
 	}
+	if err := ana.Mark(ctx, []string{first, asked}, &yes, nil); err != nil { // first is long gone
+		t.Errorf("marking one that is gone, and one that is there: %v", err)
+	}
+	if m, _ := ana.Message(ctx, asked); !m.Seen {
+		t.Error("the one that is there is not marked")
+	}
 	if err := ana.Move(ctx, []string{asked}, "zzzz"); err == nil {
 		t.Error("moved to a folder that is not there")
 	}
@@ -619,6 +626,75 @@ func TestAStalwartMailboxIsWritten(t *testing.T) {
 		}
 		if i == 1 && !errors.Is(err, provider.ErrNoMessage) {
 			t.Errorf("deleted from the trash: %v; want it gone", err)
+		}
+	}
+}
+
+// TestASentMessageIsADraftNoMore: the message went out and could not be filed.
+// The draft's mark is taken off by itself, and when that fails too it is said:
+// sent once more, it would go out twice.
+func TestASentMessageIsADraftNoMore(t *testing.T) {
+	refuse := map[string]any{"notUpdated": map[string]any{"d": map[string]any{"type": "overQuota"}}}
+	for name, c := range map[string]struct {
+		then      []any // what follows the submission's answer
+		mark      any   // the answer when the mark alone is taken off
+		filed     bool
+		markAsked bool
+	}{
+		"filed":                 {[]any{[]any{"Email/set", map[string]any{"updated": map[string]any{"d": nil}}, "c"}}, nil, true, false},
+		"refused, then marked":  {[]any{[]any{"Email/set", refuse, "c"}}, map[string]any{}, true, true},
+		"no answer, marked":     {nil, map[string]any{}, true, true},
+		"an error, marked":      {[]any{[]any{"error", map[string]any{"type": "serverFail"}, "c"}}, map[string]any{}, true, true},
+		"refused, and not even": {[]any{[]any{"Email/set", refuse, "c"}}, refuse, false, true},
+	} {
+		asked := false
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var q struct{ MethodCalls [][3]json.RawMessage }
+			_ = json.NewDecoder(r.Body).Decode(&q)
+			var method string
+			_ = json.Unmarshal(q.MethodCalls[0][0], &method)
+			answer, then := any(nil), []any(nil)
+			switch method {
+			case "Email/get":
+				answer = map[string]any{"list": []any{map[string]any{"id": "d", "keywords": map[string]bool{"$draft": true}, "from": []any{map[string]any{"email": "ana@example.net"}}, "to": []any{map[string]any{"email": "b@example.org"}}}}}
+			case "Identity/get":
+				answer = map[string]any{"list": []any{map[string]any{"id": "i", "email": "ana@example.net"}}}
+			case "Mailbox/get":
+				answer = map[string]any{"list": []any{map[string]any{"id": "s", "role": "sent"}}}
+			case "EmailSubmission/set":
+				answer, then = map[string]any{"created": map[string]any{"s": map[string]any{"id": "x"}}}, c.then
+			case "Email/set":
+				answer, asked = c.mark, true
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": append([]any{[]any{method, answer, "c"}}, then...)})
+		}))
+		filed, err := (Product{}).Mailbox(ts.URL, "acc", "ana@example.net", "s").Send(context.Background(), "d")
+		ts.Close()
+		if err != nil || filed != c.filed || asked != c.markAsked {
+			t.Errorf("%s: filed %v, the mark asked %v, %v; want %v, %v", name, filed, asked, err, c.filed, c.markAsked)
+		}
+	}
+}
+
+// TestWhatAStrangerNamedIsPlain: a forwarded file's name and type go into a
+// message of this mailbox's.
+func TestWhatAStrangerNamedIsPlain(t *testing.T) {
+	for in, want := range map[string]string{"a.pdf": "a.pdf", "a\r\nBcc: x.pdf": "aBcc: x.pdf", "\x00\n": "attachment", "": "attachment", "ü\u2028b": "üb"} {
+		if got := plainName(in); got != want {
+			t.Errorf("plainName(%q) = %q; want %q", in, got, want)
+		}
+	}
+	if n := plainName(strings.Repeat("é", 300)); len(n) > 200 || !utf8.ValidString(n) {
+		t.Errorf("a long name: %d bytes", len(n))
+	}
+	for in, want := range map[string]string{"image/png": "image/png", "text/plain; charset=x": "application/octet-stream", "a/b\r\nX: y": "application/octet-stream", "": "application/octet-stream"} {
+		if got := plainType(in); got != want {
+			t.Errorf("plainType(%q) = %q; want %q", in, got, want)
+		}
+	}
+	for id, ok := range map[string]bool{"a.b@c": true, "a b@c": false, "a>\r\nBcc: x": false, "<a@b>": false, "": false} {
+		if messageID.MatchString(id) != ok {
+			t.Errorf("a message id %q: %v", id, !ok)
 		}
 	}
 }

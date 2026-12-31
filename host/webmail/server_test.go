@@ -76,19 +76,19 @@ func (b fakeBox) SaveDraft(_ context.Context, d provider.Draft) (string, error) 
 	b.drafts = append(b.drafts, d)
 	return "d1", b.err
 }
-func (b fakeBox) Send(ctx context.Context, id string) error {
+func (b fakeBox) Send(ctx context.Context, id string) (bool, error) {
 	if b.hold != nil {
 		<-b.hold
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return false, ctx.Err()
 	}
 	b.wrote.mu.Lock()
 	defer b.wrote.mu.Unlock()
 	if b.err == nil {
 		b.sent = append(b.sent, b.Answer.Address+" "+id)
 	}
-	return b.err
+	return b.err == nil, b.err
 }
 func (b fakeBox) Move(_ context.Context, ids []string, folder string) error {
 	return b.did("move", ids, folder)

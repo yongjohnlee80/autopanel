@@ -1,6 +1,7 @@
 package webmail
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -91,6 +92,10 @@ func TestASendIsOneAtATimeAndCounted(t *testing.T) {
 		if resp, body := b.do("POST", "send", "ana", `{"id":"d1"}`); resp.StatusCode != 409 || errorName(body) != "mail.not_a_draft" {
 			t.Errorf("sent already: %d %s", resp.StatusCode, body)
 		}
+	}
+	b.box.err = errors.New("no answer came")
+	if resp, _ := b.do("POST", "send", "ben", `{"id":"d0"}`); resp.StatusCode != 503 || len(b.srv.sent["ben@example.net"]) != 1 {
+		t.Errorf("a send whose answer was lost: %d, counted %d times; want once", resp.StatusCode, len(b.srv.sent["ben@example.net"]))
 	}
 	b.box.err = nil
 	for i := range 4 {

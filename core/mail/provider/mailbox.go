@@ -75,9 +75,12 @@ type Mailbox interface {
 	SaveDraft(ctx context.Context, d Draft) (string, error)
 	// Send sends a draft and files it with the sent messages, as one act of the
 	// server's. ErrNotADraft when it is none: it was sent already, or never was
-	// one. ErrNotOwnDraft when it says it is from anyone but the mailbox.
-	Send(ctx context.Context, id string) error
-	// Move files messages in one folder, and no other.
+	// one. ErrNotOwnDraft when it says it is from anyone but the mailbox. filed
+	// is false when it went out and is still among the drafts, as one: sent
+	// again, it would go out twice.
+	Send(ctx context.Context, id string) (filed bool, err error)
+	// Move files messages in one folder, and no other. Move, Mark and Delete pass
+	// over a message that is gone.
 	Move(ctx context.Context, ids []string, folder string) error
 	// Mark sets or clears what is not nil.
 	Mark(ctx context.Context, ids []string, seen, flagged *bool) error

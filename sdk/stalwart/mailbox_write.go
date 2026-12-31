@@ -8,7 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/yongjohnlee80/autopanel/core/mail/provider"
 )
@@ -132,11 +135,19 @@ func (m *mailbox) SaveDraft(ctx context.Context, d provider.Draft) (string, erro
 			if len(from) == 0 && len(e.InReplyTo) == 1 {
 				from = e.InReplyTo
 			}
-			refs := append(append([]string{}, from...), e.MessageID[0])
+			// A stranger wrote these: what is no message id is left out.
+			var refs []string
+			for _, id := range append(append([]string{}, from...), e.MessageID[0]) {
+				if messageID.MatchString(id) {
+					refs = append(refs, id)
+				}
+			}
 			if len(refs) > maxReferences { // the first says the thread, the last what is answered
 				refs = append(refs[:1], refs[len(refs)-maxReferences+1:]...)
 			}
-			msg["inReplyTo"], msg["references"] = e.MessageID, refs
+			if messageID.MatchString(e.MessageID[0]) {
+				msg["inReplyTo"], msg["references"] = e.MessageID, refs
+			}
 		}
 	}
 	files := make([]map[string]any, 0, len(d.Files))
@@ -155,7 +166,7 @@ func (m *mailbox) SaveDraft(ctx context.Context, d provider.Draft) (string, erro
 				return "", provider.ErrGone
 			}
 			a := e.Attachments[f.N]
-			part["blobId"], part["name"], part["type"] = *a.BlobID, a.Name, a.Type
+			part["blobId"], part["name"], part["type"] = *a.BlobID, plainName(deref(a.Name)), plainType(a.Type)
 		} else if !blobForm(f.Upload) {
 			return "", provider.ErrGone
 		}
@@ -180,6 +191,38 @@ func (m *mailbox) SaveDraft(ctx context.Context, d provider.Draft) (string, erro
 	return id, nil
 }
 
+// messageID is the form of a message's id between its angle brackets, and
+// mediaType a file's type without its parameters.
+var (
+	messageID = regexp.MustCompile(`^[!-;=?-~]{1,250}$`)
+	mediaType = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$`)
+)
+
+// plainName is a file's name as another sender gave it, with nothing in it
+// that could end a line, and of a name's length.
+func plainName(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || r == utf8.RuneError {
+			return -1
+		}
+		return r
+	}, s)
+	if len(s) > 200 {
+		s = strings.ToValidUTF8(s[:200], "")
+	}
+	if strings.TrimSpace(s) == "" {
+		return "attachment"
+	}
+	return s
+}
+
+func plainType(s string) string {
+	if mediaType.MatchString(s) {
+		return s
+	}
+	return "application/octet-stream"
+}
+
 // maxReferences are the ids a reply carries of the messages before it.
 const maxReferences = 20
 
@@ -196,27 +239,27 @@ func (m *mailbox) draft(ctx context.Context, id string, more []string) (email, e
 	return e, err
 }
 
-func (m *mailbox) Send(ctx context.Context, id string) error {
+func (m *mailbox) Send(ctx context.Context, id string) (filed bool, err error) {
 	e, err := m.draft(ctx, id, []string{"mailboxIds", "size", "from", "sender", "replyTo", "to", "cc", "bcc"})
 	if err != nil {
-		return err
+		return false, err
 	}
 	// Read of the message as it will go: a mail app may have written it.
 	switch n := len(e.To) + len(e.Cc) + len(e.Bcc); {
 	case len(e.From) != 1 || !strings.EqualFold(e.From[0].Email, m.address) || len(e.Sender) != 0 || len(e.ReplyTo) != 0:
-		return provider.ErrNotOwnDraft
+		return false, provider.ErrNotOwnDraft
 	case n == 0:
-		return provider.ErrNoRecipient
+		return false, provider.ErrNoRecipient
 	case n > provider.MaxRecipients:
-		return provider.ErrTooMany
+		return false, provider.ErrTooMany
 	case e.Size > provider.MaxSend:
-		return provider.ErrTooBig
+		return false, provider.ErrTooBig
 	}
 	var who struct {
 		List []struct{ ID, Email string } `json:"list"`
 	}
 	if err := m.call(ctx, "Identity/get", map[string]any{"ids": nil}, &who); err != nil {
-		return err
+		return false, err
 	}
 	identity := ""
 	for _, i := range who.List {
@@ -226,22 +269,39 @@ func (m *mailbox) Send(ctx context.Context, id string) error {
 		}
 	}
 	if identity == "" {
-		return errors.New("mail: the mailbox has no identity of its own address to send as")
+		return false, errors.New("mail: the mailbox has no identity of its own address to send as")
 	}
 	sent, err := m.folderOf(ctx, "sent")
 	if err != nil {
-		return err
+		return false, err
 	}
 	after := map[string]any{"keywords/$draft": nil, "keywords/$seen": true}
 	if sent != "" { // else it stays where it is, no draft any more
 		after["mailboxIds"] = map[string]bool{sent: true}
 	}
-	_, err = m.set(ctx, "EmailSubmission/set", map[string]any{"create": map[string]any{"s": map[string]any{"emailId": id, "identityId": identity}},
-		"onSuccessUpdateEmail": map[string]any{"#s": after}})
-	return err
+	var a changed
+	then, err := m.calls(ctx, "EmailSubmission/set", map[string]any{"create": map[string]any{"s": map[string]any{"emailId": id, "identityId": identity}},
+		"onSuccessUpdateEmail": map[string]any{"#s": after}}, &a)
+	if err == nil {
+		err = a.refused("EmailSubmission/set")
+	}
+	if err != nil {
+		return false, err
+	}
+	// It is sent. What was to be done to the message has an answer of its own.
+	if len(then) == 1 {
+		var name string
+		var done changed
+		if json.Unmarshal(then[0][0], &name) == nil && name == "Email/set" && json.Unmarshal(then[0][1], &done) == nil && done.refused(name) == nil {
+			return true, nil
+		}
+	}
+	// The mark alone, then: while it is there the message can be sent again.
+	_, err = m.set(ctx, "Email/set", map[string]any{"update": map[string]any{id: map[string]any{"keywords/$draft": nil}}})
+	return err == nil, nil
 }
 
-// each is one change of every message named, all or none asked for.
+// each is one change of every message named. One that is gone is passed over.
 func (m *mailbox) each(ctx context.Context, ids []string, change map[string]any) error {
 	update := make(map[string]any, len(ids))
 	for _, id := range ids {
@@ -253,8 +313,16 @@ func (m *mailbox) each(ctx context.Context, ids []string, change map[string]any)
 	if len(update) == 0 || len(change) == 0 {
 		return nil
 	}
-	_, err := m.set(ctx, "Email/set", map[string]any{"update": update})
-	return err
+	var a changed
+	if err := m.call(ctx, "Email/set", map[string]any{"update": update}, &a); err != nil {
+		return err
+	}
+	for id, e := range a.NotUpdated {
+		if e.Type == "notFound" {
+			delete(a.NotUpdated, id)
+		}
+	}
+	return a.refused("Email/set")
 }
 
 func (m *mailbox) Move(ctx context.Context, ids []string, folder string) error {

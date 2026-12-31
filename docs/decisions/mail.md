@@ -818,7 +818,8 @@ host, and the core every key; neither should parse a message.
 - **What a browser sends is checked before it is a header:** an address is one address and nothing
   else, and no line holds a line's end.
 - **Sending and filing with the sent messages are one act of the mail server's.** Asked again, when an
-  answer was lost, the message is a draft no more and is not sent twice. One send of a mailbox runs
+  answer was lost, the message is a draft no more and is not sent twice. When it went out and could
+  not be filed, the draft's mark is taken off by itself, and if that fails too the answer says so. One send of a mailbox runs
   at a time, and a browser that goes away does not cut it short.
 - **Deleting moves to the trash;** from the trash, for good.
 - **Bounds:** 300 requests a minute from one address at the gate, apart from the API's own rate; a
