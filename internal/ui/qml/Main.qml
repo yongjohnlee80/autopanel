@@ -196,50 +196,32 @@ Window {
         }
     }
 
-    // ---- the widgets: the main screen, tiled. Each tile takes its depth from
-    // what the tiles before it leave, at its edge; the last fills the rest.
-    // Alt-right drag moves a shared border, Alt-left drag re-docks or swaps a
-    // tile; its place is kept for the session (dock.go). ----
+    // ---- the widgets: the main screen, three rows of one height, each with a
+    // tile manager of its own, so that its tiles are of one width. No tile is
+    // at a centre: a manager's centre tile cannot be hidden. The last one shown
+    // in a row fills it, and a row with none shown is hidden (dock.go). Reset the
+    // layout takes what is between the two marks out, and puts it back.
+    // Alt-right drag moves a shared border, Alt-left drag moves a tile in its
+    // row; its place is kept for the session (dock.go). ----
+    // <widgets>
     TileManager {
-        // the newsletter: what the project says about AutoPanel. Samples
-        // compiled into the panel until there is a source; it reads nothing.
-        // Declared first, so that shown it takes the screen's left side, top
-        // to bottom
-        TilePanel {
-            id: newsWidget
-            heading: qsTrId("autopanel.title.widget.news")
-            edge: App.newsEdge; size: App.newsSize
-            edges: "left right top bottom center"
-            minimumWidth: 30; minimumHeight: 5
-            onChanged: App.widgetChanged()
-            onDocked: App.widgetDocked("newsWidget", edge)
-            onResized: App.widgetResized("newsWidget", size)
-            Flex {
-                direction: Tui.Vertical
-                Text { text: App.newsNote; color: Theme.syntax.comment; wrapMode: Tui.WordWrap }
-                Text { text: " " }
-                Text { text: App.newsText; wrapMode: Tui.WordWrap; Layout.fillHeight: true }
-            }
-        }
-
-        // the host: four gauges and two lines, in two columns (widgets.go: hostGauges)
-        TilePanel {
-            id: hostWidget
-            heading: qsTrId("autopanel.title.widget.host")
-            edge: App.hostEdge; size: App.hostSize
-            edges: "left right top bottom center"
-            minimumWidth: 30; minimumHeight: 5
-            onChanged: App.widgetChanged()
-            onDocked: App.widgetDocked("hostWidget", edge)
-            onResized: App.widgetResized("hostWidget", size)
-            Flex {
-                direction: Tui.Vertical
-                Text { text: App.hostError; visible: App.hostErrorShown; color: Theme.syntax.alert }
-                Flex {
-                    direction: Tui.Horizontal
+        Tile {
+            id: rowOne
+            edge: Tui.Top; size: App.rowOneSize; minimizable: true
+            TileManager {
+                // the host: four gauges and two lines (widgets.go: hostGauges)
+                TilePanel {
+                    id: hostWidget
+                    heading: qsTrId("autopanel.title.widget.host")
+                    edge: App.hostEdge; size: App.hostSize
+                    edges: "left right"
+                    minimumWidth: 30; minimumHeight: 5
+                    onChanged: App.widgetChanged()
+                    onDocked: App.widgetDocked("hostWidget", edge)
+                    onResized: App.widgetResized("hostWidget", size)
                     Flex {
                         direction: Tui.Vertical
-                        Layout.fillWidth: true
+                        Text { text: App.hostError; visible: App.hostErrorShown; color: Theme.syntax.alert }
                         Flex {
                             direction: Tui.Horizontal
                             Text { text: qsTrId("autopanel.label.host.cpu"); Layout.preferredWidth: 9 }
@@ -261,11 +243,6 @@ Window {
                             Text { text: " " }
                             Text { text: App.hostSwapValue; Layout.fillWidth: true }
                         }
-                    }
-                    Text { text: "  " }
-                    Flex {
-                        direction: Tui.Vertical
-                        Layout.fillWidth: true
                         Flex {
                             direction: Tui.Horizontal
                             Text { text: qsTrId("autopanel.label.host.disk"); Layout.preferredWidth: 9 }
@@ -285,215 +262,247 @@ Window {
                         }
                     }
                 }
-            }
-        }
 
-        // the newest audit entries
-        TilePanel {
-            id: activityWidget
-            heading: qsTrId("autopanel.title.widget.activity")
-            edge: App.activityEdge; size: App.activitySize
-            edges: "left right top bottom center"
-            minimumWidth: 30; minimumHeight: 4
-            onChanged: App.widgetChanged()
-            onDocked: App.widgetDocked("activityWidget", edge)
-            onResized: App.widgetResized("activityWidget", size)
-            Flex {
-                direction: Tui.Vertical
-                Text { text: App.activityError; visible: App.activityErrorShown; color: Theme.syntax.alert }
-                TableView {
-                    id: activityTable
-                    Layout.fillHeight: true
-                    palette.highlight: Theme.document.highlight
-                    palette.highlightedText: Theme.document.highlightedText
-                    model: App.activity
-                    onActivated: App.openMonitor("audit")
-                    TableViewColumn { role: "time"; title: "TIME"; width: 12 }
-                    TableViewColumn { role: "actor"; title: "WHO"; width: 20 }
-                    TableViewColumn { role: "action"; title: "ACTION"; width: 18 }
-                    TableViewColumn { role: "subject"; title: "SUBJECT" }
+                // each container: state, health and memory; Enter opens the stacks panel on it
+                TilePanel {
+                    id: stacksWidget
+                    heading: qsTrId("autopanel.title.widget.stacks")
+                    edge: App.stacksWidgetEdge; size: App.stacksWidgetSize
+                    edges: "left right"
+                    minimumWidth: 30; minimumHeight: 5
+                    onChanged: App.widgetChanged()
+                    onDocked: App.widgetDocked("stacksWidget", edge)
+                    onResized: App.widgetResized("stacksWidget", size)
+                    Flex {
+                        direction: Tui.Vertical
+                        Text { text: App.stacksWidgetError; visible: App.stacksWidgetErrorShown; color: Theme.syntax.alert }
+                        TableView {
+                            id: stackSummaryTable
+                            focus: true
+                            Layout.fillHeight: true
+                            palette.highlight: Theme.document.highlight
+                            palette.highlightedText: Theme.document.highlightedText
+                            model: App.stackSummary
+                            onActivated: App.openStackAt(index)
+                            TableViewColumn { role: "name"; title: "CONTAINER"; width: 12 }
+                            TableViewColumn { role: "state"; title: "STATE"; width: 16 }
+                            TableViewColumn { role: "health"; title: "HEALTH"; width: 8 }
+                            TableViewColumn { role: "memory"; title: "MEMORY" }
+                        }
+                    }
+                }
+
+                // the certificate service in use, and the hosts it issues for: the
+                // centre, the room the other tiles leave
+                TilePanel {
+                    id: certsWidget
+                    heading: qsTrId("autopanel.title.widget.certs")
+                    edge: App.certsEdge; size: App.certsSize
+                    edges: "left right"
+                    minimumWidth: 24; minimumHeight: 4
+                    onChanged: App.widgetChanged()
+                    onDocked: App.widgetDocked("certsWidget", edge)
+                    onResized: App.widgetResized("certsWidget", size)
+                    Flex {
+                        direction: Tui.Vertical
+                        Text { text: App.certsError; visible: App.certsErrorShown; color: Theme.syntax.alert }
+                        Text { text: App.certIssuer; wrapMode: Tui.WordWrap }
+                        Text { text: App.certChallenge }
+                        TableView {
+                            id: certsTable
+                            Layout.fillHeight: true
+                            palette.highlight: Theme.document.highlight
+                            palette.highlightedText: Theme.document.highlightedText
+                            model: App.certHosts
+                            onActivated: App.openRoutes()
+                            TableViewColumn { role: "host"; title: "HOST"; width: 16 }
+                            TableViewColumn { role: "domain"; title: "DOMAIN"; width: 0 }
+                        }
+                    }
                 }
             }
         }
 
-        // each container: state, health and memory; Enter opens the stacks panel on it
-        TilePanel {
-            id: stacksWidget
-            heading: qsTrId("autopanel.title.widget.stacks")
-            edge: App.stacksWidgetEdge; size: App.stacksWidgetSize
-            edges: "left right top bottom center"
-            minimumWidth: 30; minimumHeight: 5
-            onChanged: App.widgetChanged()
-            onDocked: App.widgetDocked("stacksWidget", edge)
-            onResized: App.widgetResized("stacksWidget", size)
-            Flex {
-                direction: Tui.Vertical
-                Text { text: App.stacksWidgetError; visible: App.stacksWidgetErrorShown; color: Theme.syntax.alert }
-                TableView {
-                    id: stackSummaryTable
-                    focus: true
-                    Layout.fillHeight: true
-                    palette.highlight: Theme.document.highlight
-                    palette.highlightedText: Theme.document.highlightedText
-                    model: App.stackSummary
-                    onActivated: App.openStackAt(index)
-                    TableViewColumn { role: "name"; title: "CONTAINER"; width: 12 }
-                    TableViewColumn { role: "state"; title: "STATE"; width: 16 }
-                    TableViewColumn { role: "health"; title: "HEALTH"; width: 8 }
-                    TableViewColumn { role: "memory"; title: "MEMORY" }
+        Tile {
+            id: rowTwo
+            edge: Tui.Top; size: App.rowTwoSize; minimizable: true
+            TileManager {
+                // each interface: the rates since the last read, and the totals
+                TilePanel {
+                    id: networkWidget
+                    heading: qsTrId("autopanel.title.widget.network")
+                    edge: App.networkEdge; size: App.networkSize
+                    edges: "left right"
+                    minimumWidth: 30; minimumHeight: 4
+                    onChanged: App.widgetChanged()
+                    onDocked: App.widgetDocked("networkWidget", edge)
+                    onResized: App.widgetResized("networkWidget", size)
+                    Flex {
+                        direction: Tui.Vertical
+                        Text { text: App.networkError; visible: App.networkErrorShown; color: Theme.syntax.alert }
+                        TableView {
+                            id: networkTable
+                            Layout.fillHeight: true
+                            palette.highlight: Theme.document.highlight
+                            palette.highlightedText: Theme.document.highlightedText
+                            model: App.network
+                            TableViewColumn { role: "name"; title: "INTERFACE"; width: 10 }
+                            TableViewColumn { role: "rx"; title: "IN/S"; width: 9 }
+                            TableViewColumn { role: "tx"; title: "OUT/S"; width: 9 }
+                            TableViewColumn { role: "rxTotal"; title: "IN"; width: 9 }
+                            TableViewColumn { role: "txTotal"; title: "OUT"; width: 9 }
+                            TableViewColumn { role: "errors"; title: "ERRORS" }
+                        }
+                    }
+                }
+
+                // the gate's requests since it started, and each domain with its routes:
+                // the requests are not counted by domain
+                TilePanel {
+                    id: trafficWidget
+                    heading: qsTrId("autopanel.title.widget.traffic")
+                    edge: App.trafficEdge; size: App.trafficSize
+                    edges: "left right"
+                    minimumWidth: 24; minimumHeight: 4
+                    onChanged: App.widgetChanged()
+                    onDocked: App.widgetDocked("trafficWidget", edge)
+                    onResized: App.widgetResized("trafficWidget", size)
+                    Flex {
+                        direction: Tui.Vertical
+                        Text { text: App.trafficError; visible: App.trafficErrorShown; color: Theme.syntax.alert }
+                        Text { text: App.trafficRequests; wrapMode: Tui.WordWrap }
+                        TableView {
+                            id: trafficTable
+                            Layout.fillHeight: true
+                            palette.highlight: Theme.document.highlight
+                            palette.highlightedText: Theme.document.highlightedText
+                            model: App.trafficDomains
+                            onActivated: App.openDomains()
+                            TableViewColumn { role: "name"; title: "DOMAIN"; width: 0 }
+                            TableViewColumn { role: "routes"; title: "ROUTES"; width: 7 }
+                        }
+                    }
+                }
+
+                // the listening sockets, short: the System menu's panel has them whole.
+                // Declared after the centre: a strip takes its depth in this order
+                TilePanel {
+                    id: portsWidget
+                    heading: qsTrId("autopanel.title.widget.ports")
+                    edge: App.portsEdge; size: App.portsSize
+                    edges: "left right"
+                    minimumWidth: 24; minimumHeight: 4
+                    onChanged: App.widgetChanged()
+                    onDocked: App.widgetDocked("portsWidget", edge)
+                    onResized: App.widgetResized("portsWidget", size)
+                    Flex {
+                        direction: Tui.Vertical
+                        Text { text: App.portsError; visible: App.portsErrorShown; color: Theme.syntax.alert }
+                        TableView {
+                            id: portSummaryTable
+                            Layout.fillHeight: true
+                            palette.highlight: Theme.document.highlight
+                            palette.highlightedText: Theme.document.highlightedText
+                            model: App.portSummary
+                            onActivated: App.openMonitor("ports")
+                            TableViewColumn { role: "proto"; title: "PROTO"; width: 6 }
+                            TableViewColumn { role: "port"; title: "PORT"; width: 6 }
+                            TableViewColumn { role: "process"; title: "PROCESS"; width: 12 }
+                            TableViewColumn { role: "use"; title: "FOR" }
+                        }
+                    }
                 }
             }
         }
 
-        // each interface: the rates since the last read, and the totals
-        TilePanel {
-            id: networkWidget
-            heading: qsTrId("autopanel.title.widget.network")
-            edge: App.networkEdge; size: App.networkSize
-            edges: "left right top bottom center"
-            minimumWidth: 30; minimumHeight: 4
-            onChanged: App.widgetChanged()
-            onDocked: App.widgetDocked("networkWidget", edge)
-            onResized: App.widgetResized("networkWidget", size)
-            Flex {
-                direction: Tui.Vertical
-                Text { text: App.networkError; visible: App.networkErrorShown; color: Theme.syntax.alert }
-                TableView {
-                    id: networkTable
-                    Layout.fillHeight: true
-                    palette.highlight: Theme.document.highlight
-                    palette.highlightedText: Theme.document.highlightedText
-                    model: App.network
-                    TableViewColumn { role: "name"; title: "INTERFACE"; width: 10 }
-                    TableViewColumn { role: "rx"; title: "IN/S"; width: 9 }
-                    TableViewColumn { role: "tx"; title: "OUT/S"; width: 9 }
-                    TableViewColumn { role: "rxTotal"; title: "IN"; width: 9 }
-                    TableViewColumn { role: "txTotal"; title: "OUT"; width: 9 }
-                    TableViewColumn { role: "errors"; title: "ERRORS" }
+        Tile {
+            id: rowThree
+            edge: Tui.Top; size: App.rowThreeSize; minimizable: true
+            TileManager {
+                // the newest audit entries
+                TilePanel {
+                    id: activityWidget
+                    heading: qsTrId("autopanel.title.widget.activity")
+                    edge: App.activityEdge; size: App.activitySize
+                    edges: "left right"
+                    minimumWidth: 30; minimumHeight: 4
+                    onChanged: App.widgetChanged()
+                    onDocked: App.widgetDocked("activityWidget", edge)
+                    onResized: App.widgetResized("activityWidget", size)
+                    Flex {
+                        direction: Tui.Vertical
+                        Text { text: App.activityError; visible: App.activityErrorShown; color: Theme.syntax.alert }
+                        TableView {
+                            id: activityTable
+                            Layout.fillHeight: true
+                            palette.highlight: Theme.document.highlight
+                            palette.highlightedText: Theme.document.highlightedText
+                            model: App.activity
+                            onActivated: App.openMonitor("audit")
+                            TableViewColumn { role: "time"; title: "TIME"; width: 12 }
+                            TableViewColumn { role: "actor"; title: "WHO"; width: 20 }
+                            TableViewColumn { role: "action"; title: "ACTION"; width: 18 }
+                            TableViewColumn { role: "subject"; title: "SUBJECT" }
+                        }
+                    }
                 }
-            }
-        }
 
-        // the gate's requests since it started, and each domain with its routes:
-        // the requests are not counted by domain
-        TilePanel {
-            id: trafficWidget
-            heading: qsTrId("autopanel.title.widget.traffic")
-            edge: App.trafficEdge; size: App.trafficSize
-            edges: "left right top bottom center"
-            minimumWidth: 24; minimumHeight: 4
-            onChanged: App.widgetChanged()
-            onDocked: App.widgetDocked("trafficWidget", edge)
-            onResized: App.widgetResized("trafficWidget", size)
-            Flex {
-                direction: Tui.Vertical
-                Text { text: App.trafficError; visible: App.trafficErrorShown; color: Theme.syntax.alert }
-                Text { text: App.trafficRequests; wrapMode: Tui.WordWrap }
-                TableView {
-                    id: trafficTable
-                    Layout.fillHeight: true
-                    palette.highlight: Theme.document.highlight
-                    palette.highlightedText: Theme.document.highlightedText
-                    model: App.trafficDomains
-                    onActivated: App.openDomains()
-                    TableViewColumn { role: "name"; title: "DOMAIN"; width: 0 }
-                    TableViewColumn { role: "routes"; title: "ROUTES"; width: 7 }
+                // mail: whether it is ready, what waits to leave and how much of it is
+                // failing, the records not ok; the failing messages, oldest first.
+                // Enter opens Mail › Server
+                TilePanel {
+                    id: mailWidget
+                    heading: qsTrId("autopanel.title.widget.mail")
+                    edge: App.mailWidgetEdge; size: App.mailWidgetSize
+                    edges: "left right"
+                    minimumWidth: 28; minimumHeight: 6
+                    onChanged: App.widgetChanged()
+                    onDocked: App.widgetDocked("mailWidget", edge)
+                    onResized: App.widgetResized("mailWidget", size)
+                    Flex {
+                        direction: Tui.Vertical
+                        Text { text: App.mailWidgetError; visible: App.mailWidgetErrorShown; color: Theme.syntax.alert }
+                        Text { text: App.mailWidgetState }
+                        Text { text: App.mailWidgetWaiting }
+                        Text { text: App.mailWidgetOldest }
+                        Text { text: App.mailWidgetRecords }
+                        TableView {
+                            id: mailQueueTable
+                            Layout.fillHeight: true
+                            palette.highlight: Theme.document.highlight
+                            palette.highlightedText: Theme.document.highlightedText
+                            model: App.mailWidgetQueue
+                            onCurrentIndexChanged: App.mailQueueMoved(index)
+                            onActivated: App.openMailServer()
+                            TableViewColumn { role: "from"; title: "FROM"; width: 0 }
+                            TableViewColumn { role: "to"; title: "TO"; width: 0 }
+                            TableViewColumn { role: "tries"; title: "TRIES"; width: 5 }
+                        }
+                    }
                 }
-            }
-        }
 
-        // the certificate service in use, and the hosts it issues for: the
-        // centre, the room the other tiles leave
-        TilePanel {
-            id: certsWidget
-            heading: qsTrId("autopanel.title.widget.certs")
-            edge: App.certsEdge; size: App.certsSize
-            edges: "left right top bottom center"
-            minimumWidth: 24; minimumHeight: 4
-            onChanged: App.widgetChanged()
-            onDocked: App.widgetDocked("certsWidget", edge)
-            onResized: App.widgetResized("certsWidget", size)
-            Flex {
-                direction: Tui.Vertical
-                Text { text: App.certsError; visible: App.certsErrorShown; color: Theme.syntax.alert }
-                Text { text: App.certIssuer; wrapMode: Tui.WordWrap }
-                Text { text: App.certChallenge }
-                TableView {
-                    id: certsTable
-                    Layout.fillHeight: true
-                    palette.highlight: Theme.document.highlight
-                    palette.highlightedText: Theme.document.highlightedText
-                    model: App.certHosts
-                    onActivated: App.openRoutes()
-                    TableViewColumn { role: "host"; title: "HOST"; width: 16 }
-                    TableViewColumn { role: "domain"; title: "DOMAIN"; width: 0 }
-                }
-            }
-        }
-
-        // the listening sockets, short: the System menu's panel has them whole.
-        // Declared after the centre: a strip takes its depth in this order
-        TilePanel {
-            id: portsWidget
-            heading: qsTrId("autopanel.title.widget.ports")
-            edge: App.portsEdge; size: App.portsSize
-            edges: "left right top bottom center"
-            minimumWidth: 24; minimumHeight: 4
-            onChanged: App.widgetChanged()
-            onDocked: App.widgetDocked("portsWidget", edge)
-            onResized: App.widgetResized("portsWidget", size)
-            Flex {
-                direction: Tui.Vertical
-                Text { text: App.portsError; visible: App.portsErrorShown; color: Theme.syntax.alert }
-                TableView {
-                    id: portSummaryTable
-                    Layout.fillHeight: true
-                    palette.highlight: Theme.document.highlight
-                    palette.highlightedText: Theme.document.highlightedText
-                    model: App.portSummary
-                    onActivated: App.openMonitor("ports")
-                    TableViewColumn { role: "proto"; title: "PROTO"; width: 6 }
-                    TableViewColumn { role: "port"; title: "PORT"; width: 6 }
-                    TableViewColumn { role: "process"; title: "PROCESS"; width: 12 }
-                    TableViewColumn { role: "use"; title: "FOR" }
-                }
-            }
-        }
-
-        // mail: whether it is ready, what waits to leave and how much of it is
-        // failing, the records not ok; the failing messages, oldest first.
-        // Enter opens Mail › Server
-        TilePanel {
-            id: mailWidget
-            heading: qsTrId("autopanel.title.widget.mail")
-            edge: App.mailWidgetEdge; size: App.mailWidgetSize
-            edges: "left right top bottom center"
-            minimumWidth: 28; minimumHeight: 6
-            onChanged: App.widgetChanged()
-            onDocked: App.widgetDocked("mailWidget", edge)
-            onResized: App.widgetResized("mailWidget", size)
-            Flex {
-                direction: Tui.Vertical
-                Text { text: App.mailWidgetError; visible: App.mailWidgetErrorShown; color: Theme.syntax.alert }
-                Text { text: App.mailWidgetState }
-                Text { text: App.mailWidgetWaiting }
-                Text { text: App.mailWidgetOldest }
-                Text { text: App.mailWidgetRecords }
-                TableView {
-                    id: mailQueueTable
-                    Layout.fillHeight: true
-                    palette.highlight: Theme.document.highlight
-                    palette.highlightedText: Theme.document.highlightedText
-                    model: App.mailWidgetQueue
-                    onCurrentIndexChanged: App.mailQueueMoved(index)
-                    onActivated: App.openMailServer()
-                    TableViewColumn { role: "from"; title: "FROM"; width: 0 }
-                    TableViewColumn { role: "to"; title: "TO"; width: 0 }
-                    TableViewColumn { role: "tries"; title: "TRIES"; width: 5 }
+                // the newsletter: what the project says about AutoPanel. Samples
+                // compiled into the panel until there is a source; it reads nothing.
+                TilePanel {
+                    id: newsWidget
+                    heading: qsTrId("autopanel.title.widget.news")
+                    edge: App.newsEdge; size: App.newsSize
+                    edges: "left right"
+                    minimumWidth: 30; minimumHeight: 5
+                    onChanged: App.widgetChanged()
+                    onDocked: App.widgetDocked("newsWidget", edge)
+                    onResized: App.widgetResized("newsWidget", size)
+                    Flex {
+                        direction: Tui.Vertical
+                        Text { text: App.newsNote; color: Theme.syntax.comment; wrapMode: Tui.WordWrap }
+                        Text { text: " " }
+                        Text { text: App.newsText; wrapMode: Tui.WordWrap; Layout.fillHeight: true }
+                    }
                 }
             }
         }
     }
+    // </widgets>
 
     // ---- the status bar: the running AutoPanel on the left, when it was
     // read in the centre, what the last action did on the right. View ›

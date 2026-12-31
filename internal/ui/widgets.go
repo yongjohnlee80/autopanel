@@ -37,8 +37,9 @@ import (
 //
 // Decision: docs/decisions/ui.md#the-main-screen-is-tiled-widgets
 
-// barCells is how wide a widget's gauge is.
-const barCells = 16
+// barCells is how wide a widget's gauge is: beside it a figure such as
+// "256.0 MiB of 1.0 GiB" fits a third of a 120-column terminal.
+const barCells = 8
 
 // hotPercent is the share of a gauge at which it shows in the alert colour.
 const hotPercent = 85
@@ -521,6 +522,16 @@ func (h *host) startPolling() {
 	}()
 }
 
+// pollNow reads what a widget just shown needs. While a poll is under way,
+// which began without it, another follows at its end.
+func (h *host) pollNow() {
+	if h.polling {
+		h.pollAgain = true
+		return
+	}
+	h.poll()
+}
+
 // poll reads what the screen shows now: the status and the routes always,
 // for the status bar; each other verb only while a widget or an open panel
 // shows its answer. One poll at a time: a slow daemon is not asked twice.
@@ -537,7 +548,13 @@ func (h *host) poll() {
 	wantLogins := h.panelShown("logins")
 	wantCerts := h.panelShown("certList")
 	wantMail := h.shown("mailWidget") && time.Since(h.wid.mailReadAt) >= h.mailEvery
+	// The Mail widget hidden and not yet offered: whether mail is set up now,
+	// from here or by anyone else. Its queue is read only while it is shown.
+	wantMailState := !wantMail && !h.mailWidgetByHand && !h.mailWidgetOffered && time.Since(h.mailAskedAt) >= h.mailEvery
 	var (
+		mailState                                         mail.Status
+		mailStateErr                                      error
+		mailTold                                          bool
 		metrics                                           Metrics
 		views                                             []services.View
 		ports                                             []Port
@@ -551,7 +568,7 @@ func (h *host) poll() {
 		mailAllowed                                       bool
 		mailErr                                           error
 	)
-	h.polling = true
+	h.polling, h.pollAgain = true, false
 	h.background(func(ctx context.Context) error {
 		if wantMetrics {
 			metrics, metricsErr = h.client.Metrics(ctx)
@@ -572,13 +589,21 @@ func (h *host) poll() {
 			certs, certsErr = h.client.Certificates(ctx)
 		}
 		if wantMail {
-			if mailStatus, mailErr = h.client.MailStatus(ctx); mailErr == nil && mailStatus.SetUp && mailStatus.Bootstrapped != 0 {
+			mailStatus, mailErr = h.client.MailStatus(ctx)
+			mailTold = mailErr == nil
+			if mailTold && mailIsSetUp(mailStatus) {
 				mailQueued, mailAllowed, mailErr = h.client.MailQueue(ctx)
 			}
+		}
+		if wantMailState {
+			mailState, mailStateErr = h.client.MailStatus(ctx)
 		}
 		return nil
 	}, func(error) {
 		h.polling = false
+		if h.pollAgain {
+			defer h.poll()
+		}
 		now := time.Now()
 		if wantMetrics {
 			h.wid.metricsErr = metricsErr
@@ -619,6 +644,9 @@ func (h *host) poll() {
 		}
 		if wantMail {
 			h.wid.mailErr, h.wid.mailReadAt = mailErr, now
+			if mailTold { // whatever the queue answered
+				h.mailSaid(mailStatus)
+			}
 			if mailErr == nil {
 				h.wid.mailStatus, h.wid.mailQueued, h.wid.mailAllowed = &mailStatus, nil, mailAllowed
 				if mailAllowed {
@@ -639,6 +667,12 @@ func (h *host) poll() {
 			}
 		}
 		h.mon.render(h)
+		if wantMailState {
+			h.mailAskedAt = now
+			if mailStateErr == nil { // a role that may not read it is not told
+				h.mailSaid(mailState)
+			}
+		}
 	})
 }
 

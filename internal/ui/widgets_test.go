@@ -15,7 +15,7 @@ import (
 )
 
 func TestBar(t *testing.T) {
-	for in, want := range map[float64]string{0: "░░░░░░░░░░░░░░░░", 50: "████████░░░░░░░░", 100: "████████████████", 140: "████████████████", -3: "░░░░░░░░░░░░░░░░"} {
+	for in, want := range map[float64]string{0: "░░░░░░░░", 50: "████░░░░", 100: "████████", 140: "████████", -3: "░░░░░░░░"} {
 		if got := bar(in); got != want {
 			t.Errorf("bar(%v) = %q, want %q", in, got, want)
 		}
@@ -96,10 +96,11 @@ func TestHostRows(t *testing.T) {
 // service and its hosts, the sockets, the newest audit entries.
 func TestEveryWidgetRendersFromTheDaemon(t *testing.T) {
 	f := withStacks()
-	s := start(t, f)
+	_, s := openHost(t, f, 160, 42) // a third of 120 columns has no room for every column of Stacks
+	signIn(t, s)
 	for _, part := range []string{
 		"CPU", "42% of 4 CPUs", "1.0 GiB of 2.0 GiB", "256.0 MiB of 1.0 GiB", "10.0 GiB of 40.0 GiB", "0.50 · 0.25 · 0.10", "3 d 4 h",
-		"███████░░░░░░░░░", // CPU at 42%
+		"███░░░░░ 42% of 4 CPUs", // CPU at 42%
 		"eth0", "1.5 KB/s", "2.3 MB/s", "podman0", "512 B/s",
 		"web/app", "active (running)", "21.0 MiB", "web/db", "stopped", "prepared, not",
 		"41", "7 HTTP", "example.com", "example.net",
@@ -203,12 +204,7 @@ func TestTheMailWidget(t *testing.T) {
 		Sample: []mail.QueuedView{{From: "ana@example.com", To: "bob@slow.example", Others: 2, Attempts: 5, Why: "connectionError: mx.slow.example: No route to host"}}}
 	h, s := openHost(t, f, 170, 56) // a screen with room for the tile's table
 	signIn(t, s)
-	// It starts hidden, its icon in the dock: View › Mail shows it.
-	s.WaitForText(t, "CA LE staging")
-	if strings.Contains(s.String(), "┌ Mail") {
-		t.Fatalf("the Mail widget is shown before it is asked for:\n%s", s)
-	}
-	run(t, h, func() error { return h.toggleWidgetNamed("mailWidget") })
+	// Mail is set up, so it shows by itself.
 	for _, part := range []string{"┌ Mail", "3 waiting, 1", "4h 12m", "2 not ok", "ana@exam", "bob@slo"} {
 		s.WaitForText(t, part)
 	}

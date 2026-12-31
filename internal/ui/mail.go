@@ -153,6 +153,7 @@ func (h *host) loadMail() {
 			return
 		}
 		h.mail.status, h.mail.statusRead = st, true
+		h.mailSaid(st)
 		// The domains, then the mail host: its own records (its address, its
 		// SPF) are published as theirs are, and by hand without a DNS token.
 		h.mail.domainList = append([]string(nil), st.Domains...)
@@ -183,6 +184,22 @@ func (h *host) loadMail() {
 			h.loadAppPasswords()
 		}
 	})
+}
+
+// forgetMail drops what was read of mail, and empties the Mail panels and the
+// widget with it. The panels' lists are the models on screen, so they are
+// emptied and not replaced.
+func (h *host) forgetMail() {
+	old, m := h.mail, newMailPanes()
+	m.domains, m.records, m.accounts, m.apps, m.server, m.dns = old.domains, old.records, old.accounts, old.apps, old.server, old.dns
+	h.mail = m
+	m.apps.Reset(nil)
+	m.dns.Reset(nil)
+	_ = h.p.SetMany(map[string]any{"App.mailAppPasswordsTitle": "", "App.dnsIntro": "", "App.dnsDetail": "", "App.dnsNote": "", "App.dnsNoteShown": false})
+	h.renderMail()
+	h.mailWidgetDue, h.mailAskedAt = false, time.Time{}
+	h.wid.mailStatus, h.wid.mailQueued, h.wid.mailAllowed, h.wid.mailErr, h.wid.mailReadAt = nil, nil, false, nil, time.Time{}
+	h.renderMailWidget()
 }
 
 // pairJoins puts each join beside its account, or by itself. A join is an
@@ -804,13 +821,18 @@ func (h *host) mailReload() error {
 	return nil
 }
 
-// later runs fn on the loop after d.
+// later runs fn on the loop after d, unless the session ended by then.
 func (h *host) later(d time.Duration, fn func()) {
+	session := h.session
 	go func() {
 		select {
 		case <-h.ctx.Done():
 		case <-time.After(d):
-			h.p.Post(fn)
+			h.p.Post(func() {
+				if session == h.session {
+					fn()
+				}
+			})
 		}
 	}()
 }

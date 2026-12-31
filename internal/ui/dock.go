@@ -1,11 +1,15 @@
 package ui
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 
 	tuidecl "github.com/yongjohnlee80/golib/tui/decl"
 	"github.com/yongjohnlee80/golib/tui/widget/core"
+
+	"github.com/yongjohnlee80/autopanel/core/mail"
 )
 
 // THE DOCK — the menu bar's corner, as AutoDoc's: an icon for each widget of
@@ -67,11 +71,13 @@ func panelOf(key string) (panelSpec, bool) {
 // widgetSpec is a widget of the main screen: its tile's id in Main.qml (its
 // key), the view in it that takes the keyboard ("" for none), its dock icon,
 // its title's message, its App.<name>* sources' name, and where it is tiled
-// first: its edge and its size, a percent of the screen across that edge.
+// first: its edge and its size, a percent of its row across that edge.
 type widgetSpec struct {
 	id, view, icon, title, name string
 	edge                        string
 	size                        int
+	// row is the id in Main.qml of the row it stands in.
+	row string
 	// away: the widget starts hidden, its icon in the dock: the screen a
 	// small terminal shows is full without it.
 	away bool
@@ -80,16 +86,21 @@ type widgetSpec struct {
 // widgetSpecs are the widgets, in the dock's order: as the screen reads, top
 // down. Main.qml declares their tiles in the order they take the screen.
 var widgetSpecs = []widgetSpec{
-	{"hostWidget", "", "◫", "autopanel.title.widget.host", "host", "top", 16, false},
-	{"stacksWidget", "stackSummaryTable", "▦", "autopanel.title.widget.stacks", "stacksWidget", "left", 45, false},
-	{"networkWidget", "networkTable", "⇅", "autopanel.title.widget.network", "network", "top", 22, false},
-	{"trafficWidget", "trafficTable", "↯", "autopanel.title.widget.traffic", "traffic", "left", 28, false},
-	{"certsWidget", "certsTable", "✓", "autopanel.title.widget.certs", "certs", "center", 0, false},
-	{"portsWidget", "portSummaryTable", "⊡", "autopanel.title.widget.ports", "ports", "top", 22, false},
-	{"activityWidget", "activityTable", "≡", "autopanel.title.widget.activity", "activity", "bottom", 24, false},
-	{"mailWidget", "mailQueueTable", "✉", "autopanel.title.widget.mail", "mailWidget", "right", 30, true},
-	{"newsWidget", "", "¶", "autopanel.title.widget.news", "news", "left", 30, true},
+	{"hostWidget", "", "◫", "autopanel.title.widget.host", "host", "left", 33, "rowOne", false},
+	{"stacksWidget", "stackSummaryTable", "▦", "autopanel.title.widget.stacks", "stacksWidget", "left", 33, "rowOne", false},
+	{"networkWidget", "networkTable", "⇅", "autopanel.title.widget.network", "network", "left", 33, "rowTwo", false},
+	{"trafficWidget", "trafficTable", "↯", "autopanel.title.widget.traffic", "traffic", "left", 33, "rowTwo", false},
+	{"certsWidget", "certsTable", "✓", "autopanel.title.widget.certs", "certs", "left", 33, "rowOne", false},
+	{"portsWidget", "portSummaryTable", "⊡", "autopanel.title.widget.ports", "ports", "left", 33, "rowTwo", false},
+	{"activityWidget", "activityTable", "≡", "autopanel.title.widget.activity", "activity", "left", 67, "rowThree", false},
+	{"mailWidget", "mailQueueTable", "✉", "autopanel.title.widget.mail", "mailWidget", "left", 33, "rowThree", true},
+	{"newsWidget", "", "¶", "autopanel.title.widget.news", "news", "left", 33, "rowThree", true},
 }
+
+// widgetRows are the main screen's rows, top down: each a tile manager of its
+// own in Main.qml, so that every tile of it is of one height and, until a
+// border is dragged, of one width. The last widget shown in a row fills it.
+var widgetRows = []string{"rowOne", "rowTwo", "rowThree"}
 
 // widgetOf is the widget of a tile's id.
 func widgetOf(id string) (widgetSpec, bool) {
@@ -123,6 +134,9 @@ func (h *host) layoutState() map[string]any {
 		s["App."+w.name+"Size"] = p.size
 		s["App."+w.name+"Shown"] = !w.away
 	}
+	for _, row := range widgetRows {
+		s["App."+row+"Size"] = 100 / float64(len(widgetRows))
+	}
 	return s
 }
 
@@ -144,6 +158,7 @@ func (h *host) widgetResized(id string, size float64) error {
 	if !ok {
 		return fmt.Errorf("no widget %q", id)
 	}
+	h.rowDragged[w.row] = true
 	p := h.place[id]
 	p.size = size
 	h.place[id] = p
@@ -151,19 +166,61 @@ func (h *host) widgetResized(id string, size float64) error {
 }
 
 // resetLayout is View › Reset the layout: every widget where it starts, and
-// shown.
+// shown or hidden as at the start, Mail by whether it is set up. The widgets
+// are built again: a tile manager keeps the order two tiles were swapped to,
+// whatever its document says. It reloads the layout, so it runs after the
+// handler that asked, as showTheme does.
 func (h *host) resetLayout() error {
-	h.place = defaultPlaces()
-	if err := h.p.SetMany(h.layoutState()); err != nil {
-		return err
-	}
-	for _, w := range widgetSpecs {
-		if h.hidden(w.id) != w.away {
-			_ = h.p.Call(w.id, "toggle")
+	h.p.Post(func() {
+		layout := withTheme(h.layout, h.theme)
+		bare, err := withoutWidgets(layout)
+		if err == nil {
+			_, err = h.p.Reload(bare)
 		}
-	}
-	h.refreshDock()
+		if err != nil { // the screen and what is known of it are as they were
+			h.failed(err)
+			return
+		}
+		h.place, h.rowDragged = defaultPlaces(), map[string]bool{}
+		if _, err := h.p.Reload(layout); err != nil {
+			// The screen has no widgets now. A reload after one that failed
+			// part-way builds the whole document afresh.
+			if _, again := h.p.Reload(layout); again != nil {
+				h.failed(errors.Join(err, again))
+				return
+			}
+		}
+		if err := h.p.SetMany(h.layoutState()); err != nil {
+			h.failed(err)
+			return
+		}
+		h.hideAway()
+		h.mailWidgetByHand, h.mailWidgetOffered = false, h.mailWidgetDue
+		if h.mailWidgetDue {
+			_ = h.p.Call(mailWidgetID, "toggle")
+			h.tidyRows()
+		}
+		h.refreshDock()
+		_ = h.panelLeft()
+		h.pollNow()
+	})
 	return nil
+}
+
+// widgetsBegin and widgetsEnd are Main.qml's marks around the widgets.
+const (
+	widgetsBegin = "// <widgets>\n"
+	widgetsEnd   = "// </widgets>\n"
+)
+
+// withoutWidgets is the layout without what stands between its two marks. A
+// layout without exactly one of each, in order, is refused, unchanged.
+func withoutWidgets(layout []byte) ([]byte, error) {
+	from, to := bytes.Index(layout, []byte(widgetsBegin)), bytes.Index(layout, []byte(widgetsEnd))
+	if from < 0 || to < from || bytes.Count(layout, []byte(widgetsBegin)) != 1 || bytes.Count(layout, []byte(widgetsEnd)) != 1 {
+		return nil, errors.New("the layout does not mark its widgets")
+	}
+	return slices.Concat(layout[:from+len(widgetsBegin)], layout[to:]), nil
 }
 
 // hideAway hides the widgets that start hidden. Once, when the screen is
@@ -174,6 +231,82 @@ func (h *host) hideAway() {
 			_ = h.p.Call(w.id, "toggle")
 		}
 	}
+	h.tidyRows()
+}
+
+// mailWidgetID and activityID are the two widgets the rows treat apart.
+const (
+	mailWidgetID = "mailWidget"
+	activityID   = "activityWidget"
+)
+
+// tidyRows fits the main screen to what is shown. A row with no widget shown
+// is hidden, and the rows shown share the height evenly. The widgets shown in
+// a row share its width evenly, but Activity, which takes two parts of three
+// beside one other. A row whose border was moved by hand keeps its widths.
+func (h *host) tidyRows() {
+	sizes := map[string]any{}
+	var rows []string
+	for _, row := range widgetRows {
+		var shown []widgetSpec
+		for _, w := range widgetSpecs {
+			if w.row == row && !h.hidden(w.id) {
+				shown = append(shown, w)
+			}
+		}
+		if h.hidden(row) == (len(shown) > 0) {
+			_ = h.p.Call(row, "toggle")
+		}
+		if len(shown) == 0 {
+			continue
+		}
+		rows = append(rows, row)
+		if h.rowDragged[row] {
+			continue
+		}
+		for _, w := range shown {
+			size := 100 / float64(len(shown))
+			if len(shown) == 2 && row == "rowThree" && shown[0].id == activityID {
+				size = 200.0 / 3
+				if w.id != activityID {
+					size = 100.0 / 3
+				}
+			}
+			p := h.place[w.id]
+			p.size = size
+			h.place[w.id] = p
+			sizes["App."+w.name+"Size"] = size
+		}
+	}
+	for _, row := range rows {
+		sizes["App."+row+"Size"] = 100 / float64(len(rows))
+	}
+	_ = h.p.SetMany(sizes)
+}
+
+// mailIsSetUp reports whether st says that mail is set up and running.
+func mailIsSetUp(st mail.Status) bool { return st.SetUp && st.Bootstrapped != 0 }
+
+// mailSaid takes what the daemon said of mail, whichever read asked:
+// it is what Reset the layout goes by. The Mail widget shows by itself once
+// mail is set up. It does so once: a person who showed or hid it by hand,
+// before or after, has it stay as they left it until Reset. Its callers drop
+// the answers of an earlier session.
+func (h *host) mailSaid(st mail.Status) {
+	if !h.signedIn {
+		return
+	}
+	h.mailWidgetDue = mailIsSetUp(st)
+	if h.mailWidgetByHand || h.mailWidgetOffered || !h.mailWidgetDue {
+		return
+	}
+	h.mailWidgetOffered = true
+	if !h.hidden(mailWidgetID) || h.p.Call(mailWidgetID, "toggle") != nil {
+		return
+	}
+	h.tidyRows()
+	h.refreshDock()
+	h.pollNow()
 }
 
 // hidden reports whether the window of a panel or a widget is hidden in the
@@ -248,9 +381,13 @@ func (h *host) toggleWidget(w widgetSpec) error {
 	if err := h.p.Call(w.id, "toggle"); err != nil {
 		return err
 	}
+	if w.id == mailWidgetID {
+		h.mailWidgetByHand = true
+	}
+	h.tidyRows()
 	h.refreshDock()
 	if !h.hidden(w.id) {
-		h.poll()
+		h.pollNow()
 	} else {
 		h.panelLeft()
 	}
