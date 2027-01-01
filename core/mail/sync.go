@@ -429,6 +429,8 @@ type Finding struct {
 //   - mail-proxy-trust: the mail server greets the gate without waiting for
 //     the header that names the client, so it no longer knows who connects.
 //   - mail-access: the API key no longer signs in (Mail → Repair access).
+//   - mail-update: the mail server is older than this AutoPanel's (an alert),
+//     or a move of it is not at its end.
 //   - mail-recovery-active: a repair left the recovery administrator in
 //     place (Mail → Repair access takes it away).
 //
@@ -469,6 +471,7 @@ func (m *Module) Findings(ctx context.Context) []Finding {
 			out = append(out, Finding{ID: "mail-proxy-trust", Alert: true, Detail: oneLine(strings.Join(ports, ", "))})
 		}
 	}
+	out = append(out, m.updateFindings(ctx)...)
 	return append(out, m.accessFindings(ctx)...)
 }
 

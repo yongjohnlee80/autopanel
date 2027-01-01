@@ -146,6 +146,7 @@ var tips = map[string]string{
 	"App.tipFirewallAllow":      "autopanel.tip.firewall.allow",
 	"App.tipMailOpenPorts":      "autopanel.tip.mail.openPorts",
 	"App.tipMailRepair":         "autopanel.tip.mail.repair",
+	"App.tipMailUpdate":         "autopanel.tip.mail.update",
 	"App.tipFirewallRevoke":     "autopanel.tip.firewall.revoke",
 	"App.tipFirewallOn":         "autopanel.tip.firewall.on",
 	"App.tipFirewallConfirm":    "autopanel.tip.firewall.confirm",

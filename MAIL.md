@@ -126,6 +126,7 @@ One screen of facts, read again with **Reload** (`r`); **Sync** (`s`) starts a p
 | Certificate | the mail host's certificate as Stalwart serves it | `ok until 2027-02-09` |
 | Domains | the domains that receive mail | your domains |
 | Last pass | when the DNS, DKIM and certificate pass last ran | within the last hour |
+| Update | once the mail server was [moved to a newer version](#moving-to-a-newer-mail-server): how far the move is, or how the last one ended | `moved on …` |
 | Ports | each public port with the firewall's verdict and who allowed it | `tcp/25: allowed · mail`, and so on |
 | Problems | what the last pass could not do, one line each | `none` |
 
@@ -169,6 +170,38 @@ is left alone), or, for a blocked port AutoPanel cannot open, the commands that 
 | `mail.example.com DNS: …` | the mail host's own records could not be kept | as for a domain |
 | `the certificate: …` | the mail host's certificate could not be issued or handed to Stalwart | [The certificate says `not issued`](#the-certificate-says-not-issued) |
 | `expired app passwords: …` | an expired pending app password could not be destroyed | it is tried again next pass |
+
+## Moving to a newer mail server
+
+AutoPanel pins the version of Stalwart it runs. When a new AutoPanel pins a newer one, a server that
+has mail stays on the version it has until you say so, and **System → Host checks** shows an alert.
+Newer versions often mend security faults, so do not leave it for long.
+
+**Mail → Server → Update…** asks first: which version runs, which one is to run, how much data mail
+has and how much room the disk has. On your yes:
+
+1. The new version is downloaded. Mail still runs.
+2. **Mail stops.** Nothing is taken in and nothing is sent. Other servers keep what they have for you
+   and try again, for days if they must. Mail apps cannot connect.
+3. Mail's data is copied. This is what takes time: count on a minute for a few gigabytes on a fast
+   disk, and much more on a slow one.
+4. The new version is tried on the copy, where it can neither send nor receive, and has to have every
+   domain, account and key.
+5. The copy is put in place, and the new version runs.
+
+**Mail → Server** shows how far it is, in the row **Update**. You can close the panel meanwhile.
+
+- **If the trial fails,** the version before is started again. Its data was not touched. The row says
+  why.
+- **Once the new version is in use there is no way back to the one before.** The data as it was is kept
+  in `/var/lib/autopanel-services/mail/stack.before` until the next update. It takes as much room as mail
+  did; if you need the room and mail is well, remove it: `sudo rm -r
+  /var/lib/autopanel-services/mail/stack.before`.
+- **It needs room** for a second copy of mail's data. Without it, nothing is stopped.
+- **If the server restarts meanwhile,** AutoPanel goes on, or back, by itself.
+
+From the command line: `sudo autopanel --call mail.update.check`, then
+`sudo autopanel --call mail.update '{"accept":"<the accept it answered>"}'`.
 
 ## Mail → Domains
 

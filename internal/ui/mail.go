@@ -416,6 +416,20 @@ func (h *host) mailServerRows() []tuidecl.Row {
 		row(5, "autopanel.label.mail.domains", orDash(strings.Join(s.Domains, ", "))),
 		row(6, "autopanel.label.mail.synced", when(s.SyncedAt)),
 	}
+	if u := s.Update; u != nil {
+		value := u.Step
+		switch u.Outcome {
+		case "updated":
+			value = h.trf("autopanel.value.mail.moveUpdated", when(u.At), mail.KeptDir)
+		case "taken back":
+			value = h.trf("autopanel.value.mail.moveBack", when(u.At), orDash(u.Why))
+		default:
+			if u.Why != "" {
+				value += " · " + u.Why
+			}
+		}
+		rows = append(rows, tuidecl.Row{"key": "u", "label": h.tr("autopanel.label.mail.move"), "value": value})
+	}
 	for i, p := range s.Ports {
 		label := ""
 		if i == 0 {
@@ -517,6 +531,51 @@ func (h *host) mailRepair() error {
 					text += " · " + h.trf("autopanel.value.mail.keys", strconv.Itoa(r.Destroyed), orDash(strings.Join(r.Kept, ", ")))
 				}
 				h.say(h.trf("autopanel.notice.mail.repaired", text))
+				h.loadMail()
+			})
+			return nil
+		})
+	})
+	return nil
+}
+
+// mailUpdate is Update…: what moving the mail server to this AutoPanel's
+// version does and how much is copied for it, asked; then the move begins,
+// and Mail › Server says how far it is.
+func (h *host) mailUpdate() error {
+	if h.busy {
+		h.say(h.tr("autopanel.notice.app.busy"))
+		return nil
+	}
+	var u mail.UpdateState
+	h.busy = true
+	h.background(func(ctx context.Context) (err error) { u, err = h.client.MailUpdateCheck(ctx); return err }, func(err error) {
+		h.busy = false
+		size, free := bytesText(uint64(max(0, u.Size))), bytesText(uint64(max(0, u.Free)))
+		switch {
+		case err != nil:
+			h.failed(err)
+			return
+		case u.Step != "":
+			h.say(h.trf("autopanel.notice.mail.updateRuns", u.Step))
+			return
+		case u.Runs == "":
+			h.say(h.tr("autopanel.notice.mail.updateUnknown"))
+			return
+		case !u.Available:
+			h.say(h.trf("autopanel.notice.mail.updateNone", u.Runs))
+			return
+		case !u.Enough:
+			h.say(h.trf("autopanel.notice.mail.updateNoRoom", size, free))
+			return
+		}
+		question := h.trf("autopanel.question.mail.update", u.Runs, u.Pinned, size, free) + "\n"
+		for i, step := range u.Plan {
+			question += "\n" + strconv.Itoa(i+1) + ". " + step
+		}
+		_ = h.ask("autopanel.title.confirm.mailUpdate", question, func() error {
+			h.change(func(ctx context.Context) error { return h.client.MailUpdate(ctx, u.Accept) }, func() {
+				h.say(h.tr("autopanel.notice.mail.updateStarted"))
 				h.loadMail()
 			})
 			return nil

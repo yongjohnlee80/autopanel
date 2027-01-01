@@ -51,6 +51,12 @@ const TotalConnections = 200
 // forwarded or routed.
 const ManagePort = 18480
 
+// TrialPort is where the management API of a server that is being tried is:
+// root's alone. It is another than ManagePort, so that a call that was on its
+// way to the server before finds nothing, and never a copy that may be thrown
+// away.
+const TrialPort = 18481
+
 // LoopbackPorts are the mail stack's forwarded loopback ports, in order.
 func LoopbackPorts() []int {
 	out := make([]int, len(Ports))
@@ -63,12 +69,18 @@ func LoopbackPorts() []int {
 // ManageURL is where the core reaches the mail server's management API.
 func ManageURL() string { return "http://127.0.0.1:" + strconv.Itoa(ManagePort) }
 
+func trialURL() string { return "http://127.0.0.1:" + strconv.Itoa(TrialPort) }
+
 // compose is the definition AutoPanel writes: the product's, with mail's
 // loopback ports.
-func (m *Module) compose() []byte {
+func (m *Module) compose() []byte { return m.composeOf("", "") }
+
+// composeOf is compose with another image than the product's, and with a
+// recovery administrator's reference, when they are given.
+func (m *Module) composeOf(image, recovery string) []byte {
 	ports := make([]provider.PortMap, len(Ports))
 	for i, p := range Ports {
 		ports[i] = provider.PortMap{Name: p.Name, Loopback: p.Loopback}
 	}
-	return m.product.Compose(provider.Stack{Name: Stack, Ports: ports, Manage: ManagePort})
+	return m.product.Compose(provider.Stack{Name: Stack, Ports: ports, Manage: ManagePort, Image: image, Recovery: recovery})
 }

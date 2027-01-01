@@ -135,6 +135,10 @@
         <source>&amp;Take over…</source>
         <translation>引き継ぐ(&amp;t)…</translation>
     </message>
+    <message id="autopanel.button.mail.update">
+        <source>&amp;Update…</source>
+        <translation>更新(&amp;u)…</translation>
+    </message>
     <message id="autopanel.button.panel.close">
         <source>Close (&amp;q)</source>
         <translation>閉じる(&amp;q)</translation>
@@ -1042,6 +1046,10 @@
     <message id="autopanel.label.mail.loopback">
         <source>Loopback rule</source>
         <translation>ループバック規則</translation>
+    </message>
+    <message id="autopanel.label.mail.move">
+        <source>Update</source>
+        <translation>更新</translation>
     </message>
     <message id="autopanel.label.mail.port">
         <source>Port</source>
@@ -2487,6 +2495,10 @@
         <source>Replace %1 %2, which AutoPanel did not write? Now: %3 · Wanted: %4 · An SPF record is merged (AutoPanel adds itself to it); any other is deleted and AutoPanel's published.</source>
         <translation>AutoPanel が書いていない %1 %2 を置き換えますか? 現在: %3 · 必要: %4 · SPF レコードは統合され(AutoPanel が自身を追加)、それ以外は削除して AutoPanel のものを公開します。</translation>
     </message>
+    <message id="autopanel.question.mail.update">
+        <source>The mail server of this host is %1, and this AutoPanel has %2. Mail's data is %3, and %4 are free.</source>
+        <translation>このホストのメールサーバーは %1、この AutoPanel のものは %2 です。メールのデータは %3、空き容量は %4 です。</translation>
+    </message>
     <message id="autopanel.question.routes.remove">
         <source>Remove route %1?</source>
         <translation>ルート %1 を削除しますか?</translation>
@@ -2683,6 +2695,10 @@
         <source>Replace the record another wrote that holds the selected record's place</source>
         <translation>選択したレコードの位置にある他者のレコードを置き換えます</translation>
     </message>
+    <message id="autopanel.tip.mail.update">
+        <source>Move the mail server to this AutoPanel's version: its data is copied first, and the new version is tried on the copy</source>
+        <translation>メールサーバーをこの AutoPanel のバージョンに移行します。先にデータをコピーし、新しいバージョンをそのコピーで試します</translation>
+    </message>
     <message id="autopanel.tip.panel.close">
         <source>Close the panel</source>
         <translation>パネルを閉じる</translation>
@@ -2866,6 +2882,10 @@
     <message id="autopanel.title.confirm.mailTakeover">
         <source>Take a record over</source>
         <translation>レコードの引き継ぎ</translation>
+    </message>
+    <message id="autopanel.title.confirm.mailUpdate">
+        <source>Update the mail server</source>
+        <translation>メールサーバーの更新</translation>
     </message>
     <message id="autopanel.title.confirm.removeDomain">
         <source>Remove domain</source>
@@ -3879,6 +3899,26 @@
         <source>The mail server does not answer, and a repair would not help: %1</source>
         <translation>メールサーバーが応答しません。修復しても解決しません: %1</translation>
     </message>
+    <message id="autopanel.notice.mail.updateNoRoom">
+        <source>The disk has no room for a copy of mail's data: it is %1, and %2 are free. Nothing was changed.</source>
+        <translation>メールのデータをコピーする空き容量がありません。データは %1、空きは %2 です。何も変更していません。</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateNone">
+        <source>The mail server is this AutoPanel's version already: %1</source>
+        <translation>メールサーバーはすでにこの AutoPanel のバージョンです: %1</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateRuns">
+        <source>The mail server is being moved already: %1</source>
+        <translation>メールサーバーはすでに移行中です: %1</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateStarted">
+        <source>The mail server is being moved. Mail → Server says how far it is.</source>
+        <translation>メールサーバーを移行しています。進み具合は メール → サーバー に表示されます。</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateUnknown">
+        <source>AutoPanel does not know the mail server this host runs, and has no way to move it.</source>
+        <translation>AutoPanel はこのホストのメールサーバーを認識できないため、移行できません。</translation>
+    </message>
     <message id="autopanel.notice.mail.repairChanged">
         <source>The mail server changed since it was checked: repair access again</source>
         <translation>確認後にメールサーバーが変わりました。もう一度アクセスを修復してください</translation>
@@ -3890,6 +3930,14 @@
     <message id="autopanel.value.mail.keys">
         <source>%1 older key(s) of AutoPanel's destroyed; kept: %2</source>
         <translation>AutoPanel の古いキー %1 件を破棄、残したキー: %2</translation>
+    </message>
+    <message id="autopanel.value.mail.moveBack">
+        <source>taken back on %1, the version before runs on its own data: %2</source>
+        <translation>%1 に元へ戻しました。以前のバージョンが自身のデータで動作しています: %2</translation>
+    </message>
+    <message id="autopanel.value.mail.moveUpdated">
+        <source>moved on %1. The data before is kept in %2 of the mail user's home until the next move</source>
+        <translation>%1 に移行しました。以前のデータは、次の移行までメール用ユーザーのホームの %2 に保管されます</translation>
     </message>
     <message id="autopanel.value.check.mailAccess">
         <source>AutoPanel's API key no longer signs in to the mail server</source>
@@ -3903,9 +3951,25 @@
         <source>The mail server's recovery administrator is still in place: %1</source>
         <translation>メールサーバーの復旧用管理者がまだ残っています: %1</translation>
     </message>
+    <message id="autopanel.value.check.mailUpdate">
+        <source>The mail server is older than this AutoPanel's</source>
+        <translation>メールサーバーがこの AutoPanel のものより古いバージョンです</translation>
+    </message>
+    <message id="autopanel.value.check.mailUpdateStuck">
+        <source>The mail server's update is not at its end, and mail is stopped</source>
+        <translation>メールサーバーの更新が完了しておらず、メールは停止しています</translation>
+    </message>
     <message id="autopanel.notice.check.mailRecoveryActive">
         <source>A repair stopped half way and left it. Mail › Server › Repair access takes it away first.</source>
         <translation>修復が途中で止まり、これが残りました。メール › サーバー › アクセスを修復 で最初に取り除きます。</translation>
+    </message>
+    <message id="autopanel.notice.check.mailUpdate">
+        <source>A newer version may mend security faults. Mail → Server, Update… moves it, after saying what it does and how much is copied. Mail is down meanwhile.</source>
+        <translation>新しいバージョンではセキュリティ上の問題が修正されていることがあります。メール → サーバー の「更新…」で、内容とコピーする量を確認してから移行できます。その間メールは停止します。</translation>
+    </message>
+    <message id="autopanel.notice.check.mailUpdateStuck">
+        <source>AutoPanel tries again every 20 seconds. The detail says what stops it; mail's data is whole, in the folder it is used from or in the one beside it.</source>
+        <translation>AutoPanel は 20 秒ごとに再試行します。原因は詳細に表示されます。メールのデータは、使用中のフォルダーかその隣のフォルダーに完全な形で残っています。</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>

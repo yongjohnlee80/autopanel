@@ -28,11 +28,15 @@ type Host struct {
 	Services string // the stacks' homes: /var/lib/autopanel-services
 	GateUser string // the gate's user: the one the loopback rule lets through
 	CPUInfo  string // /proc/cpuinfo
+	// copies copies a folder of the stack user's home; a test gives its own.
+	copies func(ctx context.Context, from, to string) error
 }
 
 // New is the host for the units' layout.
 func New(stacks, servicesRoot, gateUser string) *Host {
-	return &Host{Root: "/", Stacks: stacks, Services: servicesRoot, GateUser: gateUser, CPUInfo: "/proc/cpuinfo"}
+	h := &Host{Root: "/", Stacks: stacks, Services: servicesRoot, GateUser: gateUser, CPUInfo: "/proc/cpuinfo"}
+	h.copies = h.copyAsUser
+	return h
 }
 
 // CPU is the processor: its architecture and its /proc/cpuinfo flags (none
@@ -168,7 +172,7 @@ func (h *Host) loopback(stackUID int) (Loopback, error) {
 		return Loopback{}, err
 	}
 	l := Loopback{Root: h.Root, GateUser: h.GateUser, GateUID: gateUID, StackUID: stackUID,
-		Forwarded: coremail.LoopbackPorts(), Manage: coremail.ManagePort}
+		Forwarded: coremail.LoopbackPorts(), Manage: coremail.ManagePort, Trial: coremail.TrialPort}
 	// A host whose installer has not made the mail page's user yet has no mail
 	// page, and the port is root's alone.
 	if p, err := user.Lookup(PageUser); err == nil {

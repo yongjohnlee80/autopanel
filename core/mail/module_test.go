@@ -23,7 +23,10 @@ import (
 // --- fakes ---------------------------------------------------------------------
 
 type fakeStore struct {
-	onBoxOf    func() // when set, called as a row is read, under the lock
+	updating   string
+	notLasting error
+	updateErr  func(record string) error // what SetUpdating answers, when set and not nil
+	onBoxOf    func()                    // when set, called as a row is read, under the lock
 	mu         sync.Mutex
 	state      *State
 	domains    []string
@@ -325,6 +328,30 @@ func (v *fakeVault) Delete(_ context.Context, n string) error {
 	return nil
 }
 
+func (s *fakeStore) Updating(context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.updating, nil
+}
+
+func (s *fakeStore) Lasting(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.notLasting
+}
+
+func (s *fakeStore) SetUpdating(_ context.Context, record string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.updateErr != nil {
+		if err := s.updateErr(record); err != nil {
+			return err
+		}
+	}
+	s.updating = record
+	return nil
+}
+
 type fakeRegistry []string
 
 func (r fakeRegistry) All(context.Context) ([]gate.Domain, error) {
@@ -441,28 +468,46 @@ func (s *fakeStacks) Restart(context.Context, string) error {
 	return nil
 }
 
+func (s *fakeStacks) Stop(context.Context, string) error              { return nil }
+func (s *fakeStacks) Start(context.Context, string) error             { return nil }
+func (s *fakeStacks) PullImage(context.Context, string, string) error { return nil }
+func (s *fakeStacks) TrialStart(context.Context, string, []byte, string) error {
+	return errors.New("no trial here")
+}
+func (s *fakeStacks) TrialRuns(context.Context, string, []byte, string) (bool, bool, error) {
+	return false, true, nil
+}
+func (s *fakeStacks) TrialStop(context.Context, string, []byte, string) error { return nil }
+
 type fakeHost struct {
-	onIP       func()   // when set, called as the host's address is asked for, before it is answered
-	ipErr      error    // what PublicIPv4 answers, when set
-	noIP       bool     // PublicIPv4 answers no address and no error: none, or several
-	journal    []string // what the stack printed
-	definition []byte
-	loopback   int // InstallLoopback calls
-	ensured    atomic.Int32
-	reload     bool
-	mu         sync.Mutex
-	txt        map[string][]string        // what public resolvers answer
-	resolve    func(name string) []string // when set, what they answer in place of txt
-	reverse    []string                   // what the host's address resolves back to
-	reverseErr error
-	smtpErr    error // what a connection out to port 25 meets
-	smtpTries  int
+	definitionErr error    // what Definition answers, when set
+	onIP          func()   // when set, called as the host's address is asked for, before it is answered
+	ipErr         error    // what PublicIPv4 answers, when set
+	noIP          bool     // PublicIPv4 answers no address and no error: none, or several
+	journal       []string // what the stack printed
+	definition    []byte
+	loopback      int // InstallLoopback calls
+	ensured       atomic.Int32
+	reload        bool
+	mu            sync.Mutex
+	txt           map[string][]string        // what public resolvers answer
+	resolve       func(name string) []string // when set, what they answer in place of txt
+	reverse       []string                   // what the host's address resolves back to
+	reverseErr    error
+	smtpErr       error // what a connection out to port 25 meets
+	smtpTries     int
 }
 
 func (h *fakeHost) CPU() (string, map[string]bool, error) {
 	return "amd64", map[string]bool{"sse4_2": true}, nil
 }
 func (h *fakeHost) WriteDefinition(_ context.Context, b []byte) error { h.definition = b; return nil }
+func (h *fakeHost) Definition(context.Context) ([]byte, error)        { return h.definition, h.definitionErr }
+func (h *fakeHost) DataSize(context.Context) (int64, int64, error)    { return 0, 0, nil }
+func (h *fakeHost) CopyData(context.Context) error                    { return nil }
+func (h *fakeHost) DropCopy(context.Context) error                    { return nil }
+func (h *fakeHost) Settled(context.Context) error                     { return nil }
+func (h *fakeHost) SwapData(context.Context) error                    { return nil }
 func (h *fakeHost) RemoveDefinition(context.Context) error            { h.definition = nil; return nil }
 func (h *fakeHost) RemoveLoopback(context.Context, int) error         { h.loopback--; return nil }
 func (h *fakeHost) StackUID(context.Context) (int, error)             { return 990, nil }
@@ -587,7 +632,7 @@ func TestTheGuard(t *testing.T) {
 	for _, c := range m.Reserved() {
 		ports = append(ports, c.From)
 	}
-	if !slices.Equal(ports, []int{10025, 10465, 10587, 10993, 18480}) {
+	if !slices.Equal(ports, []int{10025, 10465, 10587, 10993, 18480, 18481}) {
 		t.Fatalf("reserved ports: %v", ports)
 	}
 	masked := m.Mask(Stack, []string{"starting", "one-time: Zx9-secret", "an ordinary line"})

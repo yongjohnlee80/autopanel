@@ -135,6 +135,10 @@
         <source>&amp;Take over…</source>
         <translation>&amp;Tomar…</translation>
     </message>
+    <message id="autopanel.button.mail.update">
+        <source>&amp;Update…</source>
+        <translation>Act&amp;ualizar…</translation>
+    </message>
     <message id="autopanel.button.panel.close">
         <source>Close (&amp;q)</source>
         <translation>Cerrar (&amp;q)</translation>
@@ -1042,6 +1046,10 @@
     <message id="autopanel.label.mail.loopback">
         <source>Loopback rule</source>
         <translation>Regla de loopback</translation>
+    </message>
+    <message id="autopanel.label.mail.move">
+        <source>Update</source>
+        <translation>Actualización</translation>
     </message>
     <message id="autopanel.label.mail.port">
         <source>Port</source>
@@ -2487,6 +2495,10 @@
         <source>Replace %1 %2, which AutoPanel did not write? Now: %3 · Wanted: %4 · An SPF record is merged (AutoPanel adds itself to it); any other is deleted and AutoPanel's published.</source>
         <translation>¿Reemplazar %1 %2, que AutoPanel no escribió? Ahora: %3 · Se necesita: %4 · Un registro SPF se fusiona (AutoPanel se añade); cualquier otro se borra y se publica el de AutoPanel.</translation>
     </message>
+    <message id="autopanel.question.mail.update">
+        <source>The mail server of this host is %1, and this AutoPanel has %2. Mail's data is %3, and %4 are free.</source>
+        <translation>El servidor de correo de este equipo es %1 y este AutoPanel trae %2. Los datos del correo ocupan %3 y hay %4 libres.</translation>
+    </message>
     <message id="autopanel.question.routes.remove">
         <source>Remove route %1?</source>
         <translation>¿Eliminar la ruta %1?</translation>
@@ -2683,6 +2695,10 @@
         <source>Replace the record another wrote that holds the selected record's place</source>
         <translation>Reemplazar el registro ajeno que ocupa el lugar del elegido</translation>
     </message>
+    <message id="autopanel.tip.mail.update">
+        <source>Move the mail server to this AutoPanel's version: its data is copied first, and the new version is tried on the copy</source>
+        <translation>Pasar el servidor de correo a la versión de este AutoPanel: antes se copian sus datos y la versión nueva se prueba en la copia</translation>
+    </message>
     <message id="autopanel.tip.panel.close">
         <source>Close the panel</source>
         <translation>Cerrar el panel</translation>
@@ -2866,6 +2882,10 @@
     <message id="autopanel.title.confirm.mailTakeover">
         <source>Take a record over</source>
         <translation>Tomar un registro</translation>
+    </message>
+    <message id="autopanel.title.confirm.mailUpdate">
+        <source>Update the mail server</source>
+        <translation>Actualizar el servidor de correo</translation>
     </message>
     <message id="autopanel.title.confirm.removeDomain">
         <source>Remove domain</source>
@@ -3879,6 +3899,26 @@
         <source>The mail server does not answer, and a repair would not help: %1</source>
         <translation>El servidor de correo no responde, y una reparación no ayudaría: %1</translation>
     </message>
+    <message id="autopanel.notice.mail.updateNoRoom">
+        <source>The disk has no room for a copy of mail's data: it is %1, and %2 are free. Nothing was changed.</source>
+        <translation>No hay sitio en el disco para copiar los datos del correo: ocupan %1 y hay %2 libres. No se cambió nada.</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateNone">
+        <source>The mail server is this AutoPanel's version already: %1</source>
+        <translation>El servidor de correo ya es el de la versión de este AutoPanel: %1</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateRuns">
+        <source>The mail server is being moved already: %1</source>
+        <translation>El servidor de correo ya se está actualizando: %1</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateStarted">
+        <source>The mail server is being moved. Mail → Server says how far it is.</source>
+        <translation>El servidor de correo se está actualizando. Correo → Servidor dice por dónde va.</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateUnknown">
+        <source>AutoPanel does not know the mail server this host runs, and has no way to move it.</source>
+        <translation>AutoPanel no conoce el servidor de correo de este equipo y no tiene forma de pasarlo a otra versión.</translation>
+    </message>
     <message id="autopanel.notice.mail.repairChanged">
         <source>The mail server changed since it was checked: repair access again</source>
         <translation>El servidor de correo cambió desde la comprobación: repare el acceso de nuevo</translation>
@@ -3890,6 +3930,14 @@
     <message id="autopanel.value.mail.keys">
         <source>%1 older key(s) of AutoPanel's destroyed; kept: %2</source>
         <translation>%1 clave(s) anteriores de AutoPanel destruidas; conservadas: %2</translation>
+    </message>
+    <message id="autopanel.value.mail.moveBack">
+        <source>taken back on %1, the version before runs on its own data: %2</source>
+        <translation>deshecha el %1; la versión anterior funciona con sus propios datos: %2</translation>
+    </message>
+    <message id="autopanel.value.mail.moveUpdated">
+        <source>moved on %1. The data before is kept in %2 of the mail user's home until the next move</source>
+        <translation>actualizado el %1. Los datos anteriores se guardan en %2, en la carpeta del usuario del correo, hasta la próxima vez</translation>
     </message>
     <message id="autopanel.value.check.mailAccess">
         <source>AutoPanel's API key no longer signs in to the mail server</source>
@@ -3903,9 +3951,25 @@
         <source>The mail server's recovery administrator is still in place: %1</source>
         <translation>El administrador de recuperación del servidor de correo sigue activo: %1</translation>
     </message>
+    <message id="autopanel.value.check.mailUpdate">
+        <source>The mail server is older than this AutoPanel's</source>
+        <translation>El servidor de correo es anterior al de este AutoPanel</translation>
+    </message>
+    <message id="autopanel.value.check.mailUpdateStuck">
+        <source>The mail server's update is not at its end, and mail is stopped</source>
+        <translation>La actualización del servidor de correo no ha terminado y el correo está parado</translation>
+    </message>
     <message id="autopanel.notice.check.mailRecoveryActive">
         <source>A repair stopped half way and left it. Mail › Server › Repair access takes it away first.</source>
         <translation>Una reparación se detuvo a medias y lo dejó. Correo › Servidor › Reparar acceso lo quita primero.</translation>
+    </message>
+    <message id="autopanel.notice.check.mailUpdate">
+        <source>A newer version may mend security faults. Mail → Server, Update… moves it, after saying what it does and how much is copied. Mail is down meanwhile.</source>
+        <translation>Una versión más reciente puede corregir fallos de seguridad. Correo → Servidor, Actualizar… la instala, tras decir qué hace y cuánto se copia. Mientras tanto no hay correo.</translation>
+    </message>
+    <message id="autopanel.notice.check.mailUpdateStuck">
+        <source>AutoPanel tries again every 20 seconds. The detail says what stops it; mail's data is whole, in the folder it is used from or in the one beside it.</source>
+        <translation>AutoPanel lo reintenta cada 20 segundos. El detalle dice qué lo impide; los datos del correo están completos, en su carpeta o en la contigua.</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>

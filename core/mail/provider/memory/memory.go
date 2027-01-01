@@ -747,10 +747,20 @@ func (p *Product) Name() string { return "the memory server" }
 
 func (p *Product) Service() string { return "mail" }
 
+// Old is the image of the version before, which a stack is moved from.
+const Old = "registry.invalid/mail@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+func (p *Product) Image() string            { return Image }
+func (p *Product) Version() string          { return "v2" }
+func (p *Product) Moves() map[string]string { return map[string]string{Old: "v1"} }
+
 func (p *Product) Compose(st provider.Stack) []byte {
-	ports, manage := st.Ports, st.Manage
+	ports, manage, image := st.Ports, st.Manage, Image
+	if st.Image != "" {
+		image = st.Image
+	}
 	var b strings.Builder
-	b.WriteString("services:\n  mail:\n    image: " + Image + "\n    user: \"2000:2000\"\n    ports:\n")
+	b.WriteString("services:\n  mail:\n    image: " + image + "\n    user: \"2000:2000\"\n    ports:\n")
 	for i, pm := range ports {
 		fmt.Fprintf(&b, "      - \"127.0.0.1:%d:%d\"\n", pm.Loopback, 3000+i)
 	}

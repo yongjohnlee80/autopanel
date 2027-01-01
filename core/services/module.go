@@ -186,6 +186,7 @@ var (
 	ErrIncomplete   = errors.New("services: the apply did not finish")
 	ErrReserved     = errors.New("services: the name is AutoPanel's own")
 	ErrNotOwnPort   = errors.New("services: a port to open is not one the stack publishes on a public address")
+	ErrHeld         = errors.New("services: the stack's owner is changing it")
 	ErrSealed       = errors.New("services: a sealed value the definition names cannot be read")
 )
 
@@ -206,6 +207,25 @@ type Guard interface {
 	// ${sealed:stack/<name>/<key>}: the ones its owner made for it. None for
 	// a stack it does not own.
 	Sealed(name string) []string
+	// Held is an error while the owner changes name and nobody else may: what
+	// starts, stops or changes it asks, under the stack's lock. An owner that
+	// cannot tell holds it.
+	Held(ctx context.Context, name string) error
+}
+
+// ownerKey marks the context of a call the stack's owner makes.
+type ownerKey struct{}
+
+func asOwner(ctx context.Context) context.Context { return context.WithValue(ctx, ownerKey{}, true) }
+
+// free is asked under name's lock, before a person's call changes the stack:
+// an owner writes down that it holds the stack before it stops it under the
+// same lock, so a call is either before that stop or refused.
+func (m *Module) free(ctx context.Context, name string) error {
+	if m.guard == nil || !m.guard.Owns(name) || ctx.Value(ownerKey{}) != nil {
+		return nil
+	}
+	return m.guard.Held(ctx, name)
 }
 
 // detailed is a declared error that names what it is about.
@@ -282,6 +302,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrLegacy, Code: -32186, Name: "services.legacy", Message: "the stack was deployed from a template by an older AutoPanel; remove it, and add it again as a stack"},
 		{Err: ErrNoService, Code: -32187, Name: "services.no_service", Message: "the stack has no such service"},
 		{Err: ErrReserved, Code: -32188, Name: "services.reserved", Message: "that name is AutoPanel's own: the mail stack is written and changed from its menu (Mail), and site is the site builder's user; neither is imported or removed as a stack"},
+		{Err: ErrHeld, Code: -32298, Name: "services.held", Message: "AutoPanel is moving this stack to a newer version, and nothing else may start, stop or change it until that has ended: Mail → Server says how far it is"},
 		{Err: ErrNotOwnPort, Code: -32143, Name: "services.not_own_port", Message: "a port to open is not one the stack publishes on a public address"},
 		{Err: ErrNoDefinition, Code: -32280, Name: "services.no_definition", Message: "no folder of that name with a compose.yaml in it"},
 		{Err: ErrNotFound, Code: -32191, Name: "services.not_found", Message: "no such stack"},
@@ -655,6 +676,9 @@ func systemdNames(units []UnitFile, services []string) []string {
 
 func (m *Module) start(ctx context.Context, r Ref) (View, error) {
 	defer m.lock(r.Name)()
+	if err := m.free(ctx, r.Name); err != nil {
+		return View{}, err
+	}
 	svc, err := m.applied(ctx, r)
 	if err != nil {
 		return View{}, err
@@ -689,6 +713,9 @@ func (m *Module) start(ctx context.Context, r Ref) (View, error) {
 
 func (m *Module) stop(ctx context.Context, r Ref) (View, error) {
 	defer m.lock(r.Name)()
+	if err := m.free(ctx, r.Name); err != nil {
+		return View{}, err
+	}
 	svc, err := m.applied(ctx, r)
 	if err != nil {
 		return View{}, err
@@ -737,6 +764,9 @@ func (m *Module) remember(ctx context.Context, svc Service) error {
 
 func (m *Module) restart(ctx context.Context, r Ref) (View, error) {
 	defer m.lock(r.Name)()
+	if err := m.free(ctx, r.Name); err != nil {
+		return View{}, err
+	}
 	svc, err := m.applied(ctx, r)
 	if err != nil {
 		return View{}, err
@@ -858,7 +888,7 @@ func (m *Module) Up(ctx context.Context, name string) (state string, since int64
 
 // Restart restarts every running service of a stack, for its owner.
 func (m *Module) Restart(ctx context.Context, name string) error {
-	_, err := m.restart(ctx, Ref{Name: name})
+	_, err := m.restart(asOwner(ctx), Ref{Name: name})
 	return err
 }
 

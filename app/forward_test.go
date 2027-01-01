@@ -62,12 +62,12 @@ func TestThePortsAutoPanelHoldsItself(t *testing.T) {
 			t.Errorf("public port %d is not reserved", p)
 		}
 	}
-	for _, p := range append(mail.LoopbackPorts(), mail.ManagePort) {
+	for _, p := range append(mail.LoopbackPorts(), mail.ManagePort, mail.TrialPort) {
 		if r.Inner[p] != "mail" {
 			t.Errorf("inner port %d is not reserved", p)
 		}
 	}
-	if len(r.Public) != 6 || len(r.Inner) != 5 {
+	if len(r.Public) != 6 || len(r.Inner) != 6 {
 		t.Errorf("reserved: %d public, %d inner", len(r.Public), len(r.Inner))
 	}
 }

@@ -122,6 +122,13 @@ type Product interface {
 	// each of mail's ports published on its loopback port, and the
 	// management API on its own.
 	Compose(s Stack) []byte
+	// Image is the image Compose pins, by its digest, and Version the
+	// server's version in it, for people.
+	Image() string
+	Version() string
+	// Moves are the images a stack may be moved from to Image, each with its
+	// version: the moves that were tried with stored mail, and no other.
+	Moves() map[string]string
 	// CPU is nil when a processor of arch with these /proc/cpuinfo flags runs
 	// the server.
 	CPU(arch string, flags map[string]bool) error
@@ -216,6 +223,9 @@ type Stack struct {
 	// repair needs (Repairer). The definition holds the reference, never the
 	// value.
 	Recovery string
+	// Image is the image to run in place of the product's own: what a stack
+	// runs that has not been moved yet. "" for the product's.
+	Image string
 }
 
 // PortMap is one of mail's ports: its name (smtp, submissions, submission,

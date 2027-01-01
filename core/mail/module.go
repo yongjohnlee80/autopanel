@@ -81,6 +81,14 @@ type Store interface {
 	// False, and nothing changed, when the row is no longer that one: another
 	// generation, or another join of the same user and account.
 	BoxStep(ctx context.Context, was Box, state, wayID string, wayMade int64) (bool, error)
+	// Updating is the record of the last move of the mail server to another
+	// image, "" when there was none; SetUpdating writes it, with its audit
+	// entry. It holds no secret (update.go).
+	Updating(ctx context.Context) (string, error)
+	SetUpdating(ctx context.Context, record string) error
+	// Lasting is an error when a cut of power can take back what the store
+	// has answered for: a move is not begun, or decided, on such a store.
+	Lasting(ctx context.Context) error
 	// BoxEnd deletes the row was names. False when it is no longer that one.
 	BoxEnd(ctx context.Context, was Box) (bool, error)
 }
@@ -116,6 +124,17 @@ type Stacks interface {
 	// Apply applies the registered stack's definition as it is written, given
 	// its review's sha256: a repair's change to it.
 	Apply(ctx context.Context, name, accept string) error
+	// Stop stops the stack, and keeps it stopped across a boot, until Start.
+	Stop(ctx context.Context, name string) error
+	Start(ctx context.Context, name string) error
+	// PullImage has the stack's user hold an image, named by its digest.
+	PullImage(ctx context.Context, name, ref string) error
+	// TrialStart runs compose beside the stopped stack, on the data in dir
+	// and with no way out; TrialRuns says whether it runs, or has failed;
+	// TrialStop ends it, whatever became of it.
+	TrialStart(ctx context.Context, name string, compose []byte, dir string) error
+	TrialRuns(ctx context.Context, name string, compose []byte, dir string) (up, failed bool, err error)
+	TrialStop(ctx context.Context, name string, compose []byte, dir string) error
 }
 
 // Firewall is the core's firewall as mail, an owner of rules, uses it: the
@@ -166,6 +185,21 @@ type Host interface {
 	// WriteDefinition writes the mail stack's compose.yaml into the stacks'
 	// directory.
 	WriteDefinition(ctx context.Context, compose []byte) error
+	// Definition is the mail stack's compose.yaml as it is written.
+	Definition(ctx context.Context) ([]byte, error)
+	// DataSize is how many bytes the stack's folder holds, and how many its
+	// disk has free, those of the copy an earlier move kept counted as free.
+	DataSize(ctx context.Context) (size, free int64, err error)
+	// CopyData makes a copy of the stopped stack's folder beside it, the one
+	// kept from an earlier move removed first; DropCopy removes the copy.
+	CopyData(ctx context.Context) error
+	DropCopy(ctx context.Context) error
+	// SwapData puts the copy in the folder's place and keeps the folder as it
+	// was beside it. Done already, it does nothing.
+	SwapData(ctx context.Context) error
+	// Settled has all of it on the host's disks, for a record that says so to
+	// be written after it.
+	Settled(ctx context.Context) error
 	// RemoveDefinition takes the mail stack's folder out of the stacks'
 	// directory: the undo of WriteDefinition when a setup fails.
 	RemoveDefinition(ctx context.Context) error
@@ -272,6 +306,7 @@ type Module struct {
 	log        *slog.Logger
 	now        func() time.Time
 	base       string // Stalwart's management API: ManageURL()
+	trialBase  string // the same of a server that is being tried
 	dns        DNS    // nil: records are shown, never published
 	certs      Certs  // nil: no certificate is handed over
 	sync       syncState
@@ -318,8 +353,16 @@ type Module struct {
 	// with the recovery administrator.
 	repairOpen atomic.Bool
 	repairs    repairState
-	audit      Auditor // nil: the steps of a repair are not audited
-	queued     queueCache
+	movers     sync.WaitGroup
+	// passMu is held by a pass, which writes to the mail server and can take
+	// minutes, and by a move of the server from before it is stopped to its
+	// end: what a pass changed during the copy would be lost.
+	passMu   sync.Mutex
+	doorMu   sync.Mutex                      // the gate's mail ports are set as the store says under it, and a move closes them under it
+	ending   atomic.Pointer[context.Context] // ends with Run: what a move lives by; nil before it
+	updating atomic.Bool                     // the mail server is being moved to another image (update.go)
+	audit    Auditor                         // nil: the steps of a repair are not audited
+	queued   queueCache
 }
 
 // pendingSetup is mail.setup's answers, until mail.setup.apply.
@@ -339,7 +382,7 @@ type Progress struct {
 // NewModule is the mail verbs and loop.
 func NewModule(store Store, vault Vault, registry Registry, stacks Stacks, host Host, product provider.Product, streams Streams, log *slog.Logger) *Module {
 	return &Module{store: store, vault: vault, registry: registry, stacks: stacks, host: host, product: product, streams: streams, log: log, now: time.Now,
-		base: ManageURL(), sync: syncState{kick: make(chan struct{}, 1)}}
+		base: ManageURL(), trialBase: trialURL(), sync: syncState{kick: make(chan struct{}, 1)}}
 }
 
 // SetDNS names the DNS provider records are published with. Set once, before
@@ -409,6 +452,10 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrAdminAccount, Code: -32145, Name: "mail.admin_account", Message: "that address is the mail server's administrator, which AutoPanel manages it with; it is not a mailbox"},
 		{Err: ErrUnreachable, Code: -32221, Name: "mail.unreachable", Message: "the mail server does not answer; a repair would not help: see the stack's state and the host checks"},
 		{Err: ErrNoRepair, Code: -32222, Name: "mail.no_repair", Message: "this mail server cannot be repaired by AutoPanel"},
+		{Err: ErrUpdating, Code: -32295, Name: "mail.updating", Message: "the mail server is being moved to a newer version: mail.update.check says how far it is"},
+		{Err: ErrNoMove, Code: -32296, Name: "mail.no_move", Message: "this AutoPanel has no move for the mail server this host runs"},
+		{Err: ErrNotLasting, Code: -32338, Name: "mail.store_not_lasting", Message: "AutoPanel's PostgreSQL does not wait for its disk (fsync is off), so a cut of power in the move could lose mail: turn fsync on first"},
+		{Err: ErrNoRoom, Code: -32297, Name: "mail.no_room", Message: "the disk has no room for a copy of mail's data"},
 		{Err: ErrRepairFails, Code: -32223, Name: "mail.repair_failed", Message: "the repair did not finish; the recovery administrator, if one was given, was taken away again"},
 	}
 }
@@ -486,6 +533,13 @@ func (m *Module) Verbs() []module.Verb {
 			c.Since = 11
 			return c
 		}(), m.repair),
+		module.Handle(module.Contract{Verb: "mail.update.check", Area: "mail.admin", Discloses: module.Plain, Since: 16, Result: "{runs, pinned, available, size?, free?, enough?, accept?, plan?, step?, outcome?, why?, at?, kept?}",
+			Doc: "Whether the mail server this host runs is older than this AutoPanel's, what moving it would do and how much is copied for it, and how far a move is or how the last one ended. Changes nothing."}, m.updateCheck),
+		module.Handle(func() module.Contract {
+			c := adminChange("mail.update", "{accept}", "Moves the mail server to this AutoPanel's version, as mail.update.check reviewed it: mail stops, its data is copied, the new version is tried on the copy with no way in or out, and is used only when it has everything the old one had. Else the old one is started again on its own data, which the new one never opened. Answers once the move has begun; mail.update.check says how it goes.")
+			c.Since, c.Result = 16, "{step}"
+			return c
+		}(), m.update),
 		module.Handle(change("mail.sync", "", "Starts the DNS, DKIM and certificate pass now, in the background, and answers the last one's result: mail.records and mail.status show the new one when it ends."), m.syncNow),
 	}
 }
@@ -521,6 +575,9 @@ func (m *Module) Review(ctx context.Context, name string, compose []byte) []serv
 		return []services.Finding{{ID: "mail-recovery", Severity: services.Warning,
 			Detail: "the mail server's recovery administrator, for one start: Mail → Repair access takes it away again"}}
 	}
+	if _, older := m.runsOlder(compose); older {
+		return nil // it is AutoPanel's, of the version before: Findings says so
+	}
 	if string(compose) != string(m.compose()) {
 		return []services.Finding{{ID: "not-autopanels", Severity: services.Warning,
 			Detail: "the mail stack's definition is not the one AutoPanel wrote; Mail may not manage it"}}
@@ -537,10 +594,25 @@ func (m *Module) Sealed(name string) []string {
 	return []string{recoveryKey}
 }
 
+// Held: while the mail server is being moved, from before it is stopped until
+// it runs for use again, nobody but the move starts or changes the stack. A
+// record that cannot be read holds it.
+func (m *Module) Held(ctx context.Context, name string) error {
+	if name != Stack {
+		return nil
+	}
+	if u, err := m.lastUpdate(ctx); err != nil {
+		return err
+	} else if u.holds() {
+		return services.ErrHeld
+	}
+	return nil
+}
+
 // Reserved: the loopback ports the mail stack publishes are its alone.
 func (m *Module) Reserved() []services.Claim {
 	out := make([]services.Claim, 0, len(Ports)+1)
-	for _, p := range append(LoopbackPorts(), ManagePort) {
+	for _, p := range append(LoopbackPorts(), ManagePort, TrialPort) {
 		out = append(out, services.Claim{Stack: Stack, PortUse: services.PortUse{Proto: "tcp", From: p, To: p}})
 	}
 	return out
@@ -574,6 +646,9 @@ type Status struct {
 	// find as they should be, each with how many: neither ok nor left to the
 	// administrator (manual). The mail host's own records are under its name.
 	RecordsNotOK []RecordsCount `json:"records_not_ok"`
+	// Update is the last move of the mail server to another version, or the
+	// one that runs; nil when there was none.
+	Update *Update `json:"update,omitempty"`
 	Progress
 }
 
@@ -612,6 +687,9 @@ func (m *Module) status(ctx context.Context, _ struct{}) (Status, error) {
 	out.Certificate, out.SyncedAt, out.SyncErrors = last.Certificate, last.At, last.Errors
 	if out.SyncErrors == nil {
 		out.SyncErrors = []string{}
+	}
+	if u, err := m.lastUpdate(ctx); err == nil && u.To != "" {
+		out.Update = &u
 	}
 	out.RecordsNotOK = []RecordsCount{}
 	for domain, records := range last.Records {
@@ -958,6 +1036,8 @@ var loopbackEvery = time.Hour
 // a rule that failed to load at boot leaves the mail ports open to every
 // local process, so it is checked before anything else of mail's.
 func (m *Module) Run(ctx context.Context) error {
+	m.ending.Store(&ctx)
+	defer m.movers.Wait() // a move ends where it is, and the store says where
 	lastLoopback, lastSync, kicked := time.Time{}, time.Time{}, false
 	var passedFor uint64 // the count of mail's removals when the last pass began
 	t := time.NewTicker(tick)
@@ -980,20 +1060,23 @@ func (m *Module) Run(ctx context.Context) error {
 			if st.Bootstrapped == 0 {
 				m.streams(false)
 				m.tryBootstrap(ctx, st)
+			} else if !m.settleUpdate(ctx) {
+				m.setDoors(ctx) // a move that is not at its end, or none can tell
 			} else {
 				m.note("ready", m.progressError("ready"))
-				m.streams(true)
+				m.setDoors(ctx)
 				if now != passedFor {
 					// Mail was removed since the last pass began: that pass was
 					// another mail's. Mail set up again in this run of the core
 					// has its first pass at once, not an hour after that one.
 					lastSync = time.Time{}
 				}
-				if (time.Since(lastSync) >= syncEvery || kicked) && !m.repairs.running.Load() {
+				if (time.Since(lastSync) >= syncEvery || kicked) && !m.repairs.running.Load() && m.passMu.TryLock() {
 					if _, err := m.vault.Get(ctx, sealedKey); err == nil { // the pass needs the vault open
 						m.syncFor(ctx, st, now) // the count read with st: a removal since, and it publishes nothing
 						lastSync, passedFor = time.Now(), now
 					}
+					m.passMu.Unlock()
 				}
 			}
 		}
@@ -1115,8 +1198,10 @@ func (m *Module) bootstrap(ctx context.Context, st State, upSince time.Time) err
 
 // client is the mail server's API as the core uses it: with the sealed API
 // key.
-func (m *Module) client() provider.Server {
-	return m.product.Client(m.base, func(ctx context.Context) (string, error) {
+func (m *Module) client() provider.Server { return m.clientAt(m.base) }
+
+func (m *Module) clientAt(base string) provider.Server {
+	return m.product.Client(base, func(ctx context.Context) (string, error) {
 		k, err := m.vault.Get(ctx, sealedKey)
 		return string(k), err
 	})
@@ -1132,6 +1217,13 @@ func (m *Module) ready(ctx context.Context) (provider.Server, error) {
 		return nil, ErrNotSetUp
 	case st.Bootstrapped == 0:
 		return nil, ErrNotReady
+	}
+	// A change would be lost if the move is taken back. The store says it also
+	// when this core has not looked yet.
+	if u, err := m.lastUpdate(ctx); err != nil {
+		return nil, err
+	} else if u.holds() || m.updating.Load() {
+		return nil, ErrUpdating
 	}
 	return m.client(), nil
 }
@@ -1939,6 +2031,10 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (Removed, error) {
 		return Removed{}, err
 	case !ok:
 		return Removed{}, ErrNotSetUp
+	}
+	// A move that waits to be tried again has given its lock back.
+	if err := m.notMoving(ctx); err != nil {
+		return Removed{}, err
 	}
 	// A join, whatever its state, is ended first: removing mail drops mail's
 	// rows, and a join's row and the secret sealed for it would be left

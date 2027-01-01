@@ -1029,6 +1029,7 @@ Window {
         Shortcut { sequence: "s"; onActivated: App.mailSync() }
         Shortcut { sequence: "p"; onActivated: App.mailOpenPorts() }
         Shortcut { sequence: "a"; onActivated: App.mailRepair() }
+        Shortcut { sequence: "u"; onActivated: App.mailUpdate() }
         Flex {
             direction: Tui.Vertical
             Frame {
@@ -1053,6 +1054,8 @@ Window {
                 Button { text: qsTrId("autopanel.button.mail.openPorts"); toolTipText: App.tipMailOpenPorts; visible: App.mailCanOpenPorts; onClicked: App.mailOpenPorts() }
                 Text { text: " " }
                 Button { text: qsTrId("autopanel.button.mail.repair"); toolTipText: App.tipMailRepair; onClicked: App.mailRepair() }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.mail.update"); toolTipText: App.tipMailUpdate; onClicked: App.mailUpdate() }
                 Text { text: " " }
                 Button { text: qsTrId("autopanel.button.panel.close"); toolTipText: App.tipPanelClose; onClicked: App.closePanel("mailServer") }
                 Text { text: " "; Layout.fillWidth: true }

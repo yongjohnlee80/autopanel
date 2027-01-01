@@ -434,6 +434,15 @@ func (u uiClient) MailPortsOpen(ctx context.Context, ports []int) error {
 	return u.call(ctx, "mail.ports.open", mail.PortsAsk{Ports: ports}, nil)
 }
 
+func (u uiClient) MailUpdateCheck(ctx context.Context) (mail.UpdateState, error) {
+	var s mail.UpdateState
+	return s, u.call(ctx, "mail.update.check", nil, &s)
+}
+
+func (u uiClient) MailUpdate(ctx context.Context, accept string) error {
+	return u.call(ctx, "mail.update", mail.UpdateAsk{Accept: accept}, nil)
+}
+
 func (u uiClient) MailRepairCheck(ctx context.Context) (mail.Diagnosis, error) {
 	var d mail.Diagnosis
 	return d, u.call(ctx, "mail.repair.check", nil, &d)
