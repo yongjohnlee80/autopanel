@@ -5120,8 +5120,8 @@
         <translation>&amp;Temas…</translation>
     </message>
     <message id="autopanel.notice.themes.added">
-        <source>The theme %1 is in, %2 files. Sites that are built again: %3</source>
-        <translation>O tema %1 foi adicionado, %2 arquivos. Sites construídos de novo: %3</translation>
+        <source>Theme %1 added: %2 files, %3 sites rebuilt</source>
+        <translation>Tema %1 adicionado: %2 arquivos, %3 sites reconstruídos</translation>
     </message>
     <message id="autopanel.notice.themes.bad">
         <source>The folder is no theme: %1</source>

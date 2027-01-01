@@ -5120,8 +5120,8 @@
         <translation>テーマ(&amp;t)…</translation>
     </message>
     <message id="autopanel.notice.themes.added">
-        <source>The theme %1 is in, %2 files. Sites that are built again: %3</source>
-        <translation>テーマ %1 を追加しました（%2 ファイル）。再ビルドされるサイト: %3</translation>
+        <source>Theme %1 added: %2 files, %3 sites rebuilt</source>
+        <translation>テーマ %1 を追加: %2 ファイル、再ビルド %3 サイト</translation>
     </message>
     <message id="autopanel.notice.themes.bad">
         <source>The folder is no theme: %1</source>

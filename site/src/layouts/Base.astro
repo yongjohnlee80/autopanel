@@ -7,10 +7,10 @@
 // of a route, a theme's own among them.
 import sheet from '../styles/Base.css?url';
 import Head from 'kit:Head';
-import { config, kit, href, siteLink } from 'kit:input';
+import { config, kit, href, siteLink, kitLook, type KitLook } from 'kit:input';
 
-interface Props { title: string; description?: string; path: string; type?: 'website' | 'article'; mermaid?: boolean }
-const { mermaid = false } = Astro.props;
+interface Props { title: string; description?: string; path: string; type?: 'website' | 'article'; mermaid?: boolean; look?: KitLook }
+const { mermaid = false, look = kitLook } = Astro.props;
 ---
 <!doctype html>
 <html lang={config.language} data-mermaid={mermaid ? kit.mermaidTheme : undefined}>
@@ -18,7 +18,7 @@ const { mermaid = false } = Astro.props;
     <Head {...Astro.props} />
     <link rel="stylesheet" href={sheet} />
   </head>
-  <body class={`theme-${config.theme}`}>
+  <body class={`theme-${look}`}>
     <header class="site-header">
       <a class="site-title" href={href('')}>{config.title}</a>
       {config.tagline && <p class="site-tagline">{config.tagline}</p>}

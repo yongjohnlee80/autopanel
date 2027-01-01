@@ -19,7 +19,7 @@ import (
 var themeReadme []byte
 
 // siteThemeNew is autopanel --site-theme-new <folder>: a theme to start from,
-// the kit's own layouts and a README. A site with it looks as it did. It needs no
+// the kit's own layouts and a README. A site with it looks as the journal does. It needs no
 // core and no root: the folder is the caller's. One that is there is left alone.
 func siteThemeNew(folder string, stdout, stderr io.Writer) int {
 	if err := writeStarter(folder); err != nil {

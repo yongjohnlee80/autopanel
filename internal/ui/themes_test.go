@@ -39,7 +39,7 @@ func TestTheThemesPanel(t *testing.T) {
 	s.WaitForText(t, "and not journal or docs")
 	retype(t, s, "journal", "")
 	s.Keys(t, enter) // its folder's name
-	for _, part := range []string{"The theme mine is in, 5 files", "Themes · 1 · read at", "18.2 KiB", "no site", "add it again under the same"} {
+	for _, part := range []string{"Theme mine added: 5 files, 0 sites rebuilt", "Themes · 1 · read at", "18.2 KiB", "no site", "add it again under the same"} {
 		s.WaitForText(t, part)
 	}
 

@@ -1,6 +1,6 @@
 # A theme for AutoPanel's sites
 
-The layouts here are AutoPanel's own, so a site with this theme looks as it did. Change them, and delete
+The layouts here are AutoPanel's own, so a site with this theme looks like its Journal. Change them, and delete
 those you don't want to change: a page without a layout of yours is AutoPanel's.
 
 ```text
@@ -20,12 +20,12 @@ They are [Astro](https://docs.astro.build) components. Each is given what its pa
 | | |
 |---|---|
 | `kit:input` | the site's documents, folders and configuration, and what reads them: `fragment(doc)` is a document's text as HTML, `children(path)` what a folder holds, `latest(20)` the newest documents, `href(path)` a page's address |
-| `kit:Base` | AutoPanel's whole frame: head, menu, footer |
+| `kit:Base` | AutoPanel's whole frame: head, menu, footer. `<Base look="docs" …>` gives it the look of Docs |
 | `kit:Head` | a page's head alone, for a frame of your own |
 | `../styles/mine.css`, `../components/Card.astro` | your own files |
 
-`Home.astro` lists what the site's root holds. For the newest documents, put `latest(20)` in place of
-`children('')`.
+`Home.astro` lists the newest documents. To list what the site's root holds, as Docs does, write
+`const entries = children('');`.
 
 ## Adding it
 

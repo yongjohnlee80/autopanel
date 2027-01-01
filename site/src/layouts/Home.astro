@@ -2,11 +2,11 @@
 // The home page: the page the configuration names, or the newest documents
 // (journal), or what the root holds (docs).
 import Base from 'kit:Base';
-import { config, children, latest, fragment, href, docTitle, type InputDoc } from 'kit:input';
+import { config, kitLook, children, latest, fragment, href, docTitle, type InputDoc } from 'kit:input';
 
 interface Props { named?: InputDoc }
 const { named } = Astro.props;
-const entries = config.theme === 'journal' ? latest(20) : children('');
+const entries = kitLook === 'journal' ? latest(20) : children('');
 ---
 <Base title={named ? docTitle(named) : config.title} description={config.tagline} path="">
   {named ? (
