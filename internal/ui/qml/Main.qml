@@ -21,7 +21,7 @@
 import tui 1.0
 import autopanel 1.0              // App: the panel's state and commands
 import autopanel.theme.dark 1.0   // the Theme singleton; System › Theme switches it
-import autopanel.dialogs 1.0      // Login, RouteDialog, BrowseDialog, ReviewDialog, PromptDialog, SecretDialog, DnsDialog, TotpDialog, OnceDialog, AppPasswordDialog, ConfirmDialog, PlanDialog
+import autopanel.dialogs 1.0      // Login, RouteDialog, BrowseDialog, SiteThemeDialog, ReviewDialog, PromptDialog, SecretDialog, DnsDialog, TotpDialog, OnceDialog, AppPasswordDialog, ConfirmDialog, PlanDialog
 import autopanel.views 1.0        // Keys, About
 import tui.panels 1.0             // Panel: the panels the menus open (golib)
 import tui.tiles 1.0              // TilePanel: the widgets of the main screen (golib)
@@ -1777,6 +1777,7 @@ Window {
     Login { id: loginDialog }
     RouteDialog { id: routeDialog }
     BrowseDialog { id: browseDialog }
+    SiteThemeDialog { id: siteThemeDialog }
     DriveDevicesDialog { id: driveDevicesDialog }
     ReviewDialog { id: reviewDialog }
     PlanDialog { id: planDialog }

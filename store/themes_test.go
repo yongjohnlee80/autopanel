@@ -27,7 +27,7 @@ func TestAThemeIsKeptAndReplacedWhole(t *testing.T) {
 			if _, _, err := ss.PutTheme(ctx, site.Theme{Name: "mine", SHA256: "a"}, []site.ThemeFile{{Path: "layouts/Home.astro", Data: []byte("one")}, {Path: "styles/gone.css", Data: []byte("x")}}); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := ss.SetSite(ctx, blog.ID, `{"title":"T","theme":"mine"}`, "", "mine"); err != nil {
+			if _, err := ss.SetSite(ctx, blog, `{"title":"T","theme":"mine"}`, "", "mine"); err != nil {
 				t.Fatal(err)
 			}
 			got, owed, err := ss.PutTheme(ctx, site.Theme{Name: "mine", SHA256: "b"}, []site.ThemeFile{{Path: "layouts/Home.astro", Data: []byte("two")}, {Path: "styles/empty.css"}})
@@ -81,7 +81,7 @@ func TestASettingMeetsAThemesChange(t *testing.T) {
 		}
 		set := make(chan error, 1)
 		go func() {
-			_, err := ss.SetSite(ctx, v.ID, `{"title":"T","theme":"mine"}`, "", "mine")
+			_, err := ss.SetSite(ctx, v, `{"title":"T","theme":"mine"}`, "", "mine")
 			set <- err
 		}()
 		waitsForALock(t, s, "UPDATE site SET config")
@@ -135,7 +135,7 @@ func TestASettingMeetsAThemesChange(t *testing.T) {
 		}
 		set := make(chan error, 1)
 		go func() {
-			_, err := ss.SetSite(ctx, v.ID, `{"title":"T","theme":"mine"}`, "", "mine")
+			_, err := ss.SetSite(ctx, v, `{"title":"T","theme":"mine"}`, "", "mine")
 			set <- err
 		}()
 		waitsForALock(t, s, "SELECT 1 FROM site_theme")
@@ -193,5 +193,35 @@ func TestABuildThatFailsLeavesTheNextOneOwed(t *testing.T) {
 	}
 	if owed, err := ss.Owed(ctx); err != nil || len(owed) != 1 || owed[0].Build != n+1 || owed[0].BuildState != site.BuildWaiting {
 		t.Fatalf("owed: %+v, %v", owed, err)
+	}
+}
+
+// TestASiteIsSetOverWhatWasRead: a change worked out over an older configuration
+// or content host writes nothing, on both engines.
+func TestASiteIsSetOverWhatWasRead(t *testing.T) {
+	for name, s := range engines(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx, ss := context.Background(), s.Sites()
+			was, err := ss.AddSite(ctx, site.Site{Host: "set.example.com", CreatedAt: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			now, err := ss.SetSite(ctx, was, `{"title":"one"}`, "", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ss.SetSite(ctx, was, `{"title":"two"}`, "", ""); !errors.Is(err, site.ErrSiteChanged) {
+				t.Errorf("over an older configuration: %v", err)
+			}
+			if _, err := ss.SetSite(ctx, now, now.Config, "content.example.com", ""); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ss.SetSite(ctx, now, `{"title":"two"}`, "", ""); !errors.Is(err, site.ErrSiteChanged) {
+				t.Errorf("over an older content host: %v", err)
+			}
+			if got, err := ss.SiteByID(ctx, was.ID); err != nil || got.Config != `{"title":"one"}` || got.ContentHost != "content.example.com" {
+				t.Errorf("after both: %+v, %v", got, err)
+			}
+		})
 	}
 }

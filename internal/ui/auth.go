@@ -168,7 +168,7 @@ func (h *host) endSession() {
 
 // sessionDialogs are the dialogs that show or ask for something of a session's:
 // all but the login's own, the keys and About.
-var sessionDialogs = []string{"routeDialog", "browseDialog", "reviewDialog", "planDialog", "promptDialog",
+var sessionDialogs = []string{"routeDialog", "browseDialog", "siteThemeDialog", "reviewDialog", "planDialog", "promptDialog",
 	"secretDialog", "totpDialog", "onceDialog", "appPasswordDialog", "dnsDialog", "driveDevicesDialog", "confirmDialog"}
 
 // cleanSlate puts what the panels and the widgets were read into back to its
@@ -187,7 +187,7 @@ func (h *host) cleanSlate() {
 	form.domains, form.ports = h.form.domains, h.form.ports
 	m.domains, m.records, m.accounts, m.apps, m.server, m.dns = h.mail.domains, h.mail.records, h.mail.accounts, h.mail.apps, h.mail.server, h.mail.dns
 	acct.users, acct.tokens = h.acct.users, h.acct.tokens
-	sit.model, sit.docs, thm.model = h.sit.model, h.sit.docs, h.thm.model
+	sit.model, sit.docs, thm.model, thm.choices = h.sit.model, h.sit.docs, h.thm.model, h.thm.choices
 	fwd.model, tun.model = h.fwd.model, h.tun.model
 	drv.model, drv.devices, drv.seq = h.drv.model, h.drv.devices, h.drv.seq
 	h.mon, h.stk, h.fw, h.wid, h.brw, h.form, h.mail, h.acct, h.sit, h.fwd, h.tun, h.drv, h.thm = mon, stk, fw, wid, brw, form, m, acct, sit, fwd, tun, drv, thm

@@ -22,6 +22,7 @@ type fakeSites struct {
 	asks    []string                   // what was asked, never a passphrase
 	listErr error                      // what Sites answers, when set
 	themes  []site.Theme
+	slow    chan struct{} // SiteThemes waits for it, when set
 }
 
 func (f *fakeClient) siteAsk(format string, args ...any) {
@@ -131,6 +132,12 @@ func (f *fakeClient) SiteSetTheme(_ context.Context, host, theme string) error {
 
 func (f *fakeClient) SiteThemes(context.Context) ([]site.Theme, error) {
 	f.mu.Lock()
+	slow := f.site.slow
+	f.mu.Unlock()
+	if slow != nil {
+		<-slow
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.site.themes), nil
 }
@@ -154,6 +161,11 @@ func (f *fakeClient) SiteThemeRemove(_ context.Context, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.siteAsk("give up %s", name)
+	for _, v := range f.site.themes {
+		if v.Name == name && len(v.Sites) > 0 {
+			return fmt.Errorf("%w (a site names the theme: give the site another one first: %s)", site.ErrThemeUsed, strings.Join(v.Sites, ", "))
+		}
+	}
 	f.site.themes = slices.DeleteFunc(f.site.themes, func(v site.Theme) bool { return v.Name == name })
 	return nil
 }

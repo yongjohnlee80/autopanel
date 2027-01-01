@@ -96,6 +96,7 @@ type host struct {
 	tun         tunnelsState       // Routes › Tunnels
 	sit         sitesState         // Sites › Sites and Documents (sites.go)
 	thm         themesState        // Sites › Themes (themes.go)
+	asked       int                // the questions opened so far: an answer read for an older one opens none
 	domainsRead bool
 
 	themes *tuidecl.ListModel // App.themes: System › Theme's rows
@@ -465,6 +466,7 @@ func (h *host) ask(title, question string, then func() error) error {
 
 // askOr is ask with a third answer: otherLabel (a message's id) runs other.
 func (h *host) askOr(title, question, otherLabel string, other, then func() error) error {
+	h.asked++
 	h.confirmed, h.other = then, other
 	label := ""
 	if otherLabel != "" {
@@ -506,6 +508,7 @@ func (h *host) prompt(title, label, text string, then func(string) error) error 
 
 // promptText is prompt with a label that is no message of its own alone.
 func (h *host) promptText(title, label, text string, then func(string) error) error {
+	h.asked++
 	h.prompted = then
 	if err := h.fill(map[string]any{"App.promptText": text}); err != nil {
 		return err

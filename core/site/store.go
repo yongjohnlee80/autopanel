@@ -110,10 +110,11 @@ type Store interface {
 	Sites(ctx context.Context) ([]Site, error)
 	SiteByHost(ctx context.Context, host string) (Site, error) // ErrNoSite
 	RemoveSite(ctx context.Context, id int64) error            // with every document; ErrNoSite
-	// SetSite replaces the site's configuration and its content host, with
-	// its audit entry. theme is the theme of the owner's that config names,
-	// "" for one of the kit's. ErrNoSite, ErrNoTheme.
-	SetSite(ctx context.Context, id int64, config, contentHost, theme string) (Site, error)
+	// SetSite replaces the configuration and the content host of the site was,
+	// as it was read, with its audit entry. theme is the theme of the owner's
+	// that config names, "" for one of the kit's. ErrNoSite, ErrNoTheme, and
+	// ErrSiteChanged when either is no longer what was has: nothing is written.
+	SetSite(ctx context.Context, was Site, config, contentHost, theme string) (Site, error)
 	SiteByID(ctx context.Context, id int64) (Site, error) // ErrNoSite
 
 	// AskBuild records that the site needs a build, and answers its number.
@@ -215,10 +216,11 @@ type Store interface {
 }
 
 var (
-	ErrNotFound   = errors.New("site: no such document")
-	ErrDuplicate  = errors.New("site: the site has a document with that slug")
-	ErrNoSite     = errors.New("site: no such site")
-	ErrSiteExists = errors.New("site: a site has that host")
-	ErrNoUser     = errors.New("site: a document's owner and the members it is shared with must be users")
-	ErrNoBuild    = errors.New("site: no build is owed")
+	ErrNotFound    = errors.New("site: no such document")
+	ErrDuplicate   = errors.New("site: the site has a document with that slug")
+	ErrNoSite      = errors.New("site: no such site")
+	ErrSiteExists  = errors.New("site: a site has that host")
+	ErrSiteChanged = errors.New("site: the site was changed meanwhile")
+	ErrNoUser      = errors.New("site: a document's owner and the members it is shared with must be users")
+	ErrNoBuild     = errors.New("site: no build is owed")
 )

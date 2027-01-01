@@ -30,14 +30,19 @@ type themesState struct {
 	read  bool
 	err   error
 	at    int
+
+	choices *tuidecl.ListModel // App.siteThemeChoices: the themes a site may have
+	names   []string           // the same, by name
+	of      string             // the site that is asked about
 }
 
 func newThemesState() themesState {
-	return themesState{model: tuidecl.NewListModel("key", "name", "files", "size", "sites")}
+	return themesState{model: tuidecl.NewListModel("key", "name", "files", "size", "sites"), choices: tuidecl.NewListModel("key", "mark", "name", "whose")}
 }
 
 func (t *themesState) state() map[string]any {
-	return map[string]any{"App.siteThemes": t.model, "App.siteThemesTitle": "", "App.siteThemeDetail": ""}
+	return map[string]any{"App.siteThemes": t.model, "App.siteThemesTitle": "", "App.siteThemeDetail": "",
+		"App.siteThemeChoices": t.choices, "App.siteThemeAsk": "", "App.siteThemeAt": 0}
 }
 
 // openSiteThemes is Sites › Themes.
@@ -130,12 +135,19 @@ func (h *host) themeErr(err error) string {
 
 // themeDetail is what the daemon said beside the error: after the message its
 // code names, which the client keeps in brackets behind the error (app/ui.go).
+// Of a theme that is used it is the sites alone.
 func themeDetail(err error) string {
 	said := err.Error()
 	if _, in, ok := strings.Cut(said, " ("); ok && strings.HasSuffix(in, ")") {
 		said = strings.TrimSuffix(in, ")")
 	} else if _, after, ok := strings.Cut(said, ": "); ok { // "site: "
 		said = after
+	}
+	if errors.Is(err, site.ErrThemeUsed) {
+		if i := strings.LastIndex(said, ": "); i >= 0 {
+			return said[i+2:]
+		}
+		return said
 	}
 	_, detail, ok := strings.Cut(said, ": ")
 	if !ok {
@@ -195,10 +207,6 @@ func (h *host) removeSiteTheme(row int) error {
 		h.say(h.tr("autopanel.notice.themes.none"))
 		return nil
 	}
-	if len(v.Sites) > 0 {
-		h.say(h.trf("autopanel.notice.themes.used", strings.Join(v.Sites, ", ")))
-		return nil
-	}
 	return h.ask("autopanel.title.confirm.removeTheme", h.trf("autopanel.question.themes.remove", v.Name), func() error {
 		if h.busy {
 			h.say(h.tr("autopanel.notice.app.busy"))
@@ -218,55 +226,67 @@ func (h *host) removeSiteTheme(row int) error {
 	})
 }
 
-// siteTheme is Theme in the sites panel: the site's theme, of the kit's and
-// this host's, which the question names.
+// siteTheme is Theme in the sites panel: the kit's themes and this host's in a
+// list, the site's own marked. They are read first; a question opened while
+// they are is the newer one, and this is dropped.
 func (h *host) siteTheme(row int) error {
 	r, ok := h.siteAt(row)
 	if !ok {
 		h.say(h.tr("autopanel.notice.sites.none"))
 		return nil
 	}
-	names := slices.Clone(site.Themes)
-	h.background(func(ctx context.Context) error {
-		list, err := h.client.SiteThemes(ctx)
-		for _, v := range list {
-			names = append(names, v.Name)
-		}
+	h.asked++
+	asked := h.asked
+	var own []site.Theme
+	h.background(func(ctx context.Context) (err error) {
+		own, err = h.client.SiteThemes(ctx)
 		return err
 	}, func(err error) {
-		if err != nil {
+		switch {
+		case asked != h.asked:
+			return
+		case err != nil:
 			h.say(h.themeErr(err))
 			return
 		}
-		if err := h.askSiteTheme(r, names); err != nil {
+		t := &h.thm
+		t.of, t.names = r.Host, slices.Clone(site.Themes)
+		for _, v := range own {
+			t.names = append(t.names, v.Name)
+		}
+		rows, at := make([]tuidecl.Row, 0, len(t.names)), 0
+		for i, name := range t.names {
+			mark, whose := "", h.tr("autopanel.value.themes.kit")
+			if i >= len(site.Themes) {
+				whose = h.tr("autopanel.value.themes.own")
+			}
+			if name == r.theme {
+				mark, at = "●", i
+			}
+			rows = append(rows, tuidecl.Row{"key": name, "mark": mark, "name": name, "whose": whose})
+		}
+		t.choices.Reset(rows)
+		_ = h.p.SetMany(map[string]any{"App.siteThemeAsk": h.trf("autopanel.label.prompt.siteTheme", r.Host), "App.siteThemeAt": -1})
+		_ = h.p.Set("App.siteThemeAt", at)
+		if err := h.p.Call("siteThemeDialog", "open"); err != nil {
 			h.failed(err)
 		}
 	})
 	return nil
 }
 
-func (h *host) askSiteTheme(r siteRow, names []string) error {
-	return h.promptText("autopanel.title.prompt.siteTheme", h.trf("autopanel.label.prompt.siteTheme", r.Host, strings.Join(names, ", ")), r.theme, func(text string) error {
-		name := strings.ToLower(strings.TrimSpace(text))
-		if !slices.Contains(names, name) {
-			h.promptRefused(h.tr("autopanel.notice.themes.noSuch"))
-			return nil
-		}
-		if h.busy {
-			h.promptRefused(h.tr("autopanel.notice.app.busy"))
-			return nil
-		}
-		h.busy = true
-		h.background(func(ctx context.Context) error { return h.client.SiteSetTheme(ctx, r.Host, name) }, func(err error) {
-			h.busy = false
-			if err != nil {
-				h.promptRefused(h.themeErr(err))
-				return
-			}
-			h.promptDone()
-			h.say(h.trf("autopanel.notice.themes.set", r.Host, name))
-			h.loadSites()
-		})
+// siteThemeChosen is a theme taken in that list.
+func (h *host) siteThemeChosen(row int) error {
+	t := &h.thm
+	if row < 0 || row >= len(t.names) {
 		return nil
+	}
+	of, name := t.of, t.names[row]
+	_ = h.p.Call("siteThemeDialog", "close")
+	h.change(func(ctx context.Context) error { return h.client.SiteSetTheme(ctx, of, name) }, func() {
+		h.say(h.trf("autopanel.notice.themes.set", of, name))
+		h.loadSites()
+		h.loadSiteThemes() // who uses which
 	})
+	return nil
 }

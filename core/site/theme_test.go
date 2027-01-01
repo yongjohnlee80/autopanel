@@ -2,6 +2,7 @@ package site_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -262,5 +263,27 @@ func TestASitesThemeAlone(t *testing.T) {
 	}
 	if list, err := call[[]site.Theme](t, f.m, "user:root", "site.theme.list", struct{}{}); err != nil || len(list) != 1 || len(list[0].Sites) != 1 {
 		t.Fatalf("its use: %+v, %v", list, err)
+	}
+}
+
+// TestTwoChangesOfASiteAreBothKept: a theme and a content host are set at the same
+// moment, each over the site as it was read. Neither undoes the other.
+func TestTwoChangesOfASiteAreBothKept(t *testing.T) {
+	f := buildSetup(t)
+	for i := range 20 {
+		theme, content := []string{"docs", "journal"}[i%2], fmt.Sprintf("content%d.example.com", i)
+		errs := make(chan error, 2)
+		for _, p := range []site.SiteSet{{Host: "blog.example.com", Theme: &theme}, {Host: "blog.example.com", ContentHost: &content}} {
+			go func() {
+				_, err := call[site.SiteConfigView](t, f.m, "user:root", "site.set", p)
+				errs <- err
+			}()
+		}
+		if err := errors.Join(<-errs, <-errs); err != nil {
+			t.Fatal(err)
+		}
+		if v, err := call[site.SiteConfigView](t, f.m, "user:root", "site.get", site.SiteAsk{Host: "blog.example.com"}); err != nil || v.Config.Theme != theme || v.ContentHost != content {
+			t.Fatalf("round %d: %s and %s, want %s and %s: %v", i, v.Config.Theme, v.ContentHost, theme, content, err)
+		}
 	}
 }

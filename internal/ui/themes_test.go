@@ -47,35 +47,33 @@ func TestTheThemesPanel(t *testing.T) {
 	run(t, h, h.openSites)
 	s.WaitForText(t, "Sites · 2 · read at")
 	run(t, h, func() error { return h.siteTheme(0) })
-	s.WaitForText(t, "of: journal, docs, mine")
-	s.Keys(t, decltest.Type("none")...)
-	s.Keys(t, enter)
-	s.WaitForText(t, "This host has no theme of that name.")
-	retype(t, s, "none", "Mine")
-	s.Keys(t, enter)
+	for _, part := range []string{"The theme that lays out blog.example.com's pages", "journal", "docs", "mine", "this host"} {
+		s.WaitForText(t, part)
+	}
+	s.Keys(t, decltest.Rune('j'), decltest.Rune('j'), enter) // the third
 	s.WaitForText(t, "blog.example.com is built with the theme mine.")
 	run(t, h, func() error { return h.siteTheme(9) })
 	s.WaitForText(t, "No site is selected.")
 
-	// Used: it stays. Given up by the site, it is asked about, and goes.
+	// Used: the daemon says by whom, and it stays. Given up by the site, it goes.
 	run(t, h, h.openSiteThemes)
 	s.WaitFor(t, "the site that uses it", func(sc string) bool { return strings.Contains(sc, "Used by") && !strings.Contains(sc, "no site") })
-	run(t, h, func() error { return h.removeSiteTheme(0) })
+	remove := func() {
+		run(t, h, func() error { return h.removeSiteTheme(0) })
+		s.WaitForText(t, "Remove the theme mine from this host?")
+		s.Keys(t, decltest.Type("y")...)
+	}
+	remove()
 	s.WaitForText(t, "choose another for them first: blog.example.com")
-	f.mu.Lock()
-	f.site.themes[0].Sites = nil
-	f.mu.Unlock()
-	run(t, h, h.openSiteThemes)
-	s.WaitForText(t, "no site")
-	run(t, h, func() error { return h.removeSiteTheme(0) })
-	s.WaitForText(t, "Remove the theme mine from this host?")
-	s.Keys(t, decltest.Type("y")...)
+	run(t, h, func() error { return h.siteThemeChosen(1) })
+	s.WaitForText(t, "no site") // the open panel is read again
+	remove()
 	s.WaitForText(t, "The theme mine is removed.")
 	s.WaitForText(t, "Themes · 0 · read at")
 	run(t, h, func() error { return h.removeSiteTheme(0) })
 	s.WaitForText(t, "No theme is selected.")
 
-	want := []string{"put other /home/ada/other", "put journal /home/ada/mine", "put mine /home/ada/mine", "theme blog.example.com mine", "give up mine"}
+	want := []string{"put other /home/ada/other", "put journal /home/ada/mine", "put mine /home/ada/mine", "theme blog.example.com mine", "give up mine", "theme blog.example.com docs", "give up mine"}
 	if got := f.siteAsks(); !slices.Equal(got, want) {
 		t.Fatalf("the daemon was asked\n%q, want\n%q", got, want)
 	}
@@ -107,10 +105,62 @@ func TestWhatIsWrongWithATheme(t *testing.T) {
 	}{
 		{site.BadTheme("assets/a.js: assets holds .png"), "assets/a.js: assets holds .png"},
 		{fmt.Errorf("%w (the folder is no theme: assets/a.js: assets holds .png)", site.ErrThemeBad), "assets/a.js: assets holds .png"},
-		{fmt.Errorf("%w (a site names the theme: give the site another one first: blog.example.com)", site.ErrThemeUsed), "give the site another one first: blog.example.com"},
+		{fmt.Errorf("%w (a site names the theme: give the site another one first: blog.example.com)", site.ErrThemeUsed), "blog.example.com"},
 	} {
 		if got := themeDetail(c.err); got != c.want {
 			t.Errorf("%v: %q, want %q", c.err, got, c.want)
 		}
+	}
+}
+
+// TestALateListOfThemesOpensNothingOverANewerQuestion: the themes are still being
+// read when another question is asked. That one keeps what is typed in it.
+func TestALateListOfThemesOpensNothingOverANewerQuestion(t *testing.T) {
+	f := newFakeClient()
+	f.site = someSites()
+	f.site.slow = make(chan struct{})
+	h, s := startHost(t, f)
+	s.WaitForText(t, "CA LE staging")
+	run(t, h, h.openSites)
+	s.WaitForText(t, "Sites · 2 · read at")
+	run(t, h, func() error { return h.siteTheme(0) })
+	run(t, h, h.addSite)
+	s.WaitForText(t, "Add a site")
+	s.Keys(t, decltest.Type("shop.example.com")...)
+	s.WaitForText(t, "shop.example.com")
+	close(f.site.slow)
+	run(t, h, func() error { h.loadSiteThemes(); return nil }) // asked after it, so that its answer has come
+	s.WaitFor(t, "the later answer", func(string) bool { return onLoop(h, func() bool { return h.thm.read }) })
+	if sc := s.String(); strings.Contains(sc, "The theme that lays out") || !strings.Contains(sc, "shop.example.com") {
+		t.Fatalf("the newer question is gone:\n%s", sc)
+	}
+	s.Keys(t, enter)
+	s.WaitForText(t, "shop.example.com is added")
+}
+
+// TestTheBrowserTakesAFolderForWhatItWasOpenedFor: Import adds a stack or a theme,
+// by the menu that opened the browser, one after the other.
+func TestTheBrowserTakesAFolderForWhatItWasOpenedFor(t *testing.T) {
+	f := withStacks()
+	f.site = someSites()
+	h, s := startHost(t, f)
+	s.WaitForText(t, "CA LE staging")
+	for range 2 {
+		run(t, h, h.addSiteTheme)
+		s.WaitForText(t, "Add a theme: choose its folder")
+		s.WaitForText(t, "blog/")
+		run(t, h, h.browseImport)
+		s.WaitForText(t, "The theme's name: lower-case letters")
+		s.Keys(t, escape, escape)
+		gone(t, s, "Add a theme: choose its folder")
+		run(t, h, h.addStack)
+		s.WaitForText(t, "Add a stack: choose its folder")
+		s.WaitForText(t, "blog/")
+		s.Keys(t, decltest.Rune('j'))
+		waitFact(t, s, "Kind", "Folder that holds a compose.yaml: Import takes it")
+		run(t, h, h.browseImport)
+		s.WaitForText(t, "Import a stack")
+		s.Keys(t, escape, escape)
+		gone(t, s, "Add a stack: choose its folder")
 	}
 }

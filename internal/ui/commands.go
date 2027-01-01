@@ -99,6 +99,7 @@ func (h *host) commandTable() map[string]decl.HandlerFunc {
 		"App.siteContentHost":  oneRow("App.siteContentHost", h.siteContentHost),
 		"App.removeSite":       oneRow("App.removeSite", h.removeSite),
 		"App.siteTheme":        oneRow("App.siteTheme", h.siteTheme),
+		"App.siteThemeChosen":  oneRow("App.siteThemeChosen", h.siteThemeChosen),
 		"App.openSiteThemes":   none(h.openSiteThemes),
 		"App.siteThemeMoved":   oneRow("App.siteThemeMoved", h.siteThemeMoved),
 		"App.addSiteTheme":     none(h.addSiteTheme),

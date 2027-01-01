@@ -5084,8 +5084,8 @@
         <translation>移除(&amp;r)…</translation>
     </message>
     <message id="autopanel.label.prompt.siteTheme">
-        <source>The theme that lays out %1's pages. One of: %2</source>
-        <translation>决定 %1 页面布局的主题。以下之一：%2</translation>
+        <source>The theme that lays out %1's pages</source>
+        <translation>决定 %1 页面布局的主题</translation>
     </message>
     <message id="autopanel.label.prompt.themeAdd">
         <source>The theme's name: lower-case letters, digits and hyphens. A theme of that name is replaced, and the sites that use it are built again.</source>
@@ -5202,6 +5202,14 @@
     <message id="autopanel.value.themes.unused">
         <source>no site</source>
         <translation>没有站点</translation>
+    </message>
+    <message id="autopanel.value.themes.kit">
+        <source>AutoPanel's</source>
+        <translation>AutoPanel</translation>
+    </message>
+    <message id="autopanel.value.themes.own">
+        <source>this host</source>
+        <translation>此主机</translation>
     </message>
 </context>
 </TS>

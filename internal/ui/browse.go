@@ -168,6 +168,7 @@ func (h *host) openBrowser(p browsePurpose) error {
 	if p == browseTheme {
 		heading = "autopanel.title.dialog.browseTheme"
 	}
+	h.asked++
 	h.brw.purpose = p
 	_ = h.p.Set("App.browseHeading", h.tr(heading))
 	at := h.brw.listing.Path

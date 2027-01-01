@@ -160,6 +160,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrThemeUsed, Code: -32342, Name: "site.theme_used", Message: "a site names the theme: give the site another one first"},
 		{Err: ErrNoThemes, Code: -32343, Name: "site.no_themes", Message: "this AutoPanel reads no folder of the host"},
 		{Err: ErrRoot, Code: -32331, Name: "site.root", Message: "the site's root folder is not changed, moved or removed"},
+		{Err: ErrSiteChanged, Code: -32344, Name: "site.changed", Message: "the site is being changed by somebody else; try again"},
 	}
 }
 
@@ -376,7 +377,19 @@ type SiteConfigView struct {
 	Documents   int    `json:"documents"`
 }
 
-func (m *Module) set(ctx context.Context, p SiteSet) (SiteConfigView, error) {
+// set changes what p gives and keeps the rest. Two that change a site at once
+// are one after the other: the second is worked out again, over the first.
+func (m *Module) set(ctx context.Context, p SiteSet) (v SiteConfigView, err error) {
+	for range 5 {
+		if v, err = m.setOver(ctx, p); !errors.Is(err, ErrSiteChanged) {
+			break
+		}
+	}
+	return v, err
+}
+
+// setOver is set over the site as it is read now.
+func (m *Module) setOver(ctx context.Context, p SiteSet) (SiteConfigView, error) {
 	s, err := m.store.SiteByHost(ctx, strings.TrimSpace(p.Host))
 	if err != nil {
 		return SiteConfigView{}, err
@@ -434,7 +447,7 @@ func (m *Module) set(ctx context.Context, p SiteSet) (SiteConfigView, error) {
 	if !contains(Themes, c.Theme) {
 		theme = c.Theme
 	}
-	if s, err = m.store.SetSite(ctx, s.ID, config, content, theme); err != nil {
+	if s, err = m.store.SetSite(ctx, s, config, content, theme); err != nil {
 		return SiteConfigView{}, err
 	}
 	if err := m.reroute(ctx); err != nil {

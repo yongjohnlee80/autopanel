@@ -142,32 +142,34 @@ func (ss sites) RemoveSite(ctx context.Context, id int64) error {
 	})
 }
 
-// SetSite replaces the configuration and the content host, with the audit
-// entry; the entry says what changed, never the configuration's text. The
+// SetSite replaces the configuration and the content host that was has, with
+// the audit entry, and neither when somebody changed one since was was read; the entry says what changed, never the configuration's text. The
 // theme it names is held from before it looks (holdTheme): a theme put or
 // removed at the same moment is before this, or after it.
-func (ss sites) SetSite(ctx context.Context, id int64, config, contentHost, theme string) (out site.Site, err error) {
+func (ss sites) SetSite(ctx context.Context, was site.Site, config, contentHost, theme string) (out site.Site, err error) {
 	err = ss.s.tx(ctx, func(tx dao.TxConn) error {
 		if theme != "" {
 			if err := ss.holdTheme(ctx, tx, theme); err != nil {
 				return err
 			}
 		}
-		old, err := ss.oneSite(ctx, tx, "SELECT "+siteCols+" FROM site WHERE id = ?", id)
-		if err != nil {
+		if _, err := ss.oneSite(ctx, tx, "SELECT "+siteCols+" FROM site WHERE id = ?", was.ID); err != nil {
 			return err
 		}
-		if out, err = ss.oneSite(ctx, tx, "UPDATE site SET config = ?, content_host = ? WHERE id = ? RETURNING "+siteCols, config, contentHost, id); err != nil {
+		out, err = ss.oneSite(ctx, tx, "UPDATE site SET config = ?, content_host = ? WHERE id = ? AND config = ? AND content_host = ? RETURNING "+siteCols, config, contentHost, was.ID, was.Config, was.ContentHost)
+		if errors.Is(err, site.ErrNoSite) {
+			return site.ErrSiteChanged
+		} else if err != nil {
 			return err
 		}
-		if err := ss.useTheme(ctx, tx, id, theme); err != nil {
+		if err := ss.useTheme(ctx, tx, was.ID, theme); err != nil {
 			return err
 		}
 		var what []string
-		if old.Config != out.Config {
+		if was.Config != out.Config {
 			what = append(what, "configuration")
 		}
-		if old.ContentHost != out.ContentHost {
+		if was.ContentHost != out.ContentHost {
 			what = append(what, "content host "+quoteOrNone(out.ContentHost))
 		}
 		if len(what) == 0 {
