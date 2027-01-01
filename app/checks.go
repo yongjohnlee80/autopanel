@@ -232,7 +232,10 @@ func memoryKilled(ctx context.Context, now time.Time) string {
 			// its slices say the same again, and are no service
 			name, of = strings.CutSuffix(e.UserUnit, ".service")
 			stack, ours := strings.CutPrefix(who, services.UserOf(""))
-			of = of && ours && strings.HasPrefix(name, stack+"-")
+			service, its := strings.CutPrefix(name, stack+"-")
+			// By the stack and its service: shop-west-http is west-http of the
+			// stack shop, and http of the stack shop-west.
+			name, of = stack+"/"+service, of && ours && its
 		}
 		us, err := strconv.ParseInt(e.At, 10, 64)
 		if !of || err != nil || !unitName.MatchString(name) {
@@ -284,7 +287,7 @@ func (e killEntry) byUsers() bool {
 }
 
 // unitName is a name a check may repeat.
-var unitName = regexp.MustCompile(`^[a-z0-9][a-zA-Z0-9_.@-]{0,99}$`)
+var unitName = regexp.MustCompile(`^[a-z0-9][a-zA-Z0-9_.@/-]{0,149}$`)
 
 // failedUnits are the system units systemd reports failed, three at most and
 // a count of the rest.

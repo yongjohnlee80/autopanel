@@ -172,7 +172,7 @@ func TestAServiceKilledForMemoryIsSaid(t *testing.T) {
 	old := lookupUser
 	t.Cleanup(func() { lookupUser = old })
 	lookupUser = func(uid string) string {
-		return map[string]string{"994": "ap-mail", "995": "ap-shop", "1000": "someone"}[uid]
+		return map[string]string{"994": "ap-mail", "995": "ap-shop", "996": "ap-shop-west", "1000": "someone"}[uid]
 	}
 	// by is an entry as a systemd of uid writes it, its fields changed by with.
 	by := func(unit, uid string, ago time.Duration, with map[string]string) string {
@@ -199,7 +199,7 @@ func TestAServiceKilledForMemoryIsSaid(t *testing.T) {
 		"a container, and its slices with it": {[]string{
 			entry("app.slice", "994", time.Hour), entry("-.slice", "994", time.Hour), entry("mail-stalwart.service", "994", time.Hour),
 			entry("user@994.service", "0", time.Hour), entry("mail-stalwart.service", "994", 2*time.Hour)},
-			"mail-stalwart ×2 (2027-01-01 11:00 UTC)"},
+			"mail/stalwart ×2 (2027-01-01 11:00 UTC)"},
 		"AutoPanel's own":                                 {[]string{entry("autopanel-core.service", "0", time.Minute)}, "autopanel-core ×1 (2027-01-01 11:59 UTC)"},
 		"not AutoPanel's":                                 {[]string{entry("nginx.service", "0", time.Minute), entry("mail-stalwart.service", "1000", time.Minute)}, ""},
 		"written by another program of root's":            {[]string{by("autopanel-core.service", "0", time.Minute, map[string]string{"_PID": "4242", "_SYSTEMD_UNIT": "nginx.service"})}, ""},
@@ -209,9 +209,11 @@ func TestAServiceKilledForMemoryIsSaid(t *testing.T) {
 		"in another user's systemd":                       {[]string{by("mail-stalwart.service", "994", time.Minute, map[string]string{"_SYSTEMD_UNIT": "user@995.service"})}, ""},
 		"another stack's unit":                            {[]string{entry("mail-stalwart.service", "995", time.Minute)}, ""},
 		"AutoPanel's own, said by a stack's user":         {[]string{by("", "994", time.Minute, map[string]string{"USER_UNIT": "", "UNIT": "autopanel-core.service"}), entry("autopanel-core.service", "994", time.Minute)}, ""},
+		"two stacks whose units have one name": {[]string{entry("shop-west-http.service", "995", time.Minute), entry("shop-west-http.service", "996", 2*time.Minute), entry("shop-west-http.service", "996", 3*time.Minute)},
+			"shop/west-http ×1 (2027-01-01 11:59 UTC), shop-west/http ×2 (2027-01-01 11:58 UTC)"},
 		"more than three": {[]string{entry("shop-1.service", "995", 1*time.Minute), entry("shop-2.service", "995", 2*time.Minute),
 			entry("shop-3.service", "995", 3*time.Minute), entry("shop-4.service", "995", 4*time.Minute), entry("shop-5.service", "995", 5*time.Minute)},
-			"shop-1 ×1 (2027-01-01 11:59 UTC), shop-2 ×1 (2027-01-01 11:58 UTC), shop-3 ×1 (2027-01-01 11:57 UTC), +2"},
+			"shop/1 ×1 (2027-01-01 11:59 UTC), shop/2 ×1 (2027-01-01 11:58 UTC), shop/3 ×1 (2027-01-01 11:57 UTC), +2"},
 		"a name that is none, and half a line": {[]string{entry("shop-a\u202eb.service", "995", time.Minute), `{"USER_UNIT":"mail-st`}, ""},
 	} {
 		fakeHostReads(t, nil, map[string]string{call: strings.Join(tc.entries, "\n") + "\n"})
@@ -221,7 +223,7 @@ func TestAServiceKilledForMemoryIsSaid(t *testing.T) {
 	}
 	many := strings.Repeat(entry("mail-stalwart.service", "994", time.Hour)+"\n", killedMost)
 	fakeHostReads(t, nil, map[string]string{call: many})
-	if got := memoryKilled(context.Background(), now); got != "mail-stalwart ×2000+ (2027-01-01 11:00 UTC)" {
+	if got := memoryKilled(context.Background(), now); got != "mail/stalwart ×2000+ (2027-01-01 11:00 UTC)" {
 		t.Errorf("as many as are read: %q", got)
 	}
 	fakeHostReads(t, nil, nil) // a journal that can't be read
