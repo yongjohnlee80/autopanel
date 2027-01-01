@@ -1259,6 +1259,14 @@
         <source>A name for the token (what will use it)</source>
         <translation>Un nombre para el token (qué lo usará)</translation>
     </message>
+    <message id="autopanel.label.prompt.tokenRole">
+        <source>Role: admin, operator, mail or viewer; or deployer, to deploy one stack and nothing else</source>
+        <translation>Rol: admin, operator, mail o viewer; o deployer, para desplegar un solo stack y nada más</translation>
+    </message>
+    <message id="autopanel.label.prompt.tokenStack">
+        <source>The one stack the token may deploy:</source>
+        <translation>El único stack que el token puede desplegar:</translation>
+    </message>
     <message id="autopanel.label.prompt.totpOff">
         <source>A code from the app, to turn two-factor off</source>
         <translation>Un código de la app para desactivar el doble factor</translation>
@@ -1766,6 +1774,14 @@
     <message id="autopanel.notice.account.badRole">
         <source>a role is admin, operator, mail, viewer or member</source>
         <translation>un rol es admin, operator, mail, viewer o member</translation>
+    </message>
+    <message id="autopanel.notice.account.badTokenRole">
+        <source>a token's role is admin, operator, mail, viewer or deployer</source>
+        <translation>el rol de un token es admin, operator, mail, viewer o deployer</translation>
+    </message>
+    <message id="autopanel.notice.account.badTokenStack">
+        <source>enter the name of a stack</source>
+        <translation>escriba el nombre de un stack</translation>
     </message>
     <message id="autopanel.notice.account.disabled">
         <source>%1 disabled</source>
@@ -2547,6 +2563,10 @@
         <source>Remove %1? Its containers stop, and its units and its user %2 are deleted. Remove keeps its directory, with its data, owned by root; Remove with its directory deletes that too. The folder it was imported from is not touched.</source>
         <translation>¿Quitar %1? Sus contenedores se detienen, y sus unidades y su usuario %2 se eliminan. Quitar conserva su directorio, con sus datos, propiedad de root; Quitar con su directorio también lo elimina. La carpeta desde la que se importó no se toca.</translation>
     </message>
+    <message id="autopanel.question.stacks.removeTokens">
+        <source>API tokens that deploy only this stack, and go with it: %1.</source>
+        <translation>Tokens de API que solo despliegan este stack y se van con él: %1.</translation>
+    </message>
     <message id="autopanel.question.stacks.resolveDeploy">
         <source>The last deploy of %1 was not put back: %2. Yes tries the way back to the images before it again. Keep as installed records the units on the host as they are now.</source>
         <translation>El último despliegue de %1 no se pudo revertir: %2. Sí intenta de nuevo volver a las imágenes anteriores. Conservar lo instalado registra las unidades del host tal como están ahora.</translation>
@@ -3263,6 +3283,10 @@
         <source>New API token</source>
         <translation>Token de API nuevo</translation>
     </message>
+    <message id="autopanel.title.prompt.tokenStack">
+        <source>Stack</source>
+        <translation>Stack</translation>
+    </message>
     <message id="autopanel.title.prompt.totpOff">
         <source>Turn off two-factor</source>
         <translation>Desactivar el doble factor</translation>
@@ -3330,6 +3354,10 @@
     <message id="autopanel.value.about.what">
         <source>A lightweight control plane for self-hosted web services.</source>
         <translation>Un plano de control ligero para servicios web autoalojados.</translation>
+    </message>
+    <message id="autopanel.value.account.deploys">
+        <source>deployer: only the deploys of %1</source>
+        <translation>deployer: solo los despliegues de %1</translation>
     </message>
     <message id="autopanel.value.account.disabled">
         <source>disabled</source>

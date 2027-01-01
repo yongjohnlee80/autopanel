@@ -876,6 +876,21 @@ func TestATakenBackDeployIsRememberedUntilOneStays(t *testing.T) {
 		t.Error("one that could not pull made it forgotten")
 	}
 	f.h.offline = false
+	// An apply that changes no image leaves it; one that names another ends it.
+	f.h.defs["shop"][".env"] = "TOKEN=other\n"
+	if _, err := f.apply("shop"); err != nil || !takenBack() {
+		t.Errorf("an apply of another variable: %v, remembered %v; want it remembered", err, takenBack())
+	}
+	f.h.registry["example.com/web:2"] = digestA
+	f.h.defs["shop"]["compose.yaml"] = strings.Replace(site, "example.com/web:1", "example.com/web:2", 1)
+	if _, err := f.apply("shop"); err != nil || takenBack() {
+		t.Errorf("an apply of another image: %v, remembered %v; want it forgotten", err, takenBack())
+	}
+	f.h.registry["example.com/web:2"] = digestB
+	f.ended(f.deploy("").ID)
+	if !takenBack() {
+		t.Error("the next one that was taken back is not remembered")
+	}
 	delete(f.h.images, digestB)
 	f.ended(f.deploy("").ID)
 	if takenBack() {

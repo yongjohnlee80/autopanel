@@ -20,10 +20,15 @@ const (
 	RoleMember   Role = "member"   // its own mailbox and drive in the browser applications, and its own account
 )
 
-// Roles are the roles, from the most to the least.
+// RoleDeployer is a token's role and no user's, so it is not in Roles: it may
+// deploy the one stack its token names, read how that ended, and nothing else
+// (Authorize, OnStack).
+const RoleDeployer Role = "deployer"
+
+// Roles are a user's roles, from the most to the least.
 var Roles = []Role{RoleAdmin, RoleOperator, RoleMail, RoleViewer, RoleMember}
 
-// Valid reports whether r is a role.
+// Valid reports whether r is a role a user can have.
 func (r Role) Valid() bool {
 	for _, x := range Roles {
 		if r == x {
@@ -62,6 +67,8 @@ type Token struct {
 	ExpiresAt  int64
 	LastUsedAt int64
 	RevokedAt  int64
+	StackID    string // the one stack a deployer's token may deploy, by the stack's own id
+	Stack      string // that stack's name
 }
 
 // Store is the users', their factors' and the tokens' part of the store. Each
@@ -118,6 +125,7 @@ type Secrets interface {
 var (
 	ErrNoUser      = errors.New("auth: no such user")
 	ErrNoToken     = errors.New("auth: no such token")
+	ErrNoStack     = errors.New("auth: no such stack to make a token for")
 	ErrUserExists  = errors.New("auth: a user of that name exists")
 	ErrLastAdmin   = errors.New("auth: that would leave no admin")
 	ErrRootUser    = errors.New("auth: root is never removed or demoted")

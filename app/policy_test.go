@@ -55,7 +55,7 @@ func TestEveryVerbHasADecision(t *testing.T) {
 		"services.source.check": {"services", false, false},
 		"services.import":       {"services", true, false}, "services.reimport": {"services", true, false}, "services.prepare": {"services", true, false},
 		"services.add": {"services", true, false}, "services.apply": {"services", true, false}, "services.pull": {"services", true, false},
-		"services.deploy": {"services", true, false}, "services.deploy.get": {"services", false, true}, "services.deploy.resolve": {"services", true, false},
+		"services.deploy": {"services.deploy", true, true}, "services.deploy.get": {"services.deploy", false, true}, "services.deploy.resolve": {"services", true, false},
 		"services.start": {"services", true, false}, "services.stop": {"services", true, false}, "services.restart": {"services", true, false},
 		"services.remove": {"services", true, false},
 

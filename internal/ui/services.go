@@ -1094,7 +1094,11 @@ func (h *host) removeStack(row int) error {
 			return nil
 		}
 	}
-	return h.askOr("autopanel.title.confirm.removeStack", h.trf("autopanel.question.stacks.remove", name, orDash(v.User)),
+	question := h.trf("autopanel.question.stacks.remove", name, orDash(v.User))
+	if v.Tokens > 0 {
+		question += " " + h.trf("autopanel.question.stacks.removeTokens", v.Tokens)
+	}
+	return h.askOr("autopanel.title.confirm.removeStack", question,
 		"autopanel.button.confirm.purge", remove(true), remove(false))
 }
 

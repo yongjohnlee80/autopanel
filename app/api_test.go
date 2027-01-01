@@ -390,11 +390,12 @@ func (o oneVerb) Verbs() []module.Verb       { return []module.Verb{{Contract: o
 // publicVerbs are the verbs a token may call over HTTPS, in order. One list
 // for the test that holds the set to exactly these and the test that calls
 // each of them with the vault locked: a verb made public meets both.
-var publicVerbs = []string{"certs.list", "gate.domain.list", "gate.route.list", "services.list", "sys.checks", "sys.firewall.get", "sys.status"}
+var publicVerbs = []string{"certs.list", "gate.domain.list", "gate.route.list", "services.deploy", "services.deploy.get", "services.list", "sys.checks", "sys.firewall.get", "sys.status"}
 
 // TestThePublicVerbsAreExactlyThese: the verbs a token may call over HTTPS.
 // Adding one is a change to this list, reviewed; each is a read whose answer
-// is Plain, and none is of the users' module.
+// is Plain, and none is of the users' module. services.deploy alone changes
+// something: it is what a token of one stack is for.
 func TestThePublicVerbsAreExactlyThese(t *testing.T) {
 	want := publicVerbs
 	var got []string
@@ -407,7 +408,7 @@ func TestThePublicVerbsAreExactlyThese(t *testing.T) {
 				continue
 			}
 			got = append(got, v.Verb)
-			if v.Discloses != module.Plain || v.Mutates || v.Privileged || v.Open || v.Login || v.AreaOf() == "auth" {
+			if v.Discloses != module.Plain || (v.Mutates || v.Privileged) && v.Verb != "services.deploy" || v.Open || v.Login || v.AreaOf() == "auth" {
 				t.Errorf("%s is public and is not a plain read outside auth: %+v", v.Verb, v.Contract)
 			}
 		}
@@ -420,9 +421,10 @@ func TestThePublicVerbsAreExactlyThese(t *testing.T) {
 	if err := m.serve(contractModules()...); err != nil {
 		t.Fatalf("the real contracts: %v", err)
 	}
-	// A viewer's token reaches all but the firewall, which is the admin's.
+	// A viewer's token reaches all but the firewall, which is the admin's, and
+	// the deploys. An operator's reaches the deploys as it reaches the stacks.
 	for _, v := range want {
-		if ok := auth.Allows(auth.RoleViewer, m.public[v].Contract); ok != (v != "sys.firewall.get") {
+		if ok := auth.Allows(auth.RoleViewer, m.public[v].Contract); ok != (v != "sys.firewall.get" && v != "services.deploy" && v != "services.deploy.get") {
 			t.Errorf("a viewer calling %s: %v", v, ok)
 		}
 	}

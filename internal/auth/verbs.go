@@ -46,9 +46,9 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(mine(own("auth.totp.begin", "{passphrase}", "{secret, uri}", "Starts two-factor enrolment, with your passphrase asked again: the secret is shown once, for an authenticator app.")), m.totpBegin),
 		module.Handle(mine(own("auth.totp.confirm", "{code}", "{recovery}", "Enrols two-factor once a code from the app verifies; answers ten recovery codes, shown once.")), m.totpConfirm),
 		module.Handle(mine(own("auth.totp.disable", "{passphrase, code?, name?}", "", "Drops your two-factor (with your passphrase and a code), or an admin drops another user's (with the admin's passphrase). That user's browser sessions end.")), m.totpDisable),
-		module.Handle(mine(plain(module.Contract{Verb: "auth.token.list", Since: 6, Result: "[{id, name, role, owner, created_at, expires_at, last_used_at, revoked}]",
+		module.Handle(mine(plain(module.Contract{Verb: "auth.token.list", Since: 6, Result: "[{id, name, role, owner, created_at, expires_at, last_used_at, revoked, stack?}]",
 			Doc: "Your API tokens; an admin's: every user's, except from the app host."})), m.tokenList),
-		module.Handle(mine(own("auth.token.create", "{passphrase, name, role?, days?}", "{id, token, expires_at}", "Makes an API token, shown once, with your passphrase asked again: viewer unless asked, no higher than your role, 90 days unless asked, a year at most.")), m.tokenCreate),
+		module.Handle(mine(own("auth.token.create", "{passphrase, name, role?, days?, stack?}", "{id, token, expires_at}", "Makes an API token, shown once, with your passphrase asked again: viewer unless asked, no higher than your role, 90 days unless asked, a year at most. With the role deployer and a stack, the token may deploy that stack, read how the deploy ended, and nothing else; it goes when the stack is removed.")), m.tokenCreate),
 		module.Handle(mine(own("auth.token.revoke", "{id}", "", "Revokes an API token: your own, or an admin's any, except from the app host.")), m.tokenRevoke),
 		module.Handle(mine(plain(module.Contract{Verb: "auth.session.list", Since: 11, Result: "[{id, host, created_at, seen_at, client, agent, current}]",
 			Doc: "Your browser sessions, live ones only; current is the one this is called from."})), m.sessionList),
@@ -732,6 +732,7 @@ type TokenView struct {
 	ExpiresAt  int64  `json:"expires_at"`
 	LastUsedAt int64  `json:"last_used_at"`
 	Revoked    bool   `json:"revoked"`
+	Stack      string `json:"stack,omitempty"` // the one stack a deployer's token may deploy
 }
 
 func (m *Module) tokenList(ctx context.Context, _ struct{}) ([]TokenView, error) {
@@ -750,7 +751,7 @@ func (m *Module) tokenList(ctx context.Context, _ struct{}) ([]TokenView, error)
 	out := make([]TokenView, 0, len(ts))
 	for _, t := range ts {
 		out = append(out, TokenView{ID: t.ID, Name: t.Name, Role: t.Role, Owner: t.Owner, CreatedAt: t.CreatedAt,
-			ExpiresAt: t.ExpiresAt, LastUsedAt: t.LastUsedAt, Revoked: t.RevokedAt != 0})
+			ExpiresAt: t.ExpiresAt, LastUsedAt: t.LastUsedAt, Revoked: t.RevokedAt != 0, Stack: t.Stack})
 	}
 	return out, nil
 }
@@ -762,6 +763,7 @@ type TokenAsk struct {
 	Name       string `json:"name"`
 	Role       Role   `json:"role"`
 	Days       int    `json:"days"`
+	Stack      string `json:"stack,omitempty"` // with the role deployer: the one stack it may deploy
 	Passphrase string `json:"passphrase,omitempty"`
 }
 
@@ -805,7 +807,7 @@ func (m *Module) tokenCreate(ctx context.Context, p TokenAsk) (NewToken, error) 
 		days = 90
 	}
 	name := strings.TrimSpace(p.Name)
-	if !role.Valid() || !u.Role.holds(role) || days < 1 || days > 365 || name == "" || len(name) > 64 {
+	if !role.Valid() && role != RoleDeployer || (role == RoleDeployer) != (p.Stack != "") || !u.Role.holds(role) || days < 1 || days > 365 || name == "" || len(name) > 64 {
 		return NewToken{}, ErrBadTokenAsk
 	}
 	if err := m.confirm(ctx, u, p.Passphrase); err != nil {
@@ -817,7 +819,7 @@ func (m *Module) tokenCreate(ctx context.Context, p TokenAsk) (NewToken, error) 
 	}
 	now := m.now()
 	exp := now.Add(time.Duration(days) * 24 * time.Hour).Unix()
-	id, err := m.store.AddToken(ctx, Token{UserID: u.ID, Name: name, Hash: hashCode(secret), Role: role, CreatedAt: now.Unix(), ExpiresAt: exp})
+	id, err := m.store.AddToken(ctx, Token{UserID: u.ID, Name: name, Hash: hashCode(secret), Role: role, Stack: p.Stack, CreatedAt: now.Unix(), ExpiresAt: exp})
 	if err != nil {
 		return NewToken{}, err
 	}

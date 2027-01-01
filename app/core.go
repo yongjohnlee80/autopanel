@@ -377,6 +377,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	// The control socket: this user's processes only, so root's under the unit.
 	// A privileged verb's entry goes to the store's audit log before it runs.
 	apiMod.auth = am
+	svcs.SetLimits(am) // a token of one stack, and the stack a deploy names
 	// The browser sessions: the applications' hosts make them, and the users'
 	// module ends them when a user changes.
 	apiMod.logins = am

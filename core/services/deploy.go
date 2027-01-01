@@ -139,6 +139,30 @@ type Auditor interface {
 func (m *Module) SetLife(ctx context.Context) { m.life = ctx }
 func (m *Module) SetAudit(a Auditor)          { m.audit = a }
 
+// Limits says whether the caller of a verb may touch a stack, by the stack's
+// id; "" is a name no stack has. A caller that is limited to one stack is
+// refused the same for another and for none.
+type Limits interface {
+	OnStack(ctx context.Context, stackID string) error
+}
+
+// SetLimits gives the verbs a limited token may call their judge of stacks. Set
+// once, before the verbs are served.
+func (m *Module) SetLimits(l Limits) { m.limits = l }
+
+// deployable is the one way the verbs a limited token may call come to their
+// stack: the limit is read again, for the row the verb acts on. A deploy
+// holds the stack's lock, so that the row stays that one.
+func (m *Module) deployable(ctx context.Context, name string) (Service, error) {
+	svc, err := m.known(ctx, name)
+	if m.limits != nil {
+		if lerr := m.limits.OnStack(ctx, svc.ID); lerr != nil {
+			return Service{}, lerr
+		}
+	}
+	return svc, err
+}
+
 // free refuses a change to a stack whose deploy is under way, or was not put
 // back: its units are the deploy's to write until it has ended. The caller
 // holds the stack's lock, and svc is its row as read under it.
@@ -153,12 +177,22 @@ func (m *Module) deploy(ctx context.Context, r DeployAsk) (DeployView, error) {
 	if r.Wait != 0 && (r.Wait < minWait || r.Wait > maxWait) {
 		return DeployView{}, ErrBadWait
 	}
+	// Refused before the lock is waited for: how long another stack's change
+	// takes is nothing for a limited caller to learn. And again under it.
+	if m.limits != nil {
+		if _, err := m.deployable(ctx, r.Name); err != nil {
+			return DeployView{}, err
+		}
+	}
 	defer m.lock(r.Name)()
-	if err := m.held(ctx, r.Name); err != nil {
+	svc, err := m.deployable(ctx, r.Name)
+	if err != nil {
 		return DeployView{}, err
 	}
-	svc, err := m.applied(ctx, r.Ref)
-	if err != nil {
+	if err := m.held(ctx, r.Name); err != nil { // after the limit: it tells a limited caller of its own stack alone
+		return DeployView{}, err
+	}
+	if svc, err = m.ready(svc, r.Ref); err != nil {
 		return DeployView{}, err
 	}
 	if svc.Pending != nil {
@@ -540,7 +574,7 @@ func shortDigest(d string) string {
 
 // deployGet reads the store and nothing else.
 func (m *Module) deployGet(ctx context.Context, r DeployOf) (DeployView, error) {
-	svc, err := m.known(ctx, r.Name)
+	svc, err := m.deployable(ctx, r.Name)
 	if err != nil {
 		return DeployView{}, err
 	}

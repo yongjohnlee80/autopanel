@@ -274,6 +274,12 @@ func Invoke(ctx context.Context, v module.Verb, errs []module.PublicError, log *
 	if err == nil {
 		return res, nil
 	}
+	// A verb's own look at who calls, such as a token of one stack and another
+	// stack, is a refusal like the role's: on the log, whatever the verb is. A
+	// privileged one's is its entry's outcome already.
+	if pe, ok := module.Public(err, errs); ok && !v.Privileged && pe.Name == forbidden {
+		Refused(ctx, aud, actor, v, params, err, errs)
+	}
 	if errors.Is(err, module.ErrInvalidParams) {
 		return nil, &rpc.Error{Code: rpc.CodeInvalidParams, Message: err.Error()}
 	}
@@ -288,6 +294,9 @@ func Invoke(ctx context.Context, v module.Verb, errs []module.PublicError, log *
 	log.Error("control: verb failed", "verb", v.Verb, "err", err)
 	return nil, err
 }
+
+// forbidden is the declared name of a caller who may not.
+const forbidden = "auth.forbidden"
 
 // named is what a call names, for its audit entry: nothing when the verb's
 // param is a person's own data.
