@@ -681,6 +681,8 @@ secret, taken away again whatever happens. No account, domain or message is touc
 changed by itself. **Mail → Server → Update…** says what it does and how much it copies, and on your
 yes mail stops, its data is copied, and the new version is tried on the copy before it is used. If the
 trial fails, the version before runs again as it was. See [MAIL.md](MAIL.md#moving-to-a-newer-mail-server).
+The same **Update…** gives a mail server of an earlier AutoPanel more memory, which the host check
+`mail-memory` tells you of: mail stops for about a minute, and nothing is copied.
 
 #### The panels
 

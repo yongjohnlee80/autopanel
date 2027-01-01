@@ -2603,6 +2603,22 @@
         <source>The mail server of this host is %1, and this AutoPanel has %2. Mail's data is %3, and %4 are free.</source>
         <translation>このホストのメールサーバーは %1、この AutoPanel のものは %2 です。メールのデータは %3、空き容量は %4 です。</translation>
     </message>
+    <message id="autopanel.question.mail.memory">
+        <source>The mail server of this host may hold %1 of memory. This AutoPanel gives it %2, and has it index new mail in smaller steps. Its version stays %3.</source>
+        <translation>このホストのメールサーバーが使えるメモリは %1 です。この AutoPanel は %2 に増やし、新着メールの索引付けをより小さな単位で行わせます。バージョンは %3 のままです。</translation>
+    </message>
+    <message id="autopanel.question.mail.memoryPartly">
+        <source>The mail server may hold as much memory as this AutoPanel gives it, and lacks some of its settings for that: it did not take them, or they were changed in the mail server itself. It may be ended for using too much, and no mail is lost by that. This sets them again.</source>
+        <translation>メールサーバーが使えるメモリは、この AutoPanel の割り当てどおりですが、そのための設定が一部そろっていません。反映されなかったか、メールサーバー側で変更されています。メモリの使いすぎで終了させられることがありますが、メールは失われません。設定をもう一度行います。</translation>
+    </message>
+    <message id="autopanel.question.mail.memorySmall">
+        <source>This host has %1 of memory. The mail server and AutoPanel may need more than that together when much mail comes in, and the system then ends some program of this host, not always the mail server. 2 GiB are advised.</source>
+        <translation>このホストのメモリは %1 です。大量のメールが届くと、メールサーバーと AutoPanel を合わせてそれ以上必要になることがあり、その場合システムはこのホストのいずれかのプログラムを終了させます。メールサーバーとは限りません。2 GiB を推奨します。</translation>
+    </message>
+    <message id="autopanel.question.mail.memoryKeeps">
+        <source>No mail is moved or changed. Settings for memory that you made in the mail server itself are replaced.</source>
+        <translation>メールの移動や変更はありません。メールサーバー側でご自身が行ったメモリの設定は置き換えられます。</translation>
+    </message>
     <message id="autopanel.question.routes.remove">
         <source>Remove route %1?</source>
         <translation>ルート %1 を削除しますか?</translation>
@@ -3006,6 +3022,10 @@
     <message id="autopanel.title.confirm.mailUpdate">
         <source>Update the mail server</source>
         <translation>メールサーバーの更新</translation>
+    </message>
+    <message id="autopanel.title.confirm.mailMemory">
+        <source>Give the mail server more memory</source>
+        <translation>メールサーバーのメモリを増やす</translation>
     </message>
     <message id="autopanel.title.confirm.removeDomain">
         <source>Remove domain</source>
@@ -4087,6 +4107,10 @@
         <source>The mail server is being moved. Mail → Server says how far it is.</source>
         <translation>メールサーバーを移行しています。進み具合は メール → サーバー に表示されます。</translation>
     </message>
+    <message id="autopanel.notice.mail.memoryStarted">
+        <source>The mail server is being changed. Mail → Server says how far it is.</source>
+        <translation>メールサーバーを変更しています。進み具合は メール → サーバー に表示されます。</translation>
+    </message>
     <message id="autopanel.notice.mail.updateUnknown">
         <source>AutoPanel does not know the mail server this host runs, and has no way to move it.</source>
         <translation>AutoPanel はこのホストのメールサーバーを認識できないため、移行できません。</translation>
@@ -4111,6 +4135,18 @@
         <source>moved on %1. The data before is kept in %2 of the mail user's home until the next move</source>
         <translation>%1 に移行しました。以前のデータは、次の移行までメール用ユーザーのホームの %2 に保管されます</translation>
     </message>
+    <message id="autopanel.value.mail.memoryBack">
+        <source>not given more memory on %1, it runs as it was before: %2</source>
+        <translation>%1 にメモリを増やせませんでした。以前のまま動作しています: %2</translation>
+    </message>
+    <message id="autopanel.value.mail.memoryGiven">
+        <source>given more memory on %1</source>
+        <translation>%1 にメモリを増やしました</translation>
+    </message>
+    <message id="autopanel.value.mail.memoryPartly">
+        <source>given more memory on %1, and not all of its settings (Update… tries again): %2</source>
+        <translation>%1 にメモリを増やしましたが、設定の一部が反映されていません（「更新…」で再試行）: %2</translation>
+    </message>
     <message id="autopanel.value.check.mailAccess">
         <source>AutoPanel's API key no longer signs in to the mail server</source>
         <translation>AutoPanel の API キーでメールサーバーにサインインできなくなっています</translation>
@@ -4131,6 +4167,14 @@
         <source>The mail server's update is not at its end, and mail is stopped</source>
         <translation>メールサーバーの更新が完了しておらず、メールは停止しています</translation>
     </message>
+    <message id="autopanel.value.check.mailMemory">
+        <source>This AutoPanel gives the mail server more memory than it has: %1</source>
+        <translation>この AutoPanel はメールサーバーに現在より多くのメモリを割り当てます: %1</translation>
+    </message>
+    <message id="autopanel.value.check.mailMemoryPartly">
+        <source>The mail server has more memory, and not all of its settings for it</source>
+        <translation>メールサーバーのメモリは増えましたが、そのための設定が一部反映されていません</translation>
+    </message>
     <message id="autopanel.value.check.memoryKilled">
         <source>Ended by the system for using too much memory in the last day: %1</source>
         <translation>過去 24 時間にメモリ不足でシステムに終了されました: %1</translation>
@@ -4147,9 +4191,17 @@
         <source>AutoPanel tries again every 20 seconds. The detail says what stops it; mail's data is whole, in the folder it is used from or in the one beside it.</source>
         <translation>AutoPanel は 20 秒ごとに再試行します。原因は詳細に表示されます。メールのデータは、使用中のフォルダーかその隣のフォルダーに完全な形で残っています。</translation>
     </message>
+    <message id="autopanel.notice.check.mailMemory">
+        <source>With less, it may be ended when much mail comes in, and starts again by itself. Mail → Server, Update… changes it, after saying what it does. Mail stops for about a minute.</source>
+        <translation>少ないままだと、大量のメールが届いたときに終了させられ、自動で再起動することがあります。メール → サーバー の「更新…」で、内容を確認してから変更できます。メールは約 1 分停止します。</translation>
+    </message>
+    <message id="autopanel.notice.check.mailMemoryPartly">
+        <source>It did not answer long enough to take them, so it may still be ended for using too much. No mail is lost by that. Mail → Server, Update… tries again.</source>
+        <translation>受け取るのに十分な時間、応答しなかったため、メモリの使いすぎで終了させられることがまだあります。メールは失われません。メール → サーバー の「更新…」で再試行できます。</translation>
+    </message>
     <message id="autopanel.notice.check.memoryKilled">
-        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, take in less mail at once.</source>
-        <translation>自動で再起動しますが、処理中の内容は失われます。何度も起きる場合、サービスはほとんど停止しています。ご自身のスタックなら mem_limit を上げるか、サーバーのメモリを増やしてください。メールサーバーの上限は AutoPanel が決めています。メールサーバーの場合は、一度に取り込むメールを減らしてください。</translation>
+        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, Mail → Server, Update… gives it more where this AutoPanel has more for it.</source>
+        <translation>自動で再起動しますが、処理中の内容は失われます。何度も起きる場合、サービスはほとんど停止しています。ご自身のスタックなら mem_limit を上げるか、サーバーのメモリを増やしてください。メールサーバーの上限は AutoPanel が決めています。メールサーバーの場合、この AutoPanel がより多く割り当てるなら、メール → サーバー の「更新…」で増やせます。</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>

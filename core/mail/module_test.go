@@ -470,6 +470,7 @@ func (s *fakeStacks) Restart(context.Context, string) error {
 
 func (s *fakeStacks) Stop(context.Context, string) error              { return nil }
 func (s *fakeStacks) Start(context.Context, string) error             { return nil }
+func (s *fakeStacks) Stopped(context.Context, string) (bool, error)   { return false, nil }
 func (s *fakeStacks) PullImage(context.Context, string, string) error { return nil }
 func (s *fakeStacks) Reserve(_ context.Context, _ string, hold func() error) error {
 	return hold()
@@ -499,6 +500,9 @@ type fakeHost struct {
 	reverseErr    error
 	smtpErr       error // what a connection out to port 25 meets
 	smtpTries     int
+	memory        int64             // the host's; 0: 4 GiB
+	startErr      error             // what PutStartFile answers, when set
+	start         map[string]string // the files a server starts with, by their path
 }
 
 func (h *fakeHost) CPU() (string, map[string]bool, error) {
@@ -511,9 +515,32 @@ func (h *fakeHost) CopyData(context.Context) error                    { return n
 func (h *fakeHost) DropCopy(context.Context) error                    { return nil }
 func (h *fakeHost) Settled(context.Context) error                     { return nil }
 func (h *fakeHost) SwapData(context.Context) error                    { return nil }
-func (h *fakeHost) RemoveDefinition(context.Context) error            { h.definition = nil; return nil }
-func (h *fakeHost) RemoveLoopback(context.Context, int) error         { h.loopback--; return nil }
-func (h *fakeHost) StackUID(context.Context) (int, error)             { return 990, nil }
+func (h *fakeHost) Memory(context.Context) (int64, error) {
+	if h.memory == 0 {
+		return 4 << 30, nil
+	}
+	return h.memory, nil
+}
+func (h *fakeHost) StartFile(_ context.Context, dir, path string) ([]byte, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c, ok := h.start[dir+"/"+path]; ok {
+		return []byte(c), nil
+	}
+	return nil, nil
+}
+func (h *fakeHost) PutStartFile(_ context.Context, dir, path string, content []byte) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.startErr != nil {
+		return h.startErr
+	}
+	h.start[dir+"/"+path] = string(content)
+	return nil
+}
+func (h *fakeHost) RemoveDefinition(context.Context) error    { h.definition = nil; return nil }
+func (h *fakeHost) RemoveLoopback(context.Context, int) error { h.loopback--; return nil }
+func (h *fakeHost) StackUID(context.Context) (int, error)     { return 990, nil }
 func (h *fakeHost) Journal(context.Context, time.Time) ([]string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

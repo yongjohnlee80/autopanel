@@ -429,7 +429,11 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 	before, managedBefore := base(svc)
 	next, _ := units(p.Name, rev.stack, nil)
 	plan := Applied{Manifest: rev.manifest, Units: next, Data: dataPaths(rev.stack), Roots: managedPaths(rev.stack), Open: p.Open}
-	pend := Pending{Step: "user"}
+	pend := Pending{Step: "user", MayRun: mayRun(svc)}
+	var strays []string // what may run from a plan that the last one replaced
+	if svc.Pending != nil {
+		strays = svc.Pending.MayRun
+	}
 	pend.Applied, pend.Managed = union(before, managedBefore, plan, nil)
 	// A definition read from a folder is written now, and not before: the
 	// review was accepted. It is written from the staged copy, so what was
@@ -542,6 +546,13 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 		return m.view(ctx, svc), nil
 	}
 
+	// From here the services can change, so what they may be started from is
+	// in the store first: a core that stops before the end leaves it there.
+	pend.Step = "files"
+	if err := m.store.SetPending(ctx, p.Name, pend); err != nil {
+		return fail("record", err)
+	}
+
 	// What the new file no longer has, and what an apply that failed wrote
 	// and this one does not want: stopped, and its unit deleted, so that a
 	// boot cannot bring it back.
@@ -603,11 +614,11 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 		}
 		old, ok := svc.Applied.unit(u.Service)
 		switch {
-		case startedAs(before, u, rev.manifest):
+		case startedAs(before, u, rev.manifest), slices.Contains(strays, u.Service):
 			again = append(again, u.Service)
 		case !ok:
 			fresh = append(fresh, u.Service)
-		case old.Body != u.Body || old.EnvSHA != u.EnvSHA || !sameInputs(old, u, svc.Applied.Manifest, rev.manifest):
+		case !sameUnit(old, u, svc.Applied.Manifest, rev.manifest):
 			again = append(again, u.Service)
 		default:
 			fresh = append(fresh, u.Service) // a start of what runs changes nothing
@@ -653,7 +664,13 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 // With no such apply, before is what was applied.
 func startedAs(before Applied, u UnitFile, m Manifest) bool {
 	was, ok := before.unit(u.Service)
-	return ok && was.Digest != "" && (was.Body != u.Body || was.EnvSHA != u.EnvSHA || !sameInputs(was, u, before.Manifest, m))
+	return ok && was.Digest != "" && !sameUnit(was, u, before.Manifest, m)
+}
+
+// sameUnit reports whether a service started from either unit is the same: the
+// unit, its environment and the managed files it reads.
+func sameUnit(old, now UnitFile, was, is Manifest) bool {
+	return old.Body == now.Body && old.EnvSHA == now.EnvSHA && sameInputs(old, now, was, is)
 }
 
 // digestOf is the digest a service's image was last resolved to, "" for none:

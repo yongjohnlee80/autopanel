@@ -64,3 +64,29 @@ func TestOnlyAnOwnersStackIsTried(t *testing.T) {
 		t.Errorf("the host was asked %v", f.h.log)
 	}
 }
+
+// TestAnOwnerKnowsWhetherItsStackWasStopped: what is stopped is, and what was
+// ended and will start again is not.
+func TestAnOwnerKnowsWhetherItsStackWasStopped(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	f.add("shop")
+	is := func(want bool, when string) {
+		t.Helper()
+		if got, err := f.m.Stopped(ctx, "shop"); err != nil || got != want {
+			t.Errorf("%s: %v, %v", when, got, err)
+		}
+	}
+	is(false, "running")
+	if err := f.m.Stop(ctx, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	is(true, "stopped")
+	if err := f.m.Start(ctx, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	is(false, "started again")
+	if _, err := f.m.Stopped(ctx, "none"); err == nil {
+		t.Error("a stack that is not there was answered for")
+	}
+}

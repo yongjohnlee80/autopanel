@@ -418,10 +418,16 @@ func (h *host) mailServerRows() []tuidecl.Row {
 	}
 	if u := s.Update; u != nil {
 		value := u.Step
-		switch u.Outcome {
-		case "updated":
+		switch {
+		case u.Kind == "memory" && u.Outcome == "taken back":
+			value = h.trf("autopanel.value.mail.memoryBack", when(u.At), orDash(u.Why))
+		case u.Outcome == "given more memory":
+			value = h.trf("autopanel.value.mail.memoryGiven", when(u.At))
+		case u.Outcome == "settings missing":
+			value = h.trf("autopanel.value.mail.memoryPartly", when(u.At), orDash(u.Why))
+		case u.Outcome == "updated":
 			value = h.trf("autopanel.value.mail.moveUpdated", when(u.At), mail.KeptDir)
-		case "taken back":
+		case u.Outcome == "taken back":
 			value = h.trf("autopanel.value.mail.moveBack", when(u.At), orDash(u.Why))
 		default:
 			if u.Why != "" {
@@ -569,19 +575,41 @@ func (h *host) mailUpdate() error {
 			h.say(h.trf("autopanel.notice.mail.updateNoRoom", size, free))
 			return
 		}
+		title, started := "autopanel.title.confirm.mailUpdate", "autopanel.notice.mail.updateStarted"
 		question := h.trf("autopanel.question.mail.update", u.Runs, u.Pinned, size, free) + "\n"
+		if u.Kind == "memory" {
+			title, started = "autopanel.title.confirm.mailMemory", "autopanel.notice.mail.memoryStarted"
+			question = h.mailMemoryQuestion(u)
+		}
 		for i, step := range u.Plan {
 			question += "\n" + strconv.Itoa(i+1) + ". " + step
 		}
-		_ = h.ask("autopanel.title.confirm.mailUpdate", question, func() error {
+		if u.Kind == "memory" {
+			question += "\n\n" + h.tr("autopanel.question.mail.memoryKeeps")
+		}
+		_ = h.ask(title, question, func() error {
 			h.change(func(ctx context.Context) error { return h.client.MailUpdate(ctx, u.Accept) }, func() {
-				h.say(h.tr("autopanel.notice.mail.updateStarted"))
+				h.say(h.tr(started))
 				h.loadMail()
 			})
 			return nil
 		})
 	})
 	return nil
+}
+
+// mailMemoryQuestion is what giving the mail server more memory means for it
+// and for this host.
+func (h *host) mailMemoryQuestion(u mail.UpdateState) string {
+	bytes := func(n int64) string { return bytesText(uint64(max(0, n))) }
+	out := h.trf("autopanel.question.mail.memory", bytes(u.Memory), bytes(u.MemoryTo), u.Runs) + "\n"
+	if u.Partly {
+		out = h.tr("autopanel.question.mail.memoryPartly") + "\n"
+	}
+	if u.Small {
+		out += "\n" + h.trf("autopanel.question.mail.memorySmall", bytes(u.HostMemory)) + "\n"
+	}
+	return out
 }
 
 // --- opening ------------------------------------------------------------------

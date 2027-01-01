@@ -124,7 +124,7 @@ func TestTheDiagnosis(t *testing.T) {
 		t.Fatalf("a recovery value left in the vault: %+v", d)
 	}
 	delete(f.v.m, sealedRecovery)
-	f.h.definition = f.m.composeRecovery("")
+	f.h.definition = f.m.composeRecovery(form{})
 	if d := f.check(t); d.Case != CaseLeftover {
 		t.Fatalf("a definition left with the reference: %+v", d)
 	}
@@ -258,7 +258,7 @@ func failAt(step string) func(string) error {
 func TestALeftoverIsFinishedFirst(t *testing.T) {
 	f := newRepair(t)
 	f.v.m[sealedRecovery] = []byte("recovery:left")
-	f.h.definition = f.m.composeRecovery("")
+	f.h.definition = f.m.composeRecovery(form{})
 	f.p.Start([]byte("recovery:left"))
 	f.revoke()
 	r, err := f.m.repair(context.Background(), RepairAsk{})
@@ -347,7 +347,7 @@ func TestTheGuardKnowsTheRecovery(t *testing.T) {
 	if got := f.m.Sealed(Stack); len(got) != 1 || got[0] != "recovery" || f.m.Sealed("blog") != nil {
 		t.Fatalf("sealed keys: %v", got)
 	}
-	if fs := f.m.Review(context.Background(), Stack, f.m.composeRecovery("")); len(fs) != 1 || fs[0].ID != "mail-recovery" || fs[0].Severity != services.Warning {
+	if fs := f.m.Review(context.Background(), Stack, f.m.composeRecovery(form{})); len(fs) != 1 || fs[0].ID != "mail-recovery" || fs[0].Severity != services.Warning {
 		t.Fatalf("the recovery definition's review: %+v", fs)
 	}
 }
@@ -360,26 +360,28 @@ func TestARepairMovesNoServer(t *testing.T) {
 	left := func(image string) *repairFixture {
 		f := newRepair(t)
 		f.v.m[sealedRecovery] = []byte("recovery:left")
-		f.h.definition = f.m.composeRecovery(image)
+		f.h.definition = f.m.composeRecovery(form{image: image, earlier: true})
 		f.p.Start([]byte("recovery:left"))
 		f.revoke()
 		return f
 	}
 	f := left(memory.Old)
-	if _, err := f.m.repair(ctx, RepairAsk{}); err != nil || string(f.h.definition) != string(f.m.composeOf(memory.Old, "")) {
+	if _, err := f.m.repair(ctx, RepairAsk{}); err != nil || string(f.h.definition) != string(f.m.composeOf(form{memory.Old, true}, "")) {
 		t.Errorf("the older server's repair: %v, its definition now\n%s", err, f.h.definition)
 	}
 	f = left(memory.Old)
 	f.h.definition = append([]byte("# not "+memory.Image+"\n"), f.h.definition...)
-	if _, err := f.m.repair(ctx, RepairAsk{}); err != nil || string(f.h.definition) != string(f.m.composeOf(memory.Old, "")) {
+	if _, err := f.m.repair(ctx, RepairAsk{}); err != nil || string(f.h.definition) != string(f.m.composeOf(form{memory.Old, true}, "")) {
 		t.Errorf("the older server's repair, another image in a comment: %v, its definition now\n%s", err, f.h.definition)
 	}
 	for name, spoil := range map[string]func(f *repairFixture){
 		"unreadable": func(f *repairFixture) { f.h.definitionErr = errors.New("no such device") },
 		"another's, and ours in a comment": func(f *repairFixture) {
-			f.h.definition = append([]byte("# before: "+memory.Old+"\n# "+memory.Image+"\n"), f.m.composeOf("registry.invalid/other@sha256:1", "")...)
+			f.h.definition = append([]byte("# before: "+memory.Old+"\n# "+memory.Image+"\n"), f.m.composeOf(form{image: "registry.invalid/other@sha256:1"}, "")...)
 		},
-		"another's":   func(f *repairFixture) { f.h.definition = f.m.composeOf("registry.invalid/other@sha256:1", "") },
+		"another's": func(f *repairFixture) {
+			f.h.definition = f.m.composeOf(form{image: "registry.invalid/other@sha256:1"}, "")
+		},
 		"a move runs": func(f *repairFixture) { f.st.updating = `{"step":"moving"}` },
 	} {
 		f := left(memory.Old)

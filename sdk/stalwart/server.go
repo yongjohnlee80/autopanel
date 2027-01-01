@@ -155,7 +155,7 @@ func (s server) LockPassword(ctx context.Context, accountID string) error {
 
 // lockedHasher hashes a mailbox's own password, which is 32 random bytes no one
 // is told: the hash's cost protects nothing (no one can guess 256 bits), and
-// Stalwart pays it at every failed sign-in, in a 250 MB container. So the
+// Stalwart pays it at every failed sign-in, in a container of little memory. So the
 // least argon2id golib allows.
 var lockedHasher = password.Argon2id{Memory: 8 * 1024, Time: 1, Parallelism: 1, SaltLen: 16, KeyLen: 32}
 
@@ -321,4 +321,11 @@ func (s server) ServeCertificate(ctx context.Context, id, chainPEM, keyPEM strin
 		return true, nil
 	}
 	return false, refused(s.c.ReloadTLS(ctx))
+}
+
+func (s server) Tune(ctx context.Context) error { return refused(s.c.Tune(ctx)) }
+
+func (s server) Tuned(ctx context.Context) (bool, error) {
+	ok, err := s.c.Tuned(ctx)
+	return ok, refused(err)
 }
