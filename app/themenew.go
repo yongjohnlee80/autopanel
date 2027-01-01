@@ -23,9 +23,6 @@ var themeReadme []byte
 // core and no root: the folder is the caller's. One that is there is left alone.
 func siteThemeNew(folder string, stdout, stderr io.Writer) int {
 	if err := writeStarter(folder); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			err = fmt.Errorf("%s is there already; name a folder that is not", folder)
-		}
 		fmt.Fprintln(stderr, "autopanel --site-theme-new:", err)
 		return 1
 	}
@@ -33,20 +30,22 @@ func siteThemeNew(folder string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// writeStarter makes folder and writes the theme into it. It deletes nothing when
-// it cannot end: what is in the folder by then may be somebody's.
+// writeStarter makes folder and writes the theme into it. It deletes nothing and
+// writes over nothing: what comes into the folder meanwhile is somebody's.
 func writeStarter(folder string) error {
-	if err := os.Mkdir(folder, 0o755); err != nil {
+	if err := os.Mkdir(folder, 0o755); errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%s is there already; name a folder that is not", folder)
+	} else if err != nil {
 		return err
 	}
 	if err := fillStarter(folder); err != nil {
-		return fmt.Errorf("%s is not whole, delete it before you try again: %w", folder, err)
+		return fmt.Errorf("%s holds only a part of the theme, which is left as it is; look at what is in it, or name another folder: %w", folder, err)
 	}
 	return nil
 }
 
 func fillStarter(folder string) error {
-	if err := os.WriteFile(filepath.Join(folder, "README.md"), themeReadme, 0o644); err != nil {
+	if err := writeNew(filepath.Join(folder, "README.md"), themeReadme); err != nil {
 		return err
 	}
 	for _, dir := range []string{"layouts", "components", "styles", "assets"} {
@@ -67,9 +66,19 @@ func fillStarter(folder string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(folder, "layouts", name), data, 0o644); err != nil {
+		if err := writeNew(filepath.Join(folder, "layouts", name), data); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// writeNew writes a file that is not there.
+func writeNew(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
 }

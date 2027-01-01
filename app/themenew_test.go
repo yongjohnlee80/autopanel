@@ -4,6 +4,8 @@ package app
 
 import (
 	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -60,17 +62,29 @@ func TestAStarterIsATheme(t *testing.T) {
 	}
 }
 
-// TestAStarterThatCannotEndDeletesNothing: the folder is taken over while it is
-// written. What is in it stays, and the error says that it is not whole.
-func TestAStarterThatCannotEndDeletesNothing(t *testing.T) {
-	folder := filepath.Join(t.TempDir(), "mine")
-	if err := os.MkdirAll(filepath.Join(folder, "layouts", "Home.astro"), 0o755); err != nil { // no file can be written there
-		t.Fatal(err)
+// TestAStarterLeavesWhatIsSomebodys: the folder is filled by somebody while it is
+// written. Nothing of theirs is deleted or written over.
+func TestAStarterLeavesWhatIsSomebodys(t *testing.T) {
+	for _, theirs := range []string{"README.md", "layouts/Home.astro"} {
+		folder := filepath.Join(t.TempDir(), "mine")
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(folder, theirs)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, theirs), []byte("theirs"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := fillStarter(folder); err == nil {
+			t.Errorf("%s: it was written", theirs)
+		}
+		if got, err := os.ReadFile(filepath.Join(folder, theirs)); err != nil || string(got) != "theirs" {
+			t.Errorf("%s holds %q now, %v", theirs, got, err)
+		}
 	}
-	if err := fillStarter(folder); err == nil {
-		t.Fatal("it was written")
+	old := filepath.Join(t.TempDir(), "a")
+	if err := errors.Join(writeNew(old, []byte("theirs")), writeNew(old, []byte("x"))); !errors.Is(err, fs.ErrExist) {
+		t.Errorf("a file that is there: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(folder, "layouts", "Home.astro")); err != nil {
-		t.Errorf("what was there is gone: %v", err)
+	if got, err := os.ReadFile(old); err != nil || string(got) != "theirs" {
+		t.Errorf("it holds %q, %v", got, err)
 	}
 }
