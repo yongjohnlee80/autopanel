@@ -606,6 +606,67 @@ func TestADeploysEndIsShown(t *testing.T) {
 	same(t, "resolves", f.resolves, []string{"web keep"})
 }
 
+// TestADeployThePanelLosesSightOf: when no read of a deploy is answered, the
+// panel stops watching and says why, and is free again. A deploy that is left
+// not put back can also be answered with Yes, which tries the way back again.
+func TestADeployThePanelLosesSightOf(t *testing.T) {
+	was := deployLook
+	deployLook = time.Millisecond
+	defer func() { deployLook = was }()
+	f := withStacks()
+	f.deployErr = deployFails
+	f.deploys = []services.DeployView{{Outcome: services.DeployNotBack, Why: "no room"}}
+	s := start(t, f)
+	openStacks(t, s, "prepared, not started")
+	s.Keys(t, decltest.Rune('j'), decltest.Rune('j')) // web
+	waitFact(t, s, "Stack", "web")
+	s.Keys(t, decltest.Rune('u'))
+	s.WaitForText(t, "the core does not answer")
+	f.mu.Lock()
+	left := f.deployErr
+	f.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("the panel stopped watching with %d of %d failed reads to go", left, deployFails)
+	}
+
+	s.Keys(t, decltest.Rune('u')) // answered again: it ends not put back
+	s.WaitForText(t, "web was not put back: no room")
+	waitFact(t, s, "Last deploy", "not put back: no room")
+	s.Keys(t, decltest.Rune('u'))
+	s.WaitForText(t, "The last deploy of web was not put back")
+	f.mu.Lock()
+	f.deploys = []services.DeployView{{Outcome: services.DeployBack, Why: "web failed"}}
+	f.mu.Unlock()
+	s.Keys(t, decltest.Rune('y'))
+	s.WaitForText(t, "web was taken back")
+	same(t, "pulls", f.asked().pulls, []string{"web", "web"})
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	same(t, "resolves", f.resolves, []string{"web"}) // without "keep"
+}
+
+// TestEachEndOfADeployHasItsWord: no end is told as another, and one the
+// panel does not know is told as the one that asks for a person.
+func TestEachEndOfADeployHasItsWord(t *testing.T) {
+	for _, c := range []struct {
+		d    services.DeployView
+		want string
+	}{
+		{services.DeployView{Outcome: services.DeployRunning}, "deployRunning"},
+		{services.DeployView{Outcome: services.DeployStayed}, "deployStayed"},
+		{services.DeployView{Outcome: services.DeployUnchanged}, "deployUnchanged"},
+		{services.DeployView{Outcome: services.DeployUnchanged, Why: "no such image"}, "deployFailed"},
+		{services.DeployView{Outcome: services.DeployBack}, "deployBack"},
+		{services.DeployView{Outcome: services.DeployKept}, "deployKept"},
+		{services.DeployView{Outcome: services.DeployNotBack}, "deployNotBack"},
+		{services.DeployView{Outcome: "a later one"}, "deployNotBack"},
+	} {
+		if got := deployKey(c.d); got != c.want {
+			t.Errorf("%q with why %q is told as %s, want %s", c.d.Outcome, c.d.Why, got, c.want)
+		}
+	}
+}
+
 // TestUpdateFromSource: a stack whose source changed is marked, and Update
 // from source opens a review of the source where it is, which copies nothing;
 // closed, the stack is as it was and still marked. Confirmed, the source is

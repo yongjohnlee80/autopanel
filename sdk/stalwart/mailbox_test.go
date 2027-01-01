@@ -18,6 +18,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/yongjohnlee80/autopanel/core/mail/provider"
+	"net"
+	"sync/atomic"
 )
 
 // fakeMailbox answers each method with what a test gives it, and keeps what
@@ -698,3 +700,46 @@ func TestWhatAStrangerNamedIsPlain(t *testing.T) {
 		}
 	}
 }
+
+// TestAMailboxsConnectionsHoldLittle: what the kernel keeps of a connection is
+// the process's memory. Against a server that takes nothing, a file going up
+// stops after about what the two ends may hold, and not after some megabytes.
+func TestAMailboxsConnectionsHoldLittle(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	taken := make(chan net.Conn, 1)
+	go func() {
+		if c, err := l.Accept(); err == nil {
+			_ = c.(*net.TCPConn).SetReadBuffer(64 << 10)
+			taken <- c // and nothing is read
+		}
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	var given atomic.Int64
+	ended := make(chan error, 1)
+	go func() {
+		_, err := Product{}.Mailbox("http://"+l.Addr().String(), "acc", "ana@example.net", "app_secret").Upload(ctx, readFunc(func(p []byte) (int, error) {
+			given.Add(int64(len(p)))
+			return len(p), nil
+		}), provider.MaxUpload)
+		ended <- err
+	}()
+	defer (<-taken).Close()
+	for was := int64(-1); was != given.Load(); time.Sleep(300 * time.Millisecond) {
+		was = given.Load()
+	}
+	if n := given.Load(); n == 0 || n > 2<<20 {
+		t.Errorf("%d KiB were taken of a file that went nowhere", n>>10)
+	}
+	cancel()
+	if err := <-ended; err == nil {
+		t.Error("it went up")
+	}
+}
+
+type readFunc func(p []byte) (int, error)
+
+func (f readFunc) Read(p []byte) (int, error) { return f(p) }
