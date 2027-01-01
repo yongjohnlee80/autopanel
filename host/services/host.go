@@ -349,6 +349,10 @@ func (h *Host) authFile(name, ref string, c services.Credential) (string, error)
 		return "", err
 	}
 	registry, _, _ := strings.Cut(ref, "/")
+	return writeAuthFile(h.runtimeDir(uid), uid, gid, registry, c)
+}
+
+func writeAuthFile(dir string, uid, gid int, registry string, c services.Credential) (string, error) {
 	b, err := authJSON(registry, c)
 	if err != nil {
 		return "", err
@@ -358,7 +362,6 @@ func (h *Host) authFile(name, ref string, c services.Credential) (string, error)
 	if _, err := rand.Read(r[:]); err != nil {
 		return "", err
 	}
-	dir := h.runtimeDir(uid)
 	dropAuthFiles(dir) // one a core left that stopped before the pull's unit was there
 	file := filepath.Join(dir, authPrefix+hex.EncodeToString(r[:])+".json")
 	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
