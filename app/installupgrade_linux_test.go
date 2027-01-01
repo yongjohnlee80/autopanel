@@ -28,6 +28,15 @@ says() { # <unit> <setting> <default>: the last one in the unit's drop-ins, by n
   done < <(for f in "$d"/*.conf "$HOST"/every/*.conf; do [ ! -f "$f" ] || echo "${f##*/} $f"; done | LC_ALL=C sort)
   echo "$v"
 }
+environment() { # <unit>: as systemd joins it, from the unit's file and its drop-ins: a later value of one name takes the place of the one before
+  f=$HOST/etc/$1.service; d=$HOST/etc/$1.service.d; [ "$1" != autopanel-probation ] || { f=$HOST/run/$1.service; d=$HOST/run/$1.service.d; }
+  local -a all=()
+  while read -r l; do
+    l=${l#Environment=}; [ -n "$l" ] || { all=(); continue; }
+    for kv in $l; do for i in "${!all[@]}"; do [ "${all[i]%%=*}" != "${kv%%=*}" ] || { all[i]=$kv; continue 2; }; done; all+=("$kv"); done
+  done < <({ grep -h '^Environment=' "$f"; while read -r _ x; do grep -h '^Environment=' "$x"; done < <(for x in "$d"/*.conf "$HOST"/every/*.conf; do [ ! -f "$x" ] || echo "${x##*/} $x"; done | LC_ALL=C sort); } 2>/dev/null)
+  echo "${all[*]}"
+}
 stop() { rm -f "$s/$1.active" "$s/$1.pid"; }
 start() { # as systemd: a unit whose condition does not hold is not started, and that is no error
   ! "$HOST/path/busctl" get-property x "$1" | grep -q ConditionPathExists || [ ! -e "$HOST/state/upgrade.fence" ] || return 0
@@ -42,6 +51,7 @@ start() { # as systemd: a unit whose condition does not hold is not started, and
   other=autopanel-probation; [ "$1" = autopanel-core ] || other=autopanel-core
   [ ! -e "$s/$other.active" ] || { echo "$1 started beside $other" >> "$HOST/wrong"; }
   [ -z "$(says "$1" ExecStartPre "")$(says "$1" OnFailure "")" ] || echo "$1" >> "$HOST/hooks"
+  [ "$1" != autopanel-probation ] || environment "$1" > "$HOST/tried-with"
   echo $((RANDOM + 1000)) > "$s/$1.pid"
   if "$HOST/bin/autopanel" $mode; then touch "$s/$1.active"; else rm -f "$s/$1.pid"; return 0; fi
   [ $mode = --probation ] || start autopanel-gate
@@ -64,7 +74,8 @@ case "$cmd" in
       ExecStart) echo "{ path=$HOST/bin/autopanel ; argv[]=$(says "$u" ExecStart "$HOST/bin/autopanel --core") ; ignore_errors=no }" ;;
       StateDirectory) says "$u" StateDirectory state ;;
       RuntimeDirectory) says "$u" RuntimeDirectory "autopanel-core autopanel-link" ;;
-      Restart|BindPaths|User|Environment|ExecStartPre|OnFailure|Wants) says "$u" "$p" "" ;;
+      Environment) environment "$u" ;;
+      Restart|BindPaths|User|ExecStartPre|OnFailure|Wants|PAMName|DynamicUser|FailureAction|SuccessAction|StartLimitAction|JobTimeoutAction) says "$u" "$p" "" ;;
       EnvironmentFiles) cat "$HOST/envfiles" 2>/dev/null || echo "$HOST/env (ignore_errors=no)" ;;
       DropInPaths) ls "$HOST/etc/autopanel-core.service.d/"* 2>/dev/null ;;
     esac ;;
@@ -785,21 +796,34 @@ func TestTheTrialRunsTheNewCoreAndNothingElse(t *testing.T) {
 		t.Errorf("the hooks ran for %q; want the core's own start alone", ran)
 	}
 
+	// What the host gives every service, the core and the trial both get: the
+	// new version is tried as it will run. So is what a new release gives it.
+	h = newUpgradeHost(t, "")
+	h.write("every/zzzz-all.conf", "[Service]\nEnvironment=MORE=1\n", 0o644)
+	h.write("etc/autopanel-core.service.d/zzzzz.conf", "[Service]\nEnvironment=MINE=1\n", 0o644)
+	h.write("new/autopanel-core.service", "2\nEnvironment=GOMEMLIMIT=60MiB\n", 0o644)
+	if said, ok := h.run(); !ok || h.running() != 2 {
+		t.Errorf("an environment for every service, and a new one of the release's: %v, version %d runs\n%s", ok, h.running(), said)
+	}
+	if ran := h.read("tried-with"); ran != "GOMEMLIMIT=60MiB MORE=1 MINE=1\n" {
+		t.Errorf("the new version was tried with %q", ran)
+	}
+
 	for name, what := range map[string]string{
-		"a command":     "[Service]\nExecStart=" + h.dir + "/bin/autopanel --core\n",
-		"a hook":        "[Service]\nExecStartPre=/bin/tell-someone\n",
-		"on a failure":  "[Unit]\nOnFailure=tell.service\n",
-		"a service":     "[Unit]\nWants=network-online.target other.service\n",
-		"a restart":     "[Service]\nRestart=always\n",
-		"a bind mount":  "[Service]\nBindPaths=/x:/var/lib/autopanel\n",
-		"a proxy":       "[Service]\nEnvironment=MORE=1\n",
-		"another state": "[Service]\nStateDirectory=elsewhere\n",
+		"a command":              "[Service]\nExecStart=" + h.dir + "/bin/autopanel --core\n",
+		"a hook":                 "[Service]\nExecStartPre=/bin/tell-someone\n",
+		"on a failure":           "[Unit]\nOnFailure=tell.service\n",
+		"a service":              "[Unit]\nWants=network-online.target other.service\n",
+		"a restart":              "[Service]\nRestart=always\n",
+		"a bind mount":           "[Service]\nBindPaths=/x:/var/lib/autopanel\n",
+		"an action on failure":   "[Unit]\nFailureAction=reboot\n",
+		"an action at its limit": "[Unit]\nStartLimitAction=reboot\n",
+		"a session":              "[Service]\nPAMName=login\n",
+		"another user":           "[Service]\nDynamicUser=yes\n",
+		"another state":          "[Service]\nStateDirectory=elsewhere\n",
 	} {
 		h := newUpgradeHost(t, "")
 		h.write("every/zzzz-all.conf", what, 0o644)
-		if name == "a proxy" { // on the trial alone, where a later one hides the core's
-			h.write("etc/autopanel-core.service.d/zzzzz.conf", "[Service]\nEnvironment=MINE=1\n", 0o644)
-		}
 		said, ok := h.run()
 		if ok || !strings.Contains(strings.ToLower(said), "nothing was changed") {
 			t.Errorf("%s for every service: %v\n%s", name, ok, said)

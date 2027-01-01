@@ -660,6 +660,12 @@ same_store() {
 # only_itself <unit>: starting and stopping the unit runs its one command and
 # nothing else: no hook beside it, and no other service with it or after it.
 only_itself() {
+  # Nor what a start or an end of it would have systemd do to the host.
+  for p in FailureAction SuccessAction StartLimitAction JobTimeoutAction; do
+    case "$(systemctl show -p "$p" --value "$1")" in ""|none) ;; *) why="$p"; return 1 ;; esac
+  done
+  [ -z "$(systemctl show -p PAMName --value "$1")" ] || { why="PAMName"; return 1; }
+  case "$(systemctl show -p DynamicUser --value "$1")" in ""|no) ;; *) why="DynamicUser"; return 1 ;; esac
   for p in ExecCondition ExecStartPre ExecStartPost ExecReload ExecStop ExecStopPost; do
     [ -z "$(systemctl show -p "$p" --value "$1")" ] || { why="$p"; return 1; }
   done
@@ -774,7 +780,9 @@ upgrade() {
   info "kept what is installed, and its store, in $KEPT"
   step probation
   install_files
-  is_trial || die "the new version cannot be tried by itself, because of $why"
+  # Made again: the release's own unit may give the core another environment
+  # than the one that was there when the upgrade was looked at.
+  make_trial || die "the new version cannot be tried by itself, because of $why"
   fenced all || die "the new units could be started in the middle of the upgrade"
   systemctl start "$PROBATION" || true # the answer says how it went
   # A large store takes a while to bring up to date: it is given an hour as

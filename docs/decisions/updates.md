@@ -132,8 +132,11 @@ stopped, and the core's own unit is started.
   before the start, or a service started with it or when it fails, could tell somebody of a version
   that is then taken back. What a host adds to every service, systemd adds to the trial too. So the
   unit is read as systemd has it before anything is stopped, and again before it is started: its one
-  command, no hooks, no other service, the core's store and environment. Anything else refuses the
-  upgrade and says which file it comes from.
+  command, no hooks, no other service, no action of systemd's on its failure or its end, no session and
+  no user of its own, the core's store and environment. Anything else refuses the upgrade and says
+  which file it comes from. A variable the host gives every service is no reason to: the core and the
+  trial both get it. What moves the unit to another slice is not looked at, for the core has it too.
+- **It is made again from the new units,** since a release may give the core another environment.
 - **The answer has to say that it is on probation,** beside its version.
 
 **Why:** the store is all of AutoPanel that a start changes, as long as the start reaches nothing
