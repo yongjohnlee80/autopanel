@@ -22,7 +22,7 @@ import (
 // which names the public mail host. An answer is read to mailboxAnswer and no
 // further, so a message cannot fill the reader's memory.
 
-var mailUsing = []string{"urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail"}
+var mailUsing = []string{"urn:ietf:params:jmap:core", "urn:ietf:params:jmap:mail", "urn:ietf:params:jmap:submission"}
 
 // mailboxAnswer bounds one answer. The HTML asked for is at most MaxHTML, and
 // what JSON makes of it can be several times as long (`\u003c` for a `<`): one
@@ -49,10 +49,28 @@ func (m *mailbox) Address() string { return m.address }
 // mailbox's secret to wherever it points.
 var mailboxHTTP = &http.Client{
 	Transport: &http.Transport{
-		DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		DialContext:           dialMailbox,
 		ResponseHeaderTimeout: callTimeout, MaxIdleConnsPerHost: 4, IdleConnTimeout: 30 * time.Second,
 	},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// mailboxBuffer is what the kernel may keep of a connection to the mail server
+// each way. It is the process's own memory to the kernel, and left alone it
+// grows to some megabytes a connection while one end is slower than the other:
+// a file going up to a mail server that is busy, or a download a browser takes
+// slowly. The server is on this host, where a small one costs no speed.
+const mailboxBuffer = 128 << 10
+
+func dialMailbox(ctx context.Context, network, addr string) (net.Conn, error) {
+	c, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, addr)
+	if t, ok := c.(*net.TCPConn); err == nil && ok {
+		if err := errors.Join(t.SetWriteBuffer(mailboxBuffer), t.SetReadBuffer(mailboxBuffer)); err != nil {
+			_ = c.Close()
+			return nil, err
+		}
+	}
+	return c, err
 }
 
 func (m *mailbox) do(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
@@ -83,39 +101,46 @@ func (m *mailbox) do(ctx context.Context, method, path string, body []byte) (*ht
 
 // call is one method, as the mailbox, on its own account.
 func (m *mailbox) call(ctx context.Context, method string, args map[string]any, out any) error {
+	_, err := m.calls(ctx, method, args, out)
+	return err
+}
+
+// calls is call, and answers what followed the method's own answer: a
+// submission is followed by one of what it did to the message.
+func (m *mailbox) calls(ctx context.Context, method string, args map[string]any, out any) (after [][3]json.RawMessage, err error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	args["accountId"] = m.account
 	body, err := json.Marshal(map[string]any{"using": mailUsing, "methodCalls": []any{[]any{method, args, "c"}}})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	resp, err := m.do(ctx, http.MethodPost, "/jmap/", body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, mailboxAnswer+1))
 	switch {
 	case err != nil:
-		return err
+		return nil, err
 	case len(raw) > mailboxAnswer:
-		return provider.ErrTooLarge
+		return nil, provider.ErrTooLarge
 	}
 	var env struct {
 		MethodResponses [][3]json.RawMessage `json:"methodResponses"`
 	}
-	if err := json.Unmarshal(raw, &env); err != nil || len(env.MethodResponses) != 1 {
-		return fmt.Errorf("mail: %s: an answer that is no JMAP response", method)
+	if err := json.Unmarshal(raw, &env); err != nil || len(env.MethodResponses) == 0 {
+		return nil, fmt.Errorf("mail: %s: an answer that is no JMAP response", method)
 	}
 	var name string
 	_ = json.Unmarshal(env.MethodResponses[0][0], &name)
 	if name == "error" {
 		var e struct{ Type, Description string }
 		_ = json.Unmarshal(env.MethodResponses[0][1], &e)
-		return refused(&MethodError{Method: method, Type: e.Type, Description: e.Description})
+		return nil, refused(&MethodError{Method: method, Type: e.Type, Description: e.Description})
 	}
-	return json.Unmarshal(env.MethodResponses[0][1], out)
+	return env.MethodResponses[1:], json.Unmarshal(env.MethodResponses[0][1], out)
 }
 
 func (m *mailbox) Folders(ctx context.Context) ([]provider.Folder, error) {
@@ -181,6 +206,10 @@ type email struct {
 	Cc            []person        `json:"cc"`
 	Bcc           []person        `json:"bcc"`
 	ReplyTo       []person        `json:"replyTo"`
+	Sender        []person        `json:"sender"`
+	MessageID     []string        `json:"messageId"`
+	References    []string        `json:"references"`
+	InReplyTo     []string        `json:"inReplyTo"`
 	Subject       *string         `json:"subject"`
 	Preview       string          `json:"preview"`
 	HasAttachment bool            `json:"hasAttachment"`

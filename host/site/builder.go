@@ -12,6 +12,7 @@ import (
 
 	"github.com/yongjohnlee80/autopanel/core/services"
 	hostservices "github.com/yongjohnlee80/autopanel/host/services"
+	"github.com/yongjohnlee80/autopanel/internal/budget"
 )
 
 // BuilderStack is the name the builder's user is made under: ap-site. No
@@ -25,9 +26,8 @@ const (
 	buildSeconds  = 120
 	buildFileSize = "10485760" // 10 MiB: no file larger
 	buildScratch  = "size=64m"
-	// The unit around the container is held a little above the container's
-	// own limit, so that Podman's own processes are bounded too.
-	unitMemoryMax = "768M"
+	// The unit around the container is held above the container's own limit,
+	// so that Podman's own processes are bounded too (internal/budget).
 )
 
 // Runner runs a transient unit as a stack's user: services.Host.Transient.
@@ -84,7 +84,7 @@ func (b Builder) Build(ctx context.Context, w Work, theme string) (string, error
 	}
 	ctx, cancel := context.WithTimeout(ctx, buildSeconds*time.Second+30*time.Second)
 	defer cancel()
-	out, err := b.Host.Transient(ctx, BuilderStack, []string{"MemoryMax=" + unitMemoryMax, "MemorySwapMax=0"},
+	out, err := b.Host.Transient(ctx, BuilderStack, budget.Build.Props(),
 		podmanRun(w, theme, b.Image, b.Command)...)
 	return tail(string(out), 40), err
 }

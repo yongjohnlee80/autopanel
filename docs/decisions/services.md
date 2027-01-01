@@ -306,7 +306,8 @@ already holds the new files.
 
 **Decided:** a pull resolves the image's reference to a digest, the digest is recorded, and the
 unit names the image by it. An apply pulls only an image whose reference is new or changed;
-`services.pull` is the one verb that asks the registry what a tag points to now.
+a deploy (`services.deploy`, or `services.pull` by its older name) is the one act that asks the
+registry what a tag points to now.
 
 **Why:** a unit that names a tag can run another image after any restart that pulls. And an apply
 that changes only configuration must not change an image the review did not show.
@@ -314,8 +315,61 @@ that changes only configuration must not change an image the review did not show
 **A pull runs as a unit of the stack user's own systemd,** not as a child of the core: unpacking
 an image takes more memory than the core's limit allows.
 
-**In the code:** `core/services/apply.go` (`run`, `pull`), `core/services/units.go`
-(`containerUnit`), `host/services/host.go` (`Pull`).
+**In the code:** `core/services/apply.go` (`run`), `core/services/deploy.go` (`pulled`),
+`core/services/units.go` (`containerUnit`), `host/services/host.go` (`Pull`).
+
+## A deploy is watched, and taken back
+
+**Decided:** `services.deploy` pulls a stack's images again, restarts what moved onto the new
+image, and watches it. A service is up when its container runs the image that was asked for, in a
+start of its own, for 15 seconds without a restart, and is healthy when it has a health check.
+One that is not up in time (two minutes, or `wait`, 30 to 600 seconds) has the whole deploy taken back: the units
+before are written again, their services restarted, and watched the same way.
+
+**The call answers at once, and the deploy is the core's.** It runs under the core's own time, so
+a caller that goes away changes nothing; `services.deploy.get` says how it stands.
+
+| Outcome | What runs |
+|---|---|
+| `running` | it has not ended |
+| `stayed` | the new images |
+| `unchanged` | what ran before; nothing was written. `why` says what stood in the way, if anything did |
+| `taken back` | the images before, and `why` |
+| `not put back` | not known: the way back failed too. The next start of the core tries again, or `services.deploy.resolve` does |
+| `kept` | what a person kept, as it was found |
+
+**What undoes a step is on record before the step.** The deploy is in the stack's row from its
+admission, with the units before it; its plan is there before a unit is written; and it leaves the
+row in the same statement that records what is applied. A core that stops in between finds it at
+its next start, and judges it by the units that are installed and by what runs. While it is there
+the stack takes no other change (`services.deploying`).
+
+**The images a stack runs are kept under a name of AutoPanel's own,** `<repository>:autopanel-kept-…`,
+given before anything is pulled, by an apply too. An image is found by its digest only in a repository it has a
+name in, and a pull that moves its tag takes that name away: without another one the unit before
+could not start again with no registry, and a prune would delete its image. The name is in the
+image's own repository, because under any other one the digest does not find it. `podman image
+prune --all`, run as a stack's user while a deploy has restarted its services, still deletes it.
+
+**Images are compared by their id, not their digest:** one image can be in the storage under
+several digests, and a container names one of them.
+
+**A stack has an id of its own,** random and never given twice. Every write of a deploy names it,
+so a deploy of a stack that was removed changes nothing of another added under its name.
+
+**A start is told from the one before by its id.** A service behind one it needs waits for its turn
+in a restart, and shows how its old start ended meanwhile: `failed`, for a program that ends with a
+status of its own when it is told to stop. That says nothing of the new image.
+
+**Two host checks say it:** `stack-deploy-failed` names a stack whose deploy was taken back, until
+one stays; `stack-deploy-not-put-back` one whose way back failed too. The audit log has each
+deploy's end, with the images it moved.
+
+**What is not promised:** no moment without the service. The restart is a restart, and a way back
+is a second one. And data the new image changed is not changed back.
+
+**In the code:** `core/services/deploy.go`, `store/services.go` (`EndDeploy`), `host/services/host.go`
+(`Seen`, `Keep`); `core/services/deploy_test.go`.
 
 ## A stop is remembered
 

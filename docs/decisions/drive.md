@@ -714,7 +714,7 @@ time, seals it and sends it, and keeps the content's lease while something moves
 - **The gate passes `/v1/drive/` on the application's host to the process's socket,** which the core
   names. It looks at the address, at the kind of the credential and at the rate, as for the API, and
   reads nothing of the body. A transfer takes one of the gate's 96 places and holds no more there
-  than any other request, whatever the file's size ([The gate's limits](limits.md)).
+  than any other request, whatever the file's size ([Limits](limits.md)).
 - **The lease is renewed every 30 seconds** while a byte came or a call to the bucket is out, and
   each call has a time of its own: 5 minutes for a part, 10 for a finish, 30 seconds for a length.
   A sender takes its lease to be over 10 seconds early, counted from when it sent the renewal, and

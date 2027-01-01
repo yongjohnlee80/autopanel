@@ -778,7 +778,7 @@ refuses it, which it does as soon as the app password is destroyed.
 as a user of its own. The gate passes it `/v1/mail/` of the application host. For every request it
 asks the core whose mailbox the request is for, on a socket only its user reaches, and is handed that
 mailbox's app password for that request alone. The page itself is a later step: today the process
-answers its reading calls and nothing shows them.
+answers its calls and nothing shows them.
 
 **Why a process of its own:** it reads what strangers send. The gate holds every connection of the
 host, and the core every key; neither should parse a message.
@@ -815,11 +815,26 @@ host, and the core every key; neither should parse a message.
 - **It can reach** the mail server on loopback, the gate's socket and the core's, and nothing else:
   its unit denies every other address, and the store, the keys and the other sockets are out of its
   sight.
+- **Who a message is from is written here,** as the mailbox's own address: the mail server holds the
+  envelope's sender to the account and does not look at `From`. A request that names one is refused.
+  A draft another program wrote is sent only when it is from that address alone, with no `Sender`
+  and no `Reply-To`; else it must be saved here first, which writes it anew.
+- **What a browser sends is checked before it is a header:** an address is one address and nothing
+  else, and no line holds a line's end.
+- **Sending and filing with the sent messages are one act of the mail server's.** Asked again, when an
+  answer was lost, the message is a draft no more and is not sent twice. When it went out and could
+  not be filed, the draft's mark is taken off by itself, and if that fails too the answer says so. One send of a mailbox runs
+  at a time, and a browser that goes away does not cut it short.
+- **Deleting moves to the trash;** from the trash, for good.
 - **Bounds:** 300 requests a minute from one address at the gate, apart from the API's own rate; a
-  request 16 KiB; 120 requests a minute a session; two transfers at once a session and
+  request 16 KiB, a draft 256 KiB, a file to attach 18 MiB; 50 recipients a message, 30 messages
+  an hour a mailbox, 25 MiB a message; 120 requests a minute a session; two transfers at once a session and
   eight in all, each ended when no byte moves for 30 seconds; three operations at once that hold an
   answer of the mail server's, each at most 2 MiB; 256 KiB of a message's text and 1 MiB of its HTML,
   from eight parts, more being cut and said so; a download 50 MiB; the process 64 MiB.
+- **The kernel keeps little of a connection to the mail server:** 128 KiB each way is asked for. What it
+  keeps is the process's memory, and left alone it grew to some megabytes a transfer where one end is
+  slower than the other: eight of them ended the process.
 - **The core runs it** once mail is set up, while the applications have a host, and stops it
   otherwise.
 
@@ -827,12 +842,15 @@ host, and the core every key; neither should parse a message.
 answers meanwhile, from this host, until each app password ends, a day after it was made. It can make
 no other, and signs in to neither IMAP nor SMTP.
 
-**In the code:** `host/webmail` (`ask.go`, `server.go`), `app/mailauth.go`, `app/mailunit.go`,
-`core/mail/provider/mailbox.go`, `sdk/stalwart/mailbox.go`, `core/site/cleanmail.go`,
+**In the code:** `host/webmail` (`ask.go`, `server.go`, `write.go`), `app/mailauth.go`, `app/mailunit.go`,
+`core/mail/provider/mailbox.go`, `sdk/stalwart/mailbox.go`,
+`sdk/stalwart/mailbox_write.go`, `core/site/cleanmail.go`,
 `host/gate/apps.go` (`serveMail`), `deploy/autopanel-mail.service`; `TestAMailboxIsItsSessionsUsers`,
 `TestAGetIsThisPagesOwn`, `TestCleanMailIsBoundedByItsSource`, `TestCleanMailIsWhatABrowserMakesOfIt`,
 `TestAnswersThatWaitAreCounted`, `TestAPageOfCrowdsIsNotKeptWhole`, `TestOneMessageDoesNotHideAPage`,
 `TestASlowBrowserHoldsNoPlace`, `TestWhoAsksIsKnownBeforeTheBodyIsRead`, `TestWhatAStrangerSentIsNeverThisHostsPage`, `TestCleanMail`,
+`TestADraftIsCheckedBeforeItIsWritten`, `TestASendIsOneAtATimeAndCounted`,
+`TestAStalwartMailboxIsWritten`,
 `TestTheBoundsOfASession`, `TestEveryCallIsOfTheMailboxsOwnAccount`,
 `TestTheMailboxsPathsGoToTheMailPage`, `TestTheMailPagesUnit`.
 
@@ -989,6 +1007,10 @@ does not come up would leave data that the one before was never made to read.
   removal. The store
   says so, and not the process: it holds across a restart of AutoPanel, and a store that cannot be
   read holds it too.
+- **A move does not begin in a deploy of the stack.** It writes that it holds the stack under the
+  stack's own lock, and only when no deploy is under way; then it closes mail's ports. So a deploy
+  comes before, and the move ends with nothing closed, or it is refused. Otherwise mail would be
+  closed while the deploy pulls.
 - **Each step is in the store before it is taken.** The stack is stopped as a person stops one, so a
   boot does not start it, and the core's next start takes the move up. From `moving` it only goes
   forward; what fails there is tried again every 20 seconds and said by a host check.

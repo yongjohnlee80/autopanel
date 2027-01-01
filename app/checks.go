@@ -137,6 +137,9 @@ func (m *sysModule) checks(ctx context.Context, _ struct{}) ([]Check, error) {
 	if m.tunnelChecks != nil {
 		out = append(out, m.tunnelChecks(ctx)...)
 	}
+	if m.deployChecks != nil {
+		out = append(out, m.deployChecks(ctx)...)
+	}
 	if m.driveChecks != nil {
 		out = append(out, m.driveChecks(ctx)...)
 	}

@@ -31,6 +31,7 @@ RestartSec=5s
 UMask=0077
 MemoryMax=64M
 MemorySwapMax=0
+Environment=GOMEMLIMIT=48MiB
 LimitNOFILE=4096
 NoNewPrivileges=yes
 CapabilityBoundingSet=

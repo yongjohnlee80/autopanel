@@ -471,6 +471,9 @@ func (s *fakeStacks) Restart(context.Context, string) error {
 func (s *fakeStacks) Stop(context.Context, string) error              { return nil }
 func (s *fakeStacks) Start(context.Context, string) error             { return nil }
 func (s *fakeStacks) PullImage(context.Context, string, string) error { return nil }
+func (s *fakeStacks) Reserve(_ context.Context, _ string, hold func() error) error {
+	return hold()
+}
 func (s *fakeStacks) TrialStart(context.Context, string, []byte, string) error {
 	return errors.New("no trial here")
 }

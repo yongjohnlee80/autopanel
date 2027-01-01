@@ -15,6 +15,10 @@
         <source>&amp;Up</source>
         <translation>上へ(&amp;u)</translation>
     </message>
+    <message id="autopanel.button.confirm.keepUnits">
+        <source>&amp;Keep as installed</source>
+        <translation>現状のまま保持(&amp;k)</translation>
+    </message>
     <message id="autopanel.button.confirm.no">
         <source>&amp;No</source>
         <translation>いいえ(&amp;n)</translation>
@@ -216,8 +220,8 @@
         <translation>ログ(&amp;o)</translation>
     </message>
     <message id="autopanel.button.stacks.pull">
-        <source>P&amp;ull images</source>
-        <translation>イメージを取得(&amp;u)</translation>
+        <source>P&amp;ull and deploy</source>
+        <translation>取得してデプロイ(&amp;u)</translation>
     </message>
     <message id="autopanel.button.stacks.remove">
         <source>&amp;Remove…</source>
@@ -628,8 +632,8 @@
         <translation>ジャーナルを読む</translation>
     </message>
     <message id="autopanel.key.stacks.pull">
-        <source>pull its images again</source>
-        <translation>イメージを再取得</translation>
+        <source>pull its images and deploy what moved</source>
+        <translation>イメージを取得し、変わったものをデプロイ</translation>
     </message>
     <message id="autopanel.key.stacks.remove">
         <source>remove the stack, after asking</source>
@@ -1367,6 +1371,10 @@
         <source>Definition</source>
         <translation>定義</translation>
     </message>
+    <message id="autopanel.label.stack.deploy">
+        <source>Last deploy</source>
+        <translation>直近のデプロイ</translation>
+    </message>
     <message id="autopanel.label.stack.digest">
         <source>Digest</source>
         <translation>ダイジェスト</translation>
@@ -1991,6 +1999,14 @@
         <source>Use keys: set PasswordAuthentication no in sshd's configuration and reload sshd.</source>
         <translation>鍵を使ってください。sshd の設定で PasswordAuthentication no にして sshd を再読み込みします。</translation>
     </message>
+    <message id="autopanel.notice.check.stackDeployFailed">
+        <source>Services → Stacks shows why. Correct the image and deploy again: this goes when a deploy stays.</source>
+        <translation>理由は サービス → スタック に表示されます。イメージを直してもう一度デプロイしてください。デプロイが定着すると消えます。</translation>
+    </message>
+    <message id="autopanel.notice.check.stackDeployNotPutBack">
+        <source>The stack takes no other change until this is ended. In Services → Stacks, Pull and deploy asks how: the way back again, or keep what is installed.</source>
+        <translation>終えるまで、スタックは他の変更を受け付けません。サービス → スタック の「取得してデプロイ」で、もう一度戻すか、現状のまま保持するかを選べます。</translation>
+    </message>
     <message id="autopanel.notice.check.stackPortBlocked">
         <source>Apply the stack again with its ports ticked, or allow them in System → Firewall.</source>
         <translation>ポートにチェックを入れてスタックを再適用するか、システム → ファイアウォールで許可してください。</translation>
@@ -2343,6 +2359,34 @@
         <source>%1 is applied</source>
         <translation>%1 を適用しました</translation>
     </message>
+    <message id="autopanel.notice.stacks.deployBack">
+        <source>%1 was taken back, and the images before run again: %2</source>
+        <translation>%1 を元に戻し、前のイメージが再び動いています: %2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployFailed">
+        <source>%1 is as it was, and was not deployed: %2</source>
+        <translation>%1 はそのままで、デプロイされませんでした: %2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployKept">
+        <source>%1: the units installed before the deploy are kept</source>
+        <translation>%1: デプロイ前のユニットを保持しました</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployNotBack">
+        <source>%1 was not put back: %2. Pull and deploy ends it</source>
+        <translation>%1 を元に戻せませんでした: %2。「取得してデプロイ」で終えられます</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployStayed">
+        <source>%1 is deployed: the new images run</source>
+        <translation>%1 をデプロイしました: 新しいイメージが動いています</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployUnchanged">
+        <source>%1 is as it was: no image changed</source>
+        <translation>%1 はそのままです: 変わったイメージはありません</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deploying">
+        <source>deploying %1: its images are pulled, and what changed is brought up and watched</source>
+        <translation>%1 をデプロイ中: イメージを取得し、変わったものを起動して見守ります</translation>
+    </message>
     <message id="autopanel.notice.stacks.legacy">
         <source>%1 was deployed from a template by an older AutoPanel. Remove it, then add it again as a stack.</source>
         <translation>%1 は以前の AutoPanel がテンプレートからデプロイしました。削除してから、スタックとして追加し直してください。</translation>
@@ -2358,10 +2402,6 @@
     <message id="autopanel.notice.stacks.prepareDone">
         <source>%1 is prepared and not started. Put its data in place, then apply it to start it.</source>
         <translation>%1 を準備しました(未開始)。データを配置してから、適用して開始してください。</translation>
-    </message>
-    <message id="autopanel.notice.stacks.pullDone">
-        <source>the images of %1 are pulled; a container whose image changed was restarted</source>
-        <translation>%1 のイメージを取得しました。イメージが変わったコンテナは再起動されました</translation>
     </message>
     <message id="autopanel.notice.stacks.purgeDone">
         <source>%1 removed, with its directory</source>
@@ -2506,6 +2546,10 @@
     <message id="autopanel.question.stacks.remove">
         <source>Remove %1? Its containers stop, and its units and its user %2 are deleted. Remove keeps its directory, with its data, owned by root; Remove with its directory deletes that too. The folder it was imported from is not touched.</source>
         <translation>%1 を削除しますか? コンテナは停止し、ユニットとユーザー %2 は削除されます。「削除」ではデータを含むディレクトリが root 所有で残り、「ディレクトリごと削除」ではそれも削除されます。インポート元のフォルダーには触れません。</translation>
+    </message>
+    <message id="autopanel.question.stacks.resolveDeploy">
+        <source>The last deploy of %1 was not put back: %2. Yes tries the way back to the images before it again. Keep as installed records the units on the host as they are now.</source>
+        <translation>%1 の直近のデプロイは元に戻せませんでした: %2。「はい」は前のイメージに戻すことをもう一度試みます。「現状のまま保持」はホスト上のユニットを今のまま記録します。</translation>
     </message>
     <message id="autopanel.question.stacks.stopService">
         <source>Stop %2 of %1, and every service that depends on it? They stay stopped across a boot, until they are started.</source>
@@ -2764,8 +2808,8 @@
         <translation>選択したコンテナ、またはスタックのジャーナルを読む</translation>
     </message>
     <message id="autopanel.tip.stacks.pull">
-        <source>Pull the images again</source>
-        <translation>イメージを再取得</translation>
+        <source>Pull the images again and bring up what changed; what does not come up is taken back</source>
+        <translation>イメージを再取得し、変わったものを起動します。起動しなければ前のイメージに戻します</translation>
     </message>
     <message id="autopanel.tip.stacks.remove">
         <source>Remove the selected stack</source>
@@ -2906,6 +2950,10 @@
     <message id="autopanel.title.confirm.removeTunnel">
         <source>Remove agent</source>
         <translation>エージェントを削除</translation>
+    </message>
+    <message id="autopanel.title.confirm.resolveDeploy">
+        <source>End the last deploy</source>
+        <translation>直近のデプロイを終える</translation>
     </message>
     <message id="autopanel.title.confirm.stop">
         <source>Stop</source>
@@ -3475,6 +3523,14 @@
         <source>SSH takes passwords</source>
         <translation>SSH がパスワードを受け付けます</translation>
     </message>
+    <message id="autopanel.value.check.stackDeployFailed">
+        <source>A stack's new image did not come up, and the one before runs again: %1</source>
+        <translation>スタックの新しいイメージが起動せず、前のイメージが再び動いています: %1</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployNotPutBack">
+        <source>Neither a stack's new image came up nor the one before: %1</source>
+        <translation>スタックの新しいイメージも前のイメージも起動しませんでした: %1</translation>
+    </message>
     <message id="autopanel.value.check.stackPortBlocked">
         <source>The firewall blocks ports a stack opened: %1</source>
         <translation>ファイアウォールがスタックの開いたポートをブロックしています: %1</translation>
@@ -3750,6 +3806,34 @@
     <message id="autopanel.value.stacks.changedSince">
         <source>%1 · changed since it was applied</source>
         <translation>%1 · 適用後に変更あり</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployBack">
+        <source>taken back</source>
+        <translation>差し戻し</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployFailed">
+        <source>not deployed</source>
+        <translation>未デプロイ</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployKept">
+        <source>kept</source>
+        <translation>保持</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployNotBack">
+        <source>not put back</source>
+        <translation>戻せず</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployRunning">
+        <source>deploying</source>
+        <translation>デプロイ中</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployStayed">
+        <source>stayed</source>
+        <translation>継続</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployUnchanged">
+        <source>unchanged</source>
+        <translation>変更なし</translation>
     </message>
     <message id="autopanel.value.stacks.deployed">
         <source>deployed</source>

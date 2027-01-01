@@ -192,13 +192,17 @@ func (m *Module) setDoors(ctx context.Context) {
 	}
 }
 
-// shut writes that the move holds mail, and closes its ports.
+// shut writes that the move holds mail, and closes its ports. While a deploy of
+// the stack is under way it does neither: the deploy has the stack, and mail
+// would be closed for as long as it takes.
 func (m *Module) shut(ctx context.Context, u *Update) error {
-	m.doorMu.Lock()
-	defer m.doorMu.Unlock()
-	err := m.putUpdate(ctx, u, stepCopy, "", nil)
-	m.streams(false)
-	return err
+	return m.stacks.Reserve(ctx, Stack, func() error {
+		m.doorMu.Lock()
+		defer m.doorMu.Unlock()
+		err := m.putUpdate(ctx, u, stepCopy, "", nil)
+		m.streams(false)
+		return err
+	})
 }
 
 func (m *Module) lastUpdate(ctx context.Context) (u Update, err error) {
@@ -374,6 +378,11 @@ func (m *Module) move(ctx context.Context, u Update, had []string) {
 	defer m.passMu.Unlock()
 	m.updating.Store(true)
 	why := m.try(ctx, &u, had)
+	if errors.Is(why, services.ErrDeploying) && u.Step == stepPull {
+		// Nothing was written or closed, and mail runs: nothing to put back.
+		m.endUpdate(ctx, &u, endBack, fmt.Errorf("the mail stack is being deployed; try again when that has ended: %w", why))
+		return
+	}
 	if why == nil {
 		why = m.host.Settled(ctx)
 	}

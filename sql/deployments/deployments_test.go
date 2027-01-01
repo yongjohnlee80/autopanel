@@ -474,6 +474,7 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	checkDrive(t, ctx, db)
 	checkMailBox(t, ctx, db)
 	checkDevices(t, ctx, db)
+	checkStackIDs(t, ctx, db)
 	if name, err := deployments.Runner().Revert(ctx, db, 15); err != nil {
 		t.Fatalf("reverting 000015 = %q, %v", name, err)
 	}
@@ -628,6 +629,55 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 			t.Errorf("the store accepted %s", what)
 		}
 	}
+}
+
+// checkStackIDs checks 000016, and reverts it: a stack an earlier core
+// registered is given an id of its own, no two stacks have one, and the revert
+// leaves the stacks.
+func checkStackIDs(t *testing.T, ctx context.Context, db dao.DataConn) {
+	t.Helper()
+	must := func(q string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	revert := func() {
+		t.Helper()
+		if name, err := deployments.Runner().Revert(ctx, db, 16); err != nil {
+			t.Fatalf("reverting 000016 = %q, %v", name, err)
+		}
+		if _, err := db.ExecContext(ctx, "SELECT id FROM service"); err == nil {
+			t.Fatal("service.id outlived its revert")
+		}
+	}
+	revert()
+	for _, name := range []string{"one", "two"} {
+		must("INSERT INTO service(name, template, options, state, created_at, updated_at) VALUES ('" + name + "', '', '{}', 'deployed', 0, 0)")
+	}
+	if _, err := deployments.Runner().Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	for _, rows := range []string{
+		"service a JOIN service b ON a.id <> b.id WHERE a.name = 'one' AND b.name = 'two' AND length(a.id) = 32 AND length(b.id) = 32 AND a.deploying = ''",
+	} {
+		if n, err := countRows(ctx, db, rows); err != nil || n != 1 {
+			t.Fatalf("%d rows after 000016 of %s, %v", n, rows, err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE service SET id = (SELECT id FROM service WHERE name = 'one') WHERE name = 'two'"); err == nil {
+		t.Fatal("two stacks have one id")
+	}
+	// Another table's row refers to a stack by it, and goes with the stack.
+	must("CREATE TABLE refers(stack_id TEXT REFERENCES service(id) ON DELETE CASCADE)")
+	must("INSERT INTO refers(stack_id) SELECT id FROM service WHERE name = 'one'")
+	must("DELETE FROM service WHERE name = 'one'")
+	if n, err := countRows(ctx, db, "refers"); err != nil || n != 0 {
+		t.Fatalf("%d rows that refer to a stack outlived it: %v", n, err)
+	}
+	must("DROP TABLE refers")
+	revert()
+	must("DELETE FROM service WHERE name IN ('one', 'two')")
 }
 
 // checkMailBox checks what 000014 makes the store itself keep of a join: an

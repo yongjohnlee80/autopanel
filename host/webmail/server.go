@@ -34,10 +34,11 @@ const (
 	// sessionCookie is the browser login's cookie, passed to the core unread.
 	sessionCookie = "__Host-ap_session"
 
-	maxBody  = 16 << 10 // an operation's JSON
-	maxQuery = 256      // bytes of a search
-	maxFile  = 50 << 20 // a download: the mail server's own limit for a message
-	piece    = 32 << 10 // written to the browser at once
+	maxBody  = 16 << 10  // an operation's JSON
+	maxDraft = 256 << 10 // and a draft's, which carries its text
+	maxQuery = 256       // bytes of a search
+	maxFile  = 50 << 20  // a download: the mail server's own limit for a message
+	piece    = 32 << 10  // written to the browser at once
 )
 
 // framePolicy is a message's HTML's: it can run nothing, load nothing and
@@ -48,6 +49,7 @@ const framePolicy = "sandbox allow-popups allow-popups-to-escape-sandbox; defaul
 // Limits are what a session, and all of them, may ask.
 type Limits struct {
 	Minute    int // requests a minute a session
+	Hour      int // messages sent an hour a mailbox
 	Each, All int // transfers at once, a session's and in all
 	Calls     int // operations at once in all: each may hold an answer of the mail server's
 	// Waiting are the bytes of answers that are ready and not taken yet, a
@@ -58,7 +60,7 @@ type Limits struct {
 
 // DefaultLimits are what the unit's memory carries.
 func DefaultLimits() Limits {
-	return Limits{Minute: 120, Each: 2, All: 8, Calls: 3, Waiting: 4 << 20, WaitingAll: 12 << 20, Stall: 30 * time.Second}
+	return Limits{Minute: 120, Hour: 30, Each: 2, All: 8, Calls: 3, Waiting: 4 << 20, WaitingAll: 12 << 20, Stall: 30 * time.Second}
 }
 
 // Server is the process.
@@ -75,8 +77,10 @@ type Server struct {
 	asked  map[session]int
 	moving map[session]int
 	all    int
-	held   map[session]int // the bytes of each session's answers that wait
-	heldBy int             // and of all
+	held   map[session]int        // the bytes of each session's answers that wait
+	heldBy int                    // and of all
+	sends  map[string]bool        // the mailboxes a message is being sent of
+	sent   map[string][]time.Time // and when each sent, in the last hour
 }
 
 // session is what a session is counted by: its cookie's hash, never the
@@ -85,7 +89,7 @@ type session [sha256.Size]byte
 
 // NewServer answers with the mailboxes open makes of the core's answers.
 func NewServer(core Core, open func(Answer) provider.Mailbox, limits Limits, log *slog.Logger) *Server {
-	return &Server{core: core, open: open, limits: limits, log: log, calls: make(chan struct{}, limits.Calls), now: time.Now, asked: map[session]int{}, moving: map[session]int{}, held: map[session]int{}}
+	return &Server{core: core, open: open, limits: limits, log: log, calls: make(chan struct{}, limits.Calls), now: time.Now, asked: map[session]int{}, moving: map[session]int{}, held: map[session]int{}, sends: map[string]bool{}, sent: map[string][]time.Time{}}
 }
 
 // Serve answers on l until ctx ends.
@@ -153,13 +157,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		notFound(w)
 		return
 	}
-	if op := s.operation(rest); op != nil {
+	op := s.operation(rest)
+	if op != nil || rest == "upload" {
 		if r.Method != http.MethodPost {
 			h.Set("Allow", "POST")
 			refuse(w, http.StatusMethodNotAllowed, "mail.method", "an operation is a POST")
 			return
 		}
-		s.operate(w, r, op)
+		if op == nil {
+			s.upload(w, r)
+			return
+		}
+		most := int64(maxBody)
+		if rest == "draft" {
+			most = maxDraft
+		}
+		s.operate(w, r, op, most)
 		return
 	}
 	id, what, ok := strings.Cut(strings.TrimPrefix(rest, "message/"), "/")
@@ -237,10 +250,10 @@ func (s *Server) operation(name string) operation {
 	case "message":
 		return message
 	}
-	return nil
+	return s.writing(name)
 }
 
-func (s *Server) operate(w http.ResponseWriter, r *http.Request, op operation) {
+func (s *Server) operate(w http.ResponseWriter, r *http.Request, op operation, most int64) {
 	// Who asks is known before a byte of what is asked is held. A refusal is
 	// sent at once: without this the server would first wait for the body.
 	w.Header().Set("Connection", "close")
@@ -249,7 +262,7 @@ func (s *Server) operate(w http.ResponseWriter, r *http.Request, op operation) {
 		return
 	}
 	w.Header().Del("Connection")
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, most))
 	if err != nil {
 		refuse(w, http.StatusRequestEntityTooLarge, "mail.too_large", "the request is too large")
 		return
@@ -571,6 +584,25 @@ func (s *Server) failed(w http.ResponseWriter, r *http.Request, err error) {
 		s.refused(w, Busy)
 	case errors.Is(err, errBadAsk):
 		refuse(w, http.StatusBadRequest, "mail.bad_request", "the request does not read")
+	case errors.Is(err, errBadAddress):
+		refuse(w, http.StatusUnprocessableEntity, "mail.bad_address", "an address does not read as one")
+	case errors.Is(err, provider.ErrTooMany):
+		refuse(w, http.StatusUnprocessableEntity, "mail.too_many", "a message may have 50 recipients at most")
+	case errors.Is(err, provider.ErrNoRecipient):
+		refuse(w, http.StatusUnprocessableEntity, "mail.no_recipient", "the message has nobody to go to")
+	case errors.Is(err, provider.ErrNotADraft):
+		refuse(w, http.StatusConflict, "mail.not_a_draft", "the message was sent already, or is no draft")
+	case errors.Is(err, provider.ErrNotOwnDraft):
+		refuse(w, http.StatusConflict, "mail.not_own_draft", "another program wrote this draft; save it here first")
+	case errors.Is(err, provider.ErrGone):
+		refuse(w, http.StatusGone, "mail.file_gone", "a file is not kept any more; attach it again")
+	case errors.Is(err, provider.ErrTooBig):
+		refuse(w, http.StatusRequestEntityTooLarge, "mail.too_large", "the message is too large to send")
+	case errors.Is(err, errSending):
+		s.refused(w, Busy)
+	case errors.Is(err, errSentMuch):
+		w.Header().Set("Retry-After", "600")
+		refuse(w, http.StatusTooManyRequests, "mail.sent_much", "this mailbox has sent as much as it may in an hour; try again later")
 	case errors.Is(err, provider.ErrNoMessage):
 		refuse(w, http.StatusNotFound, "mail.no_message", "no such message")
 	case errors.Is(err, provider.ErrTooLarge):

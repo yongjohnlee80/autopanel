@@ -193,11 +193,44 @@ func (f *fakeClient) ApplyStack(_ context.Context, verb, name, accept string, op
 	return nil
 }
 
-func (f *fakeClient) PullStack(_ context.Context, name, service string) error {
+func (f *fakeClient) DeployStack(_ context.Context, name, service string) (services.DeployView, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.pulls = append(f.pulls, unitName(name, service))
-	return nil
+	return services.DeployView{Name: name, ID: "d1", Outcome: services.DeployRunning}, nil
+}
+
+func (f *fakeClient) StackDeploy(_ context.Context, name, id string) (services.DeployView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.deployErr > 0 {
+		f.deployErr--
+		return services.DeployView{}, errors.New("the core does not answer")
+	}
+	if len(f.deploys) == 0 {
+		return services.DeployView{Name: name, ID: id, Outcome: services.DeployStayed}, nil
+	}
+	d := f.deploys[0]
+	if len(f.deploys) > 1 {
+		f.deploys = f.deploys[1:]
+	}
+	d.Name, d.ID = name, id
+	for i := range f.stacks {
+		if f.stacks[i].Name == name {
+			f.stacks[i].Deploy = &d
+		}
+	}
+	return d, nil
+}
+
+func (f *fakeClient) ResolveDeploy(_ context.Context, name string, keep bool) (services.DeployView, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if keep {
+		name += " keep"
+	}
+	f.resolves = append(f.resolves, name)
+	return services.DeployView{Name: strings.TrimSuffix(name, " keep"), ID: "d1", Outcome: services.DeployRunning}, nil
 }
 
 func (f *fakeClient) StackUnit(_ context.Context, action, name, service string) error {
@@ -488,7 +521,7 @@ func TestTheStacksPanel(t *testing.T) {
 	s.WaitForText(t, "web stopped")
 
 	s.Keys(t, decltest.Rune('u'))
-	s.WaitForText(t, "the images of web are pulled")
+	s.WaitForText(t, "web is deployed: the new images run")
 
 	s.Keys(t, decltest.Rune('j'), decltest.Rune('o')) // web/app's log
 	s.WaitForText(t, "web/app[812]: ready")
@@ -537,6 +570,100 @@ func TestTheStacksPanel(t *testing.T) {
 	same(t, "log asks", a.logs, []string{"web/app", "old"})
 	same(t, "removals", a.removals, []string{"old purge", "cache"})
 	same(t, "applies", a.applies, nil)
+}
+
+// TestADeploysEndIsShown: the panel is free while a deploy runs, the list and
+// the details say how it ended, and one that was not put back is asked about.
+func TestADeploysEndIsShown(t *testing.T) {
+	was := deployLook
+	deployLook = 20 * time.Millisecond
+	defer func() { deployLook = was }()
+	f := withStacks()
+	running := services.DeployView{Outcome: services.DeployRunning}
+	f.deployErr = 5 // the core starts again under it: the panel goes on watching
+	f.deploys = []services.DeployView{running, running, {Outcome: services.DeployNotBack, Why: "web failed; and the way back: no room"}}
+	s := start(t, f)
+	openStacks(t, s, "prepared, not started")
+	s.Keys(t, decltest.Rune('j'), decltest.Rune('j')) // web
+	waitFact(t, s, "Stack", "web")
+	s.Keys(t, decltest.Rune('u'))
+	s.WaitForText(t, "web was not put back: web failed")
+	s.WaitForText(t, "not put back")
+	waitFact(t, s, "Last deploy", "not put back: web failed;")
+
+	s.Keys(t, decltest.Rune('u'))
+	s.WaitForText(t, "The last deploy of web was not put back")
+	f.mu.Lock()
+	f.deploys = []services.DeployView{{Outcome: services.DeployBack, Why: "web failed"}}
+	f.mu.Unlock()
+	s.Keys(t, decltest.Rune('k')) // Keep as installed
+	s.WaitForText(t, "web was taken back, and the images before run again: web failed")
+	waitFact(t, s, "Last deploy", "taken back: web failed")
+	same(t, "pulls", f.asked().pulls, []string{"web"})
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	same(t, "resolves", f.resolves, []string{"web keep"})
+}
+
+// TestADeployThePanelLosesSightOf: when no read of a deploy is answered, the
+// panel stops watching and says why, and is free again. A deploy that is left
+// not put back can also be answered with Yes, which tries the way back again.
+func TestADeployThePanelLosesSightOf(t *testing.T) {
+	was := deployLook
+	deployLook = time.Millisecond
+	defer func() { deployLook = was }()
+	f := withStacks()
+	f.deployErr = deployFails
+	f.deploys = []services.DeployView{{Outcome: services.DeployNotBack, Why: "no room"}}
+	s := start(t, f)
+	openStacks(t, s, "prepared, not started")
+	s.Keys(t, decltest.Rune('j'), decltest.Rune('j')) // web
+	waitFact(t, s, "Stack", "web")
+	s.Keys(t, decltest.Rune('u'))
+	s.WaitForText(t, "the core does not answer")
+	f.mu.Lock()
+	left := f.deployErr
+	f.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("the panel stopped watching with %d of %d failed reads to go", left, deployFails)
+	}
+
+	s.Keys(t, decltest.Rune('u')) // answered again: it ends not put back
+	s.WaitForText(t, "web was not put back: no room")
+	waitFact(t, s, "Last deploy", "not put back: no room")
+	s.Keys(t, decltest.Rune('u'))
+	s.WaitForText(t, "The last deploy of web was not put back")
+	f.mu.Lock()
+	f.deploys = []services.DeployView{{Outcome: services.DeployBack, Why: "web failed"}}
+	f.mu.Unlock()
+	s.Keys(t, decltest.Rune('y'))
+	s.WaitForText(t, "web was taken back")
+	same(t, "pulls", f.asked().pulls, []string{"web", "web"})
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	same(t, "resolves", f.resolves, []string{"web"}) // without "keep"
+}
+
+// TestEachEndOfADeployHasItsWord: no end is told as another, and one the
+// panel does not know is told as the one that asks for a person.
+func TestEachEndOfADeployHasItsWord(t *testing.T) {
+	for _, c := range []struct {
+		d    services.DeployView
+		want string
+	}{
+		{services.DeployView{Outcome: services.DeployRunning}, "deployRunning"},
+		{services.DeployView{Outcome: services.DeployStayed}, "deployStayed"},
+		{services.DeployView{Outcome: services.DeployUnchanged}, "deployUnchanged"},
+		{services.DeployView{Outcome: services.DeployUnchanged, Why: "no such image"}, "deployFailed"},
+		{services.DeployView{Outcome: services.DeployBack}, "deployBack"},
+		{services.DeployView{Outcome: services.DeployKept}, "deployKept"},
+		{services.DeployView{Outcome: services.DeployNotBack}, "deployNotBack"},
+		{services.DeployView{Outcome: "a later one"}, "deployNotBack"},
+	} {
+		if got := deployKey(c.d); got != c.want {
+			t.Errorf("%q with why %q is told as %s, want %s", c.d.Outcome, c.d.Why, got, c.want)
+		}
+	}
 }
 
 // TestUpdateFromSource: a stack whose source changed is marked, and Update

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	goruntime "runtime"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/services"
+	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
 )
 
 func TestParsing(t *testing.T) {
@@ -582,5 +584,94 @@ func TestTheNamespacesFileIsReadAsAStrangers(t *testing.T) {
 	must(os.WriteFile(filepath.Join(dir, "libpod", "tmp", "pause.pid"), []byte("4242"+strings.Repeat("\n", pidFileMax-4)), 0o644))
 	if !namespaceUp(dir, proc, me) {
 		t.Errorf("a file of %d bytes with the number: namespaceUp = false", pidFileMax)
+	}
+}
+
+// TestATransientUnitsErrorIsItsCommands: what systemd-run prints around a
+// command's own words is left out, and an end for memory is said as one,
+// however much the command wrote before it.
+func TestATransientUnitsErrorIsItsCommands(t *testing.T) {
+	story := "Running as unit: run-u393.service; invocation ID: 42a994c7\n"
+	end := "Main processes terminated with: code=killed/status=KILL\nService runtime: 3.964s\nCPU time consumed: 3.576s\nMemory peak: 40.4M\nMemory swap peak: 0B"
+	exit := exec.Command("/bin/sh", "-c", "exit 125").Run()
+	fails := func(said string) error { return &hostcmd.Failure{Tool: "/usr/sbin/runuser", Err: exit, Said: said} }
+	for name, first := range map[string]string{"silent": "", "after many words": strings.Repeat("Copying blob sha256:0123456789\n", 40)} {
+		killed := transientError(fails(story+first+"Finished with result: oom-kill\n"+end), []string{"MemoryMax=256M", "MemorySwapMax=0"})
+		if !errors.Is(killed, ErrMemory) || !strings.Contains(killed.Error(), "256M") || strings.Contains(killed.Error(), "run-u393") {
+			t.Errorf("%s, ended for memory: %v", name, killed)
+		}
+	}
+	failed := transientError(fails(story+"Error: initializing source: manifest unknown\nFinished with result: exit-code\n"+end), nil)
+	if code, ok := hostcmd.ExitCode(failed); !ok || code != 125 || errors.Is(failed, ErrMemory) || failed.Error() != "/usr/sbin/runuser: exit status 125: Error: initializing source: manifest unknown" {
+		t.Errorf("a command's own error: %q, exit %d %v", failed, code, ok)
+	}
+	long := transientError(fails(story+"Trying to pull\n"+strings.Repeat("Copying blob\n", 60)+"Error: no space left on device\nFinished with result: exit-code\n"+end), nil)
+	if s := long.Error(); !strings.Contains(s, "Trying to pull") || !strings.HasSuffix(s, "Error: no space left on device") || len(s) > 400 {
+		t.Errorf("a long error lost its cause: %q", s)
+	}
+	if err := transientError(fails(""), nil); err.Error() != "/usr/sbin/runuser: exit status 125" {
+		t.Errorf("one with no words: %q", err)
+	}
+	if other := errors.New("no such tool"); transientError(other, nil) != other || transientError(nil, nil) != nil {
+		t.Error("an error that is no command's is changed")
+	}
+}
+
+func TestParseSeen(t *testing.T) {
+	images := map[string]string{"shop-web": "example.com/web@sha256:b", "shop-db": "example.com/db@sha256:a", "shop-gone": "example.com/x@sha256:c"}
+	ids := map[string]string{"example.com/web@sha256:b": "id-b", "example.com/db@sha256:a": "id-a", "example.com/x@sha256:c": "id-c"}
+	got := parseSeen("shop-web\tid-b\tCMD-SHELL curl -f http://127.0.0.1/ \tstarting\nshop-db\tid-old\tNONE \t\nstranger\tid-a\t\t\nError: no such container\n", images, ids)
+	want := map[string]services.Seen{"shop-web": {Asked: true, Check: true, Health: "starting"}, "shop-db": {}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("parseSeen = %+v; want %+v", got, want)
+	}
+}
+
+func TestKeptName(t *testing.T) {
+	hex := strings.Repeat("0123456789abcdef", 4)
+	got, ok := keptName("localhost:5055/app@sha256:" + hex)
+	if want := "localhost:5055/app:autopanel-kept-" + hex[:32]; !ok || got != want || !isKept(got) {
+		t.Errorf("keptName = %q, %v; want %q", got, ok, want)
+	}
+	for _, ref := range []string{"", "app:1", "@sha256:" + hex, "app@sha256:ab"} {
+		if got, ok := keptName(ref); ok {
+			t.Errorf("keptName(%q) = %q", ref, got)
+		}
+	}
+	for _, ref := range []string{"localhost:5055/app:live", "<none>:<none>", "autopanel-kept-x/app:1"} {
+		if isKept(ref) {
+			t.Errorf("%q is taken for a name of ours", ref)
+		}
+	}
+}
+
+func TestAUnitWithAStartQueued(t *testing.T) {
+	got := parseShow("Id=a.service\nActiveState=failed\nInvocationID=0f\nJob=812\n\nId=b.service\nActiveState=active\nInvocationID=1f\nJob=\n\nId=c.service\nJob=0\n")
+	if a := got["a.service"]; !a.Queued || a.Invocation != "0f" || got["b.service"].Queued || got["c.service"].Queued {
+		t.Errorf("parseShow = %+v", got)
+	}
+}
+
+// TestInstalledTakesPlainFilesOnly: the home is the stack user's, and a FIFO or
+// a link in a unit's place is neither read nor waited for.
+func TestInstalledTakesPlainFilesOnly(t *testing.T) {
+	h := &Host{root: t.TempDir()}
+	dir := filepath.Join(h.home("shop"), "units")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, put := range map[string]func(string) error{
+		"plain": func(p string) error { return os.WriteFile(p, []byte("[Unit]\n"), 0o600) },
+		"fifo":  func(p string) error { return syscall.Mkfifo(p, 0o600) },
+		"link":  func(p string) error { return os.Symlink("/etc/hostname", p) },
+		"large": func(p string) error { return os.WriteFile(p, make([]byte, unitMax+1), 0o600) },
+	} {
+		if err := put(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := h.Installed(context.Background(), "shop", []string{"units/plain", "units/fifo", "units/link", "units/large", "units/none"})
+	if err != nil || !reflect.DeepEqual(got, map[string]string{"units/plain": "[Unit]\n"}) {
+		t.Errorf("Installed = %v, %v; want the plain file alone", got, err)
 	}
 }

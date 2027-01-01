@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// A MAILBOX, READ — what the mail page's process does as one joined mailbox,
+// A MAILBOX — what the mail page's process does as one joined mailbox,
 // with the app password the core hands it for one request. It is not the core's
 // Server: it signs in as the mailbox, and can reach no other account.
 //
@@ -32,7 +32,18 @@ const (
 	MaxPeople      = 100       // addresses listed of each header
 )
 
-// Mailbox reads one mailbox. An id is one it gave before, or came from a
+// The bounds of what is written.
+const (
+	MaxUpload     = 18 << 20 // bytes of one file to attach
+	MaxDraftText  = 200 << 10
+	MaxSubject    = 998 // a header line's length
+	MaxDraftFiles = 25
+	MaxRecipients = 50       // of a message, To, Cc and Bcc together
+	MaxSend       = 25 << 20 // bytes of a message as it is sent
+	MaxChanged    = PageSize // messages one Move, Mark or Delete names
+)
+
+// Mailbox reads and writes one mailbox. An id is one it gave before, or came from a
 // browser: one that is not of the server's form, and one of another account's,
 // is ErrNoMessage.
 type Mailbox interface {
@@ -52,6 +63,50 @@ type Mailbox interface {
 	File(ctx context.Context, id string, n int) (Attachment, io.ReadCloser, error)
 	// Raw is the message as it was received, and its size.
 	Raw(ctx context.Context, id string) (size int64, _ io.ReadCloser, _ error)
+
+	// Upload keeps size bytes of a file for a draft to take, and answers the
+	// id to name there. The server lets go of one no draft took, within the
+	// hour.
+	Upload(ctx context.Context, body io.Reader, size int64) (string, error)
+	// SaveDraft makes a draft, From the mailbox's own address and no other, and
+	// answers its id. With d.Replaces that draft is removed once the new one is
+	// there; one that is no draft any more is left, and is ErrNotADraft.
+	// ErrGone when a file it names is not there any more.
+	SaveDraft(ctx context.Context, d Draft) (string, error)
+	// Send sends a draft and files it with the sent messages, as one act of the
+	// server's. ErrNotADraft when it is none: it was sent already, or never was
+	// one. ErrNotOwnDraft when it says it is from anyone but the mailbox. filed
+	// is false when it went out and is still among the drafts, as one: sent
+	// again, it would go out twice.
+	Send(ctx context.Context, id string) (filed bool, err error)
+	// Move files messages in one folder, and no other. Move, Mark and Delete pass
+	// over a message that is gone.
+	Move(ctx context.Context, ids []string, folder string) error
+	// Mark sets or clears what is not nil.
+	Mark(ctx context.Context, ids []string, seen, flagged *bool) error
+	// Delete moves messages to the trash; one that is there already is removed
+	// for good.
+	Delete(ctx context.Context, ids []string) error
+}
+
+// Draft is a message being written.
+type Draft struct {
+	Replaces    string // the draft it takes the place of; "" for a new one
+	Answers     string // the message it is a reply to; "" for none
+	To, Cc, Bcc []Person
+	Subject     string
+	Text        string
+	Files       []DraftFile
+}
+
+// DraftFile is a file of a draft: one that was uploaded, or the n-th of a
+// message in the mailbox (the draft it replaces, or one that is forwarded).
+type DraftFile struct {
+	Upload  string
+	Message string
+	N       int
+	Name    string // for an upload; a message's file keeps its own
+	Type    string
 }
 
 // Folder is one of a mailbox's folders.
@@ -116,4 +171,17 @@ var (
 	ErrNoMessage = errors.New("the mailbox has no such message")
 	// ErrTooLarge is an answer larger than a mailbox's reader takes.
 	ErrTooLarge = errors.New("the message is larger than can be shown")
+	// ErrNotADraft is a message to be sent or replaced that is no draft.
+	ErrNotADraft = errors.New("the message is not a draft, or not any more")
+	// ErrNotOwnDraft is a draft that says it is from someone else, or asks for
+	// answers to go elsewhere: another program wrote it.
+	ErrNotOwnDraft = errors.New("the draft is not from this mailbox's own address")
+	// ErrGone is a file to attach that the server no longer keeps.
+	ErrGone = errors.New("a file to attach is not kept any more")
+	// ErrNoRecipient is a draft to be sent to nobody.
+	ErrNoRecipient = errors.New("the draft has no recipient")
+	// ErrTooBig is a message larger than may be sent.
+	ErrTooBig = errors.New("the message is larger than may be sent")
+	// ErrTooMany is a message to more recipients than may be written to.
+	ErrTooMany = errors.New("the message has too many recipients")
 )

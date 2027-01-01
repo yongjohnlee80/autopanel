@@ -15,6 +15,10 @@
         <source>&amp;Up</source>
         <translation>위로(&amp;u)</translation>
     </message>
+    <message id="autopanel.button.confirm.keepUnits">
+        <source>&amp;Keep as installed</source>
+        <translation>설치된 대로 유지(&amp;k)</translation>
+    </message>
     <message id="autopanel.button.confirm.no">
         <source>&amp;No</source>
         <translation>아니요(&amp;n)</translation>
@@ -216,8 +220,8 @@
         <translation>로그(&amp;o)</translation>
     </message>
     <message id="autopanel.button.stacks.pull">
-        <source>P&amp;ull images</source>
-        <translation>이미지 가져오기(&amp;u)</translation>
+        <source>P&amp;ull and deploy</source>
+        <translation>가져와서 배포(&amp;u)</translation>
     </message>
     <message id="autopanel.button.stacks.remove">
         <source>&amp;Remove…</source>
@@ -628,8 +632,8 @@
         <translation>저널 읽기</translation>
     </message>
     <message id="autopanel.key.stacks.pull">
-        <source>pull its images again</source>
-        <translation>이미지 다시 가져오기</translation>
+        <source>pull its images and deploy what moved</source>
+        <translation>이미지를 가져와 바뀐 것을 배포</translation>
     </message>
     <message id="autopanel.key.stacks.remove">
         <source>remove the stack, after asking</source>
@@ -1367,6 +1371,10 @@
         <source>Definition</source>
         <translation>정의</translation>
     </message>
+    <message id="autopanel.label.stack.deploy">
+        <source>Last deploy</source>
+        <translation>마지막 배포</translation>
+    </message>
     <message id="autopanel.label.stack.digest">
         <source>Digest</source>
         <translation>다이제스트</translation>
@@ -1991,6 +1999,14 @@
         <source>Use keys: set PasswordAuthentication no in sshd's configuration and reload sshd.</source>
         <translation>키를 쓰세요. sshd 설정에서 PasswordAuthentication no로 하고 sshd를 다시 읽으세요.</translation>
     </message>
+    <message id="autopanel.notice.check.stackDeployFailed">
+        <source>Services → Stacks shows why. Correct the image and deploy again: this goes when a deploy stays.</source>
+        <translation>이유는 서비스 → 스택에서 볼 수 있습니다. 이미지를 고쳐 다시 배포하십시오. 배포가 유지되면 사라집니다.</translation>
+    </message>
+    <message id="autopanel.notice.check.stackDeployNotPutBack">
+        <source>The stack takes no other change until this is ended. In Services → Stacks, Pull and deploy asks how: the way back again, or keep what is installed.</source>
+        <translation>끝낼 때까지 스택은 다른 변경을 받지 않습니다. 서비스 → 스택의 가져와서 배포에서 다시 되돌릴지, 설치된 대로 둘지 고릅니다.</translation>
+    </message>
     <message id="autopanel.notice.check.stackPortBlocked">
         <source>Apply the stack again with its ports ticked, or allow them in System → Firewall.</source>
         <translation>포트를 체크하고 스택을 다시 적용하거나 시스템 → 방화벽에서 허용하세요.</translation>
@@ -2343,6 +2359,34 @@
         <source>%1 is applied</source>
         <translation>%1을(를) 적용했습니다</translation>
     </message>
+    <message id="autopanel.notice.stacks.deployBack">
+        <source>%1 was taken back, and the images before run again: %2</source>
+        <translation>%1을(를) 되돌려 이전 이미지가 다시 실행 중입니다: %2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployFailed">
+        <source>%1 is as it was, and was not deployed: %2</source>
+        <translation>%1은(는) 그대로이며 배포되지 않았습니다: %2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployKept">
+        <source>%1: the units installed before the deploy are kept</source>
+        <translation>%1: 배포 전의 유닛을 유지합니다</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployNotBack">
+        <source>%1 was not put back: %2. Pull and deploy ends it</source>
+        <translation>%1을(를) 되돌리지 못했습니다: %2. 가져와서 배포로 끝낼 수 있습니다</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployStayed">
+        <source>%1 is deployed: the new images run</source>
+        <translation>%1 배포됨: 새 이미지가 실행 중입니다</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployUnchanged">
+        <source>%1 is as it was: no image changed</source>
+        <translation>%1은(는) 그대로입니다: 바뀐 이미지가 없습니다</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deploying">
+        <source>deploying %1: its images are pulled, and what changed is brought up and watched</source>
+        <translation>%1 배포 중: 이미지를 가져와 바뀐 것을 올리고 지켜봅니다</translation>
+    </message>
     <message id="autopanel.notice.stacks.legacy">
         <source>%1 was deployed from a template by an older AutoPanel. Remove it, then add it again as a stack.</source>
         <translation>%1은(는) 이전 AutoPanel이 템플릿으로 배포했습니다. 제거한 뒤 스택으로 다시 추가하세요.</translation>
@@ -2358,10 +2402,6 @@
     <message id="autopanel.notice.stacks.prepareDone">
         <source>%1 is prepared and not started. Put its data in place, then apply it to start it.</source>
         <translation>%1을(를) 준비했고 시작하지 않았습니다. 데이터를 넣은 뒤 적용하여 시작하세요.</translation>
-    </message>
-    <message id="autopanel.notice.stacks.pullDone">
-        <source>the images of %1 are pulled; a container whose image changed was restarted</source>
-        <translation>%1의 이미지를 가져왔습니다. 이미지가 바뀐 컨테이너는 재시작되었습니다</translation>
     </message>
     <message id="autopanel.notice.stacks.purgeDone">
         <source>%1 removed, with its directory</source>
@@ -2506,6 +2546,10 @@
     <message id="autopanel.question.stacks.remove">
         <source>Remove %1? Its containers stop, and its units and its user %2 are deleted. Remove keeps its directory, with its data, owned by root; Remove with its directory deletes that too. The folder it was imported from is not touched.</source>
         <translation>%1을(를) 제거할까요? 컨테이너가 중지되고, 유닛과 사용자 %2이(가) 삭제됩니다. 제거는 데이터가 든 디렉터리를 root 소유로 남기고, 디렉터리까지 제거는 그것도 삭제합니다. 가져온 원본 폴더는 건드리지 않습니다.</translation>
+    </message>
+    <message id="autopanel.question.stacks.resolveDeploy">
+        <source>The last deploy of %1 was not put back: %2. Yes tries the way back to the images before it again. Keep as installed records the units on the host as they are now.</source>
+        <translation>%1의 마지막 배포를 되돌리지 못했습니다: %2. 예는 이전 이미지로 되돌리기를 다시 시도합니다. 설치된 대로 유지는 호스트의 유닛을 지금 그대로 기록합니다.</translation>
     </message>
     <message id="autopanel.question.stacks.stopService">
         <source>Stop %2 of %1, and every service that depends on it? They stay stopped across a boot, until they are started.</source>
@@ -2764,8 +2808,8 @@
         <translation>선택한 컨테이너 또는 스택의 저널을 읽습니다</translation>
     </message>
     <message id="autopanel.tip.stacks.pull">
-        <source>Pull the images again</source>
-        <translation>이미지를 다시 가져옵니다</translation>
+        <source>Pull the images again and bring up what changed; what does not come up is taken back</source>
+        <translation>이미지를 다시 가져와 바뀐 것을 올리고, 올라오지 않으면 이전 이미지로 되돌립니다</translation>
     </message>
     <message id="autopanel.tip.stacks.remove">
         <source>Remove the selected stack</source>
@@ -2906,6 +2950,10 @@
     <message id="autopanel.title.confirm.removeTunnel">
         <source>Remove agent</source>
         <translation>에이전트 제거</translation>
+    </message>
+    <message id="autopanel.title.confirm.resolveDeploy">
+        <source>End the last deploy</source>
+        <translation>마지막 배포 끝내기</translation>
     </message>
     <message id="autopanel.title.confirm.stop">
         <source>Stop</source>
@@ -3475,6 +3523,14 @@
         <source>SSH takes passwords</source>
         <translation>SSH가 비밀번호를 받습니다</translation>
     </message>
+    <message id="autopanel.value.check.stackDeployFailed">
+        <source>A stack's new image did not come up, and the one before runs again: %1</source>
+        <translation>스택의 새 이미지가 올라오지 않아 이전 이미지가 다시 실행 중입니다: %1</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployNotPutBack">
+        <source>Neither a stack's new image came up nor the one before: %1</source>
+        <translation>스택의 새 이미지도 이전 이미지도 올라오지 않았습니다: %1</translation>
+    </message>
     <message id="autopanel.value.check.stackPortBlocked">
         <source>The firewall blocks ports a stack opened: %1</source>
         <translation>방화벽이 스택이 연 포트를 막고 있습니다: %1</translation>
@@ -3750,6 +3806,34 @@
     <message id="autopanel.value.stacks.changedSince">
         <source>%1 · changed since it was applied</source>
         <translation>%1 · 적용 후 변경됨</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployBack">
+        <source>taken back</source>
+        <translation>되돌림</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployFailed">
+        <source>not deployed</source>
+        <translation>배포 안 됨</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployKept">
+        <source>kept</source>
+        <translation>유지함</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployNotBack">
+        <source>not put back</source>
+        <translation>못 되돌림</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployRunning">
+        <source>deploying</source>
+        <translation>배포 중</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployStayed">
+        <source>stayed</source>
+        <translation>유지됨</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployUnchanged">
+        <source>unchanged</source>
+        <translation>변경 없음</translation>
     </message>
     <message id="autopanel.value.stacks.deployed">
         <source>deployed</source>

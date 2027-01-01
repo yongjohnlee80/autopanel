@@ -15,8 +15,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/yongjohnlee80/autopanel/core/mail/provider"
+	"net"
+	"sync/atomic"
 )
 
 // fakeMailbox answers each method with what a test gives it, and keeps what
@@ -149,9 +152,11 @@ func TestTheMailboxsSecretFollowsNoRedirect(t *testing.T) {
 	}
 }
 
-// TestAStalwartMailboxIsRead reads a mailbox of a real Stalwart with an app
-// password made for webmail: see TestStalwartConforms for its environment.
-func TestAStalwartMailboxIsRead(t *testing.T) {
+// liveMailboxes opens mailboxes of a real Stalwart, each with an app password
+// made for webmail, and a way to put a message in: see TestStalwartConforms for
+// its environment. more are the keywords it is put in with.
+func liveMailboxes(t *testing.T) (open func(local string) (box provider.Mailbox, put func(msg string, more ...string) string)) {
+	t.Helper()
 	base, keyFile := os.Getenv("AUTOPANEL_TEST_STALWART"), os.Getenv("AUTOPANEL_TEST_STALWART_KEY")
 	if base == "" || keyFile == "" {
 		t.Skip("needs a throwaway Stalwart: AUTOPANEL_TEST_STALWART and AUTOPANEL_TEST_STALWART_KEY")
@@ -167,7 +172,7 @@ func TestAStalwartMailboxIsRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = srv.RemoveDomain(context.Background(), d.ID) })
-	open := func(local string) (box provider.Mailbox, put func(msg string) string) {
+	return func(local string) (box provider.Mailbox, put func(msg string, more ...string) string) {
 		id, err := srv.AddAccount(ctx, provider.NewAccount{Local: local, DomainID: d.ID, Quota: 1 << 30, AppPasswords: 5})
 		if err != nil {
 			t.Fatal(err)
@@ -185,7 +190,11 @@ func TestAStalwartMailboxIsRead(t *testing.T) {
 		}
 		c := NewClient(base, Basic(user, own))
 		box = Product{}.Mailbox(base, id, user, scoped)
-		return box, func(msg string) string {
+		return box, func(msg string, more ...string) string {
+			keywords := map[string]bool{}
+			for _, k := range more {
+				keywords[k] = true
+			}
 			fs, err := box.Folders(ctx)
 			i := slices.IndexFunc(fs, func(f provider.Folder) bool { return f.Role == "inbox" })
 			if err != nil || i < 0 {
@@ -200,12 +209,18 @@ func TestAStalwartMailboxIsRead(t *testing.T) {
 				NotCreated map[string]any
 			}
 			if err := c.callUsing(ctx, mailUsing, "Email/import", map[string]any{"accountId": id, "emails": map[string]any{"m": map[string]any{
-				"blobId": blob, "mailboxIds": map[string]bool{fs[i].ID: true}}}}, &got); err != nil || got.Created["m"].ID == "" {
+				"blobId": blob, "mailboxIds": map[string]bool{fs[i].ID: true}, "keywords": keywords}}}, &got); err != nil || got.Created["m"].ID == "" {
 				t.Fatalf("putting a message in: %+v, %v", got, err)
 			}
 			return got.Created["m"].ID
 		}
 	}
+}
+
+// TestAStalwartMailboxIsRead: folders, a list, a search, and messages of each
+// shape, on a real server.
+func TestAStalwartMailboxIsRead(t *testing.T) {
+	open, ctx := liveMailboxes(t), context.Background()
 	box, put := open("ana")
 	other, putOther := open("ben")
 
@@ -432,3 +447,299 @@ func TestAPageOfCrowdsIsNotKeptWhole(t *testing.T) {
 		t.Errorf("%d MiB were live while the page was read", grown>>20)
 	}
 }
+
+// TestAStalwartMailboxIsWritten: a draft made, replaced and sent on a real
+// server, and what its recipient gets; what may not be sent; and messages
+// filed, marked and removed.
+func TestAStalwartMailboxIsWritten(t *testing.T) {
+	open, ctx := liveMailboxes(t), context.Background()
+	const at = "@mailbox-test.example.net"
+	ana, put := open("ana")
+	ben, _ := open("ben")
+	eve, _ := open("eve")
+	folder := func(m provider.Mailbox, role string) string {
+		t.Helper()
+		fs, err := m.Folders(ctx)
+		i := slices.IndexFunc(fs, func(f provider.Folder) bool { return f.Role == role })
+		if err != nil || i < 0 {
+			t.Fatalf("no %s among %+v, %v", role, fs, err)
+		}
+		return fs[i].ID
+	}
+	all := func(m provider.Mailbox, id string) string {
+		t.Helper()
+		_, b, err := m.Raw(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer b.Close()
+		raw, err := io.ReadAll(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+
+	asked := put("From: Ben <ben" + at + ">\nTo: ana" + at + "\nSubject: Lunch?\nMessage-ID: <second@example.org>\nReferences: <first@example.org>\nMIME-Version: 1.0\n" +
+		"Content-Type: text/plain\n\nAt one?\n")
+	bytes := strings.Repeat("a file\x00\xff", 1<<16)
+	up, err := ana.Upload(ctx, strings.NewReader(bytes), int64(len(bytes)))
+	if err != nil {
+		t.Fatalf("an upload: %v", err)
+	}
+	d := provider.Draft{Answers: asked, To: []provider.Person{{Name: "Ben, \"B\"", Address: "ben" + at}}, Bcc: []provider.Person{{Address: "eve" + at}},
+		Subject: "Re: Lunch? Grüße", Text: "Yes.\n.\nFrom here.\n", Files: []provider.DraftFile{{Upload: up, Name: "naïve.bin", Type: "application/octet-stream"}}}
+	first, err := ana.SaveDraft(ctx, d)
+	if err != nil {
+		t.Fatalf("a draft: %v", err)
+	}
+	d.Replaces, d.Text, d.Files = first, d.Text+"Ana\n", []provider.DraftFile{{Message: first, N: 0}}
+	second, err := ana.SaveDraft(ctx, d)
+	if err != nil || second == first {
+		t.Fatalf("the draft saved again: %q, %v", second, err)
+	}
+	if _, err := ana.Message(ctx, first); !errors.Is(err, provider.ErrNoMessage) {
+		t.Errorf("the draft it replaced: %v; want it gone", err)
+	}
+	if m, err := ana.Message(ctx, second); err != nil || !m.Draft || len(m.Folders) != 1 || m.Folders[0] != folder(ana, "drafts") || len(m.Files) != 1 || m.Files[0].Name != "naïve.bin" ||
+		len(m.From) != 1 || m.From[0].Address != "ana"+at || len(m.Bcc) != 1 {
+		t.Fatalf("the draft: %+v, %v", m, err)
+	}
+	if filed, err := ana.Send(ctx, second); err != nil || !filed {
+		t.Fatalf("sending: filed %v, %v", filed, err)
+	}
+	if _, err := ana.Send(ctx, second); !errors.Is(err, provider.ErrNotADraft) {
+		t.Errorf("sending it again: %v; want ErrNotADraft", err)
+	}
+	if m, err := ana.Message(ctx, second); err != nil || m.Draft || len(m.Folders) != 1 || m.Folders[0] != folder(ana, "sent") {
+		t.Errorf("after it is sent: %+v, %v; want it with the sent ones", m, err)
+	}
+	arrived := func(m provider.Mailbox, who string) string {
+		t.Helper()
+		for range 60 {
+			p, err := m.List(ctx, folder(m, "inbox"), "", 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(p.Messages) > 1 {
+				t.Fatalf("%s got %d messages for one", who, len(p.Messages))
+			}
+			if len(p.Messages) == 1 {
+				return p.Messages[0].ID
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		t.Fatalf("nothing arrived for %s", who)
+		return ""
+	}
+	id := arrived(ben, "ben")
+	m, err := ben.Message(ctx, id)
+	if err != nil || m.Subject != d.Subject || strings.TrimSpace(strings.ReplaceAll(m.Text, "\r", "")) != strings.TrimSpace(d.Text) || m.From[0].Address != "ana"+at || m.To[0] != d.To[0] || len(m.Files) != 1 {
+		t.Errorf("what ben got: %+v, %v", m, err)
+	}
+	_, b, err := ben.File(ctx, id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := io.ReadAll(b); string(got) != bytes {
+		t.Errorf("the file came as %d bytes of %d", len(got), len(bytes))
+	}
+	_ = b.Close()
+	raw := all(ben, id)
+	head, _, _ := strings.Cut(raw, "\r\n\r\n")
+	if low := strings.ToLower(head); strings.Contains(low, "bcc:") || strings.Contains(low, "eve") {
+		t.Errorf("ben is told of the hidden recipient:\n%s", head)
+	}
+	if !strings.Contains(head, "In-Reply-To: <second@example.org>") || !strings.Contains(head, "<first@example.org>") {
+		t.Errorf("it answers no message:\n%s", head)
+	}
+	if e, err := eve.Message(ctx, arrived(eve, "eve")); err != nil || e.Subject != d.Subject {
+		t.Errorf("the hidden recipient got %+v, %v", e, err)
+	}
+
+	// What may not be sent.
+	forged := "To: ben" + at + "\nSubject: x\nMIME-Version: 1.0\nContent-Type: text/plain\n\nx\n"
+	for what, c := range map[string]struct {
+		msg  string
+		want error
+	}{
+		"from someone else":      {"From: boss@example.org\n" + forged, provider.ErrNotOwnDraft},
+		"from two":               {"From: ana" + at + ", boss@example.org\n" + forged, provider.ErrNotOwnDraft},
+		"with another sender":    {"From: ana" + at + "\nSender: boss@example.org\n" + forged, provider.ErrNotOwnDraft},
+		"with answers elsewhere": {"From: ana" + at + "\nReply-To: boss@example.org\n" + forged, provider.ErrNotOwnDraft},
+		"to nobody":              {"From: ana" + at + "\nSubject: x\nMIME-Version: 1.0\nContent-Type: text/plain\n\nx\n", provider.ErrNoRecipient},
+	} {
+		if _, err := ana.Send(ctx, put(c.msg, "$draft")); !errors.Is(err, c.want) {
+			t.Errorf("a draft %s: %v; want %v", what, err, c.want)
+		}
+	}
+	if _, err := ana.Send(ctx, asked); !errors.Is(err, provider.ErrNotADraft) {
+		t.Errorf("a message that is no draft: %v", err)
+	}
+	if _, err := ana.SaveDraft(ctx, provider.Draft{Replaces: asked}); !errors.Is(err, provider.ErrNotADraft) {
+		t.Errorf("a draft in the place of a message: %v", err)
+	}
+	if _, err := ana.Message(ctx, asked); err != nil {
+		t.Errorf("that message is gone: %v", err)
+	}
+	if _, err := ana.SaveDraft(ctx, provider.Draft{Files: []provider.DraftFile{{Upload: "nosuchblob", Name: "x"}}}); !errors.Is(err, provider.ErrGone) {
+		t.Errorf("a file that is not kept: %v; want ErrGone", err)
+	}
+	if _, err := ana.SaveDraft(ctx, provider.Draft{Files: []provider.DraftFile{{Message: id}}}); err == nil {
+		t.Error("a file of another mailbox's message was taken")
+	}
+
+	// Filed, marked, removed.
+	yes, no := true, false
+	if err := ana.Mark(ctx, []string{asked}, &yes, &yes); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := ana.Message(ctx, asked); !m.Seen || !m.Flagged {
+		t.Errorf("marked: %+v", m.Head)
+	}
+	if err := ana.Mark(ctx, []string{asked}, &no, nil); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := ana.Message(ctx, asked); m.Seen || !m.Flagged {
+		t.Errorf("unread again: %+v", m.Head)
+	}
+	if err := ana.Move(ctx, []string{asked}, folder(ana, "junk")); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := ana.Message(ctx, asked); len(m.Folders) != 1 || m.Folders[0] != folder(ana, "junk") {
+		t.Errorf("moved: %v", m.Folders)
+	}
+	if err := ana.Mark(ctx, []string{first, asked}, &yes, nil); err != nil { // first is long gone
+		t.Errorf("marking one that is gone, and one that is there: %v", err)
+	}
+	if m, _ := ana.Message(ctx, asked); !m.Seen {
+		t.Error("the one that is there is not marked")
+	}
+	if err := ana.Move(ctx, []string{asked}, "zzzz"); err == nil {
+		t.Error("moved to a folder that is not there")
+	}
+	for i := range 2 {
+		if err := ana.Delete(ctx, []string{asked}); err != nil {
+			t.Fatal(err)
+		}
+		m, err := ana.Message(ctx, asked)
+		if i == 0 && (err != nil || len(m.Folders) != 1 || m.Folders[0] != folder(ana, "trash")) {
+			t.Errorf("deleted once: %v, %v; want it in the trash", m.Folders, err)
+		}
+		if i == 1 && !errors.Is(err, provider.ErrNoMessage) {
+			t.Errorf("deleted from the trash: %v; want it gone", err)
+		}
+	}
+}
+
+// TestASentMessageIsADraftNoMore: the message went out and could not be filed.
+// The draft's mark is taken off by itself, and when that fails too it is said:
+// sent once more, it would go out twice.
+func TestASentMessageIsADraftNoMore(t *testing.T) {
+	refuse := map[string]any{"notUpdated": map[string]any{"d": map[string]any{"type": "overQuota"}}}
+	for name, c := range map[string]struct {
+		then      []any // what follows the submission's answer
+		mark      any   // the answer when the mark alone is taken off
+		filed     bool
+		markAsked bool
+	}{
+		"filed":                 {[]any{[]any{"Email/set", map[string]any{"updated": map[string]any{"d": nil}}, "c"}}, nil, true, false},
+		"refused, then marked":  {[]any{[]any{"Email/set", refuse, "c"}}, map[string]any{}, true, true},
+		"no answer, marked":     {nil, map[string]any{}, true, true},
+		"an error, marked":      {[]any{[]any{"error", map[string]any{"type": "serverFail"}, "c"}}, map[string]any{}, true, true},
+		"refused, and not even": {[]any{[]any{"Email/set", refuse, "c"}}, refuse, false, true},
+	} {
+		asked := false
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var q struct{ MethodCalls [][3]json.RawMessage }
+			_ = json.NewDecoder(r.Body).Decode(&q)
+			var method string
+			_ = json.Unmarshal(q.MethodCalls[0][0], &method)
+			answer, then := any(nil), []any(nil)
+			switch method {
+			case "Email/get":
+				answer = map[string]any{"list": []any{map[string]any{"id": "d", "keywords": map[string]bool{"$draft": true}, "from": []any{map[string]any{"email": "ana@example.net"}}, "to": []any{map[string]any{"email": "b@example.org"}}}}}
+			case "Identity/get":
+				answer = map[string]any{"list": []any{map[string]any{"id": "i", "email": "ana@example.net"}}}
+			case "Mailbox/get":
+				answer = map[string]any{"list": []any{map[string]any{"id": "s", "role": "sent"}}}
+			case "EmailSubmission/set":
+				answer, then = map[string]any{"created": map[string]any{"s": map[string]any{"id": "x"}}}, c.then
+			case "Email/set":
+				answer, asked = c.mark, true
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": append([]any{[]any{method, answer, "c"}}, then...)})
+		}))
+		filed, err := (Product{}).Mailbox(ts.URL, "acc", "ana@example.net", "s").Send(context.Background(), "d")
+		ts.Close()
+		if err != nil || filed != c.filed || asked != c.markAsked {
+			t.Errorf("%s: filed %v, the mark asked %v, %v; want %v, %v", name, filed, asked, err, c.filed, c.markAsked)
+		}
+	}
+}
+
+// TestWhatAStrangerNamedIsPlain: a forwarded file's name and type go into a
+// message of this mailbox's.
+func TestWhatAStrangerNamedIsPlain(t *testing.T) {
+	for in, want := range map[string]string{"a.pdf": "a.pdf", "a\r\nBcc: x.pdf": "aBcc: x.pdf", "\x00\n": "attachment", "": "attachment", "ü\u2028b": "üb"} {
+		if got := plainName(in); got != want {
+			t.Errorf("plainName(%q) = %q; want %q", in, got, want)
+		}
+	}
+	if n := plainName(strings.Repeat("é", 300)); len(n) > 200 || !utf8.ValidString(n) {
+		t.Errorf("a long name: %d bytes", len(n))
+	}
+	for in, want := range map[string]string{"image/png": "image/png", "text/plain; charset=x": "application/octet-stream", "a/b\r\nX: y": "application/octet-stream", "": "application/octet-stream"} {
+		if got := plainType(in); got != want {
+			t.Errorf("plainType(%q) = %q; want %q", in, got, want)
+		}
+	}
+	for id, ok := range map[string]bool{"a.b@c": true, "a b@c": false, "a>\r\nBcc: x": false, "<a@b>": false, "": false} {
+		if messageID.MatchString(id) != ok {
+			t.Errorf("a message id %q: %v", id, !ok)
+		}
+	}
+}
+
+// TestAMailboxsConnectionsHoldLittle: what the kernel keeps of a connection is
+// the process's memory. Against a server that takes nothing, a file going up
+// stops after about what the two ends may hold, and not after some megabytes.
+func TestAMailboxsConnectionsHoldLittle(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	taken := make(chan net.Conn, 1)
+	go func() {
+		if c, err := l.Accept(); err == nil {
+			_ = c.(*net.TCPConn).SetReadBuffer(64 << 10)
+			taken <- c // and nothing is read
+		}
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	var given atomic.Int64
+	ended := make(chan error, 1)
+	go func() {
+		_, err := Product{}.Mailbox("http://"+l.Addr().String(), "acc", "ana@example.net", "app_secret").Upload(ctx, readFunc(func(p []byte) (int, error) {
+			given.Add(int64(len(p)))
+			return len(p), nil
+		}), provider.MaxUpload)
+		ended <- err
+	}()
+	defer (<-taken).Close()
+	for was := int64(-1); was != given.Load(); time.Sleep(300 * time.Millisecond) {
+		was = given.Load()
+	}
+	if n := given.Load(); n == 0 || n > 2<<20 {
+		t.Errorf("%d KiB were taken of a file that went nowhere", n>>10)
+	}
+	cancel()
+	if err := <-ended; err == nil {
+		t.Error("it went up")
+	}
+}
+
+type readFunc func(p []byte) (int, error)
+
+func (f readFunc) Read(p []byte) (int, error) { return f(p) }

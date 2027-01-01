@@ -1,8 +1,43 @@
-# The gate's limits
+# Limits
 
-What the gate may spend on HTTP and HTTPS, and why its memory limit is what it is. The gate is the
-one process every site, mail port, forward and tunnel passes through, so nothing it holds may grow
-with the load.
+What each of AutoPanel's processes may hold in memory, and what the gate may spend on HTTP and
+HTTPS. The gate is the one process every site, mail port, forward and tunnel passes through, so
+nothing it holds may grow with the load.
+
+## Every process has a budget
+
+**Decided:** one table (`internal/budget`) says for each process, the short-lived ones too, where
+the kernel ends it, what Go's runtime keeps to, and what it may hold beside that. A test holds every
+unit in `deploy/` to its row, and the units the code starts take their limits from it. So a limit
+and its reason change together or not at all.
+
+| Process | Ended at | Go's part | Where the figure is from |
+| --- | --- | --- | --- |
+| the core | 128 MiB | 50 MiB | measured with the commands it runs |
+| the gate | 464 MiB, slowed at 420 | 180 MiB | arithmetic, below |
+| the sites' serving process | 24 MiB, slowed at 20 | 12 MiB | not measured under a load yet |
+| the drive's process | 192 MiB | 160 MiB | measured with every place taken |
+| the mail page's process | 64 MiB | 40 MiB | measured with the largest messages opened twelve at a time, drafts saved, and every transfer's place taken by a slow one: 45 MiB |
+| the tunnel agent, on its own machine | 64 MiB | 48 MiB | not measured under a load yet |
+| a try of a bucket | 128 MiB | 96 MiB | not measured yet |
+| a site's build | 768 MiB, its container 512 MB | | the container's limit |
+| an image pulled for a stack | 256 MiB | | an image of 1.2 GB pulls in 96 MiB, and not in 64 |
+| a stack user's namespace made | 64 MiB | | measured: 10 MiB |
+| a firewall change | 128 MiB | | measured with dry runs: 10 MiB |
+
+- **None may swap.** A process that needs more than its ceiling is ended, and says so, rather than
+  slowing the host for everyone.
+- **A pull is bounded for the host's sake.** Most of what it can hold is the page cache of what it
+  unpacks, which the kernel takes back under a ceiling: without one, that image held 1.1 GiB.
+  One that is ended for memory says so, and the limit it met.
+- **A command the core runs that meets the core's ceiling is ended alone** (`OOMPolicy=continue`).
+  systemd's default would stop the core for it, with every session in it.
+- **A stack's service has its own definition's limit,** or none. That is the administrator's to set.
+- **Go's part leaves room for the rest:** the heap's limit and what is held beside it fit where the
+  kernel begins to act, and what was measured fits with an eighth to spare.
+
+**In the code:** `internal/budget`, `deploy/*.service`; `TestEveryUnitIsItsRows`,
+`TestEveryBudgetAddsUp`.
 
 ## Every part is bounded, and the unit's limit is their sum
 

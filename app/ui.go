@@ -362,8 +362,19 @@ func (u uiClient) ApplyStack(ctx context.Context, verb, name, accept string, ope
 	return u.call(ctx, "services."+verb, services.Accept{Name: name, Accept: accept, Open: open, Origin: o}, nil)
 }
 
-func (u uiClient) PullStack(ctx context.Context, name, service string) error {
-	return u.call(ctx, "services.pull", services.Ref{Name: name, Service: service}, nil)
+func (u uiClient) DeployStack(ctx context.Context, name, service string) (services.DeployView, error) {
+	var d services.DeployView
+	return d, u.call(ctx, "services.deploy", services.DeployAsk{Ref: services.Ref{Name: name, Service: service}}, &d)
+}
+
+func (u uiClient) StackDeploy(ctx context.Context, name, id string) (services.DeployView, error) {
+	var d services.DeployView
+	return d, u.call(ctx, "services.deploy.get", services.DeployOf{Name: name, ID: id}, &d)
+}
+
+func (u uiClient) ResolveDeploy(ctx context.Context, name string, keep bool) (services.DeployView, error) {
+	var d services.DeployView
+	return d, u.call(ctx, "services.deploy.resolve", services.ResolveAsk{Name: name, Keep: keep}, &d)
 }
 
 func (u uiClient) StackUnit(ctx context.Context, action, name, service string) error {

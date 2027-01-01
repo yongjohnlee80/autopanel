@@ -222,7 +222,7 @@ func TestChangesRunOutsideTheSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "/usr/bin/systemd-run --wait --pipe --collect --quiet --service-type=exec --setenv=LC_ALL=C " +
-		"--description=AutoPanel: a firewall change -- /usr/sbin/ufw allow proto tcp from any to any port 993"
+		"--description=AutoPanel: a firewall change --property=MemoryMax=128M --property=MemorySwapMax=0 -- /usr/sbin/ufw allow proto tcp from any to any port 993"
 	if !reflect.DeepEqual(fake.calls, []string{want}) {
 		t.Fatalf("calls = %q", fake.calls)
 	}
@@ -281,7 +281,7 @@ func TestTheUndoTimer(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "/usr/bin/systemd-run --unit=autopanel-firewall-undo --on-active=120s --timer-property=AccuracySec=1s --collect " +
-		"--setenv=LC_ALL=C --description=AutoPanel: turn off a firewall enable nobody confirmed " +
+		"--setenv=LC_ALL=C --description=AutoPanel: turn off a firewall enable nobody confirmed --property=MemoryMax=128M --property=MemorySwapMax=0 " +
 		"--property=ExecStartPost=/usr/sbin/ufw default allow incoming -- /usr/sbin/ufw disable"
 	if got := fake.calls[len(fake.calls)-1]; got != want {
 		t.Fatalf("arm = %q", got)

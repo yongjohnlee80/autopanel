@@ -245,7 +245,7 @@ row: a container's row on that service, a stack's row on the whole stack.
 | Stop | `x` | stop it, after asking; it stays stopped across a reboot |
 | Restart | `e` | restart it |
 | Logs | `o` | its newest log lines |
-| Pull images | `u` | pull its images again, and restart what changed |
+| Pull and deploy | `u` | pull its images again, bring up what changed, and take it back if it does not come up |
 | Update from source | `s` | review its folder as it is now; confirmed, it is copied over the definition and applied |
 | Remove… | `r` | remove the stack, after asking: keep its directory and data, as root's, or delete them |
 
@@ -334,7 +334,7 @@ server can read it (use `environment` for a secret: it reaches the container thr
   server publishes, another stack's published ports included.
 - No way for a container to gain a privilege.
 - Each image runs by the digest its pull resolved. A restart or a reboot cannot change the image;
-  only `services.pull` (`u`) asks the registry again.
+  only a deploy (`u`, `services.deploy`) asks the registry again.
 - A service you stop stays stopped across a reboot, with the services that depend on it, until
   you start it.
 
