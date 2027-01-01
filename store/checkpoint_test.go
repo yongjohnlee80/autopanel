@@ -326,7 +326,7 @@ func TestARestoreThatFailsPartWayLeavesTheStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := contents(t, admin, schema)
-	if err := restore(ctx, cfg, dir, "SELECT 1/0;\n"); err == nil || !strings.Contains(err.Error(), "division by zero") {
+	if err := restore(ctx, cfg, dir, identity(t, cfg), "SELECT 1/0;\n"); err == nil || !strings.Contains(err.Error(), "division by zero") {
 		t.Fatalf("the restore = %v; want it to fail at its last line", err)
 	}
 	if !maps.Equal(before, contents(t, admin, schema)) {
@@ -335,7 +335,7 @@ func TestARestoreThatFailsPartWayLeavesTheStore(t *testing.T) {
 	if err := RestoreCheckpoint(ctx, cfg, dir, identity(t, cfg)); err != nil {
 		t.Errorf("run again: %v", err)
 	}
-	if left, _ := os.ReadDir(dir); len(left) != 1 {
+	if left, _ := os.ReadDir(dir); len(left) != 2 { // the dump, and which store it is of
 		t.Errorf("it left %v beside the checkpoint", left)
 	}
 }
@@ -468,5 +468,95 @@ func TestACheckpointIsPutBackOverItsOwnStoreAlone(t *testing.T) {
 	}
 	if a, b := identity(t, Config{Engine: dao.DialectSQLite, Path: "/a/autopanel.db"}), identity(t, Config{Engine: dao.DialectSQLite, Path: "/b/autopanel.db"}); a == b {
 		t.Errorf("two files are both %q", a)
+	}
+}
+
+// TestTheConnectionThatWritesIsAsked: one DSN can lead two connections to two
+// servers, as when the first has failed over between them. What the earlier
+// connection said does not hold for the one that drops the tables.
+func TestTheConnectionThatWritesIsAsked(t *testing.T) {
+	dsn, admin, schema := ownSchemaDSN(t)
+	ctx := context.Background()
+	cfg := Config{Engine: dao.DialectPostgres, DSN: dsn}
+	s, err := Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	dir, id := t.TempDir(), identity(t, cfg)
+	if err := Checkpoint(ctx, cfg, dir); err != nil {
+		t.Fatal(err)
+	}
+	before := contents(t, admin, schema)
+	// As the check before it would have passed for another server.
+	if err := restore(ctx, cfg, dir, id+"1", ""); !errors.Is(err, ErrAnotherStore) {
+		t.Errorf("the restore on another store's connection: %v", err)
+	}
+	if after := contents(t, admin, schema); !maps.Equal(before, after) {
+		t.Error("another store was written to")
+	}
+
+	// What is kept says which store it is of, by the connection that gave it.
+	of := filepath.Join(dir, identityFile)
+	if b, err := os.ReadFile(of); err != nil || string(b) != id {
+		t.Errorf("kept as %q, %v; want %q", b, err, id)
+	}
+	for what, want := range map[string]error{id + "1": ErrAnotherStore, "": nil, id: nil} {
+		if err := os.WriteFile(of, []byte(what), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := RestoreCheckpoint(ctx, cfg, dir, id); !errors.Is(err, want) {
+			t.Errorf("kept as %q: %v; want %v", what, err, want)
+		}
+	}
+	_ = os.Remove(of)
+	if err := RestoreCheckpoint(ctx, cfg, dir, id); err != nil {
+		t.Errorf("kept by an AutoPanel that did not say: %v", err)
+	}
+}
+
+// TestADumpComesFromTheStoreThatWasAsked: pg_dump is led to a database that
+// has the same schema and the same tables, and gives nothing.
+func TestADumpComesFromTheStoreThatWasAsked(t *testing.T) {
+	dsn, admin, _ := ownSchemaDSN(t)
+	ctx := context.Background()
+	drop := func() { _, _ = admin.ExecContext(ctx, `DROP DATABASE IF EXISTS way_back_other WITH (FORCE)`) }
+	drop()
+	if _, err := admin.ExecContext(ctx, `CREATE DATABASE way_back_other`); err != nil {
+		t.Skip(err) // this test's user makes no databases
+	}
+	t.Cleanup(drop)
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/way_back_other"
+	other := Config{Engine: dao.DialectPostgres, DSN: u.String()}
+	there, err := postgres.OpenNamed(ctx, "other", other.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = there.ExecContext(ctx, `CREATE SCHEMA "Way back"`)
+	_ = there.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Engine: dao.DialectPostgres, DSN: dsn}
+	for _, c := range []Config{cfg, other} {
+		s, err := Open(ctx, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+	}
+	dir := t.TempDir()
+	if err := dump(ctx, cfg, other.DSN, dir); err == nil || !strings.Contains(err.Error(), "snapshot") {
+		t.Errorf("another database was dumped: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, identityFile)); err == nil {
+		t.Error("and it was written down as the store that was asked")
+	}
+	if err := dump(ctx, cfg, cfg.DSN, dir); err != nil {
+		t.Errorf("its own: %v", err)
 	}
 }
