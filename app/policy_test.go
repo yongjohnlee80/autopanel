@@ -77,6 +77,8 @@ func TestEveryVerbHasADecision(t *testing.T) {
 
 		"site.add": {"site.admin", true, false}, "site.list": {"site.admin", false, true}, "site.remove": {"site.admin", true, false},
 		"site.set": {"site.admin", true, false}, "site.get": {"site.admin", false, true}, "site.status": {"site", false, true},
+		// a theme is code, and is read from the host: the administrator's alone, and never an author's token's
+		"site.theme.put": {"site.admin", true, false}, "site.theme.list": {"site.admin", false, true}, "site.theme.remove": {"site.admin", true, false},
 		"site.doc.put": {"site", true, false}, "site.doc.get": {"site", false, false}, "site.doc.set": {"site", true, false},
 		"site.folder.add": {"site", true, false}, "site.folder.set": {"site", true, false}, "site.folder.remove": {"site", true, false},
 		"site.node.list": {"site", false, true}, "site.node.move": {"site", true, false},

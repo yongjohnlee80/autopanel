@@ -1,0 +1,19 @@
+---
+// A folder's page: what it holds that is public.
+import Base from 'kit:Base';
+import { children, entryOfFolder, href, type InputFolder } from 'kit:input';
+
+interface Props { folder: InputFolder }
+const { folder } = Astro.props;
+---
+<Base title={entryOfFolder(folder).title} path={folder.path}>
+  <h1>{entryOfFolder(folder).title}</h1>
+  <ul class="entries">
+    {children(folder.path).map((e) => (
+      <li class={`entry entry-${e.kind}`}>
+        <a href={href(e.path)}>{e.title}</a>
+        {e.summary && <p>{e.summary}</p>}
+      </li>
+    ))}
+  </ul>
+</Base>

@@ -28,6 +28,11 @@ function readJSON<T>(name: string): T {
 export const config: Config = readJSON<Config>('site.json');
 export const input: BuildInput = readJSON<BuildInput>('build.json');
 
+// The kit's look that the configuration's theme has: a theme of the owner's has
+// the journal's, unless its layouts ask Base for another.
+export type KitLook = 'journal' | 'docs';
+export const kitLook: KitLook = config.theme === 'docs' ? 'docs' : 'journal';
+
 // A node, as the pages show it.
 export interface Entry { kind: 'folder' | 'doc'; path: string; title: string; order: number; date?: string; summary?: string }
 

@@ -51,6 +51,8 @@ const usage = `usage:
                                     gate; asks the core for each request whose it is
   autopanel --drive-check           try the bucket whose settings are on standard input (the core runs it)
   autopanel --site-build            in the site kit's container: render the bodies, then build the pages
+  autopanel --site-theme-new <folder>
+                                    write a theme to start from, for your sites' pages, in a new folder of yours
   autopanel --site-kit              print the image a site is built in (its name by digest), or nothing
   autopanel --ui                    open the admin TUI on the running core
   autopanel --contracts             print every verb's contract (no daemon needed)
@@ -127,6 +129,12 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "--site-build":
 		return siteBuild(stdout, stderr)
+	case "--site-theme-new":
+		if len(args) != 2 {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		return siteThemeNew(args[1], stdout, stderr)
 	case "--site-kit":
 		fmt.Fprintln(stdout, siteKitImage())
 		return 0

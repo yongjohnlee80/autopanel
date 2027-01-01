@@ -1,0 +1,25 @@
+---
+// A document's page: its body is its fragment, as the renderer made it. A
+// held document's page is this one too, alone and with no way up: where it
+// lies is not the reader's to be told.
+import Base from 'kit:Base';
+import { held, fragment, href, docTitle, type InputDoc } from 'kit:input';
+
+interface Props { doc: InputDoc }
+const { doc } = Astro.props;
+const meta = doc.meta ?? {};
+const summary = typeof meta.summary === 'string' ? meta.summary : undefined;
+const date = typeof meta.date === 'string' ? meta.date : undefined;
+const crumbs = held ? [] : doc.path.split('/').slice(0, -1);
+---
+<Base title={docTitle(doc)} description={summary} path={doc.path} type="article" mermaid={doc.mermaid === true}>
+  {crumbs.length > 0 && (
+    <nav class="crumbs">
+      {crumbs.map((c, i) => <a href={href(crumbs.slice(0, i + 1).join('/'))}>{c}</a>)}
+    </nav>
+  )}
+  <article class="doc">
+    {date && <time datetime={date}>{date}</time>}
+    <Fragment set:html={fragment(doc)} />
+  </article>
+</Base>

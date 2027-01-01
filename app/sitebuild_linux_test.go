@@ -125,3 +125,50 @@ func TestAFailedPreparationIsTriedAgain(t *testing.T) {
 		}
 	}
 }
+
+// themeRunner keeps what the builder was asked to run.
+type themeRunner struct {
+	hostsite.Runner
+	argv []string
+}
+
+func (r *themeRunner) Transient(_ context.Context, _ string, _ []string, argv ...string) ([]byte, error) {
+	r.argv = argv
+	return nil, nil
+}
+
+// TestABuildHasTheThemeItWasGiven: a job that was given a theme runs with it
+// mounted read-only where the kit looks for it, and the next job of the same
+// site, a held document's say, with none.
+func TestABuildHasTheThemeItWasGiven(t *testing.T) {
+	me := Owner{UID: os.Getuid(), GID: os.Getgid()}
+	r := &themeRunner{}
+	p := &sitePipeline{prepared: true, files: hostsite.Files{Dir: filepath.Join(t.TempDir(), "site"), Owner: me, Builder: me},
+		builder: hostsite.Builder{Host: r, Image: "example.com/kit@sha256:" + strings.Repeat("a", 64)}}
+	for _, given := range []bool{true, false} {
+		job, err := p.Prepare("blog.example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if given {
+			if err := p.Theme(job, "layouts/Home.astro", []byte("home")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := p.Run(context.Background(), job); err != nil {
+			t.Fatal(err)
+		}
+		mounts := 0
+		for _, a := range r.argv {
+			if strings.Contains(a, ":/site/src/theme:") {
+				mounts++
+				if !strings.HasPrefix(a, "--volume="+job.Ref.(hostsite.Work).Dir+"/theme:/site/src/theme:ro") {
+					t.Errorf("mounted as %s", a)
+				}
+			}
+		}
+		if want := map[bool]int{true: 1, false: 0}[given]; mounts != want {
+			t.Errorf("given a theme %v: %d mounts of one", given, mounts)
+		}
+	}
+}

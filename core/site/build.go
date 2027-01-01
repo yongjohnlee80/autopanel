@@ -27,6 +27,9 @@ type Pipeline interface {
 	Prepare(host string) (Job, error)
 	// Input writes one of the build's inputs, a path under its input.
 	Input(job Job, name string, data []byte) error
+	// Theme writes one file of the owner's theme into the job. A job that was
+	// given none is built with the kit's layouts: nothing else decides it.
+	Theme(job Job, name string, data []byte) error
 	// Run runs the builder and waits; it answers the build's last lines.
 	Run(ctx context.Context, job Job) (log string, err error)
 	// TakeAway closes the output to the builder once it has exited, and
@@ -124,7 +127,9 @@ type InputDoc struct {
 	Page    string          `json:"page"`
 	Mermaid bool            `json:"mermaid,omitempty"`
 
-	sha string // its source's SHA-256: the core's own, never the build's
+	// The core's own, never the build's: the SHA-256 of its source and, of an
+	// .html document that is not active, of its inert copy.
+	sha, inert string
 }
 
 // PagePath is where a node's page is in the output: at its address, as
@@ -182,6 +187,13 @@ func (b *Builds) Ask(ctx context.Context, site int64) (int64, error) {
 	}
 	b.schedule(site, b.debounce)
 	return n, nil
+}
+
+// Wake has the builds owed to sites, asked for already, run now.
+func (b *Builds) Wake(sites []int64) {
+	for _, s := range sites {
+		b.schedule(s, 0)
+	}
 }
 
 // Lowered is called when something public was withdrawn from site: a level
@@ -379,7 +391,8 @@ func (b *Builds) publicFingerprint(snap Snapshot) string {
 		Gen                       int64
 		Folders                   []folder
 		Docs                      []fpDoc
-	}{Config: snap.Site.Config, ContentHost: snap.Site.ContentHost, Host: snap.Site.Host, Kit: b.kit, Gen: snap.Site.SecurityGen}
+		Theme                     string `json:",omitempty"`
+	}{Theme: snap.ThemeSHA, Config: snap.Site.Config, ContentHost: snap.Site.ContentHost, Host: snap.Site.Host, Kit: b.kit, Gen: snap.Site.SecurityGen}
 	for _, f := range snap.Folders {
 		in.Folders = append(in.Folders, folder{f.Path, f.Meta, f.Doc.Order})
 	}
@@ -421,6 +434,27 @@ const AppPrefix = "/s/"
 // itself, before whatever path it was sent.
 const AppFilesPrefix = "/.autopanel-apps/"
 
+// inertSHA is the digest of the inert copy the kit will make of a document: by
+// the same function, which the plan then holds the kit to. What it reads is a
+// member's, and a panic over it here would end the core, and again at the build
+// that is tried at its next start: it is that document's error, as it is the
+// build's alone in the kit's container.
+func inertSHA(src []byte) (sha string, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			sha, err = "", fmt.Errorf("the document cannot be read as HTML: %v", p)
+		}
+	}()
+	page, _, err := cleanHTML(src)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(page)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+var cleanHTML = CleanHTML // a test has it fail
+
 // writeDoc writes one document's source and files into the job's input, and
 // answers its entry in the build's index.
 func (b *Builds) writeDoc(ctx context.Context, job Job, sd SnapDoc, page string) (InputDoc, error) {
@@ -446,6 +480,12 @@ func (b *Builds) writeDoc(ctx context.Context, job Job, sd SnapDoc, page string)
 			return InputDoc{}, err
 		}
 	}
+	inert := ""
+	if d.Format == HTML && !d.Active {
+		if inert, err = inertSHA(src.Body); err != nil {
+			return InputDoc{}, fmt.Errorf("%s: %w", sd.Path, err)
+		}
+	}
 	var meta json.RawMessage
 	if sd.Meta != "" {
 		meta = json.RawMessage(sd.Meta)
@@ -455,7 +495,7 @@ func (b *Builds) writeDoc(ctx context.Context, job Job, sd SnapDoc, page string)
 		folder = sd.Path[:i]
 	}
 	return InputDoc{Slug: d.Slug, Path: sd.Path, Folder: folder, Format: d.Format, Order: d.Order, Active: d.Active,
-		Meta: meta, Source: source, Dir: dir, Page: page, Mermaid: hasMermaid(src.Body, sd.Resources), sha: src.SHA256}, nil
+		Meta: meta, Source: source, Dir: dir, Page: page, Mermaid: hasMermaid(src.Body, sd.Resources), sha: src.SHA256, inert: inert}, nil
 }
 
 func (b *Builds) kitManifest() (hashes, scripts []string) {
@@ -498,6 +538,9 @@ func (b *Builds) buildPublic(ctx context.Context, snap Snapshot, config Config) 
 	if err := b.writeIndex(job, in, config); err != nil {
 		return err
 	}
+	if err := b.writeTheme(ctx, job, snap); err != nil {
+		return err
+	}
 	out, err := b.run(ctx, job)
 	if err != nil {
 		return err
@@ -511,6 +554,7 @@ func (b *Builds) buildPublic(ctx context.Context, snap Snapshot, config Config) 
 		KitScripts:  b.kit.Scripts,
 		ContentHost: s.ContentHost,
 		Active:      active,
+		Plan:        planOf(in, snap.Docs, b.kit),
 	}); err != nil {
 		return err
 	}
@@ -524,6 +568,30 @@ func (b *Builds) buildPublic(ctx context.Context, snap Snapshot, config Config) 
 	hashes, scripts := b.kitManifest()
 	return b.pipe.Publish(job, Manifest{Build: snap.Build, SecurityGen: s.SecurityGen, Mermaid: mermaid,
 		ScriptHashes: hashes, Scripts: scripts, Host: s.Host, ContentHost: s.ContentHost})
+}
+
+// writeTheme gives the job the theme of the owner's that the site names, if it
+// names one. Only a build of the public pages is ever given one: a theme is
+// code, and can copy what it is given into what it writes.
+func (b *Builds) writeTheme(ctx context.Context, job Job, snap Snapshot) error {
+	if snap.Theme == "" {
+		return nil
+	}
+	sha, files, err := b.store.ThemeFiles(ctx, snap.Theme)
+	if err != nil && !errors.Is(err, ErrNoTheme) {
+		return err
+	}
+	if sha != snap.ThemeSHA { // put again, or given up and removed, since: a build is owed for it
+		return ErrSuperseded
+	}
+	for _, f := range files {
+		if err := b.pipe.Theme(job, f.Path, f.Data); err != nil {
+			// a build's error is read by whoever may read the site, and this one names the host's folders
+			b.log.Error("site: a theme's file", "site", snap.Site.Host, "theme", snap.Theme, "file", f.Path, "err", err)
+			return fmt.Errorf("the theme's %s could not be put in the build's folder; the core's log has the reason", f.Path)
+		}
+	}
+	return nil
 }
 
 func (b *Builds) writeIndex(job Job, in BuildInput, config Config) error {
@@ -542,7 +610,7 @@ func (b *Builds) run(ctx context.Context, job Job) (string, error) {
 	log, runErr := b.pipe.Run(ctx, job)
 	out, err := b.pipe.TakeAway(job)
 	if runErr != nil {
-		return "", fmt.Errorf("the builder: %v\n%s", runErr, log)
+		return "", fmt.Errorf("the builder: %s", strings.TrimSpace(runErr.Error()+"\n"+log))
 	}
 	return out, err
 }

@@ -30,6 +30,7 @@ type siteRow struct {
 	site.SiteView
 	content string      // its content host, "" for none
 	title   string      // its configured title
+	theme   string      // the theme its configuration names
 	status  site.Status // where its builds are
 }
 
@@ -88,7 +89,7 @@ func (h *host) loadSites() {
 		for _, v := range list {
 			row := siteRow{SiteView: v}
 			if cfg, err := h.client.SiteGet(ctx, v.Host); err == nil {
-				row.content, row.title = cfg.ContentHost, cfg.Config.Title
+				row.content, row.title, row.theme = cfg.ContentHost, cfg.Config.Title, cfg.Config.Theme
 			}
 			if st, err := h.client.SiteStatus(ctx, v.Host); err == nil {
 				row.status = st
@@ -158,6 +159,7 @@ func (h *host) siteDetailAt(row int) string {
 	pairs := [][2]string{
 		{"autopanel.label.sites.title", orDash(r.title)},
 		{"autopanel.label.sites.content", content},
+		{"autopanel.label.sites.theme", orDash(r.theme)},
 		{"autopanel.label.sites.documents", strconv.Itoa(r.Documents)},
 		{"autopanel.label.sites.state", state},
 	}

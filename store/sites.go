@@ -142,22 +142,34 @@ func (ss sites) RemoveSite(ctx context.Context, id int64) error {
 	})
 }
 
-// SetSite replaces the configuration and the content host, with the audit
-// entry; the entry says what changed, never the configuration's text.
-func (ss sites) SetSite(ctx context.Context, id int64, config, contentHost string) (out site.Site, err error) {
+// SetSite replaces the configuration and the content host that was has, with
+// the audit entry, and neither when somebody changed one since was was read; the entry says what changed, never the configuration's text. The
+// theme it names is held from before it looks (holdTheme): a theme put or
+// removed at the same moment is before this, or after it.
+func (ss sites) SetSite(ctx context.Context, was site.Site, config, contentHost, theme string) (out site.Site, err error) {
 	err = ss.s.tx(ctx, func(tx dao.TxConn) error {
-		old, err := ss.oneSite(ctx, tx, "SELECT "+siteCols+" FROM site WHERE id = ?", id)
-		if err != nil {
+		if theme != "" {
+			if err := ss.holdTheme(ctx, tx, theme); err != nil {
+				return err
+			}
+		}
+		if _, err := ss.oneSite(ctx, tx, "SELECT "+siteCols+" FROM site WHERE id = ?", was.ID); err != nil {
 			return err
 		}
-		if out, err = ss.oneSite(ctx, tx, "UPDATE site SET config = ?, content_host = ? WHERE id = ? RETURNING "+siteCols, config, contentHost, id); err != nil {
+		out, err = ss.oneSite(ctx, tx, "UPDATE site SET config = ?, content_host = ? WHERE id = ? AND config = ? AND content_host = ? RETURNING "+siteCols, config, contentHost, was.ID, was.Config, was.ContentHost)
+		if errors.Is(err, site.ErrNoSite) {
+			return site.ErrSiteChanged
+		} else if err != nil {
+			return err
+		}
+		if err := ss.useTheme(ctx, tx, was.ID, theme); err != nil {
 			return err
 		}
 		var what []string
-		if old.Config != out.Config {
+		if was.Config != out.Config {
 			what = append(what, "configuration")
 		}
-		if old.ContentHost != out.ContentHost {
+		if was.ContentHost != out.ContentHost {
 			what = append(what, "content host "+quoteOrNone(out.ContentHost))
 		}
 		if len(what) == 0 {
@@ -730,11 +742,13 @@ func (ss sites) SiteByID(ctx context.Context, id int64) (site.Site, error) {
 	return ss.oneSite(ctx, ss.s.conn, "SELECT "+siteCols+" FROM site WHERE id = ?", id)
 }
 
+const askBuild = "UPDATE site SET build = build + 1, build_state = CASE WHEN build_state = 'building' THEN 'building' ELSE 'waiting' END"
+
 // AskBuild raises the site's build number; the state is waiting unless a
 // build is running, which the new number will follow.
 func (ss sites) AskBuild(ctx context.Context, id int64) (n int64, err error) {
 	err = ss.s.tx(ctx, func(tx dao.TxConn) error {
-		v, err := ss.oneSite(ctx, tx, "UPDATE site SET build = build + 1, build_state = CASE WHEN build_state = 'building' THEN 'building' ELSE 'waiting' END WHERE id = ? RETURNING "+siteCols, id)
+		v, err := ss.oneSite(ctx, tx, askBuild+" WHERE id = ? RETURNING "+siteCols, id)
 		n = v.Build
 		return err
 	})
@@ -866,6 +880,23 @@ func (ss sites) StartBuild(ctx context.Context, id int64) (snap site.Snapshot, e
 		if err := resources(snap.Held); err != nil {
 			return err
 		}
+		trows, err := tx.QueryContext(ctx, ss.s.q("SELECT t.name, t.sha256 FROM site_theme_use u JOIN site_theme t ON t.name = u.theme WHERE u.site_id = ?"), id)
+		if err != nil {
+			return err
+		}
+		if trows.Next() {
+			if err := trows.Scan(&snap.Theme, &snap.ThemeSHA); err != nil {
+				_ = trows.Close()
+				return err
+			}
+		}
+		if err := trows.Err(); err != nil {
+			_ = trows.Close()
+			return err
+		}
+		if err := trows.Close(); err != nil {
+			return err
+		}
 		// What is already built, read with the rest.
 		brows, err := tx.QueryContext(ctx, ss.s.q("SELECT fingerprint FROM site_built WHERE site_id = ?"), id)
 		if err != nil {
@@ -905,13 +936,18 @@ func (ss sites) StartBuild(ctx context.Context, id int64) (snap site.Snapshot, e
 // FinishBuild records build n's end. A build that went live is served from
 // now on, unless a later one already is; the site is up again. A failed one
 // leaves what was served, or leaves the site down if it was. Either way the
-// state is waiting when a newer build is owed.
+// state is waiting when a newer build is owed: the site's row is taken before it
+// is read, so that one asked for meanwhile is seen here or asked for after this.
 func (ss sites) FinishBuild(ctx context.Context, id, n int64, failure string, at int64) (out site.Site, err error) {
 	if len(failure) > 4000 {
 		failure = failure[len(failure)-4000:]
 	}
 	err = ss.s.tx(ctx, func(tx dao.TxConn) error {
-		v, err := ss.oneSite(ctx, tx, "SELECT "+siteCols+" FROM site WHERE id = ?", id)
+		q := "SELECT " + siteCols + " FROM site WHERE id = ?"
+		if ss.s.Engine() == dao.DialectPostgres {
+			q += " FOR UPDATE"
+		}
+		v, err := ss.oneSite(ctx, tx, q, id)
 		if err != nil {
 			return err
 		}

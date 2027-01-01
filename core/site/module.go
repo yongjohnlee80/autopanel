@@ -75,6 +75,8 @@ type Module struct {
 	// rule a passphrase must pass beside its length, nil for none.
 	prot *protection
 	weak func(pass string) bool
+	// readTheme reads a theme's folder on the host; nil: this core reads none.
+	readTheme func(dir string) ([]ThemeFile, error)
 }
 
 // SetHosts has the module keep the gate's table in step with the sites,
@@ -152,11 +154,20 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrWeakPassphrase, Code: -32334, Name: "site.weak_passphrase", Message: "a passphrase is at least 12 characters, and none of the common ones"},
 		{Err: ErrNotProtected, Code: -32335, Name: "site.not_protected", Message: "only a protected folder or document has a passphrase: set its level to protected first"},
 		{Err: ErrBusy, Code: -32336, Name: "site.busy", Message: "too many passphrases are being checked; try again shortly"},
+		{Err: ErrThemeName, Code: -32339, Name: "site.bad_theme_name", Message: "a theme's name is lower-case letters, digits and hyphens, at most 32, and not one of the kit's"},
+		{Err: ErrThemeBad, Code: -32340, Name: "site.bad_theme", Message: "the folder is no theme"},
+		{Err: ErrNoTheme, Code: -32341, Name: "site.no_theme", Message: "this host has no such theme"},
+		{Err: ErrThemeUsed, Code: -32342, Name: "site.theme_used", Message: "a site names the theme: give the site another one first"},
+		{Err: ErrNoThemes, Code: -32343, Name: "site.no_themes", Message: "this AutoPanel reads no folder of the host"},
 		{Err: ErrRoot, Code: -32331, Name: "site.root", Message: "the site's root folder is not changed, moved or removed"},
+		{Err: ErrSiteChanged, Code: -32344, Name: "site.changed", Message: "the site is being changed by somebody else; try again"},
 	}
 }
 
 const since = 11
+
+// since18 marks a verb that arrived with migration 000018.
+func since18(c module.Contract) module.Contract { c.Since = 18; return c }
 
 // since12 marks a verb that arrived with migration 000012.
 func since12(c module.Contract) module.Contract { c.Since = 12; return c }
@@ -171,10 +182,16 @@ func (m *Module) Verbs() []module.Verb {
 			Doc: "The sites, and how many documents each holds."}), m.list),
 		module.Handle(admin(module.Contract{Verb: "site.remove", Mutates: true, Privileged: true, Param: "{host}",
 			Doc: "Deletes a site with every document published to it."}), m.remove),
-		module.Handle(admin(module.Contract{Verb: "site.set", Mutates: true, Privileged: true, Param: "{host, config?, content_host?}", Result: "{host, content_host, config}",
+		module.Handle(admin(module.Contract{Verb: "site.set", Mutates: true, Privileged: true, Param: "{host, config?, theme?, content_host?}", Result: "{host, content_host, config}",
 			Doc: "Sets a site's configuration (YAML: title, tagline, language, theme, home, nav, footer, look) and its content host. A configuration is validated whole; a refused one changes nothing. Leaving a field out keeps it; an empty content_host clears it."}), m.set),
 		module.Handle(admin(module.Contract{Verb: "site.get", Discloses: module.Plain, Param: "{host}", Result: "{host, content_host, config, security_gen, documents}",
 			Doc: "A site's configuration, with its defaults filled in."}), m.getSite),
+		module.Handle(since18(admin(module.Contract{Verb: "site.theme.put", Mutates: true, Privileged: true, Param: "{name, from}", Result: "{name, files, bytes, sha256, at, sites: [host]}",
+			Doc: "Keeps the theme in the folder from, of this host, under name, in the place of one it had: layouts/ (Article.astro, List.astro, Home.astro, one or more), components/, styles/ and assets/. A theme is code, which runs in the builder's container alone. A folder that holds anything else, a link among them, is refused whole. Every site that names the theme is built again."})), m.themePut),
+		module.Handle(since18(admin(module.Contract{Verb: "site.theme.list", Discloses: module.Plain, Result: "[{name, files, bytes, sha256, at, sites: [host]}]",
+			Doc: "This host's own themes, each with the sites whose configuration names it. The kit's two, journal and docs, are not among them."})), m.themeList),
+		module.Handle(since18(admin(module.Contract{Verb: "site.theme.remove", Mutates: true, Privileged: true, Param: "{name}",
+			Doc: "Removes a theme. Refused while a site names it, saying which."})), m.themeRemove),
 		module.Handle(site(module.Contract{Verb: "site.status", Discloses: module.Plain, Param: "{host}", Result: "{host, build, live_build, state, built_at, error}",
 			Doc: "Where a site's builds are: the newest asked for, the one served, and the last failure's reason. A change made in build N is live once live_build is N or more."}), m.status),
 		module.Handle(site(module.Contract{Verb: "site.folder.add", Mutates: true, Param: "{site, path, title?, visibility?, share?: [name], order?, parents?}", Result: "{path, kind, title, visibility, owner, order, build}",
@@ -347,6 +364,7 @@ func (m *Module) hostFree(ctx context.Context, host string, except int64) error 
 type SiteSet struct {
 	Host        string  `json:"host"`
 	Config      *string `json:"config,omitempty"`       // YAML
+	Theme       *string `json:"theme,omitempty"`        // the configuration's theme alone; the rest stays
 	ContentHost *string `json:"content_host,omitempty"` // "" clears it
 }
 
@@ -359,7 +377,21 @@ type SiteConfigView struct {
 	Documents   int    `json:"documents"`
 }
 
-func (m *Module) set(ctx context.Context, p SiteSet) (SiteConfigView, error) {
+// set changes what p gives and keeps the rest. Two that change a site at once
+// are one after the other: the second is worked out again, over the first.
+func (m *Module) set(ctx context.Context, p SiteSet) (v SiteConfigView, err error) {
+	for range 5 {
+		v, err = m.setOver(ctx, p)
+		// A theme that is only kept, and is gone by now, is a change too: whoever gave it up set another first.
+		if kept := p.Theme == nil && p.Config == nil; !errors.Is(err, ErrSiteChanged) && !(kept && errors.Is(err, ErrNoTheme)) {
+			break
+		}
+	}
+	return v, err
+}
+
+// setOver is set over the site as it is read now.
+func (m *Module) setOver(ctx context.Context, p SiteSet) (SiteConfigView, error) {
 	s, err := m.store.SiteByHost(ctx, strings.TrimSpace(p.Host))
 	if err != nil {
 		return SiteConfigView{}, err
@@ -398,7 +430,26 @@ func (m *Module) set(ctx context.Context, p SiteSet) (SiteConfigView, error) {
 			}
 		}
 	}
-	if s, err = m.store.SetSite(ctx, s.ID, config, content); err != nil {
+	next := s
+	next.Config = config
+	c, err := StoredConfig(next)
+	if err != nil {
+		return SiteConfigView{}, err
+	}
+	if p.Theme != nil {
+		if c.Theme = strings.TrimSpace(*p.Theme); c.Theme == "" {
+			return SiteConfigView{}, ErrNoTheme
+		}
+		if err := c.Validate(); err != nil {
+			return SiteConfigView{}, err
+		}
+		config = c.JSON()
+	}
+	theme := ""
+	if !contains(Themes, c.Theme) {
+		theme = c.Theme
+	}
+	if s, err = m.store.SetSite(ctx, s, config, content, theme); err != nil {
 		return SiteConfigView{}, err
 	}
 	if err := m.reroute(ctx); err != nil {

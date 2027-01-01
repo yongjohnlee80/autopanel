@@ -28,6 +28,7 @@ type Owner struct{ UID, GID int }
 //	<Dir>/<content host>         a link to <host>: where its active .html documents are served from
 //	<Dir>/.held/<host>/…         the held documents' files (held.go)
 //	<Dir>/.work/<host>/content/  a build's input, the core's, read-only to the build
+//	<Dir>/.work/<host>/theme/    the owner's theme, when this build was given one
 //	<Dir>/.work/<host>/out/      a build's output, the builder's user's until TakeAway
 //
 // The work directory is on the same file system as the live ones, so the swap
@@ -129,7 +130,41 @@ func (f Files) ensureDir(dir string, mode fs.FileMode) error {
 // WriteContent writes the build's input: name is a relative path under
 // content, which it may not leave.
 func (f Files) WriteContent(w Work, name string, data []byte) error {
-	root, err := os.OpenRoot(w.Content)
+	return writeInput(w.Content, name, data)
+}
+
+// WriteTheme writes one file of the owner's theme, and makes the theme's
+// folder with the first.
+func (f Files) WriteTheme(w Work, name string, data []byte) error {
+	if err := f.ensureDir(w.themeDir(), 0o755); err != nil {
+		return err
+	}
+	return writeInput(w.themeDir(), name, data)
+}
+
+func (w Work) themeDir() string { return path.Join(w.Dir, "theme") }
+
+// Theme is the folder of the theme this build was given, "" for none. What
+// Fresh left says it, and nothing else: no build finds another's.
+func (w Work) Theme() (string, error) {
+	info, err := os.Lstat(w.themeDir())
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", nil
+	case err != nil: // without the path: a site's readers read a build's error
+		var at *fs.PathError
+		if errors.As(err, &at) {
+			err = at.Err
+		}
+		return "", fmt.Errorf("site: the folder of the build's theme: %w", err)
+	case !info.IsDir():
+		return "", errors.New("site: the folder of the build's theme is none")
+	}
+	return w.themeDir(), nil
+}
+
+func writeInput(dir, name string, data []byte) error {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}

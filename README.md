@@ -998,6 +998,9 @@ In the panel:
 - **Sites → Sites** lists the sites and where each one's builds are. *Add* makes one, *Content
   host* names the host that serves HTML documents which run their scripts, and *Remove* deletes a
   site with its documents. It is an administrator's.
+- **Sites → Themes** keeps your own themes: folders of this host with layouts for a site's pages (see
+  "A theme of your own"). *Add* takes one from its folder, and replaces one of the same name; the sites
+  that use it are built again. *Theme* in Sites → Sites chooses a site's. An administrator's.
 - **Sites → Documents** shows a site's folders and documents, a folder at a time, each with its
   level and its owner. *Level*, *Share*, *Passphrase*, *No passphrase* and *Remove* act on the
   selected one. A document's text is published, never typed in the panel.
@@ -1030,6 +1033,36 @@ sudo autopanel --call site.node.list '{"site": "blog.example.com"}'
 - **Limits:** a document's text 512 KiB, a diagram's source 64 KiB, 64 files a document, an image
   1.4 MiB. `autopanel --call` takes a document as one argument, which the system holds to
   128 KiB.
+
+**A theme of your own** is a folder on the host, with one or more of the three layouts:
+
+```text
+mine/
+  layouts/Article.astro    a document's page
+  layouts/List.astro       a folder's page
+  layouts/Home.astro       the home page
+  components/              its own .astro, .ts and .json files
+  styles/                  its own .css files
+  assets/                  images and fonts, served at /_theme/<name>
+```
+
+A page without a layout of yours is the kit's. The layouts are [Astro](https://docs.astro.build)
+components; they import `kit:input` (the documents and the configuration), `kit:Head` (a page's head)
+and `kit:Base` (the kit's whole frame).
+
+`autopanel --site-theme-new mine` writes such a folder with AutoPanel's own layouts to start from, and a
+`README.md` that says what they can use.
+
+```sh
+sudo autopanel --call site.theme.put '{"name": "mine", "from": "/home/ana/mine"}'
+sudo autopanel --call site.set '{"host": "blog.example.com", "theme": "mine"}'
+```
+
+- **A theme is code.** It runs while the site is built, in a container with no network that holds the
+  public documents alone. A page with a script, a form or something from another host is refused, and the
+  pages that are served stay as they were; `site.status` says why, with the file and line where there is one.
+- **Protected, internal and private documents keep the kit's look.**
+- **At most** 500 files, 5 MiB in all and 1 MiB a file; no links, and no other folders. One layout at least.
 
 Why it is built this way: [docs/decisions/site.md](docs/decisions/site.md).
 

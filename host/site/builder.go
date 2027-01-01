@@ -13,6 +13,7 @@ import (
 	"github.com/yongjohnlee80/autopanel/core/services"
 	hostservices "github.com/yongjohnlee80/autopanel/host/services"
 	"github.com/yongjohnlee80/autopanel/internal/budget"
+	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
 )
 
 // BuilderStack is the name the builder's user is made under: ap-site. No
@@ -76,17 +77,85 @@ func (b Builder) Prepare(ctx context.Context) error {
 }
 
 // Build runs the build of w and waits for it. theme is the directory of the
-// owner's theme, or "" for none. What the build printed is answered, cut to
-// its last lines, for the site's status.
+// owner's theme, or "" for none. A build that failed says why in its error, in
+// the words of an owner's file and line where there are such (why); what it
+// printed is answered where it does not, cut to its last lines, for the site's
+// status.
 func (b Builder) Build(ctx context.Context, w Work, theme string) (string, error) {
 	if !imageRE.MatchString(b.Image) {
 		return "", ErrImage
 	}
 	ctx, cancel := context.WithTimeout(ctx, buildSeconds*time.Second+30*time.Second)
 	defer cancel()
+	began := time.Now()
 	out, err := b.Host.Transient(ctx, BuilderStack, budget.Build.Props(),
 		podmanRun(w, theme, b.Image, b.Command)...)
+	if reason := why(err, time.Since(began)); reason != "" {
+		return "", errors.New(reason)
+	}
 	return tail(string(out), 40), err
+}
+
+// timedOut is podman run's exit code for a container that it ended at --timeout;
+// its own failures are 125 to 127.
+const timedOut = 255
+
+// whyMost is how much of Astro's words a build's error repeats.
+const whyMost = 1500
+
+// why is the reason a build failed, in place of the builder's own error, and ""
+// where that says it best: a failure of Podman's or of the unit's, and any that
+// is not known here. It is the last error Astro names: what is wrong and where
+// in the theme, without the kit's own stack under it. autopanel --site-build
+// says of an Astro that the kernel ended only that it was killed, and Podman
+// ends a build at its time without a word, by its exit code alone.
+func why(err error, took time.Duration) string {
+	var f *hostcmd.Failure
+	if !errors.As(err, &f) {
+		return ""
+	}
+	if strings.Contains(f.Said, "--site-build: astro: signal: killed") {
+		return "it needed more than " + strings.TrimSuffix(buildMemory, "m") + " MB of memory, and was ended"
+	}
+	if said := astroSaid(f.Said); said != "" {
+		return said
+	}
+	if code, ok := hostcmd.ExitCode(err); ok && code == timedOut && took >= buildSeconds*time.Second && !strings.Contains(f.Said, "autopanel --site-build: ") {
+		return fmt.Sprintf("it took longer than %d seconds, and was ended", buildSeconds)
+	}
+	return ""
+}
+
+// astroSaid is the last error that Astro names in said, "" when it names none.
+func astroSaid(said string) string {
+	var lines []string
+	in := false // in an error's own lines, and not in a stack or a tool's advice below them
+	for _, line := range strings.Split(said, "\n") {
+		at := strings.TrimSpace(line)
+		if _, first, ok := strings.Cut(line, "[ERROR] "); ok {
+			lines, in = nil, true
+			if first = strings.TrimPrefix(first, "[build] "); !strings.Contains(first, "Build failed in") { // the heading of what follows
+				lines = append(lines, first)
+			}
+			continue
+		}
+		if at == "Stack trace:" || strings.HasPrefix(at, "at ") || strings.Contains(at, "Help: ") || strings.HasPrefix(at, "autopanel --site-build:") {
+			in = false
+		}
+		if in && at != "" && at != "│" {
+			lines = append(lines, strings.TrimRight(line, " "))
+		}
+	}
+	return shown(lines)
+}
+
+// shown is an error's lines with the owner's files by their names in the theme.
+func shown(lines []string) string {
+	s := strings.NewReplacer("/site/src/theme/", "", "src/theme/", "").Replace(strings.Join(lines, "\n"))
+	if len(s) > whyMost {
+		s = strings.ToValidUTF8(s[:whyMost], "") + " …"
+	}
+	return s
 }
 
 // podmanRun is the container a build runs in: no network, a read-only root,

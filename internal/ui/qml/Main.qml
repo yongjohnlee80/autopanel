@@ -21,7 +21,7 @@
 import tui 1.0
 import autopanel 1.0              // App: the panel's state and commands
 import autopanel.theme.dark 1.0   // the Theme singleton; System › Theme switches it
-import autopanel.dialogs 1.0      // Login, RouteDialog, BrowseDialog, ReviewDialog, PromptDialog, SecretDialog, DnsDialog, UpdateDialog, TotpDialog, OnceDialog, AppPasswordDialog, ConfirmDialog, PlanDialog
+import autopanel.dialogs 1.0      // Login, RouteDialog, BrowseDialog, SiteThemeDialog, ReviewDialog, PromptDialog, SecretDialog, DnsDialog, UpdateDialog, TotpDialog, OnceDialog, AppPasswordDialog, ConfirmDialog, PlanDialog
 import autopanel.views 1.0        // Keys, About
 import tui.panels 1.0             // Panel: the panels the menus open (golib)
 import tui.tiles 1.0              // TilePanel: the widgets of the main screen (golib)
@@ -148,6 +148,7 @@ Window {
             title: qsTrId("autopanel.menu.sites.title")
             MenuItem { text: qsTrId("autopanel.menu.sites.sites"); enabled: App.isAdmin; onTriggered: App.openSites() }
             MenuItem { text: qsTrId("autopanel.menu.sites.documents"); onTriggered: App.openSiteDocs() }
+            MenuItem { text: qsTrId("autopanel.menu.sites.themes"); enabled: App.isAdmin; onTriggered: App.openSiteThemes() }
         }
         Menu {
             title: qsTrId("autopanel.menu.users.title")
@@ -1181,6 +1182,7 @@ Window {
         Shortcut { sequence: "d"; onActivated: App.openSiteDocsAt(sitesTable.currentIndex) }
         Shortcut { sequence: "a"; onActivated: App.addSite() }
         Shortcut { sequence: "c"; onActivated: App.siteContentHost(sitesTable.currentIndex) }
+        Shortcut { sequence: "t"; onActivated: App.siteTheme(sitesTable.currentIndex) }
         Shortcut { sequence: "r"; onActivated: App.removeSite(sitesTable.currentIndex) }
         Flex {
             direction: Tui.Vertical
@@ -1216,9 +1218,62 @@ Window {
                 Text { text: " " }
                 Button { text: qsTrId("autopanel.button.sites.content"); toolTipText: App.tipSitesContent; onClicked: App.siteContentHost(sitesTable.currentIndex) }
                 Text { text: " " }
+                Button { text: qsTrId("autopanel.button.sites.theme"); toolTipText: App.tipSitesTheme; onClicked: App.siteTheme(sitesTable.currentIndex) }
+                Text { text: " " }
                 Button { text: qsTrId("autopanel.button.sites.remove"); toolTipText: App.tipSitesRemove; onClicked: App.removeSite(sitesTable.currentIndex) }
                 Text { text: " " }
                 Button { text: qsTrId("autopanel.button.panel.close"); toolTipText: App.tipPanelClose; onClicked: App.closePanel("sites") }
+                Text { text: " "; Layout.fillWidth: true }
+            }
+        }
+    }
+
+    // Sites › Themes: the owner's themes this host keeps on the left, the
+    // selected one on the right, with the sites that use it (themes.go)
+    Panel {
+        id: siteThemesPanel
+        key: "siteThemes"
+        heading: qsTrId("autopanel.title.panel.themes")
+        edge: Tui.Center; size: 70; length: 75
+        closeOnQ: true; maximizable: true; closable: true
+        onOpened: App.panelOpened("siteThemes")
+        onClosed: App.panelClosed("siteThemes")
+        onChanged: App.panelChanged("siteThemes", operation)
+        Shortcut { sequence: "a"; onActivated: App.addSiteTheme() }
+        Shortcut { sequence: "r"; onActivated: App.removeSiteTheme(siteThemesTable.currentIndex) }
+        Flex {
+            direction: Tui.Vertical
+            Split {
+                Layout.fillHeight: true
+                orientation: Tui.Horizontal
+                ratio: 0.5
+                Frame {
+                    title: App.siteThemesTitle
+                    TableView {
+                        id: siteThemesTable
+                        palette.highlight: Theme.document.highlight
+                        palette.highlightedText: Theme.document.highlightedText
+                        model: App.siteThemes
+                        onCurrentIndexChanged: App.siteThemeMoved(index)
+                        TableViewColumn { role: "name"; title: "NAME"; width: 0 }
+                        TableViewColumn { role: "files"; title: "FILES"; width: 6 }
+                        TableViewColumn { role: "size"; title: "SIZE"; width: 10 }
+                        TableViewColumn { role: "sites"; title: "SITES"; width: 6 }
+                    }
+                }
+                Frame {
+                    title: qsTrId("autopanel.title.pane.details")
+                    Text { text: App.siteThemeDetail; wrapMode: Tui.WordWrap }
+                }
+            }
+            Flex {
+                direction: Tui.Horizontal
+                Text { text: " "; Layout.fillWidth: true }
+                Button { text: qsTrId("autopanel.button.themes.add"); toolTipText: App.tipThemesAdd; onClicked: App.addSiteTheme() }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.themes.remove"); toolTipText: App.tipThemesRemove; onClicked: App.removeSiteTheme(siteThemesTable.currentIndex) }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.panel.close"); toolTipText: App.tipPanelClose; onClicked: App.closePanel("siteThemes") }
                 Text { text: " "; Layout.fillWidth: true }
             }
         }
@@ -1723,6 +1778,7 @@ Window {
     Login { id: loginDialog }
     RouteDialog { id: routeDialog }
     BrowseDialog { id: browseDialog }
+    SiteThemeDialog { id: siteThemeDialog }
     DriveDevicesDialog { id: driveDevicesDialog }
     ReviewDialog { id: reviewDialog }
     PlanDialog { id: planDialog }

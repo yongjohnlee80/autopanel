@@ -367,17 +367,17 @@ func TestASitesConfigurationIsReplacedWhole(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			v, err := ss.SetSite(ctx, blog.ID, `{"title":"a secret title"}`, "content.example.com")
+			v, err := ss.SetSite(ctx, blog, `{"title":"a secret title"}`, "content.example.com", "")
 			if err != nil || v.Config != `{"title":"a secret title"}` || v.ContentHost != "content.example.com" || v.Host != blog.Host {
 				t.Fatalf("%+v, %v", v, err)
 			}
-			if v, err = ss.SetSite(ctx, blog.ID, v.Config, ""); err != nil || v.ContentHost != "" {
+			if v, err = ss.SetSite(ctx, v, v.Config, "", ""); err != nil || v.ContentHost != "" {
 				t.Fatalf("clearing the content host: %+v, %v", v, err)
 			}
 			if got, _ := ss.SiteByHost(ctx, "blog.example.com"); got.Config != v.Config || got.ContentHost != "" {
 				t.Fatalf("read back: %+v", got)
 			}
-			if _, err := ss.SetSite(ctx, blog.ID+100, "{}", ""); !errors.Is(err, site.ErrNoSite) {
+			if _, err := ss.SetSite(ctx, site.Site{ID: blog.ID + 100}, "{}", "", ""); !errors.Is(err, site.ErrNoSite) {
 				t.Fatalf("no such site: %v", err)
 			}
 			rows, err := s.conn.QueryContext(ctx, "SELECT detail FROM audit WHERE action = 'site.set' ORDER BY id")

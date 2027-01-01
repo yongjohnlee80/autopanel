@@ -2792,8 +2792,8 @@
         <translation>未登录</translation>
     </message>
     <message id="autopanel.tip.browse.import">
-        <source>Copy the folder's stack definition in, then review it</source>
-        <translation>复制该文件夹的堆栈定义，然后审查</translation>
+        <source>Take the chosen folder; the next step asks before anything is added</source>
+        <translation>使用所选文件夹；添加之前，下一步会先询问</translation>
     </message>
     <message id="autopanel.tip.browse.up">
         <source>Go to the parent folder</source>
@@ -5206,6 +5206,146 @@
     <message id="autopanel.label.drives.endpoint">
         <source>At</source>
         <translation>地址</translation>
+    </message>
+    <message id="autopanel.button.sites.theme">
+        <source>&amp;Theme…</source>
+        <translation>主题(&amp;t)…</translation>
+    </message>
+    <message id="autopanel.button.themes.add">
+        <source>&amp;Add…</source>
+        <translation>添加(&amp;a)…</translation>
+    </message>
+    <message id="autopanel.button.themes.remove">
+        <source>&amp;Remove…</source>
+        <translation>移除(&amp;r)…</translation>
+    </message>
+    <message id="autopanel.label.prompt.siteTheme">
+        <source>The theme that lays out %1's pages</source>
+        <translation>决定 %1 页面布局的主题</translation>
+    </message>
+    <message id="autopanel.label.prompt.themeAdd">
+        <source>The theme's name: lower-case letters, digits and hyphens. A theme of that name is replaced, and the sites that use it are built again.</source>
+        <translation>主题名称：小写字母、数字和连字符。同名主题会被替换，使用它的站点会重新构建。</translation>
+    </message>
+    <message id="autopanel.label.sites.theme">
+        <source>Theme</source>
+        <translation>主题</translation>
+    </message>
+    <message id="autopanel.label.themes.again">
+        <source>To change it, change its folder on this host and add it again under the same name.</source>
+        <translation>要更改它，请修改此主机上的文件夹，然后以相同名称重新添加。</translation>
+    </message>
+    <message id="autopanel.label.themes.at">
+        <source>Added</source>
+        <translation>添加时间</translation>
+    </message>
+    <message id="autopanel.label.themes.empty">
+        <source>No themes of your own yet. A theme is a folder on this host with layouts for a site's pages. Add one, then choose it for a site in Sites › Sites.</source>
+        <translation>还没有自己的主题。主题是此主机上的一个文件夹，包含站点页面的布局。添加一个，然后在“站点 › 站点”中为站点选择它。</translation>
+    </message>
+    <message id="autopanel.label.themes.files">
+        <source>Files</source>
+        <translation>文件</translation>
+    </message>
+    <message id="autopanel.label.themes.sites">
+        <source>Used by</source>
+        <translation>使用者</translation>
+    </message>
+    <message id="autopanel.menu.sites.themes">
+        <source>&amp;Themes…</source>
+        <translation>主题(&amp;t)…</translation>
+    </message>
+    <message id="autopanel.notice.themes.added">
+        <source>Theme %1 added: %2 files, %3 sites to rebuild</source>
+        <translation>主题 %1 已添加：%2 个文件，待重建 %3 个站点</translation>
+    </message>
+    <message id="autopanel.notice.themes.bad">
+        <source>The folder is no theme: %1</source>
+        <translation>该文件夹不是主题：%1</translation>
+    </message>
+    <message id="autopanel.notice.themes.badName">
+        <source>A theme's name is lower-case letters, digits and hyphens, at most 32, and not journal or docs.</source>
+        <translation>主题名称由小写字母、数字和连字符组成，最多 32 个字符，且不能是 journal 或 docs。</translation>
+    </message>
+    <message id="autopanel.notice.themes.forbidden">
+        <source>Themes are an administrator's.</source>
+        <translation>主题由管理员管理。</translation>
+    </message>
+    <message id="autopanel.notice.themes.noSuch">
+        <source>This host has no theme of that name.</source>
+        <translation>此主机没有该名称的主题。</translation>
+    </message>
+    <message id="autopanel.notice.themes.none">
+        <source>No theme is selected.</source>
+        <translation>未选择主题。</translation>
+    </message>
+    <message id="autopanel.notice.themes.removed">
+        <source>The theme %1 is removed.</source>
+        <translation>主题 %1 已移除。</translation>
+    </message>
+    <message id="autopanel.notice.themes.set">
+        <source>%1 is built with the theme %2.</source>
+        <translation>%1 正以主题 %2 构建。</translation>
+    </message>
+    <message id="autopanel.notice.themes.used">
+        <source>Sites use this theme; choose another for them first: %1</source>
+        <translation>有站点正在使用此主题；请先为它们选择其他主题：%1</translation>
+    </message>
+    <message id="autopanel.question.themes.remove">
+        <source>Remove the theme %1 from this host? Its folder stays as it is.</source>
+        <translation>从此主机移除主题 %1？其文件夹保持不变。</translation>
+    </message>
+    <message id="autopanel.tip.sites.theme">
+        <source>Choose the theme that lays out the site's pages</source>
+        <translation>选择决定站点页面布局的主题</translation>
+    </message>
+    <message id="autopanel.tip.themes.add">
+        <source>Add a theme from a folder on this host, or replace one of the same name</source>
+        <translation>从此主机上的文件夹添加主题，或替换同名主题</translation>
+    </message>
+    <message id="autopanel.tip.themes.remove">
+        <source>Remove the theme; one that a site uses stays</source>
+        <translation>移除主题；站点正在使用的主题会保留</translation>
+    </message>
+    <message id="autopanel.title.confirm.removeTheme">
+        <source>Remove a theme</source>
+        <translation>移除主题</translation>
+    </message>
+    <message id="autopanel.title.dialog.browseTheme">
+        <source>Add a theme: choose its folder</source>
+        <translation>添加主题：选择其文件夹</translation>
+    </message>
+    <message id="autopanel.title.list.themes">
+        <source>Themes</source>
+        <translation>主题</translation>
+    </message>
+    <message id="autopanel.title.panel.themes">
+        <source>Themes</source>
+        <translation>主题</translation>
+    </message>
+    <message id="autopanel.title.prompt.siteTheme">
+        <source>Theme</source>
+        <translation>主题</translation>
+    </message>
+    <message id="autopanel.title.prompt.themeAdd">
+        <source>Add a theme</source>
+        <translation>添加主题</translation>
+    </message>
+    <message id="autopanel.value.themes.files">
+        <source>%1, %2</source>
+        <translation>%1 个，%2</translation>
+    </message>
+    <message id="autopanel.value.themes.unused">
+        <source>no site</source>
+        <translation>没有站点</translation>
+    </message>
+    <message id="autopanel.value.themes.kit">
+        <source>AutoPanel's</source>
+        <translation>AutoPanel</translation>
+    </message>
+    <message id="autopanel.value.themes.own">
+        <source>this host</source>
+        <translation>此主机</translation>
     </message>
 </context>
 </TS>

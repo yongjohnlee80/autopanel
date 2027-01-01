@@ -10,6 +10,8 @@ import (
 
 	tuidecl "github.com/yongjohnlee80/golib/tui/decl"
 	"github.com/yongjohnlee80/golib/tui/decl/decltest"
+
+	"github.com/yongjohnlee80/autopanel/core/site"
 )
 
 // leftovers are the fields of a pane that hold something of a session: a list
@@ -49,7 +51,7 @@ func sessionLeftovers(h *host) (left []string) {
 			}
 		}
 	}
-	for _, pane := range []any{h.mon, h.stk, h.fw, h.wid, h.form, h.mail, h.acct, h.sit, h.fwd, h.tun} {
+	for _, pane := range []any{h.mon, h.stk, h.fw, h.wid, h.form, h.mail, h.acct, h.sit, h.thm, h.fwd, h.tun} {
 		left = append(left, leftovers(pane)...)
 	}
 	left = append(left, leftovers(h.brw, "start", "seq", "preview")...)
@@ -67,7 +69,7 @@ func sessionLeftovers(h *host) (left []string) {
 // sessionLeftovers looks at, so that a panel added later is not forgotten.
 func TestEveryPaneIsLookedAt(t *testing.T) {
 	looked := map[string]bool{"monitors": true, "stacks": true, "firewallView": true, "widgets": true, "routeForm": true, "mailPanes": true,
-		"accountPanes": true, "sitesState": true, "forwardsState": true, "tunnelsState": true, "browser": true, "drivesState": true}
+		"accountPanes": true, "sitesState": true, "themesState": true, "forwardsState": true, "tunnelsState": true, "browser": true, "drivesState": true}
 	for i := range reflect.TypeFor[host]().NumField() {
 		f := reflect.TypeFor[host]().Field(i)
 		if f.Type.Kind() != reflect.Struct {
@@ -88,11 +90,12 @@ func TestEveryPaneIsLookedAt(t *testing.T) {
 func TestASessionLeavesNothingBehind(t *testing.T) {
 	f := withMail()
 	f.drives, f.driveDevs = withDrives().drives, withDrives().driveDevs
+	f.site.themes = []site.Theme{{Name: "mine", Files: 5}}
 	h, s := openHost(t, f, 160, 42)
 	signIn(t, s)
 	s.WaitForText(t, "42% of 4 CPUs")
 	for _, open := range []func() error{h.openRoutes, h.openDomains, h.openForwards, h.openTunnels, h.openUsers, h.openTokens, h.openStacks,
-		h.openFirewall, h.openChecks, h.openMailDomains, h.openMailAccounts, h.openMailServer, h.openSites, h.openDrives, func() error { h.loadDriveDevices("ana", false); return nil }} {
+		h.openFirewall, h.openChecks, h.openMailDomains, h.openMailAccounts, h.openMailServer, h.openSites, h.openSiteThemes, h.openDrives, func() error { h.loadDriveDevices("ana", false); return nil }} {
 		run(t, h, open)
 	}
 	for _, m := range []string{"metrics", "audit", "logins", "ports", "certList"} {
@@ -100,7 +103,7 @@ func TestASessionLeavesNothingBehind(t *testing.T) {
 	}
 	s.WaitFor(t, "the panels read", func(string) bool {
 		return onLoop(h, func() bool {
-			return h.routesModel.Len() > 0 && h.mon.audit.Len() > 0 && h.mail.accounts.Len() > 0 && h.wid.activity.Len() > 0 && h.drv.model.Len() > 0 && h.drv.devices.Len() > 0 && len(h.panelOpen) > 10
+			return h.routesModel.Len() > 0 && h.mon.audit.Len() > 0 && h.mail.accounts.Len() > 0 && h.wid.activity.Len() > 0 && h.drv.model.Len() > 0 && h.thm.model.Len() > 0 && h.drv.devices.Len() > 0 && len(h.panelOpen) > 10
 		})
 	})
 	if n := onLoop(h, func() int { return len(sessionLeftovers(h)) }); n < 20 {

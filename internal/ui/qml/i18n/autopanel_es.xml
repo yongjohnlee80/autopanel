@@ -2792,8 +2792,8 @@
         <translation>sin iniciar sesión</translation>
     </message>
     <message id="autopanel.tip.browse.import">
-        <source>Copy the folder's stack definition in, then review it</source>
-        <translation>Copiar la definición del stack de la carpeta y luego revisarla</translation>
+        <source>Take the chosen folder; the next step asks before anything is added</source>
+        <translation>Tomar la carpeta elegida; el paso siguiente pregunta antes de añadir nada</translation>
     </message>
     <message id="autopanel.tip.browse.up">
         <source>Go to the parent folder</source>
@@ -5206,6 +5206,146 @@
     <message id="autopanel.label.drives.endpoint">
         <source>At</source>
         <translation>En</translation>
+    </message>
+    <message id="autopanel.button.sites.theme">
+        <source>&amp;Theme…</source>
+        <translation>&amp;Tema…</translation>
+    </message>
+    <message id="autopanel.button.themes.add">
+        <source>&amp;Add…</source>
+        <translation>&amp;Añadir…</translation>
+    </message>
+    <message id="autopanel.button.themes.remove">
+        <source>&amp;Remove…</source>
+        <translation>Quita&amp;r…</translation>
+    </message>
+    <message id="autopanel.label.prompt.siteTheme">
+        <source>The theme that lays out %1's pages</source>
+        <translation>El tema que compone las páginas de %1</translation>
+    </message>
+    <message id="autopanel.label.prompt.themeAdd">
+        <source>The theme's name: lower-case letters, digits and hyphens. A theme of that name is replaced, and the sites that use it are built again.</source>
+        <translation>El nombre del tema: letras minúsculas, cifras y guiones. Un tema con ese nombre se reemplaza, y los sitios que lo usan se construyen de nuevo.</translation>
+    </message>
+    <message id="autopanel.label.sites.theme">
+        <source>Theme</source>
+        <translation>Tema</translation>
+    </message>
+    <message id="autopanel.label.themes.again">
+        <source>To change it, change its folder on this host and add it again under the same name.</source>
+        <translation>Para cambiarlo, cambie su carpeta en este host y añádalo de nuevo con el mismo nombre.</translation>
+    </message>
+    <message id="autopanel.label.themes.at">
+        <source>Added</source>
+        <translation>Añadido</translation>
+    </message>
+    <message id="autopanel.label.themes.empty">
+        <source>No themes of your own yet. A theme is a folder on this host with layouts for a site's pages. Add one, then choose it for a site in Sites › Sites.</source>
+        <translation>Aún no hay temas propios. Un tema es una carpeta de este host con los diseños de las páginas de un sitio. Añada uno y elíjalo para un sitio en Sitios › Sitios.</translation>
+    </message>
+    <message id="autopanel.label.themes.files">
+        <source>Files</source>
+        <translation>Archivos</translation>
+    </message>
+    <message id="autopanel.label.themes.sites">
+        <source>Used by</source>
+        <translation>Lo usan</translation>
+    </message>
+    <message id="autopanel.menu.sites.themes">
+        <source>&amp;Themes…</source>
+        <translation>&amp;Temas…</translation>
+    </message>
+    <message id="autopanel.notice.themes.added">
+        <source>Theme %1 added: %2 files, %3 sites to rebuild</source>
+        <translation>Tema %1 añadido: %2 archivos, %3 sitios por reconstruir</translation>
+    </message>
+    <message id="autopanel.notice.themes.bad">
+        <source>The folder is no theme: %1</source>
+        <translation>La carpeta no es un tema: %1</translation>
+    </message>
+    <message id="autopanel.notice.themes.badName">
+        <source>A theme's name is lower-case letters, digits and hyphens, at most 32, and not journal or docs.</source>
+        <translation>El nombre de un tema son letras minúsculas, cifras y guiones, 32 como máximo, y no journal ni docs.</translation>
+    </message>
+    <message id="autopanel.notice.themes.forbidden">
+        <source>Themes are an administrator's.</source>
+        <translation>Los temas son cosa de un administrador.</translation>
+    </message>
+    <message id="autopanel.notice.themes.noSuch">
+        <source>This host has no theme of that name.</source>
+        <translation>Este host no tiene ningún tema con ese nombre.</translation>
+    </message>
+    <message id="autopanel.notice.themes.none">
+        <source>No theme is selected.</source>
+        <translation>No hay ningún tema seleccionado.</translation>
+    </message>
+    <message id="autopanel.notice.themes.removed">
+        <source>The theme %1 is removed.</source>
+        <translation>El tema %1 se ha quitado.</translation>
+    </message>
+    <message id="autopanel.notice.themes.set">
+        <source>%1 is built with the theme %2.</source>
+        <translation>%1 se construye con el tema %2.</translation>
+    </message>
+    <message id="autopanel.notice.themes.used">
+        <source>Sites use this theme; choose another for them first: %1</source>
+        <translation>Hay sitios que usan este tema; elija antes otro para ellos: %1</translation>
+    </message>
+    <message id="autopanel.question.themes.remove">
+        <source>Remove the theme %1 from this host? Its folder stays as it is.</source>
+        <translation>¿Quitar el tema %1 de este host? Su carpeta queda como está.</translation>
+    </message>
+    <message id="autopanel.tip.sites.theme">
+        <source>Choose the theme that lays out the site's pages</source>
+        <translation>Elegir el tema que compone las páginas del sitio</translation>
+    </message>
+    <message id="autopanel.tip.themes.add">
+        <source>Add a theme from a folder on this host, or replace one of the same name</source>
+        <translation>Añadir un tema desde una carpeta de este host, o reemplazar uno con el mismo nombre</translation>
+    </message>
+    <message id="autopanel.tip.themes.remove">
+        <source>Remove the theme; one that a site uses stays</source>
+        <translation>Quitar el tema; uno que usa un sitio se queda</translation>
+    </message>
+    <message id="autopanel.title.confirm.removeTheme">
+        <source>Remove a theme</source>
+        <translation>Quitar un tema</translation>
+    </message>
+    <message id="autopanel.title.dialog.browseTheme">
+        <source>Add a theme: choose its folder</source>
+        <translation>Añadir un tema: elija su carpeta</translation>
+    </message>
+    <message id="autopanel.title.list.themes">
+        <source>Themes</source>
+        <translation>Temas</translation>
+    </message>
+    <message id="autopanel.title.panel.themes">
+        <source>Themes</source>
+        <translation>Temas</translation>
+    </message>
+    <message id="autopanel.title.prompt.siteTheme">
+        <source>Theme</source>
+        <translation>Tema</translation>
+    </message>
+    <message id="autopanel.title.prompt.themeAdd">
+        <source>Add a theme</source>
+        <translation>Añadir un tema</translation>
+    </message>
+    <message id="autopanel.value.themes.files">
+        <source>%1, %2</source>
+        <translation>%1, %2</translation>
+    </message>
+    <message id="autopanel.value.themes.unused">
+        <source>no site</source>
+        <translation>ningún sitio</translation>
+    </message>
+    <message id="autopanel.value.themes.kit">
+        <source>AutoPanel's</source>
+        <translation>de AutoPanel</translation>
+    </message>
+    <message id="autopanel.value.themes.own">
+        <source>this host</source>
+        <translation>este host</translation>
     </message>
 </context>
 </TS>

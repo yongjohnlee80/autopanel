@@ -567,3 +567,22 @@ func TestTheUnlockFormAndItsPost(t *testing.T) {
 		t.Errorf("a POST to a page: %d", res.StatusCode)
 	}
 }
+
+// TestAHeldDocumentAtAFolderWithNoPageIsTheCores: a folder that holds no page
+// stands at a protected document's address, and the core is still asked.
+func TestAHeldDocumentAtAFolderWithNoPageIsTheCores(t *testing.T) {
+	asked := []string{}
+	core := &fakeCore{answer: func(a coresite.ReadAsk) coresite.ReadAnswer {
+		asked = append(asked, a.Path)
+		return heldAnswer("index.html", coresite.KindPage)
+	}}
+	s, _, _ := heldServer(t, core) // its pages hold doc/, with an inert copy in it and no page
+	for _, p := range []string{"/doc", "/doc/"} {
+		if res := get(s, "GET", "blog.example.com", p); res.StatusCode != http.StatusOK || body(t, res) != "<h1>the held page</h1>" {
+			t.Errorf("%s: %d", p, res.StatusCode)
+		}
+	}
+	if len(asked) != 2 || asked[0] != "/doc" || asked[1] != "/doc/" {
+		t.Errorf("the core was asked about %q", asked)
+	}
+}

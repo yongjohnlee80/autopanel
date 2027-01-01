@@ -172,7 +172,7 @@ whole configuration is checked before it is stored, and a refused one changes no
   - A colour is `#` and six hexadecimal digits.
   - `font` is `serif`, `sans` or `mono`, and `width` is `narrow` or `wide`.
   - `logo` is the plain name of an image.
-  - `theme` is one the kit ships.
+  - `theme` is one the kit ships, or the name of a theme of this host's.
   - Text is printable, on one line, and bounded.
   - A navigation link goes to a path of the site or to an `https://` address with no
     credentials.
@@ -183,6 +183,62 @@ whole configuration is checked before it is stored, and a refused one changes no
   configuration's text.
 
 **In the code:** `core/site/config.go`; `site.set` and `site.get` in `core/site/module.go`.
+
+## A page's address is the kit's, its look a layout's
+
+**Decided:** the kit's pages choose which addresses a site has, and hand each to one of three
+layouts: `Article.astro` for a document, `List.astro` for a folder, `Home.astro` for the home page.
+For each, the kit takes the file of that name from a theme of the owner's when the build was given
+one (`site/src/theme/layouts/`), and its own otherwise.
+
+- **A layout leans on names, not on paths:** `kit:input` (what is published), `kit:Base` (the
+  kit's frame), `kit:Head` (its head alone). The kit's own layouts use the same three.
+- **The kit's stylesheet belongs to its frame.** `Base.astro` links it itself. Imported, it would be on
+  every page of a route, and under the pages of a theme with a frame of its own.
+- **A theme's images and fonts are served under `/_theme/`,** copied once Astro is done, which
+  empties the output as it begins. Nothing else of a theme is copied.
+- **A held document is laid out by the kit:** its build is never given a theme.
+
+**In the code:** `site/astro.config.mjs`, `copyThemeAssets` in `app/sitekit.go`.
+
+## A theme is the host's, and a site names it
+
+**Decided:** an administrator puts a folder of this host in as a theme (`site.theme.put`), under a name
+of its own. It is kept in the store, whole, and any site of the host may name it in its configuration.
+
+- **A theme is code,** and runs in the builder's container alone, with the public input. It decides how
+  a page looks: [which files a build writes](#a-build-writes-what-the-core-said-and-no-more) is the
+  core's word, and the output check holds its pages as it holds the kit's.
+- **Its folder is a stranger's.** `layouts/`, `components/`, `styles/` and `assets/`, one level deep,
+  each with its types of file; at most 500 files and 5 MiB. Each entry is opened by its name in the open
+  folder, and nothing it links to. Anything else in it, and the whole folder is refused. A `README.md`
+  beside the four is the owner's, and is not kept.
+- **A held document's build is given no theme.** The job's own folder is the only thing that decides a
+  mount, and only a build of the public pages writes one. A theme could copy what it is given into what
+  it writes.
+- **A theme put again leaves no site behind.** The files are replaced and a build is asked for, of every
+  site that names it, in one transaction. A core that stops right after finds those builds owed.
+- **A configuration names a theme and does not look for it.** Whether the theme is there is asked when
+  the configuration is set, and the site's use of it is a row of its own, which a removal meets: a theme
+  in use is not removed, and the refusal names the sites. Whoever sets, puts or removes takes the
+  theme's row first, so of two at once the second sees what the first did.
+- **What is wrong with a theme is said in its own words:** the file, the line and the cause that Astro
+  names, or that the build ran out of its time or its memory. The kit's own stack is left out.
+- **The kit's container is what holds a theme,** and not a rule on what it may import. A theme can read
+  the files of its build's container, by `node:fs` too. There is the public input, and nothing else of the
+  host's sites.
+- **One starts from the kit's own layouts:** `autopanel --site-theme-new` writes them, unchanged, from the
+  tree that the release's image is built from. A theme of the owner's has the journal's look where it
+  leaves the kit's frame as it is, and `Base` takes `look` for the other. They import by the kit's names (`kit:input`, `kit:Base`,
+  `kit:Head`), which a theme has too.
+- **In the panel** (Sites › Themes) a theme is taken from a folder in the file browser that a stack is
+  taken from, and a site's theme is set by itself: `site.set` takes `theme`, and the rest of the
+  configuration stays.
+- **Going back to an AutoPanel without themes** gives such a site the kit's journal and a build of its
+  pages, and leaves the rest of its configuration.
+
+**In the code:** `core/site/theme.go`, `store/themes.go`, `host/site/theme.go` (the folder, read);
+`TestAThemeFromItsFolderToAPage`, `TestASettingMeetsAThemesChange`.
 
 ## What a build wrote is checked before it is served
 
@@ -228,6 +284,29 @@ the whole build.
 
 **In the code:** `core/site/check.go` (the walk), `core/site/check_page.go` (the rules);
 `core/site/check_test.go`.
+
+## A build writes what the core said, and no more
+
+**Decided:** before a build of a site's public pages runs, the core says every file it is to write,
+from what it gives it. The output is held to that: one file or folder more, one missing, or a file
+of a document's that is not what was published, and the build fails.
+
+- **Why:** the serving process answers any file that is there, and asks the core about a held
+  document only when nothing is. A safe page a theme wrote at a protected document's address would
+  pass every rule about what a page may hold, and stand in that document's place.
+- **What is said, by name:** the home page, a page for each public folder and document, each
+  document's images, the inert copy of an `.html` document, the active documents, and the kit's own
+  files: the look, the feed, the sitemap, `robots.txt` and the two scripts. Where the core holds the
+  content (an image, an inert copy, an active document) it is compared byte for byte.
+- **Two folders are free,** each for one kind and with no folder in it: `_astro/` for the bundler's
+  stylesheets, `_theme/` for a theme's images and fonts.
+- **A folder is looked at too,** an empty one as well. And the serving process sends a reader on to
+  `/x/` only when `x` holds a page: a folder without one is a path nothing is at.
+- **A held document's build is not held to it:** of that output the core keeps the files it expects
+  and nothing else.
+
+**In the code:** `core/site/plan.go`; `TestABuildWritesWhatTheCoreSaidAndNoMore`. A kit that writes
+one more file of its own names it in `kitFiles`.
 
 ## The new pages replace the old in one system call
 
@@ -587,7 +666,7 @@ Mermaid's theme, as before. A Mermaid release that writes its styles in a new wa
 engines run again before it is pinned.
 
 **In the code:** `app/sitekit_mermaid.js` (the start, embedded), `app/sitekit.go`
-(`kitScriptFiles`), `site/src/styles/site.css`; `app/sitekit_mermaid_test.mjs` (the start against
+(`kitScriptFiles`), `site/src/styles/Base.css`; `app/sitekit_mermaid_test.mjs` (the start against
 a page of plain objects, run by CI in the kit's own Node), `TestTheStartScriptIsTheKitsOwn`.
 
 ## The site kit: Astro, in an image of its own

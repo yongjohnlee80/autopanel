@@ -43,6 +43,10 @@ type CheckOptions struct {
 	// document's address → its source's SHA-256, in hex. Each must be in the
 	// output under ActiveDir, byte for byte; nothing else may be there.
 	Active map[string]string
+	// Plan is every file the build was to write, by the core's own reckoning;
+	// nil for a held document's build, of which the core keeps the files it
+	// expects and no other.
+	Plan *Plan
 	// Base is the path a held document's build writes every address under
 	// ("" for the public pages): the kit's scripts are loaded from under it.
 	Base string
@@ -53,6 +57,11 @@ type CheckOptions struct {
 // serving process answers the content host from this directory alone, and
 // never serves it on the site's own host.
 const ActiveDir = "_active"
+
+// ThemeDir is where a build puts the images and fonts of a theme of the
+// owner's: each as <ThemeDir>/<name>. No document or folder can be there: a
+// slug begins with a letter or a digit.
+const ThemeDir = "_theme"
 
 // KitScript is one script the kit ships: its path on the site and its
 // Subresource Integrity value.
@@ -107,6 +116,11 @@ func CheckOutput(dir string, opt CheckOptions) (CheckReport, error) {
 	if err := c.walk(".", 0); err != nil {
 		return CheckReport{}, err
 	}
+	if c.opt.Plan != nil {
+		if err := c.opt.Plan.holds(c.files, c.dirs); err != nil {
+			return CheckReport{}, err
+		}
+	}
 	names := make([]string, 0, len(c.files))
 	for name := range c.files {
 		names = append(names, name)
@@ -129,6 +143,7 @@ type checker struct {
 	root   *os.Root
 	opt    CheckOptions
 	files  map[string]int64 // path → size, from the walk
+	dirs   []string         // the folders, from the walk
 	report CheckReport
 }
 
@@ -160,6 +175,7 @@ func (c *checker) walk(dir string, depth int) error {
 			}
 			switch {
 			case info.IsDir():
+				c.dirs = append(c.dirs, rel)
 				if err := c.walk(rel, depth+1); err != nil {
 					return err
 				}
@@ -238,6 +254,11 @@ func (c *checker) check(rel string) error {
 		return err
 	}
 	c.report.Files++
+	if c.opt.Plan != nil {
+		if err := c.opt.Plan.is(rel, data); err != nil {
+			return err
+		}
+	}
 	if rel == ActiveDir || strings.HasPrefix(rel, ActiveDir+"/") {
 		return c.checkActive(rel, data)
 	}
