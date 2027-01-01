@@ -197,7 +197,10 @@ var lookupUser = func(uid string) string {
 // each, and when last. Three at most, the one killed last first, and a count
 // of the rest; "" for none.
 func memoryKilled(ctx context.Context, now time.Time) string {
-	out, err := runHostTool(ctx, hostcmd.Journalctl, "MESSAGE_ID="+unitKilled, "--since", "@"+strconv.FormatInt(now.Add(-24*time.Hour).Unix(), 10),
+	out, err := runHostTool(ctx, hostcmd.Journalctl,
+		// What another program wrote takes no place among the entries read.
+		"MESSAGE_ID="+unitKilled, "_PID=1", "_UID=0", "+", "MESSAGE_ID="+unitKilled, "_SYSTEMD_USER_UNIT=init.scope",
+		"--since", "@"+strconv.FormatInt(now.Add(-24*time.Hour).Unix(), 10),
 		"--reverse", "-n", strconv.Itoa(killedMost), "-o", "json", "--output-fields=UNIT,USER_UNIT,_UID,_PID,_EXE,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT", "--no-pager")
 	if err != nil {
 		return ""

@@ -167,7 +167,7 @@ func TestMailsFindingsAreHostChecks(t *testing.T) {
 // systemd 255 writes them.
 func TestAServiceKilledForMemoryIsSaid(t *testing.T) {
 	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
-	call := "/usr/bin/journalctl MESSAGE_ID=fe6faa94e7774663a0da52717891d8ef --since @" + strconv.FormatInt(now.Add(-24*time.Hour).Unix(), 10) +
+	call := "/usr/bin/journalctl MESSAGE_ID=fe6faa94e7774663a0da52717891d8ef _PID=1 _UID=0 + MESSAGE_ID=fe6faa94e7774663a0da52717891d8ef _SYSTEMD_USER_UNIT=init.scope --since @" + strconv.FormatInt(now.Add(-24*time.Hour).Unix(), 10) +
 		" --reverse -n 2000 -o json --output-fields=UNIT,USER_UNIT,_UID,_PID,_EXE,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT --no-pager"
 	old := lookupUser
 	t.Cleanup(func() { lookupUser = old })
