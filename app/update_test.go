@@ -439,7 +439,7 @@ func TestTheMailServerStandsInTheAnswer(t *testing.T) {
 		want   string
 	}{
 		{nil, nil, "null"},
-		{nil, errors.New("the store is away"), "null"},
+		{&mail.Standing{Unread: true}, errors.New("the store is away"), `{"runs":"","pinned":"","offer":"","unread":true}`},
 		{&mail.Standing{Runs: "v1", Pinned: "v2", Offer: "version"}, nil, `{"runs":"v1","pinned":"v2","offer":"version"}`},
 	} {
 		b.updates.mail = func(context.Context) (*mail.Standing, error) { return tc.stands, tc.err }

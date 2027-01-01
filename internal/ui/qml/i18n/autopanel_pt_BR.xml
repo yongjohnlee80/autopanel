@@ -1563,6 +1563,10 @@
         <source>The mail server: AutoPanel cannot tell which one runs.</source>
         <translation>O servidor de e-mail: o AutoPanel não consegue saber qual está em execução.</translation>
     </message>
+    <message id="autopanel.label.update.mailUnread">
+        <source>Mail: its state could not be read.</source>
+        <translation>E-mail: não foi possível ler o estado dele.</translation>
+    </message>
     <message id="autopanel.label.update.newer">
         <source>A newer release: %1, published %2</source>
         <translation>Uma versão mais recente: %1, publicada em %2</translation>

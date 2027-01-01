@@ -553,7 +553,7 @@ func (h *host) poll() {
 	wantLogins := h.panelShown("logins")
 	wantCerts := h.panelShown("certList")
 	wantMail := h.shown("mailWidget") && time.Since(h.wid.mailReadAt) >= h.mailEvery
-	wantUpdate := h.updateDue()
+	wantUpdate, updateAsked := h.updateDue(), h.upd.asked
 	wantNews := h.shown("newsWidget") && time.Since(h.wid.newsReadAt) >= newsEvery
 	// The Mail widget hidden and not yet offered: whether mail is set up now,
 	// from here or by anyone else. Its queue is read only while it is shown.
@@ -640,11 +640,8 @@ func (h *host) poll() {
 			}
 			h.renderStackSummary()
 		}
-		if wantUpdate { // a failure says nothing: the dialog reads it again and says
-			h.upd.readAt = now
-			if updateErr == nil {
-				h.setUpdate(update)
-			}
+		if wantUpdate {
+			h.updatePolled(updateAsked, update, updateErr)
 		}
 		if wantNews {
 			h.wid.newsErr, h.wid.newsReadAt = newsErr, now

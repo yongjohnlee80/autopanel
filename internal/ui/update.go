@@ -41,6 +41,7 @@ type UpdateInfo struct {
 type updateState struct {
 	info   *UpdateInfo
 	readAt time.Time
+	asked  int // counts a person's calls answered: a poll that began before one is not put over it
 }
 
 // updateReasons are the sentences for the daemon's words.
@@ -55,6 +56,18 @@ var updateReasons = map[string]string{
 // updateDue reports whether the panel's poll should ask: for an admin alone.
 func (h *host) updateDue() bool {
 	return h.me.Role == auth.RoleAdmin && time.Since(h.upd.readAt) >= updateEvery
+}
+
+// updatePolled takes what a poll read, unless a person's call was answered
+// since the poll began: what the poll holds may be from before that.
+func (h *host) updatePolled(asked int, u UpdateInfo, err error) {
+	if h.upd.asked != asked {
+		return
+	}
+	h.upd.readAt = time.Now()
+	if err == nil { // a failure says nothing: the dialog reads it again and says
+		h.setUpdate(u)
+	}
 }
 
 // setUpdate keeps what the daemon said and puts it on screen.
@@ -99,6 +112,7 @@ func (h *host) updateCall(ask func(context.Context) (UpdateInfo, error), then fu
 			h.failed(err)
 			return
 		}
+		h.upd.asked++
 		h.upd.readAt = time.Now()
 		h.setUpdate(u)
 		if then != nil {
@@ -120,6 +134,8 @@ func (h *host) updateMail() error {
 func (h *host) mailStanding(m *mail.Standing) (line string, offered bool) {
 	runs, pinned := plainLine(m.Runs), plainLine(m.Pinned)
 	switch {
+	case m.Unread:
+		return h.tr("autopanel.label.update.mailUnread"), false
 	case m.Step != "":
 		return h.trf("autopanel.label.update.mailRuns", plainLine(m.Step)), false
 	case m.Runs == "":

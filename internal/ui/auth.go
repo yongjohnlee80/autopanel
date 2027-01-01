@@ -193,7 +193,7 @@ func (h *host) cleanSlate() {
 	h.mon, h.stk, h.fw, h.wid, h.brw, h.form, h.mail, h.acct, h.sit, h.fwd, h.tun, h.drv = mon, stk, fw, wid, brw, form, m, acct, sit, fwd, tun, drv
 	h.routes, h.domains, h.domainsRead, h.status = nil, nil, false, nil
 	h.mailWidgetDue, h.mailAskedAt = false, time.Time{}
-	h.upd = updateState{}
+	h.upd = updateState{asked: h.upd.asked + 1} // nor does a poll of this session speak in the next
 
 	vals := map[string]any{}
 	for name, v := range h.sessionState() {

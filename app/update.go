@@ -187,7 +187,7 @@ func (u *updates) get(ctx context.Context, _ struct{}) (Update, error) {
 	var ms *mail.Standing
 	if u.mail != nil {
 		if ms, err = u.mail(ctx); err != nil { // what is known of a release is still answered
-			u.log.Warn("updates: how the mail server stands was not read", "err", err)
+			u.log.Warn("updates: how the mail server stands was not read whole", "err", err)
 		}
 	}
 	u.mu.Lock()
@@ -387,10 +387,10 @@ func (m *sysModule) updateVerbs() []module.Verb {
 	if u == nil { // the list of contracts, and a core in a test
 		u = &updates{}
 	}
-	const shape = "{running, newest, newer, published, checked_at, error?, check, mail?: {runs, pinned, offer, step?}}"
+	const shape = "{running, newest, newer, published, checked_at, error?, check, mail?: {runs, pinned, offer, step?, unread?}}"
 	return []module.Verb{
 		module.Handle(module.Contract{Verb: "sys.update.get", Area: "sys.admin", Since: updateSince, Result: shape,
-			Doc: "The running version and the newest release known, from the last signed notice; when it was last asked for, and why that brought nothing (unreachable, none, unsigned, malformed or no_key). With mail set up, also the mail server that runs, the one this AutoPanel has, and what mail.update offers (version, memory or nothing). Fetches nothing, and does not ask the mail server."}, u.get),
+			Doc: "The running version and the newest release known, from the last signed notice; when it was last asked for, and why that brought nothing (unreachable, none, unsigned, malformed or no_key). With mail set up, also the mail server that runs, the one this AutoPanel has, and what mail.update offers (version, memory or nothing); runs is empty when that cannot be told, and unread says that not even whether mail is set up could be read. Fetches nothing, and does not ask the mail server."}, u.get),
 		module.Handle(module.Contract{Verb: "sys.update.check", Area: "sys.admin", Since: updateSince, Result: shape,
 			Doc: "Asks for the newest release's notice now, then answers as sys.update.get does. Refused while the check is off."}, u.check),
 		module.Handle(module.Contract{Verb: "sys.update.set", Area: "sys.admin", Since: updateSince, Param: "{check}", Result: shape, Mutates: true,

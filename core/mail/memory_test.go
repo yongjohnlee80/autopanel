@@ -295,6 +295,26 @@ func TestNewMailStartsWithItsSettings(t *testing.T) {
 	}
 }
 
+// awayStore fails where it is told to.
+type awayStore struct {
+	Store
+	state, updating error
+}
+
+func (a awayStore) State(ctx context.Context) (State, bool, error) {
+	if a.state != nil {
+		return State{}, false, a.state
+	}
+	return a.Store.State(ctx)
+}
+
+func (a awayStore) Updating(ctx context.Context) (string, error) {
+	if a.updating != nil {
+		return "", a.updating
+	}
+	return a.Store.Updating(ctx)
+}
+
 // TestStanding: how the server stands beside this AutoPanel is told without
 // asking it, and a definition that cannot be read is not one that is the same.
 func TestStanding(t *testing.T) {
@@ -331,7 +351,17 @@ func TestStanding(t *testing.T) {
 	m, st, _, _, h, _ := newTestModule(t)
 	st.state = setUpStore().state
 	h.definitionErr = errors.New("no such file")
-	if got, err := m.Standing(ctx); err != nil || got == nil || got.Runs != "" || got.Offer != "" || got.Pinned == "" {
+	if got, err := m.Standing(ctx); !errors.Is(err, h.definitionErr) || got == nil || *got != (Standing{Pinned: m.product.Version()}) {
 		t.Errorf("a definition that cannot be read: %+v, %v", got, err)
+	}
+	away := errors.New("the store is away")
+	m = newMoveWorld(t).core(setUpStore())
+	m.store = awayStore{Store: m.store, updating: away}
+	if got, err := m.Standing(ctx); !errors.Is(err, away) || got == nil || *got != (Standing{Pinned: "v2"}) {
+		t.Errorf("a record of moves that cannot be read: %+v, %v", got, err)
+	}
+	m.store = awayStore{Store: m.store, state: away}
+	if got, err := m.Standing(ctx); !errors.Is(err, away) || got == nil || *got != (Standing{Unread: true}) {
+		t.Errorf("whether mail is set up cannot be read: %+v, %v", got, err)
 	}
 }

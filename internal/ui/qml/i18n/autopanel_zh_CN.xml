@@ -1563,6 +1563,10 @@
         <source>The mail server: AutoPanel cannot tell which one runs.</source>
         <translation>邮件服务器：AutoPanel 无法判断运行的是哪个版本。</translation>
     </message>
+    <message id="autopanel.label.update.mailUnread">
+        <source>Mail: its state could not be read.</source>
+        <translation>邮件：无法读取其状态。</translation>
+    </message>
     <message id="autopanel.label.update.newer">
         <source>A newer release: %1, published %2</source>
         <translation>较新的版本：%1，发布于 %2</translation>

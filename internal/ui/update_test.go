@@ -143,6 +143,7 @@ func TestUpdateSaysHowTheMailServerStands(t *testing.T) {
 		{nil, "No release's notice has been read yet", false},
 		{&mail.Standing{Runs: "v1.4.0", Pinned: "v1.4.0"}, "The mail server: v1.4.0, the one this AutoPanel has.", false},
 		{&mail.Standing{Pinned: "v1.4.0"}, "cannot tell which one runs", false},
+		{&mail.Standing{Unread: true}, "Mail: its state could not be read.", false},
 		{&mail.Standing{Runs: "v1.1.0", Pinned: "v1.4.0", Step: "copying"}, "is being changed: copying", false},
 		{&mail.Standing{Runs: "v1.4.0", Pinned: "v1.4.0", Offer: "memory"}, "has more memory or settings for it", true},
 		{&mail.Standing{Runs: "v1.1.0", Pinned: "v1.4.0", Offer: "version"}, "The mail server: v1.1.0. This AutoPanel has v1.4.0.", true},
@@ -166,4 +167,27 @@ func TestUpdateSaysHowTheMailServerStands(t *testing.T) {
 	run(t, h, h.updateMail)
 	s.WaitForText(t, "1. mail stops")
 	gone(t, s, "This AutoPanel:")
+}
+
+// TestAnOlderPollIsNotPutOverAPersonsCall: the poll read before the check was
+// turned off, and is applied after.
+func TestAnOlderPollIsNotPutOverAPersonsCall(t *testing.T) {
+	f := newFakeClient()
+	f.update = UpdateInfo{Running: "v0.2.24", Check: true}
+	h, s := openHost(t, f, 170, 56)
+	signIn(t, s)
+	s.WaitForText(t, "CA LE staging")
+	run(t, h, h.openUpdate)
+	s.WaitForText(t, "Turn the check off")
+	var began int
+	run(t, h, func() error { began = h.upd.asked; return nil })
+	run(t, h, h.updateToggle)
+	s.WaitForText(t, "Turn the check on")
+	old := UpdateInfo{Running: "v0.2.24", Newest: "v9.9.9", Newer: true, Check: true}
+	run(t, h, func() error { h.updatePolled(began, old, nil); return nil })
+	if onLoop(h, func() bool { return h.upd.info.Check || h.updateKnown() }) {
+		t.Error("the older answer was put over the newer one")
+	}
+	run(t, h, func() error { h.updatePolled(h.upd.asked, old, nil); return nil })
+	s.WaitForText(t, "A newer release: v9.9.9")
 }
