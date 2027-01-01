@@ -148,7 +148,7 @@ func (h *machine) Installed(_ context.Context, name string, paths []string) (map
 	return out, nil
 }
 
-func (h *machine) Keep(_ context.Context, name string, images []string) error {
+func (h *machine) Keep(_ context.Context, name string, images []string, _ Creds) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := h.failing("Keep"); err != nil {

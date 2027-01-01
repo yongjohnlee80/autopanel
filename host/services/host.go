@@ -7,6 +7,10 @@ package services
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -318,9 +322,87 @@ func (h *Host) HasImage(ctx context.Context, name, ref string) (bool, error) {
 // pull runs "podman pull" as a transient unit of the stack user's own systemd,
 // and waits for it. Run as the core's own child it would count against the
 // core's memory limit; the unit has one of its own.
-func (h *Host) pull(ctx context.Context, name, ref string) error {
-	_, err := h.Transient(ctx, name, budget.Pull.Props(), "/usr/bin/podman", "pull", "--quiet", ref)
+func (h *Host) pull(ctx context.Context, name, ref string, c *services.Credential) error {
+	props := budget.Pull.Props()
+	if c == nil {
+		_, err := h.Transient(ctx, name, props, "/usr/bin/podman", "pull", "--quiet", ref)
+		return err
+	}
+	file, err := h.authFile(name, ref, *c)
+	if err != nil {
+		return fmt.Errorf("services: handing Podman the credential of %s: %w", firstLine(ref), err)
+	}
+	defer os.Remove(file)
+	// The unit takes the file away as it ends, also when the core is not there
+	// any more to do it.
+	_, err = h.Transient(ctx, name, append(props, "ExecStopPost=/usr/bin/rm -f "+file), "/usr/bin/podman", "pull", "--quiet", "--authfile", file, ref)
 	return err
+}
+
+// authFile writes one registry's credential as Podman reads one, for the
+// stack's user alone, in its runtime directory: memory, never the disk. The
+// name is new and random, and the file is made where nothing is, so what the
+// user puts there is not followed.
+func (h *Host) authFile(name, ref string, c services.Credential) (string, error) {
+	_, uid, gid, err := stackUser(name)
+	if err != nil {
+		return "", err
+	}
+	registry, _, _ := strings.Cut(ref, "/")
+	return writeAuthFile(h.runtimeDir(uid), uid, gid, registry, c)
+}
+
+func writeAuthFile(dir string, uid, gid int, registry string, c services.Credential) (string, error) {
+	b, err := authJSON(registry, c)
+	if err != nil {
+		return "", err
+	}
+	defer clear(b)
+	var r [12]byte
+	if _, err := rand.Read(r[:]); err != nil {
+		return "", err
+	}
+	dropAuthFiles(dir) // one a core left that stopped before the pull's unit was there
+	file := filepath.Join(dir, authPrefix+hex.EncodeToString(r[:])+".json")
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(b)
+	if err == nil && os.Geteuid() == 0 {
+		err = f.Chown(uid, gid)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(file)
+		return "", err
+	}
+	return file, nil
+}
+
+func (h *Host) runtimeDir(uid int) string { return "/run/user/" + strconv.Itoa(uid) }
+
+const authPrefix = "autopanel-pull-"
+
+// dropAuthFiles removes the credentials' files in dir that are older than a pull
+// may take. A younger one can be another pull's of the same stack: keeping what
+// a deploy applied can pull while the next change does.
+func dropAuthFiles(dir string) {
+	old, _ := filepath.Glob(filepath.Join(dir, authPrefix+"*.json"))
+	for _, f := range old {
+		if fi, err := os.Lstat(f); err == nil && time.Since(fi.ModTime()) > pullTime {
+			_ = os.Remove(f)
+		}
+	}
+}
+
+func authJSON(registry string, c services.Credential) ([]byte, error) {
+	type auth struct {
+		Auth string `json:"auth"`
+	}
+	return json.Marshal(map[string]map[string]auth{"auths": {registry: {base64.StdEncoding.EncodeToString([]byte(c.User + ":" + c.Secret))}}})
 }
 
 // Transient runs argv as a transient unit of the stack user's own systemd and
@@ -380,11 +462,12 @@ func transientError(err error, props []string) error {
 // unitLines are how the lines begin that systemd-run writes around a command.
 var unitLines = []string{"Running as unit: ", "Finished with result: ", "Main processes terminated with: ", "Service runtime: ", "CPU time consumed: ", "Memory peak: ", "Memory swap peak: ", "IP traffic ", "IO bytes "}
 
-// Pull pulls ref as the stack's user and answers the digest it resolved.
-func (h *Host) Pull(ctx context.Context, name, ref string) (string, error) {
+// Pull pulls ref as the stack's user, with the credential its registry asks
+// for unless that is nil, and answers the digest it resolved.
+func (h *Host) Pull(ctx context.Context, name, ref string, c *services.Credential) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, pullTime)
 	defer cancel()
-	if err := h.pull(ctx, name, ref); err != nil {
+	if err := h.pull(ctx, name, ref, c); err != nil {
 		return "", err
 	}
 	out, err := h.userPodman(ctx, name, "image", "inspect", "--format", "{{.Digest}}", ref)
@@ -862,7 +945,7 @@ const keptTag = "autopanel-kept-"
 // Keep names each image in its own repository. Under any other name the unit's
 // "repository@digest" would not find it: an image has a digest only in the
 // repositories it has a name in, and a pull takes the tag it had away.
-func (h *Host) Keep(ctx context.Context, name string, images []string) error {
+func (h *Host) Keep(ctx context.Context, name string, images []string, creds services.Creds) error {
 	want := map[string]bool{}
 	for _, ref := range images {
 		kept, ok := keptName(ref)
@@ -882,7 +965,11 @@ func (h *Host) Keep(ctx context.Context, name string, images []string) error {
 			}
 		}
 		if from == "" { // gone from the storage: the registry may still have it
-			if err := h.pull(ctx, name, ref); err != nil {
+			c, err := creds(ctx, ref)
+			if err != nil {
+				return err
+			}
+			if err := h.pull(ctx, name, ref, c); err != nil {
 				return err
 			}
 			from = ref

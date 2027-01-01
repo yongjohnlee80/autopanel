@@ -56,6 +56,7 @@ var keySections = []keySection{
 		{"o", "autopanel.key.stacks.logs"},
 		{"u", "autopanel.key.stacks.pull"},
 		{"s", "autopanel.key.stacks.update"},
+		{"i", "autopanel.key.stacks.registry"},
 		{"r", "autopanel.key.stacks.remove"},
 	}},
 	{"autopanel.key.section.routes", []keyRow{
@@ -165,6 +166,7 @@ var tips = map[string]string{
 	"App.tipStacksLogs":         "autopanel.tip.stacks.logs",
 	"App.tipStacksPull":         "autopanel.tip.stacks.pull",
 	"App.tipStacksUpdate":       "autopanel.tip.stacks.update",
+	"App.tipStacksRegistry":     "autopanel.tip.stacks.registry",
 	"App.tipStacksRemove":       "autopanel.tip.stacks.remove",
 	"App.tipRoutesAdd":          "autopanel.tip.routes.add",
 	"App.tipRoutesEdit":         "autopanel.tip.routes.edit",

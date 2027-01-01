@@ -187,6 +187,7 @@ func (h *host) commandTable() map[string]decl.HandlerFunc {
 		"App.stackMoved":       oneRow("App.stackMoved", h.stackMoved),
 		"App.addStack":         none(h.addStack),
 		"App.applyStack":       oneRow("App.applyStack", h.applyStack),
+		"App.registryOf":       oneRow("App.registryOf", h.registryOf),
 		"App.updateFromSource": oneRow("App.updateFromSource", h.updateFromSource),
 		"App.pullStack":        oneRow("App.pullStack", h.pullStack),
 		"App.startService":     oneRow("App.startService", func(row int) error { return h.stackUnit("start", row) }),

@@ -158,6 +158,6 @@ func (m *Module) PullImage(ctx context.Context, name, ref string) error {
 	if has, err := m.host.HasImage(ctx, name, repo+pick); err != nil || has {
 		return err
 	}
-	_, err := m.host.Pull(ctx, name, ref)
+	_, err := m.pullImage(ctx, name, ref)
 	return err
 }

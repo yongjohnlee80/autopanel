@@ -15,6 +15,10 @@
         <source>&amp;Up</source>
         <translation>S&amp;ubir</translation>
     </message>
+    <message id="autopanel.button.confirm.forget">
+        <source>&amp;Forget it</source>
+        <translation>Esquecer (&amp;f)</translation>
+    </message>
     <message id="autopanel.button.confirm.keepUnits">
         <source>&amp;Keep as installed</source>
         <translation>Manter como instalado (&amp;k)</translation>
@@ -222,6 +226,10 @@
     <message id="autopanel.button.stacks.pull">
         <source>P&amp;ull and deploy</source>
         <translation>Baixar e implantar (&amp;u)</translation>
+    </message>
+    <message id="autopanel.button.stacks.registry">
+        <source>Reg&amp;istry…</source>
+        <translation>Reg&amp;istro…</translation>
     </message>
     <message id="autopanel.button.stacks.remove">
         <source>&amp;Remove…</source>
@@ -634,6 +642,10 @@
     <message id="autopanel.key.stacks.pull">
         <source>pull its images and deploy what moved</source>
         <translation>baixar as imagens dele e implantar o que mudou</translation>
+    </message>
+    <message id="autopanel.key.stacks.registry">
+        <source>the user and the secret of a private registry</source>
+        <translation>o usuário e o segredo de um registro privado</translation>
     </message>
     <message id="autopanel.key.stacks.remove">
         <source>remove the stack, after asking</source>
@@ -1247,6 +1259,18 @@
         <source>Your passphrase now</source>
         <translation>Sua frase atual</translation>
     </message>
+    <message id="autopanel.label.prompt.registry">
+        <source>The registry, as the image names it:</source>
+        <translation>O registro, como a imagem o nomeia:</translation>
+    </message>
+    <message id="autopanel.label.prompt.registrySecret">
+        <source>The secret of %1 at %2: a token that may only read, when the registry has them:</source>
+        <translation>O segredo de %1 em %2: um token que só possa ler, se o registro os tiver:</translation>
+    </message>
+    <message id="autopanel.label.prompt.registryUser">
+        <source>The user it is pulled as:</source>
+        <translation>O usuário com que se baixa:</translation>
+    </message>
     <message id="autopanel.label.prompt.stackName">
         <source>The stack's name: a lower-case letter, then letters, digits and hyphens.</source>
         <translation>O nome do stack: uma letra minúscula, depois letras, dígitos e hífens.</translation>
@@ -1410,6 +1434,10 @@
     <message id="autopanel.label.stack.ports">
         <source>Ports</source>
         <translation>Portas</translation>
+    </message>
+    <message id="autopanel.label.stack.registries">
+        <source>Registries</source>
+        <translation>Registros</translation>
     </message>
     <message id="autopanel.label.stack.restarts">
         <source>Restarts</source>
@@ -2375,6 +2403,18 @@
         <source>%1 is applied</source>
         <translation>%1 foi aplicado</translation>
     </message>
+    <message id="autopanel.notice.stacks.badRegistry">
+        <source>a registry is a host, with its port when it has one, such as ghcr.io</source>
+        <translation>um registro é um host, com a porta quando tem uma, como ghcr.io</translation>
+    </message>
+    <message id="autopanel.notice.stacks.badRegistrySecret">
+        <source>enter the secret, 8192 characters at most</source>
+        <translation>digite o segredo, 8192 caracteres no máximo</translation>
+    </message>
+    <message id="autopanel.notice.stacks.badRegistryUser">
+        <source>enter the user's name; it has no colon</source>
+        <translation>digite o nome do usuário; ele não tem dois-pontos</translation>
+    </message>
     <message id="autopanel.notice.stacks.deployBack">
         <source>%1 was taken back, and the images before run again: %2</source>
         <translation>%1 foi revertido, e as imagens anteriores voltaram a rodar: %2</translation>
@@ -2422,6 +2462,14 @@
     <message id="autopanel.notice.stacks.purgeDone">
         <source>%1 removed, with its directory</source>
         <translation>%1 removido, com o diretório</translation>
+    </message>
+    <message id="autopanel.notice.stacks.registryGone">
+        <source>the credential for %1 is forgotten</source>
+        <translation>a credencial para %1 foi esquecida</translation>
+    </message>
+    <message id="autopanel.notice.stacks.registrySet">
+        <source>the credential for %1 is kept, sealed, for %2</source>
+        <translation>a credencial para %1 está guardada, selada, para %2</translation>
     </message>
     <message id="autopanel.notice.stacks.reimported">
         <source>%1: its source is read again. Nothing is copied yet. Review it to apply it.</source>
@@ -2558,6 +2606,10 @@
     <message id="autopanel.question.routes.remove">
         <source>Remove route %1?</source>
         <translation>Remover a rota %1?</translation>
+    </message>
+    <message id="autopanel.question.stacks.registry">
+        <source>%1 has a credential for %2. Yes sets another in its place. Forget it takes it away: images there are then pulled as nobody.</source>
+        <translation>%1 tem uma credencial para %2. Sim põe outra no lugar. Esquecer a remove: as imagens de lá passam a ser baixadas sem usuário.</translation>
     </message>
     <message id="autopanel.question.stacks.remove">
         <source>Remove %1? Its containers stop, and its units and its user %2 are deleted. Remove keeps its directory, with its data, owned by root; Remove with its directory deletes that too. The folder it was imported from is not touched.</source>
@@ -2830,6 +2882,10 @@
     <message id="autopanel.tip.stacks.pull">
         <source>Pull the images again and bring up what changed; what does not come up is taken back</source>
         <translation>Baixar as imagens de novo e subir o que mudou; o que não sobe volta à imagem anterior</translation>
+    </message>
+    <message id="autopanel.tip.stacks.registry">
+        <source>Set or forget the user and the secret its images are pulled from a private registry with</source>
+        <translation>Definir ou esquecer o usuário e o segredo com que suas imagens são baixadas de um registro privado</translation>
     </message>
     <message id="autopanel.tip.stacks.remove">
         <source>Remove the selected stack</source>
@@ -3274,6 +3330,10 @@
     <message id="autopanel.title.prompt.passphrase">
         <source>Change your passphrase</source>
         <translation>Trocar sua frase</translation>
+    </message>
+    <message id="autopanel.title.prompt.registry">
+        <source>Private registry</source>
+        <translation>Registro privado</translation>
     </message>
     <message id="autopanel.title.prompt.tokenDays">
         <source>Token lifetime</source>

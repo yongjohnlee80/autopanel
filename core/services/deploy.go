@@ -309,7 +309,7 @@ func (m *Module) keep(ctx context.Context, name string, units []UnitFile) error 
 			refs = append(refs, ref)
 		}
 	}
-	return m.host.Keep(ctx, name, refs)
+	return m.host.Keep(ctx, name, refs, func(ctx context.Context, image string) (*Credential, error) { return m.credential(ctx, name, image) })
 }
 
 // takeBack puts the units before a deploy back, and sees them up.
@@ -342,7 +342,7 @@ func (m *Module) pulled(life context.Context, svc Service, service string) (now 
 			continue
 		}
 		ctx, cancel := context.WithTimeout(life, m.pace.pull)
-		d, err := m.host.Pull(ctx, svc.Name, u.Image)
+		d, err := m.pullImage(ctx, svc.Name, u.Image)
 		cancel()
 		if err != nil {
 			return nil, nil, fmt.Errorf("pulling %s: %w", u.Image, err)

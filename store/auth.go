@@ -219,6 +219,25 @@ func (s *Store) Secret(ctx context.Context, v *keyslot.Vault, name string) ([]by
 	return v.Open(secretAAD(name), sealed)
 }
 
+// SecretNames are the names of the secrets that are kept, in order: no value,
+// and no vault, is read.
+func (s *Store) SecretNames(ctx context.Context) ([]string, error) {
+	rows, err := s.conn.QueryContext(ctx, "SELECT name FROM secret ORDER BY name")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
 // DeleteSecret forgets the secret name, with its audit entry.
 func (s *Store) DeleteSecret(ctx context.Context, name string) error {
 	return s.tx(ctx, func(tx dao.TxConn) error {

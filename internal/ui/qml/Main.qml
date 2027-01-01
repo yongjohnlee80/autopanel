@@ -542,6 +542,7 @@ Window {
         Shortcut { sequence: "o"; onActivated: App.logsOf(stacksTable.currentIndex) }
         Shortcut { sequence: "u"; onActivated: App.pullStack(stacksTable.currentIndex) }
         Shortcut { sequence: "s"; onActivated: App.updateFromSource(stacksTable.currentIndex) }
+        Shortcut { sequence: "i"; onActivated: App.registryOf(stacksTable.currentIndex) }
         Shortcut { sequence: "r"; onActivated: App.removeStack(stacksTable.currentIndex) }
         Flex {
             direction: Tui.Vertical
@@ -581,6 +582,7 @@ Window {
                 Button { text: qsTrId("autopanel.button.stacks.logs"); toolTipText: App.tipStacksLogs; onClicked: App.logsOf(stacksTable.currentIndex) }
                 Button { text: qsTrId("autopanel.button.stacks.pull"); toolTipText: App.tipStacksPull; onClicked: App.pullStack(stacksTable.currentIndex) }
                 Button { text: qsTrId("autopanel.button.stacks.update"); toolTipText: App.tipStacksUpdate; enabled: App.stackCanUpdate; onClicked: App.updateFromSource(stacksTable.currentIndex) }
+                Button { text: qsTrId("autopanel.button.stacks.registry"); toolTipText: App.tipStacksRegistry; onClicked: App.registryOf(stacksTable.currentIndex) }
                 Button { text: qsTrId("autopanel.button.stacks.remove"); toolTipText: App.tipStacksRemove; onClicked: App.removeStack(stacksTable.currentIndex) }
                 Button { text: qsTrId("autopanel.button.panel.close"); toolTipText: App.tipPanelClose; onClicked: App.closePanel("stacks") }
             }

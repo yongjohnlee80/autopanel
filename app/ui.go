@@ -372,6 +372,14 @@ func (u uiClient) StackDeploy(ctx context.Context, name, id string) (services.De
 	return d, u.call(ctx, "services.deploy.get", services.DeployOf{Name: name, ID: id}, &d)
 }
 
+func (u uiClient) SetRegistry(ctx context.Context, stack, registry, user, secret string) error {
+	return u.call(ctx, "services.registry.set", services.RegistryAsk{Name: stack, Registry: registry, User: user, Secret: secret}, nil)
+}
+
+func (u uiClient) RemoveRegistry(ctx context.Context, stack, registry string) error {
+	return u.call(ctx, "services.registry.remove", services.RegistryAsk{Name: stack, Registry: registry}, nil)
+}
+
 func (u uiClient) ResolveDeploy(ctx context.Context, name string, keep bool) (services.DeployView, error) {
 	var d services.DeployView
 	return d, u.call(ctx, "services.deploy.resolve", services.ResolveAsk{Name: name, Keep: keep}, &d)

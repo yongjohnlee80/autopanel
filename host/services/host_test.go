@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -673,5 +675,98 @@ func TestInstalledTakesPlainFilesOnly(t *testing.T) {
 	got, err := h.Installed(context.Background(), "shop", []string{"units/plain", "units/fifo", "units/link", "units/large", "units/none"})
 	if err != nil || !reflect.DeepEqual(got, map[string]string{"units/plain": "[Unit]\n"}) {
 		t.Errorf("Installed = %v, %v; want the plain file alone", got, err)
+	}
+}
+
+func TestAuthJSON(t *testing.T) {
+	b, err := authJSON("localhost:5000", services.Credential{User: "bob", Secret: `s"3:c`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Auths map[string]struct{ Auth string }
+	}
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(got.Auths["localhost:5000"].Auth)
+	if err != nil || string(raw) != `bob:s"3:c` || len(got.Auths) != 1 {
+		t.Errorf("the file = %q, %v", raw, err)
+	}
+}
+
+func TestDropAuthFiles(t *testing.T) {
+	dir := t.TempDir()
+	for n, age := range map[string]time.Duration{authPrefix + "left.json": pullTime + time.Minute, authPrefix + "used.json": time.Minute, "other.json": 24 * time.Hour} {
+		p := filepath.Join(dir, n)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, time.Time{}, time.Now().Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dropAuthFiles(dir)
+	left, err := os.ReadDir(dir)
+	if err != nil || len(left) != 2 || left[0].Name() != authPrefix+"used.json" || left[1].Name() != "other.json" {
+		t.Errorf("left = %v, %v; want the one in use and the other file", left, err)
+	}
+}
+
+// TestTheCredentialsFileIsTheStacksAlone: nobody else reads it, each pull has
+// one of its own, one that was left is taken away, and a directory that is not
+// there is an error.
+func TestTheCredentialsFileIsTheStacksAlone(t *testing.T) {
+	dir := t.TempDir()
+	left := filepath.Join(dir, authPrefix+"left.json")
+	if err := os.WriteFile(left, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-pullTime - time.Minute)
+	if err := os.Chtimes(left, old, old); err != nil {
+		t.Fatal(err)
+	}
+	c := services.Credential{User: "bob", Secret: "s3cret"}
+	one, err := writeAuthFile(dir, os.Getuid(), os.Getgid(), "ghcr.io", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := writeAuthFile(dir, os.Getuid(), os.Getgid(), "ghcr.io", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one == two {
+		t.Errorf("two pulls share %s", one)
+	}
+	for _, f := range []string{one, two} {
+		fi, err := os.Lstat(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode() != 0o600 || filepath.Dir(f) != dir {
+			t.Errorf("%s has mode %v; want a plain file in %s that its owner alone reads", f, fi.Mode(), dir)
+		}
+		want, err := authJSON("ghcr.io", c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := read(t, f); got != string(want) {
+			t.Errorf("%s does not hold the registry's credential", f)
+		}
+	}
+	if _, err := os.Lstat(left); !os.IsNotExist(err) {
+		t.Errorf("the file that was left: %v; want it gone", err)
+	}
+	if f, err := writeAuthFile(filepath.Join(dir, "none"), os.Getuid(), os.Getgid(), "ghcr.io", c); err == nil || f != "" {
+		t.Errorf("with no directory = %q, %v; want an error and no file", f, err)
+	}
+}
+
+// TestACredentialForNoStackIsNotWritten: a stack with no user of its own gets
+// no file, and nothing is pulled.
+func TestACredentialForNoStackIsNotWritten(t *testing.T) {
+	err := (&Host{}).pull(context.Background(), "no-such-stack-here", "ghcr.io/a/b:1", &services.Credential{User: "bob", Secret: "s3cret"})
+	if err == nil || !strings.Contains(err.Error(), "the credential of ghcr.io/a/b:1") || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("err = %v; want which credential, and not its secret", err)
 	}
 }

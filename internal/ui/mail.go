@@ -1168,7 +1168,7 @@ func (h *host) mailRemoveAccount(row int) error {
 // secretAnswered. The text is never put in a source or a log.
 func (h *host) askSecret(title, label string, then func(string)) error {
 	h.secreted = then
-	h.secretShort = "autopanel.notice.mail.weakPassword"
+	h.secretShort, h.secretMin, h.secretMax = "autopanel.notice.mail.weakPassword", 12, 256
 	if err := h.fill(map[string]any{"App.secretText": ""}); err != nil { // the field starts empty, every time
 		return err
 	}
@@ -1184,7 +1184,7 @@ func (h *host) secretEntered(text string) error {
 	if h.secreted == nil {
 		return h.p.Call("secretDialog", "close")
 	}
-	if n := len([]rune(text)); n < 12 || n > 256 {
+	if n := len([]rune(text)); n < h.secretMin || n > h.secretMax {
 		return h.p.SetMany(map[string]any{"App.secretError": h.tr(h.secretShort), "App.secretErrorShown": true})
 	}
 	if h.busy {

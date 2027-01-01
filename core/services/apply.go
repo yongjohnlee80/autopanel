@@ -141,6 +141,7 @@ func (m *Module) review(ctx context.Context, name string, svc Service, draft []b
 		findings = append(findings, m.guard.Review(ctx, name, compose)...)
 	}
 	findings = append(findings, m.sealedFindings(name, st)...)
+	findings = append(findings, m.credentialFindings(ctx, name, st)...)
 	findings = append(findings, check(st, facts)...)
 	sort.SliceStable(findings, func(i, j int) bool { return findings[i].Severity < findings[j].Severity })
 	return reviewed{stack: st, manifest: NewManifest(files), findings: findings}, nil
@@ -506,7 +507,7 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 				continue
 			}
 		}
-		d, err := m.host.Pull(ctx, p.Name, s.Image)
+		d, err := m.pullImage(ctx, p.Name, s.Image)
 		if err != nil {
 			return fail("pull", err)
 		}
