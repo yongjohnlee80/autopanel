@@ -198,7 +198,7 @@ var lookupUser = func(uid string) string {
 // of the rest; "" for none.
 func memoryKilled(ctx context.Context, now time.Time) string {
 	out, err := runHostTool(ctx, hostcmd.Journalctl, "MESSAGE_ID="+unitKilled, "--since", "@"+strconv.FormatInt(now.Add(-24*time.Hour).Unix(), 10),
-		"--reverse", "-n", strconv.Itoa(killedMost), "-o", "json", "--output-fields=UNIT,USER_UNIT,_UID", "--no-pager")
+		"--reverse", "-n", strconv.Itoa(killedMost), "-o", "json", "--output-fields=UNIT,USER_UNIT,_UID,_PID,_EXE,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT", "--no-pager")
 	if err != nil {
 		return ""
 	}
@@ -212,27 +212,27 @@ func memoryKilled(ctx context.Context, now time.Time) string {
 	read := 0
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	for sc.Scan() {
-		var e struct {
-			Unit     string `json:"UNIT"`
-			UserUnit string `json:"USER_UNIT"`
-			UID      string `json:"_UID"`
-			At       string `json:"__REALTIME_TIMESTAMP"` // microseconds
-		}
+		var e killEntry
 		if json.Unmarshal(sc.Bytes(), &e) != nil {
 			continue
 		}
 		read++
-		name, of := strings.CutSuffix(e.Unit, ".service")
-		if e.UserUnit != "" { // a stack user's: its slices say the same again
+		var name string
+		var of bool
+		switch {
+		case e.bySystem():
+			name, of = strings.CutSuffix(e.Unit, ".service")
+			of = of && strings.HasPrefix(name, "autopanel-")
+		case e.byUsers():
 			who, seen := users[e.UID]
 			if !seen {
 				who = lookupUser(e.UID)
 				users[e.UID] = who
 			}
+			// its slices say the same again, and are no service
 			name, of = strings.CutSuffix(e.UserUnit, ".service")
-			of = of && strings.HasPrefix(who, services.UserOf(""))
-		} else {
-			of = of && strings.HasPrefix(name, "autopanel-")
+			stack, ours := strings.CutPrefix(who, services.UserOf(""))
+			of = of && ours && strings.HasPrefix(name, stack+"-")
 		}
 		us, err := strconv.ParseInt(e.At, 10, 64)
 		if !of || err != nil || !unitName.MatchString(name) {
@@ -259,7 +259,31 @@ func memoryKilled(ctx context.Context, now time.Time) string {
 	return strings.Join(said, ", ")
 }
 
-// unitName is a name a check may repeat: an entry's fields are its writer's.
+// killEntry is a journal entry as memoryKilled reads it. Any program can write
+// one with these units and systemd's message id. The fields that begin with an
+// underscore are the journal's own, and say who wrote it.
+type killEntry struct {
+	Unit       string `json:"UNIT"`
+	UserUnit   string `json:"USER_UNIT"`
+	UID        string `json:"_UID"`
+	PID        string `json:"_PID"`
+	Exe        string `json:"_EXE"`
+	InUnit     string `json:"_SYSTEMD_UNIT"`
+	InUserUnit string `json:"_SYSTEMD_USER_UNIT"`
+	At         string `json:"__REALTIME_TIMESTAMP"` // microseconds
+}
+
+// bySystem reports whether the system's systemd wrote it.
+func (e killEntry) bySystem() bool { return e.PID == "1" && e.UID == "0" && e.UserUnit == "" }
+
+// byUsers reports whether the systemd of the user UID wrote it: the program
+// itself, in the scope it has for itself. What that user may have its own
+// systemd say stays the user's to say.
+func (e killEntry) byUsers() bool {
+	return e.Unit == "" && e.InUnit == "user@"+e.UID+".service" && e.InUserUnit == "init.scope" && strings.HasSuffix(e.Exe, "/systemd/systemd")
+}
+
+// unitName is a name a check may repeat.
 var unitName = regexp.MustCompile(`^[a-z0-9][a-zA-Z0-9_.@-]{0,99}$`)
 
 // failedUnits are the system units systemd reports failed, three at most and
