@@ -281,6 +281,27 @@ func TestAThemesImagesAndFontsAreServed(t *testing.T) {
 	if want := (map[string]string{"mark.png": "\x89PNG\r\n\x1a\nmark", "text.woff2": "wOF2text"}); !maps.Equal(got, want) {
 		t.Errorf("served: %q; want %q", got, want)
 	}
+
+	// a link where the folder should be, to one outside the theme or in it
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "theirs.png"), []byte("\x89PNG\r\n\x1a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{outside, "pictures"} {
+		_ = os.RemoveAll(served)
+		_ = os.RemoveAll(filepath.Join(theme, "pictures"))
+		_ = os.Rename(filepath.Join(theme, "assets"), filepath.Join(theme, "pictures"))
+		_ = os.Remove(filepath.Join(theme, "assets"))
+		if err := os.Symlink(to, filepath.Join(theme, "assets")); err != nil {
+			t.Fatal(err)
+		}
+		if err := copyThemeAssets(p); err == nil {
+			t.Errorf("assets is a link to %s, and was read", to)
+		}
+		if _, err := os.Stat(served); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("assets is a link to %s: %v", to, err)
+		}
+	}
 }
 
 // TestTheKitsScriptsAreTheBinarys: what --site-build writes is what the core
