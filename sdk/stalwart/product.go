@@ -210,8 +210,9 @@ func (Product) Bootstrap(ctx context.Context, env provider.Env) error {
 	if err := c.ConfigureListeners(ctx, Listeners, forwarder); err != nil {
 		return fmt.Errorf("the listeners: %w", err)
 	}
-	// A key from before this server was set up is not its key.
-	if _, err := env.Sealed(ctx, provider.SealedAPIKey); fresh || errors.Is(err, provider.ErrNoSecret) {
+	if has, err := hasKey(ctx, env); err != nil {
+		return fmt.Errorf("the API key: %w", err)
+	} else if !has {
 		_, key, err := c.CreateAPIKey(ctx, keyDescription)
 		if err != nil {
 			return fmt.Errorf("the API key: %w", err)
@@ -219,29 +220,51 @@ func (Product) Bootstrap(ctx context.Context, env provider.Env) error {
 		if err := env.Seal(ctx, provider.SealedAPIKey, []byte(key)); err != nil {
 			return fmt.Errorf("sealing the API key: %w", err)
 		}
-	} else if err != nil {
-		return err
 	}
 	return env.Restart(ctx) // the listeners apply at a start
 }
 
+// hasKey reports whether an API key is sealed and is this server's: one that
+// it refuses is of a server before it, whichever try of this set-up finds it.
+func hasKey(ctx context.Context, env provider.Env) (bool, error) {
+	key, err := env.Sealed(ctx, provider.SealedAPIKey)
+	if errors.Is(err, provider.ErrNoSecret) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	_, err = NewClient(env.Base(), Bearer(func(context.Context) (string, error) { return string(key), nil })).Domains(ctx)
+	if errors.Is(err, ErrUnauthorized) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // neverSetUp reports whether the server is one that the sealed administrator
-// is not of: it still refuses them after a start, and prints at that start the
-// one-time password that only a server that was never set up prints.
+// is not of: it refuses them, also after a start, and prints at each of its
+// starts the one-time password that only a server that was never set up
+// prints. One that printed none was set up before it started, by somebody
+// else: it is not started again to be asked the same.
 func neverSetUp(ctx context.Context, env provider.Env, admin Admin) (bool, error) {
-	c := NewClient(env.Base(), Basic(admin.Username, admin.Secret))
-	if _, err := c.Domains(ctx); !errors.Is(err, ErrUnauthorized) {
+	refused := func() (bool, error) {
+		_, err := NewClient(env.Base(), Basic(admin.Username, admin.Secret)).Domains(ctx)
+		if err == nil {
+			return false, nil
+		}
+		err = fmt.Errorf("signing in as the administrator: %w", err)
+		if !errors.Is(err, ErrUnauthorized) {
+			return false, err
+		}
+		if _, once := env.FirstCredential(ctx); once != nil {
+			return false, fmt.Errorf("%w; and it is not a new server: %w", err, once)
+		}
+		return true, nil
+	}
+	if is, err := refused(); err != nil || !is {
 		return false, err
 	}
 	if err := env.Restart(ctx); err != nil {
-		return false, err
+		return false, fmt.Errorf("starting the mail server again: %w", err)
 	}
-	_, err := c.Domains(ctx)
-	if !errors.Is(err, ErrUnauthorized) {
-		return false, err
-	}
-	if _, once := env.FirstCredential(ctx); once != nil {
-		return false, fmt.Errorf("signing in as the administrator: %w", err)
-	}
-	return true, nil
+	return refused()
 }

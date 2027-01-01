@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -131,6 +132,7 @@ type fakeBootstrap struct {
 	restarted func() bool
 	listeners map[string]any
 	keys      int
+	lazy      bool // the permanent administrator signs in from the next start on
 	domains   []string
 }
 
@@ -160,7 +162,7 @@ func (s *fakeBootstrap) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		answer(map[string]any{"updated": map[string]any{"singleton": map[string]any{"username": "admin@example.net", "secret": "permanent"}}})
 	case basic && user == "admin" && pass == "once-printed" && s.restarted():
 		w.WriteHeader(http.StatusUnauthorized) // the printed password ends with the restart
-	case !(basic && user == "admin@example.net" && pass == "permanent") && !bearer:
+	case !(basic && user == "admin@example.net" && pass == "permanent" && (!s.lazy || s.restarted())) && !(bearer && s.keys > 0):
 		w.WriteHeader(http.StatusUnauthorized)
 	case method == "x:Domain/get":
 		answer(map[string]any{"list": []any{map[string]any{"id": "b", "name": "example.net"}}})
@@ -184,6 +186,7 @@ type fakeEnv struct {
 	restarts int
 	sealed   map[string][]byte
 	printed  bool
+	noWay    int // how often Forwarder fails
 }
 
 func (e *fakeEnv) Base() string { return e.base }
@@ -196,8 +199,14 @@ func (e *fakeEnv) FirstCredential(context.Context) (string, error) {
 	}
 	return "once-printed", nil
 }
-func (e *fakeEnv) Restart(context.Context) error             { e.restarts++; return nil }
-func (e *fakeEnv) Forwarder(context.Context) (string, error) { return "10.89.0.0/24", nil }
+func (e *fakeEnv) Restart(context.Context) error { e.restarts++; return nil }
+func (e *fakeEnv) Forwarder(context.Context) (string, error) {
+	if e.noWay > 0 {
+		e.noWay--
+		return "", errors.New("no such network")
+	}
+	return "10.89.0.0/24", nil
+}
 func (e *fakeEnv) Sealed(_ context.Context, n string) ([]byte, error) {
 	v, ok := e.sealed[n]
 	if !ok {
@@ -226,6 +235,11 @@ func TestBootstrap(t *testing.T) {
 	if err := json.Unmarshal(env.sealed[sealedAdmin], &admin); err != nil || admin.Secret != "permanent" {
 		t.Fatalf("the administrator is not sealed: %+v %v", admin, err)
 	}
+	// What is sealed is what goes with the server's data: no more, no less.
+	names := slices.Sorted(maps.Keys(env.sealed))
+	if want := slices.Sorted(slices.Values(Product{}.Sealed())); !slices.Equal(names, want) {
+		t.Errorf("it sealed %v; Sealed says %v", names, want)
+	}
 	smtp := fake.listeners["update"].(map[string]any)["l1"].(map[string]any)
 	if _, ok := smtp["overrideProxyTrustedNetworks"].(map[string]any)["10.89.0.0/24"]; !ok {
 		t.Fatalf("the forwarder is not trusted: %v", smtp)
@@ -247,30 +261,59 @@ func TestABootstrapCarriesOnAfterAFailure(t *testing.T) {
 	}
 }
 
-// TestANewServerIsSetUpThoughAnothersSecretsAreLeft: mail was removed with its
-// data and what was sealed for it stayed. The new server refuses that
-// administrator, prints its one-time password, and gets a key of its own.
+// TestANewServerIsSetUpThoughAnothersSecretsAreLeft: mail was removed and what
+// was sealed for it stayed. The new server refuses that administrator, prints
+// its one-time password, and gets a key of its own, also when the set-up is
+// ended half way and begun again.
 func TestANewServerIsSetUpThoughAnothersSecretsAreLeft(t *testing.T) {
 	old, _ := json.Marshal(Admin{Username: "admin@example.net", Secret: "of-the-server-before"})
-	for name, tc := range map[string]struct {
-		printed bool
-		want    bool
-	}{"a new server": {true, true}, "a server that was set up, and is another's": {false, false}} {
-		env := &fakeEnv{sealed: map[string][]byte{sealedAdmin: old, provider.SealedAPIKey: []byte("old-key")}, printed: tc.printed}
-		fake := &fakeBootstrap{setUp: !tc.printed}
-		fake.restarted = func() bool { return env.restarts > 1 }
+	for _, fails := range []int{0, 1} { // between the new administrator and the new key
+		env := &fakeEnv{sealed: map[string][]byte{sealedAdmin: old, provider.SealedAPIKey: []byte("old-key")}, printed: true, noWay: fails}
+		fake := &fakeBootstrap{restarted: func() bool { return env.restarts > 1 }}
 		srv := httptest.NewServer(fake)
 		env.base = srv.URL
+		for try := 0; try < fails; try++ {
+			if err := (Product{}).Bootstrap(context.Background(), env); err == nil {
+				t.Error("it went on without the forwarder")
+			}
+		}
 		err := (Product{}).Bootstrap(context.Background(), env)
 		srv.Close()
-		if (err == nil) != tc.want {
-			t.Errorf("%s: %v", name, err)
+		if err != nil || fake.keys != 1 || string(env.sealed[provider.SealedAPIKey]) != "the-key" {
+			t.Errorf("failed %d times before: %v, %d keys made, %q sealed", fails, err, fake.keys, env.sealed[provider.SealedAPIKey])
 		}
-		if tc.want && (fake.keys != 1 || string(env.sealed[provider.SealedAPIKey]) != "the-key" || env.restarts != 3) {
-			t.Errorf("%s: %d keys made, %q sealed, %d restarts", name, fake.keys, env.sealed[provider.SealedAPIKey], env.restarts)
-		}
-		if !tc.want && (fake.keys != 0 || string(env.sealed[sealedAdmin]) != string(old)) {
-			t.Errorf("%s: it was changed: %d keys, %q", name, fake.keys, env.sealed[sealedAdmin])
-		}
+	}
+}
+
+// TestAServerOfAnothersIsLeftAlone: it refuses the administrator and printed
+// no one-time password, so it was set up before this start. It is not started
+// again for each try, and nothing sealed is changed.
+func TestAServerOfAnothersIsLeftAlone(t *testing.T) {
+	old, _ := json.Marshal(Admin{Username: "admin@example.net", Secret: "of-the-server-before"})
+	env := &fakeEnv{sealed: map[string][]byte{sealedAdmin: old}}
+	fake := &fakeBootstrap{setUp: true, restarted: func() bool { return true }}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+	env.base = srv.URL
+	err := (Product{}).Bootstrap(context.Background(), env)
+	if !errors.Is(err, ErrUnauthorized) || !strings.Contains(err.Error(), "nothing printed") {
+		t.Errorf("%v; want the refusal, and why it is not taken for a new one", err)
+	}
+	if env.restarts != 0 || fake.keys != 0 || string(env.sealed[sealedAdmin]) != string(old) {
+		t.Errorf("it was changed: %d restarts, %d keys, %q", env.restarts, fake.keys, env.sealed[sealedAdmin])
+	}
+}
+
+// TestASetUpEndedBeforeItsRestartGoesOn: the administrator is sealed, and the
+// server lets them in from its next start on alone.
+func TestASetUpEndedBeforeItsRestartGoesOn(t *testing.T) {
+	env := &fakeEnv{sealed: map[string][]byte{}, printed: true}
+	env.sealed[sealedAdmin], _ = json.Marshal(Admin{Username: "admin@example.net", Secret: "permanent"})
+	fake := &fakeBootstrap{setUp: true, lazy: true, restarted: func() bool { return env.restarts > 0 }}
+	srv := httptest.NewServer(fake)
+	defer srv.Close()
+	env.base = srv.URL
+	if err := (Product{}).Bootstrap(context.Background(), env); err != nil || fake.keys != 1 || env.restarts != 2 {
+		t.Errorf("%v, %d keys, %d restarts", err, fake.keys, env.restarts)
 	}
 }
