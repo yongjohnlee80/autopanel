@@ -9,8 +9,10 @@ import (
 // replaced by adding its successor here one release before that one signs, and
 // taking the old one out once no release signs with it: two at the most.
 //
-// While there is none, no release publishes a notice and no host believes one.
-var published = []string{}
+// With none, no release publishes a notice and no host believes one.
+var published = []string{
+	"xOIYATobn9/fwEn74POm9zfeO3mMXSWR/V2fOA3l5ls=", // January 2027
+}
 
 // Keys are the public keys compiled in.
 func Keys() []ed25519.PublicKey {
