@@ -50,8 +50,9 @@ const (
 	endPartly = "settings missing" // the limit holds, and the API's settings were not taken
 )
 
-// SmallHost is the memory under which a host is said to be small for mail:
-// less than this is what a machine sold with 2 GB never shows.
+// SmallHost is the memory under which a host is small for mail: new mail is
+// refused there, and mail that is there already is told so. Less than this is
+// what a machine sold with 2 GB never shows.
 const SmallHost = 7 << 28 // 1.75 GiB
 
 var (
