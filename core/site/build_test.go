@@ -763,3 +763,19 @@ func mustRead(t *testing.T, name string) string {
 	}
 	return string(b)
 }
+
+// TestAFaultInReadingADocumentIsItsBuilds: a panic over what a member wrote fails
+// the build that reads it, and the core goes on.
+func TestAFaultInReadingADocumentIsItsBuilds(t *testing.T) {
+	f := planned(t)
+	undo := site.FailHTML()
+	err := f.b.BuildOnce(f.ctx, f.blog.ID)
+	undo()
+	if err == nil || !strings.Contains(err.Error(), "old: ") || len(f.pipe.published) != 0 {
+		t.Fatalf("the build: %v", err)
+	}
+	f.put(t, "more", "public", "# More")
+	if err := f.b.BuildOnce(f.ctx, f.blog.ID); err != nil {
+		t.Fatalf("the next one: %v", err)
+	}
+}

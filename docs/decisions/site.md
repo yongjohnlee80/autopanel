@@ -172,7 +172,7 @@ whole configuration is checked before it is stored, and a refused one changes no
   - A colour is `#` and six hexadecimal digits.
   - `font` is `serif`, `sans` or `mono`, and `width` is `narrow` or `wide`.
   - `logo` is the plain name of an image.
-  - `theme` is one the kit ships.
+  - `theme` is one the kit ships, or the name of a theme of this host's.
   - Text is printable, on one line, and bounded.
   - A navigation link goes to a path of the site or to an `https://` address with no
     credentials.
@@ -189,8 +189,7 @@ whole configuration is checked before it is stored, and a refused one changes no
 **Decided:** the kit's pages choose which addresses a site has, and hand each to one of three
 layouts: `Article.astro` for a document, `List.astro` for a folder, `Home.astro` for the home page.
 For each, the kit takes the file of that name from a theme of the owner's when the build was given
-one (`site/src/theme/layouts/`), and its own otherwise. **A build is given none yet:** how a theme is
-kept and chosen comes next.
+one (`site/src/theme/layouts/`), and its own otherwise.
 
 - **A layout leans on names, not on paths:** `kit:input` (what is published), `kit:Base` (the
   kit's frame), `kit:Head` (its head alone). The kit's own layouts use the same three.
@@ -201,6 +200,33 @@ kept and chosen comes next.
 - **A held document is laid out by the kit:** its build is never given a theme.
 
 **In the code:** `site/astro.config.mjs`, `copyThemeAssets` in `app/sitekit.go`.
+
+## A theme is the host's, and a site names it
+
+**Decided:** an administrator puts a folder of this host in as a theme (`site.theme.put`), under a name
+of its own. It is kept in the store, whole, and any site of the host may name it in its configuration.
+
+- **A theme is code,** and runs in the builder's container alone, with the public input. It decides how
+  a page looks: [which files a build writes](#a-build-writes-what-the-core-said-and-no-more) is the
+  core's word, and the output check holds its pages as it holds the kit's.
+- **Its folder is a stranger's.** `layouts/`, `components/`, `styles/` and `assets/`, one level deep,
+  each with its types of file; at most 500 files and 5 MiB. Each entry is opened by its name in the open
+  folder, and nothing it links to. Anything else in it, and the whole folder is refused. A `README.md`
+  beside the four is the owner's, and is not kept.
+- **A held document's build is given no theme.** The job's own folder is the only thing that decides a
+  mount, and only a build of the public pages writes one. A theme could copy what it is given into what
+  it writes.
+- **A theme put again leaves no site behind.** The files are replaced and a build is asked for, of every
+  site that names it, in one transaction. A core that stops right after finds those builds owed.
+- **A configuration names a theme and does not look for it.** Whether the theme is there is asked when
+  the configuration is set, and the site's use of it is a row of its own, which a removal meets: a theme
+  in use is not removed, and the refusal names the sites. Whoever sets, puts or removes takes the
+  theme's row first, so of two at once the second sees what the first did.
+- **Going back to an AutoPanel without themes** gives such a site the kit's journal, and leaves the rest
+  of its configuration.
+
+**In the code:** `core/site/theme.go`, `store/themes.go`, `host/site/theme.go` (the folder, read);
+`TestAThemeFromItsFolderToAPage`, `TestASettingMeetsAThemesChange`.
 
 ## What a build wrote is checked before it is served
 

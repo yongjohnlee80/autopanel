@@ -434,6 +434,27 @@ const AppPrefix = "/s/"
 // itself, before whatever path it was sent.
 const AppFilesPrefix = "/.autopanel-apps/"
 
+// inertSHA is the digest of the inert copy the kit will make of a document: by
+// the same function, which the plan then holds the kit to. What it reads is a
+// member's, and a panic over it here would end the core, and again at the build
+// that is tried at its next start: it is that document's error, as it is the
+// build's alone in the kit's container.
+func inertSHA(src []byte) (sha string, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			sha, err = "", fmt.Errorf("the document cannot be read as HTML: %v", p)
+		}
+	}()
+	page, _, err := cleanHTML(src)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(page)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+var cleanHTML = CleanHTML // a test has it fail
+
 // writeDoc writes one document's source and files into the job's input, and
 // answers its entry in the build's index.
 func (b *Builds) writeDoc(ctx context.Context, job Job, sd SnapDoc, page string) (InputDoc, error) {
@@ -461,12 +482,9 @@ func (b *Builds) writeDoc(ctx context.Context, job Job, sd SnapDoc, page string)
 	}
 	inert := ""
 	if d.Format == HTML && !d.Active {
-		page, _, err := CleanHTML(src.Body) // as the kit does, which the plan holds it to
-		if err != nil {
+		if inert, err = inertSHA(src.Body); err != nil {
 			return InputDoc{}, fmt.Errorf("%s: %w", sd.Path, err)
 		}
-		sum := sha256.Sum256(page)
-		inert = hex.EncodeToString(sum[:])
 	}
 	var meta json.RawMessage
 	if sd.Meta != "" {

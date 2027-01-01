@@ -3,7 +3,9 @@ package site
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -84,12 +86,13 @@ func (p *Plan) add(file, sha string) {
 // is looked at too, an empty one as well: the serving process knows a page by
 // its folder.
 func (p *Plan) holds(files map[string]int64, dirs []string) error {
-	for _, dir := range dirs {
+	for _, dir := range slices.Sorted(slices.Values(dirs)) {
 		if !p.dirs[dir] {
 			return refuse(dir, "a folder that no page of the site is in")
 		}
 	}
-	for file := range files {
+	// in their order, so that a build that is refused twice is so for one reason
+	for _, file := range slices.Sorted(maps.Keys(files)) {
 		if _, ok := p.files[file]; ok {
 			continue
 		}
@@ -102,7 +105,7 @@ func (p *Plan) holds(files map[string]int64, dirs []string) error {
 			return refuse(file, "%s holds %s alone", dir, strings.ReplaceAll(types, " ", ", "))
 		}
 	}
-	for file := range p.files {
+	for _, file := range slices.Sorted(maps.Keys(p.files)) {
 		if _, ok := files[file]; !ok {
 			return refuse(file, "a file of the site that the build did not write")
 		}

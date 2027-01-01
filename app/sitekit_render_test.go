@@ -287,10 +287,11 @@ func TestAThemesImagesAndFontsAreServed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outside, "theirs.png"), []byte("\x89PNG\r\n\x1a\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	_ = os.RemoveAll(served)
+	if err := os.Rename(filepath.Join(theme, "assets"), filepath.Join(theme, "pictures")); err != nil {
+		t.Fatal(err)
+	}
 	for _, to := range []string{outside, "pictures"} {
-		_ = os.RemoveAll(served)
-		_ = os.RemoveAll(filepath.Join(theme, "pictures"))
-		_ = os.Rename(filepath.Join(theme, "assets"), filepath.Join(theme, "pictures"))
 		_ = os.Remove(filepath.Join(theme, "assets"))
 		if err := os.Symlink(to, filepath.Join(theme, "assets")); err != nil {
 			t.Fatal(err)
