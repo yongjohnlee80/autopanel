@@ -157,6 +157,11 @@ a start wrote into tables that were already there.
   is: for PostgreSQL the cluster's own number, the database and the schema, as the server says them.
   The settings may name another AutoPanel's store by the time an upgrade is taken up, with the same
   tables in a schema of the same name. Nothing is written to that one, and nothing is started.
+- **Each connection is bound to that answer, and not only the one that was asked.** PostgreSQL's
+  tools connect for themselves, and one connection string can lead two connections to two servers,
+  as when the first fails over between them. `pg_dump` is given the snapshot of the very transaction
+  that was asked which store it has: another server, or another database, does not know it, and
+  nothing is dumped. The restore's own transaction asks once more before it drops anything.
 
 - **The schema has to be AutoPanel's alone.** One that holds another's table, view, function or type
   is refused before anything is stopped: putting it back would undo what they wrote since. So is one
@@ -175,4 +180,5 @@ a start wrote into tables that were already there.
 
 **In the code:** `store/checkpoint.go`; `TestAPostgreSQLStoreIsPutBackAsItWas`,
 `TestARestoreThatFailsPartWayLeavesTheStore`, `TestARestoreTakesNothingOfOthersWithIt`,
+`TestTheConnectionThatWritesIsAsked`, `TestADumpComesFromTheStoreThatWasAsked`,
 `TestAStrandedVersionStaysDown`, `TestTheTrialRunsTheNewCoreAndNothingElse`.

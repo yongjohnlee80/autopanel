@@ -34,6 +34,10 @@ import (
 // checkpointFile is the dump, in the folder the caller names.
 const checkpointFile = "store.dump"
 
+// identityFile is beside it: the Identity of the store that was dumped, as the
+// connection it was dumped by has it.
+const identityFile = "store.identity"
+
 var (
 	// ErrNoTools is a host without PostgreSQL's client tools.
 	ErrNoTools = errors.New("store: PostgreSQL's tools (pg_dump, pg_restore and psql) are not installed")
@@ -92,8 +96,18 @@ func Identity(ctx context.Context, cfg Config) (string, error) {
 		return "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	got, err := column(ctx, tx, `SELECT 'postgres:' || (SELECT system_identifier FROM pg_control_system()) || ':' || d.oid || ':' || n.oid
-FROM pg_database d, pg_namespace n WHERE d.datname = current_database() AND n.nspname = current_schema()`)
+	return identityOf(ctx, tx)
+}
+
+// identitySQL asks a connection which store it has, in the schema that the
+// expression schema names.
+func identitySQL(schema string) string {
+	return `SELECT 'postgres:' || (SELECT system_identifier FROM pg_control_system()) || ':' || d.oid || ':' || n.oid
+FROM pg_database d, pg_namespace n WHERE d.datname = current_database() AND n.nspname = ` + schema
+}
+
+func identityOf(ctx context.Context, tx dao.TxConn) (string, error) {
+	got, err := column(ctx, tx, identitySQL("current_schema()"))
 	if err != nil {
 		return "", fmt.Errorf("store: which store it is: %w", err)
 	}
@@ -140,22 +154,50 @@ func CanCheckpoint(ctx context.Context, cfg Config) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	return dump(ctx, cfg, dir, "--schema-only")
+	return dump(ctx, cfg, cfg.DSN, dir, "--schema-only")
 }
 
 // Checkpoint writes the PostgreSQL store at cfg to dir, a folder only this
 // user may read. Nothing may be writing to the store.
-func Checkpoint(ctx context.Context, cfg Config, dir string) error { return dump(ctx, cfg, dir) }
+func Checkpoint(ctx context.Context, cfg Config, dir string) error {
+	return dump(ctx, cfg, cfg.DSN, dir)
+}
 
-func dump(ctx context.Context, cfg Config, dir string, more ...string) error {
-	schema, _, err := ownSchema(ctx, cfg)
+// dump dumps the store at cfg and writes down which one it is. pg_dump makes a
+// connection of its own, and a DSN may lead two connections to two servers: it
+// is given the snapshot of the transaction that was asked which store it has,
+// which no other server and no other database knows. tools is the DSN it
+// connects by, cfg's but in a test.
+func dump(ctx context.Context, cfg Config, tools, dir string, more ...string) error {
+	conn, err := postgres.OpenNamed(ctx, "autopanel-checkpoint", cfg.DSN)
+	if err != nil {
+		return fmt.Errorf("store: opening: %w", err)
+	}
+	defer conn.Close()
+	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = tx.Rollback() }() // once pg_dump has ended: its snapshot ends with this
+	schema, _, err := ownSchema(ctx, tx)
+	if err != nil {
+		return err
+	}
+	id, err := identityOf(ctx, tx)
+	if err != nil {
+		return err
+	}
+	snapshot, err := column(ctx, tx, "SELECT pg_export_snapshot()")
+	if err != nil {
+		return fmt.Errorf("store: a snapshot to dump: %w", err)
+	}
 	// Tables are named and not the schema: the schema is not AutoPanel's to
 	// make again, and its owner may be another.
-	args := append([]string{"--format=custom", "--no-owner", "--table=" + quoteIdent(schema) + ".*", "--file=" + filepath.Join(dir, checkpointFile)}, more...)
-	return pgTool(ctx, cfg.DSN, dir, hostcmd.PgDump, args...)
+	args := append([]string{"--format=custom", "--no-owner", "--table=" + quoteIdent(schema) + ".*", "--file=" + filepath.Join(dir, checkpointFile), "--snapshot=" + snapshot[0]}, more...)
+	if err := pgTool(ctx, tools, dir, hostcmd.PgDump, args...); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, identityFile), []byte(id), 0o600)
 }
 
 // RestoreCheckpoint makes the PostgreSQL store at cfg the one dir holds. What
@@ -170,12 +212,20 @@ func RestoreCheckpoint(ctx context.Context, cfg Config, dir, id string) error {
 	if id == "" || now != id {
 		return ErrAnotherStore
 	}
-	return restore(ctx, cfg, dir, "")
+	// An AutoPanel before this one wrote none; an empty one was never on the disk.
+	if of, err := os.ReadFile(filepath.Join(dir, identityFile)); err == nil && len(of) > 0 && string(of) != id {
+		return ErrAnotherStore
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return restore(ctx, cfg, dir, id, "")
 }
 
 // restore is RestoreCheckpoint with a last statement, by which a test has it
-// fail at its end.
-func restore(ctx context.Context, cfg Config, dir, last string) error {
+// fail at its end. Which store it is, is asked once more on the connection that
+// writes and in its transaction, before anything is dropped: psql makes that
+// one for itself, and it may lead elsewhere than the one asked before.
+func restore(ctx context.Context, cfg Config, dir, id, last string) error {
 	file := filepath.Join(dir, checkpointFile)
 	if fi, err := os.Stat(file); err != nil || fi.Size() == 0 {
 		return fmt.Errorf("store: no checkpoint in %s", dir)
@@ -189,19 +239,26 @@ func restore(ctx context.Context, cfg Config, dir, last string) error {
 	if err := pgTool(ctx, cfg.DSN, dir, hostcmd.PgRestore, "--no-owner", "--file="+kept, file); err != nil {
 		return err // the dump is read whole before the store is touched
 	}
-	schema, tables, err := ownSchema(ctx, cfg)
+	schema, tables, err := ownTablesAt(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	if err := writeScript(script, kept, schema, tables, last); err != nil {
+	if err := writeScript(script, kept, schema, id, tables, last); err != nil {
 		return err
 	}
-	return pgTool(ctx, cfg.DSN, dir, hostcmd.Psql, "--no-psqlrc", "--quiet", "--single-transaction", "--set=ON_ERROR_STOP=1", "--output=/dev/null", "--file="+script)
+	err = pgTool(ctx, cfg.DSN, dir, hostcmd.Psql, "--no-psqlrc", "--quiet", "--single-transaction", "--set=ON_ERROR_STOP=1", "--output=/dev/null", "--file="+script)
+	if err != nil && strings.Contains(err.Error(), saysAnother) {
+		return ErrAnotherStore
+	}
+	return err
 }
 
-// writeScript writes the restore: the tables there are now dropped, then what
-// was kept, then last.
-func writeScript(script, kept, schema string, tables []string, last string) (err error) {
+// saysAnother is what the restore's first statement fails with.
+const saysAnother = "autopanel: not the store that was kept"
+
+// writeScript writes the restore: nothing at all unless the store is id's, then
+// the tables there are now dropped, then what was kept, then last.
+func writeScript(script, kept, schema, id string, tables []string, last string) (err error) {
 	in, err := os.Open(kept)
 	if err != nil {
 		return err
@@ -213,6 +270,8 @@ func writeScript(script, kept, schema string, tables []string, last string) (err
 	}
 	defer func() { err = errors.Join(err, out.Close()) }()
 	w := bufio.NewWriter(out)
+	fmt.Fprintf(w, "DO $autopanel$ BEGIN IF (%s) IS DISTINCT FROM %s THEN RAISE EXCEPTION '%s'; END IF; END $autopanel$;\n",
+		identitySQL(quoteLiteral(schema)), quoteLiteral(id), saysAnother)
 	if len(tables) > 0 {
 		// All of them in one statement, so that they may refer to each other;
 		// and not CASCADE: what somebody else built on one stops the restore.
@@ -242,10 +301,8 @@ func writeScript(script, kept, schema string, tables []string, last string) (err
 	return w.Flush()
 }
 
-// ownSchema answers the schema the store is in, when all it holds is
-// AutoPanel's: a checkpoint put back would otherwise undo what somebody else
-// wrote there since. tables are the ones it holds.
-func ownSchema(ctx context.Context, cfg Config) (schema string, tables []string, err error) {
+// ownTablesAt is ownSchema of the store at cfg, on a connection of its own.
+func ownTablesAt(ctx context.Context, cfg Config) (schema string, tables []string, err error) {
 	conn, err := postgres.OpenNamed(ctx, "autopanel-checkpoint", cfg.DSN)
 	if err != nil {
 		return "", nil, fmt.Errorf("store: opening: %w", err)
@@ -256,6 +313,13 @@ func ownSchema(ctx context.Context, cfg Config) (schema string, tables []string,
 		return "", nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	return ownSchema(ctx, tx)
+}
+
+// ownSchema answers the schema the store is in, when all it holds is
+// AutoPanel's: a checkpoint put back would otherwise undo what somebody else
+// wrote there since. tables are the ones it holds.
+func ownSchema(ctx context.Context, tx dao.TxConn) (schema string, tables []string, err error) {
 	if schemas, err := column(ctx, tx, "SELECT COALESCE(current_schema(), '')"); err != nil {
 		return "", nil, err
 	} else if schema = schemas[0]; schema == "" {
@@ -345,6 +409,8 @@ func ownTables() (map[string]bool, error) {
 	})
 	return out, err
 }
+
+func quoteLiteral(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 func quoteIdent(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
 
