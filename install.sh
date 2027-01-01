@@ -416,10 +416,10 @@ put_back_file() {
 # settings may have been changed since to name another.
 store_back() {
   if [ "$(upgrade_log store)" != none ]; then
-    id=$(tool --store-id) && [ "$id" = "$(upgrade_log store-id)" ] || {
+    if ! id=$(tool --store-id) || [ "$id" != "$(upgrade_log store-id)" ]; then
       warn "$ENV_FILE names another store than the one that was kept, or it does not answer. Nothing was written to it"
       return 1
-    }
+    fi
   fi
   case "$(upgrade_log store)" in
     sqlite)
@@ -738,7 +738,7 @@ can_upgrade() {
     [ "$KEEP_STORE" -eq 0 ] ||
       die "the PostgreSQL store cannot be kept, to be put back if the upgrade fails: $why. Nothing was changed. --without-store-checkpoint upgrades all the same"
     STORE=none
-    NEEDS=$(tool --store-head) && [ -n "$NEEDS" ] || die "the store could not be read; nothing was changed"
+    if ! NEEDS=$(tool --store-head) || [ -z "$NEEDS" ]; then die "the store could not be read; nothing was changed"; fi
     warn "the store is not kept: if the new version changes it and then fails, the old one cannot open it"
   fi
   if ! make_trial; then
