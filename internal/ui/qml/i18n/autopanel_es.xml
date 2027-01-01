@@ -15,6 +15,10 @@
         <source>&amp;Up</source>
         <translation>S&amp;ubir</translation>
     </message>
+    <message id="autopanel.button.confirm.keepUnits">
+        <source>&amp;Keep as installed</source>
+        <translation>Conservar lo instalado (&amp;k)</translation>
+    </message>
     <message id="autopanel.button.confirm.no">
         <source>&amp;No</source>
         <translation>&amp;No</translation>
@@ -216,8 +220,8 @@
         <translation>Registr&amp;o</translation>
     </message>
     <message id="autopanel.button.stacks.pull">
-        <source>P&amp;ull images</source>
-        <translation>Descargar imágenes (&amp;u)</translation>
+        <source>P&amp;ull and deploy</source>
+        <translation>Descargar y desplegar (&amp;u)</translation>
     </message>
     <message id="autopanel.button.stacks.remove">
         <source>&amp;Remove…</source>
@@ -628,8 +632,8 @@
         <translation>leer su diario</translation>
     </message>
     <message id="autopanel.key.stacks.pull">
-        <source>pull its images again</source>
-        <translation>descargar sus imágenes de nuevo</translation>
+        <source>pull its images and deploy what moved</source>
+        <translation>descargar sus imágenes y desplegar lo que cambió</translation>
     </message>
     <message id="autopanel.key.stacks.remove">
         <source>remove the stack, after asking</source>
@@ -1367,6 +1371,10 @@
         <source>Definition</source>
         <translation>Definición</translation>
     </message>
+    <message id="autopanel.label.stack.deploy">
+        <source>Last deploy</source>
+        <translation>Último despliegue</translation>
+    </message>
     <message id="autopanel.label.stack.digest">
         <source>Digest</source>
         <translation>Huella</translation>
@@ -1991,6 +1999,14 @@
         <source>Use keys: set PasswordAuthentication no in sshd's configuration and reload sshd.</source>
         <translation>Usa claves: pon PasswordAuthentication no en la configuración de sshd y recarga sshd.</translation>
     </message>
+    <message id="autopanel.notice.check.stackDeployFailed">
+        <source>Services → Stacks shows why. Correct the image and deploy again: this goes when a deploy stays.</source>
+        <translation>Servicios → Stacks muestra por qué. Corrija la imagen y despliegue de nuevo: esto desaparece cuando un despliegue se queda.</translation>
+    </message>
+    <message id="autopanel.notice.check.stackDeployNotPutBack">
+        <source>The stack takes no other change until this is ended. In Services → Stacks, Pull and deploy asks how: the way back again, or keep what is installed.</source>
+        <translation>El stack no acepta otro cambio hasta terminarlo. En Servicios → Stacks, Descargar y desplegar pregunta cómo: volver atrás otra vez, o conservar lo instalado.</translation>
+    </message>
     <message id="autopanel.notice.check.stackPortBlocked">
         <source>Apply the stack again with its ports ticked, or allow them in System → Firewall.</source>
         <translation>Aplica la pila otra vez con sus puertos marcados, o permítelos en Sistema → Cortafuegos.</translation>
@@ -2343,6 +2359,34 @@
         <source>%1 is applied</source>
         <translation>%1 se aplicó</translation>
     </message>
+    <message id="autopanel.notice.stacks.deployBack">
+        <source>%1 was taken back, and the images before run again: %2</source>
+        <translation>%1 se revirtió, y las imágenes anteriores vuelven a funcionar: %2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployFailed">
+        <source>%1 is as it was, and was not deployed: %2</source>
+        <translation>%1 sigue igual y no se desplegó: %2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployKept">
+        <source>%1: the units installed before the deploy are kept</source>
+        <translation>%1: se conservan las unidades de antes del despliegue</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployNotBack">
+        <source>%1 was not put back: %2. Pull and deploy ends it</source>
+        <translation>%1 no se pudo revertir: %2. Descargar y desplegar lo termina</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployStayed">
+        <source>%1 is deployed: the new images run</source>
+        <translation>%1 está desplegado: las imágenes nuevas están en marcha</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployUnchanged">
+        <source>%1 is as it was: no image changed</source>
+        <translation>%1 sigue igual: ninguna imagen cambió</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deploying">
+        <source>deploying %1: its images are pulled, and what changed is brought up and watched</source>
+        <translation>desplegando %1: se descargan sus imágenes, y lo que cambió se levanta y se vigila</translation>
+    </message>
     <message id="autopanel.notice.stacks.legacy">
         <source>%1 was deployed from a template by an older AutoPanel. Remove it, then add it again as a stack.</source>
         <translation>Un AutoPanel anterior desplegó %1 desde una plantilla. Quítelo y añádalo de nuevo como stack.</translation>
@@ -2358,10 +2402,6 @@
     <message id="autopanel.notice.stacks.prepareDone">
         <source>%1 is prepared and not started. Put its data in place, then apply it to start it.</source>
         <translation>%1 está preparado y sin iniciar. Coloque sus datos y aplíquelo para iniciarlo.</translation>
-    </message>
-    <message id="autopanel.notice.stacks.pullDone">
-        <source>the images of %1 are pulled; a container whose image changed was restarted</source>
-        <translation>se descargaron las imágenes de %1; los contenedores cuya imagen cambió se reiniciaron</translation>
     </message>
     <message id="autopanel.notice.stacks.purgeDone">
         <source>%1 removed, with its directory</source>
@@ -2506,6 +2546,10 @@
     <message id="autopanel.question.stacks.remove">
         <source>Remove %1? Its containers stop, and its units and its user %2 are deleted. Remove keeps its directory, with its data, owned by root; Remove with its directory deletes that too. The folder it was imported from is not touched.</source>
         <translation>¿Quitar %1? Sus contenedores se detienen, y sus unidades y su usuario %2 se eliminan. Quitar conserva su directorio, con sus datos, propiedad de root; Quitar con su directorio también lo elimina. La carpeta desde la que se importó no se toca.</translation>
+    </message>
+    <message id="autopanel.question.stacks.resolveDeploy">
+        <source>The last deploy of %1 was not put back: %2. Yes tries the way back to the images before it again. Keep as installed records the units on the host as they are now.</source>
+        <translation>El último despliegue de %1 no se pudo revertir: %2. Sí intenta de nuevo volver a las imágenes anteriores. Conservar lo instalado registra las unidades del host tal como están ahora.</translation>
     </message>
     <message id="autopanel.question.stacks.stopService">
         <source>Stop %2 of %1, and every service that depends on it? They stay stopped across a boot, until they are started.</source>
@@ -2764,8 +2808,8 @@
         <translation>Leer el diario del contenedor seleccionado, o del stack</translation>
     </message>
     <message id="autopanel.tip.stacks.pull">
-        <source>Pull the images again</source>
-        <translation>Descargar las imágenes de nuevo</translation>
+        <source>Pull the images again and bring up what changed; what does not come up is taken back</source>
+        <translation>Descargar las imágenes de nuevo y levantar lo que cambió; lo que no arranca vuelve a la imagen anterior</translation>
     </message>
     <message id="autopanel.tip.stacks.remove">
         <source>Remove the selected stack</source>
@@ -2906,6 +2950,10 @@
     <message id="autopanel.title.confirm.removeTunnel">
         <source>Remove agent</source>
         <translation>Quitar agente</translation>
+    </message>
+    <message id="autopanel.title.confirm.resolveDeploy">
+        <source>End the last deploy</source>
+        <translation>Terminar el último despliegue</translation>
     </message>
     <message id="autopanel.title.confirm.stop">
         <source>Stop</source>
@@ -3475,6 +3523,14 @@
         <source>SSH takes passwords</source>
         <translation>SSH acepta contraseñas</translation>
     </message>
+    <message id="autopanel.value.check.stackDeployFailed">
+        <source>A stack's new image did not come up, and the one before runs again: %1</source>
+        <translation>La imagen nueva de un stack no arrancó, y la anterior vuelve a funcionar: %1</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployNotPutBack">
+        <source>Neither a stack's new image came up nor the one before: %1</source>
+        <translation>Ni la imagen nueva de un stack arrancó ni la anterior: %1</translation>
+    </message>
     <message id="autopanel.value.check.stackPortBlocked">
         <source>The firewall blocks ports a stack opened: %1</source>
         <translation>El cortafuegos bloquea puertos que abrió una pila: %1</translation>
@@ -3750,6 +3806,34 @@
     <message id="autopanel.value.stacks.changedSince">
         <source>%1 · changed since it was applied</source>
         <translation>%1 · cambió desde que se aplicó</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployBack">
+        <source>taken back</source>
+        <translation>revertido</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployFailed">
+        <source>not deployed</source>
+        <translation>sin desplegar</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployKept">
+        <source>kept</source>
+        <translation>conservado</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployNotBack">
+        <source>not put back</source>
+        <translation>sin revertir</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployRunning">
+        <source>deploying</source>
+        <translation>desplegando</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployStayed">
+        <source>stayed</source>
+        <translation>se quedó</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployUnchanged">
+        <source>unchanged</source>
+        <translation>sin cambios</translation>
     </message>
     <message id="autopanel.value.stacks.deployed">
         <source>deployed</source>

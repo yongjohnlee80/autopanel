@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"sync"
 	"time"
@@ -27,6 +28,7 @@ const (
 // Service is a stack as the store keeps it.
 type Service struct {
 	Name  string
+	ID    string // its own: no other stack ever has it, of the same name or another
 	State State
 	// Legacy marks a row an older AutoPanel made from a template. It has no
 	// definition, and can only be removed.
@@ -35,6 +37,7 @@ type Service struct {
 	AppliedAt time.Time
 	Stopped   []string // the services a person stopped
 	Pending   *Pending // an apply that did not finish
+	Deploying *Deploy  // a deploy under way, or one that was not put back
 }
 
 // Store is where stacks are kept.
@@ -52,6 +55,17 @@ type Store interface {
 	SetApplied(ctx context.Context, name string, a Applied) error
 	SetStopped(ctx context.Context, name string, services []string) error
 	Remove(ctx context.Context, name string) error
+
+	// The record of a deploy under way. Each write names the stack by its id,
+	// and the deploy by its own; one that finds another, or none, changes
+	// nothing and is ErrNotThisDeploy. AdmitDeploy is for a stack with none.
+	AdmitDeploy(ctx context.Context, stackID string, d Deploy) error
+	PlanDeploy(ctx context.Context, stackID string, d Deploy) error // Now and Moved
+	FailDeploy(ctx context.Context, stackID string, d Deploy) error // Why
+	// EndDeploy records what is applied and clears the deploy, in one write.
+	EndDeploy(ctx context.Context, stackID, deployID string, a Applied) error
+	// Deploying are the stacks that have one.
+	Deploying(ctx context.Context) ([]Service, error)
 	// Source is where a stack's definition was imported from; ok is false for
 	// one written into the stacks' directory by hand. It outlives the stack, as
 	// the definition does. Accept alone writes it.
@@ -72,6 +86,8 @@ type Running struct {
 	Restarts    int    `json:"restarts"`  // the times systemd restarted it on its own
 	Since       int64  `json:"since"`     // when it last became active, Unix seconds; 0 when never
 	CPUNanos    uint64 `json:"cpu_nanos"` // the processor time it has used
+	Invocation  string `json:"-"`         // systemd's id of this start of it
+	Queued      bool   `json:"-"`         // systemd has a start or a stop of it still to do
 }
 
 // Commit is what an apply moves into a stack's own folder.
@@ -154,6 +170,18 @@ type Host interface {
 	// "starting", or "" with no check.
 	Health(ctx context.Context, name string) (map[string]string, error)
 	Logs(ctx context.Context, name, container string, limit int) ([]string, error)
+	// Seen is what each container of images' keys is, by its name: whether it
+	// runs the image it is given there ("repository@digest"), and its health
+	// check. One that is not there is left out.
+	Seen(ctx context.Context, name string, images map[string]string) (map[string]Seen, error)
+	// Installed are the unit files at paths, as they are; one that is not there
+	// is left out.
+	Installed(ctx context.Context, name string, paths []string) (map[string]string, error)
+	// Keep holds images ("repository@digest") in the stack user's storage under
+	// a name of AutoPanel's, so that they are found there when their tag has
+	// moved and a prune leaves them; the images kept before and not among them
+	// are let go.
+	Keep(ctx context.Context, name string, images []string) error
 	// Listening are the host's listening sockets that the stack's own user,
 	// and the ids under it, do not hold.
 	Listening(ctx context.Context, name string) ([]PortUse, error)
@@ -218,10 +246,10 @@ type ownerKey struct{}
 
 func asOwner(ctx context.Context) context.Context { return context.WithValue(ctx, ownerKey{}, true) }
 
-// free is asked under name's lock, before a person's call changes the stack:
+// held is asked under name's lock, before a person's call changes the stack:
 // an owner writes down that it holds the stack before it stops it under the
 // same lock, so a call is either before that stop or refused.
-func (m *Module) free(ctx context.Context, name string) error {
+func (m *Module) held(ctx context.Context, name string) error {
 	if m.guard == nil || !m.guard.Owns(name) || ctx.Value(ownerKey{}) != nil {
 		return nil
 	}
@@ -257,6 +285,14 @@ type Module struct {
 	firewall Firewall
 	sealed   func(ctx context.Context, name string) ([]byte, error) // nil: no definition may reference one
 	now      func() time.Time                                       // the clock; a test sets it
+
+	// The deploys (deploy.go): the core's life, the ones that run, their
+	// clocks, and where they are said.
+	life    context.Context
+	running sync.WaitGroup
+	pace    pace
+	audit   Auditor
+	log     *slog.Logger
 }
 
 // Firewall is the core's firewall as an owner of rules uses it.
@@ -284,7 +320,7 @@ func (m *Module) SetGuard(g Guard) { m.guard = g }
 
 // NewModule returns the verbs.
 func NewModule(store Store, host Host) *Module {
-	return &Module{store: store, host: host, locks: map[string]*sync.Mutex{}, busy: map[string]bool{}, now: time.Now}
+	return &Module{store: store, host: host, locks: map[string]*sync.Mutex{}, busy: map[string]bool{}, now: time.Now, life: context.Background(), pace: defaultPace, log: slog.Default()}
 }
 
 func (m *Module) Name() string { return "services" }
@@ -314,6 +350,9 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrOldPodman, Code: -32197, Name: "services.old_podman", Message: "the host's Podman is older than 4.9, which running a stack needs"},
 		{Err: ErrStoppedNeed, Code: -32198, Name: "services.stopped_dependency", Message: "a service it depends on is stopped; start that one first"},
 		{Err: ErrBusy, Code: -32199, Name: "services.busy", Message: "the stack is being removed"},
+		{Err: ErrDeploying, Code: -32282, Name: "services.deploying", Message: "a deploy of the stack is under way, or was not put back: services.deploy.get says which, and services.deploy.resolve ends the second"},
+		{Err: ErrNoDeploy, Code: -32283, Name: "services.no_deploy", Message: "the stack has no such deploy"},
+		{Err: ErrBadWait, Code: -32284, Name: "services.bad_wait", Message: "a deploy waits for a service between 30 and 600 seconds"},
 		{Err: ErrSealed, Code: -32220, Name: "services.sealed", Message: "a sealed value the definition names cannot be read: the vault is locked, or it holds no such value"},
 	}
 }
@@ -335,6 +374,7 @@ type View struct {
 	Changed    bool        `json:"changed"`          // the definition differs from the one applied
 	Source     *SourceView `json:"source,omitempty"` // where it was imported from, and whether that changed since
 	Containers []Container `json:"containers"`
+	Deploy     *DeployView `json:"deploy,omitempty"` // the deploy under way, or the last
 }
 
 // Container is one of a stack's containers, as the host reports it now.
@@ -412,8 +452,9 @@ type Folder struct {
 }
 
 const (
-	viewShape = "{name, state, step, user, sha256, changed, source?: {path, imported_at, state}, containers: [{service, image, digest, ports: [{proto, from, to}], stopped, health, active, sub, memory_bytes, restarts, since, cpu_nanos}]}"
-	deploy    = "services.deploy"
+	viewShape   = "{name, state, step, user, sha256, changed, source?: {path, imported_at, state}, containers: [{service, image, digest, ports: [{proto, from, to}], stopped, health, active, sub, memory_bytes, restarts, since, cpu_nanos}], deploy?: " + deployShape + "}"
+	deployShape = "{name, id, outcome, services?: [{service, image, was, now}], why?}"
+	deploy      = "services.deploy"
 	// reviewShape is a review, as services.check and services.source.check answer it.
 	reviewShape = "{sha256, files: [{path, mode, size, sha256}], containers: [{service, image, user, network, ports, mounts, memory, read_only, restart, depends_on, cap_add, cap_drop}], findings: [{id, severity, service, detail}], removes}"
 )
@@ -437,8 +478,14 @@ func (m *Module) Verbs() []module.Verb {
 			"Registers a stack and applies it; on a prepared stack, starts it. Refused unless accept is the sha256 its review answered. Needs Podman 4.9 or newer. With from, the stack is imported: that folder is read again, held to accept, and only then written into the stacks' directory, root's alone, with where it came from."), m.add),
 		module.Handle(change("services.apply", "{name, accept, source?}",
 			"Applies a registered stack's definition as it is now: stops and removes what it no longer has, replaces its configuration, restarts what changed. Also finishes an apply that did not end. A stack's data is never written. With source, the stack's recorded source is read again, held to accept, and written over its definition first."), m.applyVerb),
-		module.Handle(change("services.pull", "{name, service?}",
-			"Pulls a stack's images again, records the digests they resolve to now, and restarts the containers whose image changed."), m.pull),
+		module.Handle(module.Contract{Verb: "services.deploy", Since: 17, Param: "{name, service?, wait?}", Result: deployShape, Mutates: true, Privileged: true, Right: deploy,
+			Doc: "Deploys a stack, or one service of it: its images are pulled again, and what moved is restarted onto the new image, watched, and put back when it is not up within wait seconds (120 unless said; 30 to 600). It answers at once with the deploy's id: services.deploy.get says how it ended."}, m.deploy),
+		module.Handle(module.Contract{Verb: "services.deploy.get", Since: 17, Discloses: module.Plain, Param: "{name, id?}", Result: deployShape,
+			Doc: "A stack's deploy by its id, or its last. Its outcome is running; then stayed (the new images run), unchanged (nothing was changed), taken back (the images before run again, and why), kept, or not put back: that one waits for services.deploy.resolve, or the core's next start."}, m.deployGet),
+		module.Handle(module.Contract{Verb: "services.deploy.resolve", Since: 17, Param: "{name, keep?}", Result: deployShape, Mutates: true, Privileged: true, Right: deploy,
+			Doc: "Ends a deploy that was not put back: tries the way back again, or with keep records the units that are installed as the stack's."}, m.resolve),
+		module.Handle(module.Contract{Verb: "services.pull", Since: 4, Param: "{name, service?}", Result: deployShape, Mutates: true, Privileged: true, Right: deploy,
+			Doc: "services.deploy by its older name. Before protocol 17 it answered the stack, once its containers had been told to restart."}, m.pull),
 		module.Handle(module.Contract{Verb: "services.browse", Since: 5, Param: "{path}", Result: "{path, stack, entries: [{name, kind, size, stack}], truncated}",
 			Doc: "A folder of the host, for the file browser: its entries, folders first, each folder saying whether it holds a compose.yaml. A link is listed, never followed."}, m.browse),
 		module.Handle(module.Contract{Verb: "services.preview", Since: 5, Param: "{path}", Result: "{path, text, masked, cut}",
@@ -517,7 +564,7 @@ func (m *Module) available(ctx context.Context, _ struct{}) ([]Folder, error) {
 // view is s with what the host says of it. A host that cannot say leaves a
 // container "unknown": the row is still worth showing.
 func (m *Module) view(ctx context.Context, s Service) View {
-	v := View{Name: s.Name, State: string(s.State), User: UserOf(s.Name), SHA256: s.Applied.Manifest.SHA256, Containers: []Container{}}
+	v := View{Name: s.Name, State: string(s.State), User: UserOf(s.Name), SHA256: s.Applied.Manifest.SHA256, Containers: []Container{}, Deploy: s.deployed()}
 	m.mu.Lock()
 	busy := m.busy[s.Name]
 	m.mu.Unlock()
@@ -637,7 +684,7 @@ func (m *Module) applied(ctx context.Context, r Ref) (Service, error) {
 			return Service{}, ErrNoService
 		}
 	}
-	return svc, nil
+	return svc, m.free(svc)
 }
 
 // unitFiles are the files of units as the host is to write them: a stopped
@@ -676,7 +723,7 @@ func systemdNames(units []UnitFile, services []string) []string {
 
 func (m *Module) start(ctx context.Context, r Ref) (View, error) {
 	defer m.lock(r.Name)()
-	if err := m.free(ctx, r.Name); err != nil {
+	if err := m.held(ctx, r.Name); err != nil {
 		return View{}, err
 	}
 	svc, err := m.applied(ctx, r)
@@ -713,7 +760,7 @@ func (m *Module) start(ctx context.Context, r Ref) (View, error) {
 
 func (m *Module) stop(ctx context.Context, r Ref) (View, error) {
 	defer m.lock(r.Name)()
-	if err := m.free(ctx, r.Name); err != nil {
+	if err := m.held(ctx, r.Name); err != nil {
 		return View{}, err
 	}
 	svc, err := m.applied(ctx, r)
@@ -764,7 +811,7 @@ func (m *Module) remember(ctx context.Context, svc Service) error {
 
 func (m *Module) restart(ctx context.Context, r Ref) (View, error) {
 	defer m.lock(r.Name)()
-	if err := m.free(ctx, r.Name); err != nil {
+	if err := m.held(ctx, r.Name); err != nil {
 		return View{}, err
 	}
 	svc, err := m.applied(ctx, r)
@@ -814,6 +861,9 @@ func (m *Module) removeStack(ctx context.Context, p Remove) error {
 	svc, err := m.store.Get(ctx, p.Name)
 	if err != nil {
 		return err
+	}
+	if d := svc.Deploying; d != nil && d.Why == "" {
+		return m.free(svc) // it writes units until it has ended
 	}
 	if m.firewall != nil {
 		if err := m.firewall.Close(ctx, corefw.StackOwner(svc.Name), nil); err != nil {

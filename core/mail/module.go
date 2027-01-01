@@ -127,6 +127,10 @@ type Stacks interface {
 	// Stop stops the stack, and keeps it stopped across a boot, until Start.
 	Stop(ctx context.Context, name string) error
 	Start(ctx context.Context, name string) error
+	// Reserve runs hold, which writes down that mail holds the stack, when no
+	// deploy of the stack is under way; from then on none is admitted.
+	// services.ErrDeploying says that one is, and that hold was not run.
+	Reserve(ctx context.Context, name string, hold func() error) error
 	// PullImage has the stack's user hold an image, named by its digest.
 	PullImage(ctx context.Context, name, ref string) error
 	// TrialStart runs compose beside the stopped stack, on the data in dir

@@ -131,6 +131,13 @@ func (notRoot) Listening(context.Context, string) ([]services.PortUse, error)   
 func (notRoot) Browse(context.Context, string) (services.Listing, error) {
 	return services.Listing{}, errNotRoot
 }
+func (notRoot) Seen(context.Context, string, map[string]string) (map[string]services.Seen, error) {
+	return nil, errNotRoot
+}
+func (notRoot) Installed(context.Context, string, []string) (map[string]string, error) {
+	return nil, errNotRoot
+}
+func (notRoot) Keep(context.Context, string, []string) error          { return errNotRoot }
 func (notRoot) Preview(context.Context, string) ([]byte, bool, error) { return nil, false, errNotRoot }
 func (notRoot) ReadSource(context.Context, string) ([]byte, []byte, error) {
 	return nil, nil, errNotRoot
@@ -289,6 +296,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	counts := &counters{}
 	gm := gate.NewModule(st.Routes(), st.Domains(), reload)
 	svcs := services.NewModule(st.Services(), serviceHost(cfg))
+	svcs.SetAudit(st)
 	// What an import left when the core stopped in it is settled before any
 	// stack is added or applied.
 	if err := svcs.Settle(ctx); err != nil {
@@ -386,6 +394,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	// Tunnel agents: the gate is told when a key appears or goes.
 	agentsRev := newRevision(time.Now().Unix())
 	tm := coretunnel.NewModule(st.Tunnels(), func(context.Context) error { agentsRev.bump(); return nil }, counts.tunnelStatus)
+	sys.deployChecks = deployChecks(st.Services())
 	sys.tunnelChecks = tunnelChecks(st.Routes(), st.Forwards(), counts.tunnelStatus)
 	sys.busyChecks = busyChecks(counts)
 	// The site: public documents are built when a kit is named; held ones are
@@ -487,6 +496,17 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 			}
 		}()
 	}
+	// The deploys are the core's, not a call's: they end with it, and what one
+	// that stopped left under way is brought to an end now.
+	svcs.SetLife(ctx)
+	if err := svcs.SettleDeploys(ctx); err != nil { // before a verb is served
+		log.Error("services: settling the deploys the last core left", "err", err)
+	}
+	run("deploys", func(ctx context.Context) error {
+		<-ctx.Done()
+		svcs.DeploysEnd() // before the store closes
+		return nil
+	})
 	run("control", ctl.Run)
 	run("link", lnk.Run)
 	run("lease", func(ctx context.Context) error { return renewLease(ctx, st, holder) })

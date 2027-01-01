@@ -1007,6 +1007,10 @@ does not come up would leave data that the one before was never made to read.
   removal. The store
   says so, and not the process: it holds across a restart of AutoPanel, and a store that cannot be
   read holds it too.
+- **A move does not begin in a deploy of the stack.** It writes that it holds the stack under the
+  stack's own lock, and only when no deploy is under way; then it closes mail's ports. So a deploy
+  comes before, and the move ends with nothing closed, or it is refused. Otherwise mail would be
+  closed while the deploy pulls.
 - **Each step is in the store before it is taken.** The stack is stopped as a person stops one, so a
   boot does not start it, and the core's next start takes the move up. From `moving` it only goes
   forward; what fails there is tried again every 20 seconds and said by a host check.

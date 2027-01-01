@@ -45,6 +45,13 @@ type UnitFile struct {
 // systemdName is the service a unit file becomes.
 func (u UnitFile) systemdName() string { return ServiceUnit(u.Path) }
 
+// imageRef is the image a container's unit names: its repository at the digest
+// its last pull resolved.
+func (u UnitFile) imageRef() string {
+	repo, _ := ImageRef(u.Image)
+	return repo + "@" + u.Digest
+}
+
 // ServiceUnit is the systemd service Podman makes of a unit file:
 // "x.container" is "x.service", "x.volume" is "x-volume.service", and
 // "x.network" is "x-network.service".

@@ -39,6 +39,15 @@ type machine struct {
 	leftAside []string                     // what an older import moved aside and never removed, by path
 	fail      map[string]error             // a method's name → the error its next call answers
 	die       string                       // the step the core stops at: see stop
+	run       map[string]*runs             // the containers that run, by name (deploy_test.go)
+	kept      map[string][]string          // the images kept under a name, by stack
+	images    map[string]string            // how an image behaves, by digest
+	starts    int                          // the starts so far
+	turn      int                          // the looks a restarted unit waits for its turn, "failed" from its stop
+	unseen    error                        // what Seen answers
+	slow      func(context.Context) error  // runs in each Seen
+	failLater map[string]int               // a method's name → the call from now that fails
+	dieOn     map[string]int               // a step → the time it is reached that the core stops
 	log       []string
 }
 
@@ -63,6 +72,11 @@ func stopped(fn func()) (at string) {
 
 // stop plays the core stopping at a step, when die names it.
 func (h *machine) stop(at string) {
+	if h.dieOn[at] > 0 {
+		if h.dieOn[at]--; h.dieOn[at] == 0 {
+			h.die = at
+		}
+	}
 	if h.die == at {
 		h.die = ""
 		panic(died{at})
@@ -78,6 +92,11 @@ func newMachine() *machine {
 
 // failing answers the error set for method, once.
 func (h *machine) failing(method string) error {
+	if h.failLater[method] > 0 {
+		if h.failLater[method]--; h.failLater[method] == 0 {
+			return errors.New(method + " failed")
+		}
+	}
 	err := h.fail[method]
 	delete(h.fail, method)
 	return err
@@ -229,6 +248,7 @@ func (h *machine) Commit(_ context.Context, name string, c Commit) error {
 func (h *machine) Install(_ context.Context, u Unit) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.stop("Install:before")
 	if err := h.failing("Install"); err != nil {
 		return err
 	}
@@ -274,6 +294,13 @@ func (h *machine) Pull(_ context.Context, name, ref string) (string, error) {
 		h.held[name] = map[string]bool{}
 	}
 	repo, _ := ImageRef(ref)
+	// As Podman: an image whose tag moves is not found by its digest any more,
+	// unless it has another name in that repository.
+	for held := range h.held[name] {
+		if held != repo+"@"+d && strings.HasPrefix(held, repo+"@") && !slices.Contains(h.kept[name], held) {
+			delete(h.held[name], held)
+		}
+	}
 	h.held[name][repo+"@"+d] = true
 	h.said("pull %s %s", name, ref)
 	return d, nil
@@ -293,9 +320,6 @@ func (h *machine) act(verb, name string, units []string) error {
 
 func (h *machine) Start(_ context.Context, n string, u []string) error { return h.act("start", n, u) }
 func (h *machine) Stop(_ context.Context, n string, u []string) error  { return h.act("stop", n, u) }
-func (h *machine) Restart(_ context.Context, n string, u []string) error {
-	return h.act("restart", n, u)
-}
 
 func (h *machine) Uninstall(_ context.Context, name string, purge bool) error {
 	h.mu.Lock()
@@ -306,16 +330,6 @@ func (h *machine) Uninstall(_ context.Context, name string, purge bool) error {
 		delete(h.folder, name)
 	}
 	return nil
-}
-
-func (h *machine) Running(_ context.Context, name string, units []string) (map[string]Running, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	out := map[string]Running{}
-	for _, u := range units {
-		out[u] = Running{Active: "active", Sub: "running", MemoryBytes: 1 << 20}
-	}
-	return out, nil
 }
 
 func (h *machine) Health(_ context.Context, name string) (map[string]string, error) {
@@ -529,6 +543,9 @@ type rows struct {
 	sources map[string]Source
 	fail    map[string]error // a method's name → the error its next call answers
 	die     string           // "Accept:before" or "Accept:after": the core stops there
+	ids     int
+	down    map[string]int     // a method's name → how many of its next calls fail
+	replace map[string]*Deploy // a method's name → the deploy found in the row at its call
 }
 
 // failing answers the error set for method, once. The caller holds mu.
@@ -579,7 +596,8 @@ func (r *rows) Accept(_ context.Context, name string, isNew bool, src *Source, p
 	case !isNew && !has:
 		return ErrNotFound
 	case isNew:
-		s = Service{Name: name, State: Deploying}
+		r.ids++
+		s = Service{Name: name, ID: fmt.Sprintf("stack-%d", r.ids), State: Deploying}
 	}
 	if src != nil {
 		if r.sources == nil {
@@ -695,7 +713,10 @@ func setup(t *testing.T) fixture {
 	h, s := newMachine(), &rows{all: map[string]Service{}}
 	h.registry["example.com/db:1"], h.registry["example.com/web:1"] = digestA, digestA
 	h.defs["shop"] = map[string]string{"compose.yaml": site, ".env": "TOKEN=t0ken\n", "web.conf": "listen 8080\n"}
-	return fixture{t: t, m: NewModule(s, h), h: h, s: s}
+	m := NewModule(s, h)
+	m.pace = pace{look: time.Millisecond, steady: 10 * time.Millisecond, wait: 150 * time.Millisecond, pull: time.Second, end: time.Second, retry: time.Millisecond}
+	t.Cleanup(m.DeploysEnd)
+	return fixture{t: t, m: m, h: h, s: s}
 }
 
 // accept is the hash a review of name answers now.
@@ -880,8 +901,17 @@ func TestAnApplyRestartsWhatItsChangeTouches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Containers[1].Digest != digestB || !strings.Contains(f.h.units["shop"][unitDir+"shop-web.container"], "@"+digestB+"\n") {
-		t.Errorf("after a pull, web = %+v", v.Containers[1])
+	if v.Outcome != DeployRunning {
+		t.Fatalf("a pull answered %+v; want a deploy that runs", v)
+	}
+	f.m.DeploysEnd()
+	after, err := f.m.list(context.Background(), struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := after[0].Containers[1]
+	if web.Digest != digestB || !strings.Contains(f.h.units["shop"][unitDir+"shop-web.container"], "@"+digestB+"\n") {
+		t.Errorf("after a pull, web = %+v, its deploy %+v", web, after[0].Deploy)
 	}
 	if got := f.h.calls("restart"); !reflect.DeepEqual(got, []string{"restart shop shop-web.service"}) {
 		t.Errorf("after a pull, restarted = %v; want the one whose image changed", got)
@@ -1405,6 +1435,7 @@ func TestAnApplyAfterOneThatFailedMovesNoTag(t *testing.T) {
 			t.Errorf("pulled again: %s", c)
 		}
 	}
+	f.keepsWhatItRuns()
 }
 
 // TestAnImageThatChangedIsPulledAfterAFailedApply: the definition names another

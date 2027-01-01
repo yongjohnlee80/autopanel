@@ -616,3 +616,62 @@ func TestATransientUnitsErrorIsItsCommands(t *testing.T) {
 		t.Error("an error that is no command's is changed")
 	}
 }
+
+func TestParseSeen(t *testing.T) {
+	images := map[string]string{"shop-web": "example.com/web@sha256:b", "shop-db": "example.com/db@sha256:a", "shop-gone": "example.com/x@sha256:c"}
+	ids := map[string]string{"example.com/web@sha256:b": "id-b", "example.com/db@sha256:a": "id-a", "example.com/x@sha256:c": "id-c"}
+	got := parseSeen("shop-web\tid-b\tCMD-SHELL curl -f http://127.0.0.1/ \tstarting\nshop-db\tid-old\tNONE \t\nstranger\tid-a\t\t\nError: no such container\n", images, ids)
+	want := map[string]services.Seen{"shop-web": {Asked: true, Check: true, Health: "starting"}, "shop-db": {}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("parseSeen = %+v; want %+v", got, want)
+	}
+}
+
+func TestKeptName(t *testing.T) {
+	hex := strings.Repeat("0123456789abcdef", 4)
+	got, ok := keptName("localhost:5055/app@sha256:" + hex)
+	if want := "localhost:5055/app:autopanel-kept-" + hex[:32]; !ok || got != want || !isKept(got) {
+		t.Errorf("keptName = %q, %v; want %q", got, ok, want)
+	}
+	for _, ref := range []string{"", "app:1", "@sha256:" + hex, "app@sha256:ab"} {
+		if got, ok := keptName(ref); ok {
+			t.Errorf("keptName(%q) = %q", ref, got)
+		}
+	}
+	for _, ref := range []string{"localhost:5055/app:live", "<none>:<none>", "autopanel-kept-x/app:1"} {
+		if isKept(ref) {
+			t.Errorf("%q is taken for a name of ours", ref)
+		}
+	}
+}
+
+func TestAUnitWithAStartQueued(t *testing.T) {
+	got := parseShow("Id=a.service\nActiveState=failed\nInvocationID=0f\nJob=812\n\nId=b.service\nActiveState=active\nInvocationID=1f\nJob=\n\nId=c.service\nJob=0\n")
+	if a := got["a.service"]; !a.Queued || a.Invocation != "0f" || got["b.service"].Queued || got["c.service"].Queued {
+		t.Errorf("parseShow = %+v", got)
+	}
+}
+
+// TestInstalledTakesPlainFilesOnly: the home is the stack user's, and a FIFO or
+// a link in a unit's place is neither read nor waited for.
+func TestInstalledTakesPlainFilesOnly(t *testing.T) {
+	h := &Host{root: t.TempDir()}
+	dir := filepath.Join(h.home("shop"), "units")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, put := range map[string]func(string) error{
+		"plain": func(p string) error { return os.WriteFile(p, []byte("[Unit]\n"), 0o600) },
+		"fifo":  func(p string) error { return syscall.Mkfifo(p, 0o600) },
+		"link":  func(p string) error { return os.Symlink("/etc/hostname", p) },
+		"large": func(p string) error { return os.WriteFile(p, make([]byte, unitMax+1), 0o600) },
+	} {
+		if err := put(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := h.Installed(context.Background(), "shop", []string{"units/plain", "units/fifo", "units/link", "units/large", "units/none"})
+	if err != nil || !reflect.DeepEqual(got, map[string]string{"units/plain": "[Unit]\n"}) {
+		t.Errorf("Installed = %v, %v; want the plain file alone", got, err)
+	}
+}

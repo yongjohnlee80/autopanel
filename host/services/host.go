@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -557,6 +558,11 @@ func (h *Host) up(ctx context.Context, name, verb string, units []string) error 
 	if err := linger(ctx, usr, uid); err != nil {
 		return err
 	}
+	if verb == "restart" {
+		// One that systemd gave up on is not started again until this is
+		// forgotten. A unit that did not fail has nothing to forget.
+		_, _ = userSystemctl(ctx, usr, uid, append([]string{"reset-failed"}, units...)...)
+	}
 	_, err = userSystemctl(ctx, usr, uid, append([]string{"--no-block", verb}, units...)...)
 	return err
 }
@@ -669,7 +675,7 @@ func (h *Host) Running(ctx context.Context, name string, units []string) (map[st
 	if len(units) == 0 {
 		return out, nil
 	}
-	args := append([]string{"show", "--timestamp=unix", "-p", "Id,ActiveState,SubState,MemoryCurrent,NRestarts,ActiveEnterTimestamp,CPUUsageNSec"}, units...)
+	args := append([]string{"show", "--timestamp=unix", "-p", "Id,ActiveState,SubState,MemoryCurrent,NRestarts,ActiveEnterTimestamp,CPUUsageNSec,InvocationID,Job"}, units...)
 	text, err := userSystemctl(ctx, usr, uid, args...)
 	if err != nil {
 		return nil, err
@@ -696,6 +702,10 @@ func parseShow(out string) map[string]services.Running {
 				r.Sub = v
 			case "MemoryCurrent":
 				r.MemoryBytes, _ = strconv.ParseUint(v, 10, 64)
+			case "InvocationID":
+				r.Invocation = v
+			case "Job": // the job's number, and nothing or 0 with none
+				r.Queued = v != "" && v != "0"
 			case "NRestarts":
 				r.Restarts, _ = strconv.Atoi(v)
 			case "ActiveEnterTimestamp":
@@ -780,4 +790,146 @@ func logLines(out string) []string {
 		}
 	}
 	return lines
+}
+
+// seenFormat is a container as Seen reads it: its name, the id of the image it
+// runs, its health check, and its health.
+const seenFormat = `{{.Name}}\t{{.Image}}\t{{if .Config.Healthcheck}}{{range .Config.Healthcheck.Test}}{{.}} {{end}}{{end}}\t{{if .State.Health}}{{.State.Health.Status}}{{end}}`
+
+// Seen compares by the image's id, not its digest: one image can be in the
+// store under several digests, and a container names one of them.
+func (h *Host) Seen(ctx context.Context, name string, images map[string]string) (map[string]services.Seen, error) {
+	ids := map[string]string{}
+	names := make([]string, 0, len(images))
+	for c, ref := range images {
+		names = append(names, c)
+		if _, ok := ids[ref]; ok {
+			continue
+		}
+		out, err := h.userPodman(ctx, name, "image", "inspect", "--format", "{{.Id}}", ref)
+		if err != nil {
+			return nil, err
+		}
+		ids[ref] = strings.TrimSpace(string(out))
+	}
+	sort.Strings(names)
+	// A container that is not there makes this fail, and those that are there
+	// are printed all the same.
+	out, err := h.userPodman(ctx, name, append([]string{"container", "inspect", "--format", seenFormat}, names...)...)
+	if _, failed := hostcmd.ExitCode(err); err != nil && !failed {
+		return nil, err
+	}
+	return parseSeen(string(out), images, ids), nil
+}
+
+func parseSeen(out string, images, ids map[string]string) map[string]services.Seen {
+	seen := map[string]services.Seen{}
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) != 4 {
+			continue
+		}
+		ref, ok := images[f[0]]
+		if !ok {
+			continue
+		}
+		test := strings.TrimSpace(f[2])
+		seen[f[0]] = services.Seen{Asked: f[1] != "" && f[1] == ids[ref], Check: test != "" && test != "NONE", Health: f[3]}
+	}
+	return seen
+}
+
+// Installed reads unit files as they are in the stack user's home; one that is
+// not there, or is no plain file, is left out.
+func (h *Host) Installed(_ context.Context, name string, paths []string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, p := range paths {
+		// The home is the stack user's to write: what is not a plain file in a
+		// unit's place is no unit, and is not waited for.
+		if b, ok := readOwn(h.home(name), unitMax, strings.Split(p, "/")...); ok {
+			out[p] = string(b)
+		}
+	}
+	return out, nil
+}
+
+// unitMax is more than any unit AutoPanel writes.
+const unitMax = 1 << 20
+
+// keptTag begins the tags Keep gives.
+const keptTag = "autopanel-kept-"
+
+// Keep names each image in its own repository. Under any other name the unit's
+// "repository@digest" would not find it: an image has a digest only in the
+// repositories it has a name in, and a pull takes the tag it had away.
+func (h *Host) Keep(ctx context.Context, name string, images []string) error {
+	want := map[string]bool{}
+	for _, ref := range images {
+		kept, ok := keptName(ref)
+		if !ok {
+			return fmt.Errorf("services: %q names no digest", ref)
+		}
+		if want[kept] {
+			continue
+		}
+		want[kept] = true
+		from := ref
+		if has, err := h.HasImage(ctx, name, ref); err != nil {
+			return err
+		} else if !has {
+			if from, err = h.byDigest(ctx, name, ref); err != nil {
+				return err
+			}
+		}
+		if from == "" { // gone from the storage: the registry may still have it
+			if err := h.pull(ctx, name, ref); err != nil {
+				return err
+			}
+			from = ref
+		}
+		if _, err := h.userPodman(ctx, name, "image", "tag", from, kept); err != nil {
+			return err
+		}
+	}
+	out, err := h.userPodman(ctx, name, "images", "--format", "{{.Repository}}:{{.Tag}}")
+	if err != nil {
+		return err
+	}
+	for _, ref := range strings.Fields(string(out)) {
+		if want[ref] || !isKept(ref) {
+			continue
+		}
+		if _, err := h.userPodman(ctx, name, "image", "untag", ref, ref); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// keptName is the name an image, "repository@sha256:…", is kept under.
+func keptName(ref string) (string, bool) {
+	repo, digest, ok := strings.Cut(ref, "@sha256:")
+	if !ok || repo == "" || len(digest) < 32 {
+		return "", false
+	}
+	return repo + ":" + keptTag + digest[:32], true
+}
+
+func isKept(ref string) bool {
+	return strings.HasPrefix(ref[strings.LastIndex(ref, ":")+1:], keptTag)
+}
+
+// byDigest is the id of an image that lost its name, "" for none.
+func (h *Host) byDigest(ctx context.Context, name, ref string) (string, error) {
+	out, err := h.userPodman(ctx, name, "images", "--all", "--no-trunc", "--format", "{{.Digest}} {{.ID}}")
+	if err != nil {
+		return "", err
+	}
+	_, digest, _ := strings.Cut(ref, "@")
+	for _, line := range strings.Split(string(out), "\n") {
+		if d, id, ok := strings.Cut(line, " "); ok && d == digest {
+			return strings.TrimSpace(id), nil
+		}
+	}
+	return "", nil
 }
