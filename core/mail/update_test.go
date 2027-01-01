@@ -33,6 +33,8 @@ type moveWorld struct {
 	trial   string           // the image that runs as the trial
 	pulled  bool
 	doors   bool
+	deploys bool // a deploy of the stack is under way
+	shuts   int  // how often the doors were closed
 	room    int64
 	asked   int // how often the trial was looked at
 
@@ -171,6 +173,15 @@ func (s moveStacks) Up(context.Context, string) (string, int64, error) {
 		return "applied", 0, nil
 	}
 	return "applied", time.Now().Unix() + 1, nil
+}
+func (s moveStacks) Reserve(_ context.Context, _ string, hold func() error) error {
+	s.w.mu.Lock()
+	deploys := s.w.deploys
+	s.w.mu.Unlock()
+	if deploys {
+		return services.ErrDeploying
+	}
+	return hold()
 }
 func (s moveStacks) PullImage(_ context.Context, _, ref string) error {
 	return s.w.step("PullImage", func() error { s.w.pulled = ref == memory.Image; return nil })
@@ -382,6 +393,9 @@ func (w *moveWorld) core(st *fakeStore) *Module {
 		defer w.mu.Unlock()
 		if !w.dead {
 			w.doors = b
+			if !b {
+				w.shuts++
+			}
 			w.look("the doors")
 		}
 	}
@@ -464,6 +478,28 @@ func TestTheMailServerIsMovedOnceItsTrialHasEverything(t *testing.T) {
 	if _, err := m.update(ctx, UpdateAsk{Accept: c.Accept}); !errors.Is(err, ErrNoMove) {
 		t.Errorf("once more: %v", err)
 	}
+}
+
+// TestAMoveDoesNotCloseMailForADeploy: a deploy has the stack, and a move that
+// closed the ports first would leave mail closed until the deploy has ended.
+func TestAMoveDoesNotCloseMailForADeploy(t *testing.T) {
+	quickMoves(t)
+	w := newMoveWorld(t)
+	w.deploys = true
+	m := w.core(setUpStore())
+	got, err := w.move(m)
+	if err != nil || got.Outcome != endBack || got.Step != "" || !strings.Contains(got.Why, "being deployed") || !got.Available {
+		t.Errorf("during a deploy: %+v, %v", got, err)
+	}
+	if w.shuts != 0 || !w.doors || m.updating.Load() {
+		t.Errorf("mail's ports were closed %d times, and are open: %v; held: %v", w.shuts, w.doors, m.updating.Load())
+	}
+	w.mustBe(memory.Old, "during a deploy")
+	w.deploys = false
+	if got, err := w.move(m); err != nil || got.Outcome != endMoved {
+		t.Errorf("after the deploy: %+v, %v", got, err)
+	}
+	w.mustBe(memory.Image, "after the deploy")
 }
 
 func TestATrialThatFailsLeavesTheOldServerAsItWas(t *testing.T) {

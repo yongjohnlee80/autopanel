@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -905,5 +906,60 @@ func TestAnApplyKeepsWhatRuns(t *testing.T) {
 	f.h.defs["shop"][".env"] = "TOKEN=other\n"
 	if _, err := f.apply("shop"); err != nil {
 		t.Errorf("an apply that could not keep an image = %v", err)
+	}
+}
+
+// holder is an owner of every stack, which holds them or does not.
+type holder struct {
+	Guard
+	holds atomic.Bool
+}
+
+func (*holder) Owns(string) bool { return true }
+func (h *holder) Held(context.Context, string) error {
+	if h.holds.Load() {
+		return ErrHeld
+	}
+	return nil
+}
+
+// TestAStackIsReservedBetweenDeploys: an owner never holds a stack a deploy
+// has, and no deploy is admitted to one it holds, whichever comes first.
+func TestAStackIsReservedBetweenDeploys(t *testing.T) {
+	ctx := context.Background()
+	f := moved(t, "")
+	own := &holder{}
+	f.m.SetGuard(own)
+	svc, _ := f.s.Get(ctx, "shop")
+	if err := f.s.AdmitDeploy(ctx, svc.ID, Deploy{ID: "d1", Was: slices.Clone(svc.Applied.Units)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.Reserve(ctx, "shop", func() error { t.Error("held while a deploy has it"); return nil }); !errors.Is(err, ErrDeploying) {
+		t.Errorf("during a deploy: %v", err)
+	}
+	f = moved(t, "")
+	f.m.SetGuard(own)
+	asked := make(chan error, 1)
+	if err := f.m.Reserve(ctx, "shop", func() error {
+		go func() { _, err := f.m.deploy(ctx, DeployAsk{Ref: Ref{Name: "shop"}}); asked <- err }()
+		select {
+		case err := <-asked:
+			t.Errorf("a deploy was answered while the stack was being reserved: %v", err)
+			asked <- err
+		case <-time.After(20 * time.Millisecond):
+		}
+		own.holds.Store(true)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-asked; !errors.Is(err, ErrHeld) {
+		t.Errorf("a deploy of a stack its owner holds: %v", err)
+	}
+	if now, _ := f.s.Get(ctx, "shop"); now.Deploying != nil {
+		t.Errorf("it is on record: %+v", now.Deploying)
+	}
+	if err := f.m.Reserve(ctx, "nothing", func() error { t.Error("held, and there is none"); return nil }); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a stack there is none of: %v", err)
 	}
 }
