@@ -12,9 +12,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/services"
 	hostservices "github.com/yongjohnlee80/autopanel/host/services"
+	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
 )
 
 const testDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -200,3 +202,37 @@ func TestARealBuild(t *testing.T) {
 }
 
 func fmtSscan(s string, v *int) (int, error) { return fmt.Sscan(s, v) }
+
+// TestWhyABuildFailed: an owner reads what is wrong and where in their theme, as
+// Astro 6 says it, and a limit by its name. What is not known stays as it was.
+func TestWhyABuildFailed(t *testing.T) {
+	const warning = "(node:6) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+	failed := func(said string) error {
+		return &hostcmd.Failure{Tool: "/usr/sbin/runuser", Err: errors.New("exit status 1"), Said: said}
+	}
+	for what, c := range map[string]struct {
+		err  error
+		took time.Duration
+		want string
+	}{
+		"syntax": {err: failed(warning + "21:39:41 [ERROR] [vite] ✗ Build failed in 157ms\n[CompilerError] Unexpected token\n  Location:\n    /site/src/theme/layouts/Home.astro:2:10\n  Stack trace:\n    at handleCompileResultErrors (file:///site/node_modules/x.js:64:9)\nautopanel --site-build: astro: exit status 1"),
+			want: "[CompilerError] Unexpected token\n  Location:\n    layouts/Home.astro:2:10"},
+		"a file that is not there": {err: failed(warning + "21:39:42 [ERROR] [vite] ✗ Build failed in 153ms\n[UNRESOLVED_IMPORT] Could not resolve '../components/None.astro' in src/theme/layouts/Home.astro\n   ╭─[ src/theme/layouts/Home.astro:2:15 ]\n   │\n 2 │ import C from \"../components/None.astro\";\n   │ \n   │ Help: 'src/theme/layouts/Home.astro' is imported by the following path:\n   │         - \\0virtual:astro:pages\n───╯\n\n  Location:\n    /site/src/theme/layouts/Home.astro:2:14\nautopanel --site-build: astro: exit status 1"),
+			want: "[UNRESOLVED_IMPORT] Could not resolve '../components/None.astro' in layouts/Home.astro\n   ╭─[ layouts/Home.astro:2:15 ]\n 2 │ import C from \"../components/None.astro\";"},
+		"an error of its own": {err: failed(warning + "21:39:40 [ERROR] TypeError: Cannot read properties of undefined (reading 'title')\n    at file:///site/dist/a.mjs:7:21\n21:39:40 [ERROR] [build] Caught error rendering /: TypeError: Cannot read properties of undefined (reading 'title')\n  Stack trace:\n    at file:///site/dist/a.mjs:7:21"),
+			want: "Caught error rendering /: TypeError: Cannot read properties of undefined (reading 'title')"},
+		"time":            {err: failed(warning), took: 120 * time.Second, want: "it took longer than 120 seconds, and was ended"},
+		"memory":          {err: failed(warning + "autopanel --site-build: astro: signal: killed"), want: "it needed more than 512 MB of memory, and was ended"},
+		"the unit's":      {err: fmt.Errorf("%w (768M)", hostservices.ErrMemory), want: "it needed more than 512 MB of memory, and was ended"},
+		"nothing is said": {err: failed(""), want: ""},
+		"no failed tool":  {err: errors.New("no such user"), want: ""},
+		"it passed":       {took: 300 * time.Second, want: ""},
+	} {
+		if got := why(c.err, c.took); got != c.want {
+			t.Errorf("%s: %q, want %q", what, got, c.want)
+		}
+	}
+	if got := why(failed("[ERROR] "+strings.Repeat("é", whyMost)), 0); len(got) > whyMost+8 || !strings.HasSuffix(got, " …") {
+		t.Errorf("a long one: %d bytes", len(got))
+	}
+}

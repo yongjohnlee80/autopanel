@@ -610,7 +610,7 @@ func (b *Builds) run(ctx context.Context, job Job) (string, error) {
 	log, runErr := b.pipe.Run(ctx, job)
 	out, err := b.pipe.TakeAway(job)
 	if runErr != nil {
-		return "", fmt.Errorf("the builder: %v\n%s", runErr, log)
+		return "", fmt.Errorf("the builder: %s", strings.TrimSpace(runErr.Error()+"\n"+log))
 	}
 	return out, err
 }

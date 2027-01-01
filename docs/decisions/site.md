@@ -222,6 +222,11 @@ of its own. It is kept in the store, whole, and any site of the host may name it
   the configuration is set, and the site's use of it is a row of its own, which a removal meets: a theme
   in use is not removed, and the refusal names the sites. Whoever sets, puts or removes takes the
   theme's row first, so of two at once the second sees what the first did.
+- **What is wrong with a theme is said in its own words:** the file, the line and the cause that Astro
+  names, or that the build ran out of its time or its memory. The kit's own stack is left out.
+- **The kit's container is what holds a theme,** and not a rule on what it may import. A theme can read
+  the files of its build's container, by `node:fs` too. There is the public input, and nothing else of the
+  host's sites.
 - **Going back to an AutoPanel without themes** gives such a site the kit's journal and a build of its
   pages, and leaves the rest of its configuration.
 
