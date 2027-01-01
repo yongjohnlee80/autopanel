@@ -96,6 +96,10 @@ func (b Builder) Build(ctx context.Context, w Work, theme string) (string, error
 	return tail(string(out), 40), err
 }
 
+// timedOut is podman run's exit code for a container that it ended at --timeout;
+// its own failures are 125 to 127.
+const timedOut = 255
+
 // whyMost is how much of Astro's words a build's error repeats.
 const whyMost = 1500
 
@@ -104,8 +108,7 @@ const whyMost = 1500
 // is not known here. It is the last error Astro names: what is wrong and where
 // in the theme, without the kit's own stack under it. autopanel --site-build
 // says of an Astro that the kernel ended only that it was killed, and Podman
-// ends a build at its time without a word: that is the reason when there is no
-// other.
+// ends a build at its time without a word, by its exit code alone.
 func why(err error, took time.Duration) string {
 	var f *hostcmd.Failure
 	if !errors.As(err, &f) {
@@ -117,7 +120,7 @@ func why(err error, took time.Duration) string {
 	if said := astroSaid(f.Said); said != "" {
 		return said
 	}
-	if took >= buildSeconds*time.Second && !strings.Contains(f.Said, "autopanel --site-build: ") {
+	if code, ok := hostcmd.ExitCode(err); ok && code == timedOut && took >= buildSeconds*time.Second && !strings.Contains(f.Said, "autopanel --site-build: ") {
 		return fmt.Sprintf("it took longer than %d seconds, and was ended", buildSeconds)
 	}
 	return ""

@@ -208,9 +208,11 @@ func fmtSscan(s string, v *int) (int, error) { return fmt.Sscan(s, v) }
 // Astro 6 says it, and a limit by its name. What is not known stays as it was.
 func TestWhyABuildFailed(t *testing.T) {
 	const warning = "(node:6) ExperimentalWarning: WASI is an experimental feature and might change at any time\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
-	failed := func(said string) error {
-		return &hostcmd.Failure{Tool: "/usr/sbin/runuser", Err: errors.New("exit status 1"), Said: said}
+	exited := func(code int, said string) error {
+		err := exec.Command("/bin/sh", "-c", fmt.Sprintf("exit %d", code)).Run()
+		return &hostcmd.Failure{Tool: "/usr/sbin/runuser", Err: err, Said: said}
 	}
+	failed := func(said string) error { return exited(1, said) }
 	for what, c := range map[string]struct {
 		err  error
 		took time.Duration
@@ -222,7 +224,7 @@ func TestWhyABuildFailed(t *testing.T) {
 			want: "[UNRESOLVED_IMPORT] Could not resolve '../components/None.astro' in layouts/Home.astro\n   ╭─[ layouts/Home.astro:2:15 ]\n 2 │ import C from \"../components/None.astro\";"},
 		"an error of its own": {err: failed(warning + "21:39:40 [ERROR] TypeError: Cannot read properties of undefined (reading 'title')\n    at file:///site/dist/a.mjs:7:21\n21:39:40 [ERROR] [build] Caught error rendering /: TypeError: Cannot read properties of undefined (reading 'title')\n  Stack trace:\n    at file:///site/dist/a.mjs:7:21"),
 			want: "Caught error rendering /: TypeError: Cannot read properties of undefined (reading 'title')"},
-		"time":                       {err: failed(warning), took: 120 * time.Second, want: "it took longer than 120 seconds, and was ended"},
+		"time":                       {err: exited(255, warning), took: 120 * time.Second, want: "it took longer than 120 seconds, and was ended"},
 		"memory":                     {err: failed(warning + "autopanel --site-build: astro: signal: killed"), want: "it needed more than 512 MB of memory, and was ended"},
 		"a slow one with an error":   {err: failed(warning + "21:39:41 [ERROR] TypeError: x"), took: 121 * time.Second, want: "TypeError: x"},
 		"a slow one short of memory": {err: failed(warning + "autopanel --site-build: astro: signal: killed"), took: 121 * time.Second, want: "it needed more than 512 MB of memory, and was ended"},
@@ -230,7 +232,10 @@ func TestWhyABuildFailed(t *testing.T) {
 		"the unit's memory":      {err: fmt.Errorf("%w (768M)", hostservices.ErrMemory), took: 121 * time.Second},
 		"the kit's, after Astro": {err: failed(warning + "autopanel --site-build: the theme's files: no space left on device"), took: 121 * time.Second},
 		"a document":             {err: failed("a warning of a renderer's\nautopanel --site-build: rendering: hello: a bad chart")},
-		"Podman's":               {err: failed("Error: localhost/kit@sha256:0123: image not known")},
+		"Podman's":               {err: exited(125, "Error: localhost/kit@sha256:0123: image not known")},
+		"Podman's, after a wait": {err: exited(125, "Error: localhost/kit@sha256:0123: image not known"), took: 121 * time.Second},
+		"another end, and late":  {err: exited(137, warning), took: 121 * time.Second},
+		"that code, and early":   {err: exited(255, warning), took: time.Second},
 		"nothing is said":        {err: failed(""), want: ""},
 		"no failed tool":         {err: errors.New("no such user"), want: ""},
 		"it passed":              {took: 300 * time.Second, want: ""},
