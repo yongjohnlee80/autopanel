@@ -99,43 +99,51 @@ func (b Builder) Build(ctx context.Context, w Work, theme string) (string, error
 // whyMost is how much of Astro's words a build's error repeats.
 const whyMost = 1500
 
-// why is the reason a build failed, "" for none that is known. Podman ends a
-// build at its time without a word, and autopanel --site-build says of an Astro
-// that the kernel ended only that it was killed. Else it is the last error
-// Astro names: what is wrong, where in the theme, and not the kit's own stack
-// under it.
+// why is the reason a build failed, in place of the builder's own error, and ""
+// where that says it best: a failure of Podman's or of the unit's, and any that
+// is not known here. It is the last error Astro names: what is wrong and where
+// in the theme, without the kit's own stack under it. autopanel --site-build
+// says of an Astro that the kernel ended only that it was killed, and Podman
+// ends a build at its time without a word: that is the reason when there is no
+// other.
 func why(err error, took time.Duration) string {
 	var f *hostcmd.Failure
-	switch {
-	case err == nil:
-		return ""
-	case took >= buildSeconds*time.Second:
-		return fmt.Sprintf("it took longer than %d seconds, and was ended", buildSeconds)
-	case errors.Is(err, hostservices.ErrMemory), errors.As(err, &f) && strings.Contains(f.Said, "--site-build: astro: signal: killed"):
-		return "it needed more than " + strings.TrimSuffix(buildMemory, "m") + " MB of memory, and was ended"
-	case f == nil:
+	if !errors.As(err, &f) {
 		return ""
 	}
-	var said []string
-	under := false // below an error's own lines: a stack, or a tool's advice
-	for _, line := range strings.Split(f.Said, "\n") {
+	if strings.Contains(f.Said, "--site-build: astro: signal: killed") {
+		return "it needed more than " + strings.TrimSuffix(buildMemory, "m") + " MB of memory, and was ended"
+	}
+	if said := astroSaid(f.Said); said != "" {
+		return said
+	}
+	if took >= buildSeconds*time.Second && !strings.Contains(f.Said, "autopanel --site-build: ") {
+		return fmt.Sprintf("it took longer than %d seconds, and was ended", buildSeconds)
+	}
+	return ""
+}
+
+// astroSaid is the last error that Astro names in said, "" when it names none.
+func astroSaid(said string) string {
+	var lines []string
+	in := false // in an error's own lines, and not in a stack or a tool's advice below them
+	for _, line := range strings.Split(said, "\n") {
 		at := strings.TrimSpace(line)
 		if _, first, ok := strings.Cut(line, "[ERROR] "); ok {
-			said, under = nil, false
-			if line = strings.TrimPrefix(first, "[build] "); strings.Contains(line, "Build failed in") {
-				continue // the heading of the lines that follow
+			lines, in = nil, true
+			if first = strings.TrimPrefix(first, "[build] "); !strings.Contains(first, "Build failed in") { // the heading of what follows
+				lines = append(lines, first)
 			}
-			said = append(said, line)
 			continue
 		}
 		if at == "Stack trace:" || strings.HasPrefix(at, "at ") || strings.Contains(at, "Help: ") || strings.HasPrefix(at, "autopanel --site-build:") {
-			under = true
+			in = false
 		}
-		if !under && at != "" && at != "│" && !strings.HasPrefix(at, "(") {
-			said = append(said, strings.TrimRight(line, " "))
+		if in && at != "" && at != "│" {
+			lines = append(lines, strings.TrimRight(line, " "))
 		}
 	}
-	return shown(said)
+	return shown(lines)
 }
 
 // shown is an error's lines with the owner's files by their names in the theme.
