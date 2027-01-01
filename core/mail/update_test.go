@@ -42,6 +42,7 @@ type moveWorld struct {
 
 	broken  string // what the new image does: "ends", "quits", "never starts", "silent", "forgets"
 	failing map[string]int
+	loose   string // what was done to the host and may be on no disk yet
 	lost    string // the step whose record is written and whose answer is lost
 	unread  int    // how often the store cannot be read after that
 	onRead  func() // called when the record was read, before it is answered
@@ -185,6 +186,7 @@ func (s moveStacks) TrialStart(_ context.Context, _ string, compose []byte, dir 
 		}
 		s.w.trial = imageOf(compose)
 		s.w.open(dir, s.w.trial)
+		s.w.loose = "what the trial wrote"
 		return nil
 	})
 }
@@ -227,7 +229,10 @@ func (h moveHost) Definition(context.Context) ([]byte, error) {
 	return h.m().composeOf(h.w.def, ""), nil
 }
 func (h moveHost) WriteDefinition(_ context.Context, b []byte) error {
-	return h.w.step("WriteDefinition", func() error { h.w.def = imageOf(b); return nil })
+	return h.w.step("WriteDefinition", func() error { h.w.def, h.w.loose = imageOf(b), "the definition"; return nil })
+}
+func (h moveHost) Settled(context.Context) error {
+	return h.w.step("Settled", func() error { h.w.loose = ""; return nil })
 }
 func (h moveHost) DataSize(context.Context) (int64, int64, error) { return 1 << 30, h.w.room, nil }
 func (h moveHost) CopyData(context.Context) error {
@@ -259,6 +264,7 @@ func (h moveHost) SwapData(context.Context) error {
 		}
 		f["stack.before"], f["stack"] = f["stack"], f["stack.next"]
 		delete(f, "stack.next")
+		h.w.loose = "the swap"
 		return nil
 	})
 }
@@ -270,7 +276,12 @@ type moveStore struct {
 }
 
 func (s moveStore) SetUpdating(ctx context.Context, record string) error {
-	err := s.w.step("SetUpdating", func() error { return s.fakeStore.SetUpdating(ctx, record) })
+	err := s.w.step("SetUpdating", func() error {
+		if done := strings.Contains(record, `"step":""`) || strings.Contains(record, `"step":"moving"`) && !strings.Contains(record, `"why"`); done && s.w.loose != "" {
+			s.w.wrong = append(s.w.wrong, s.w.loose+" may be on no disk, and the store says it is done")
+		}
+		return s.fakeStore.SetUpdating(ctx, record)
+	})
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 	if s.w.lost != "" && strings.Contains(record, `"step":"`+s.w.lost+`"`) {

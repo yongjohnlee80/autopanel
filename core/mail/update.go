@@ -369,6 +369,9 @@ func (m *Module) move(ctx context.Context, u Update, had []string) {
 	m.updating.Store(true)
 	why := m.try(ctx, &u, had)
 	if why == nil {
+		why = m.host.Settled(ctx)
+	}
+	if why == nil {
 		if why = m.putUpdate(ctx, &u, stepMove, "", nil); why != nil {
 			// The answer was lost, and the decision perhaps was not. The store
 			// says which, and until it does mail stays as it is: the loop asks
@@ -586,10 +589,15 @@ func (m *Module) startAndAnswer(ctx context.Context) error {
 	}
 }
 
-// endUpdate writes a move's end. An end the store did not take is no end: the
-// loop works from the step that is written.
+// endUpdate writes a move's end, once what it did is on the host's disks. An
+// end the store did not take is no end: the loop works from the step that is
+// written.
 func (m *Module) endUpdate(ctx context.Context, u *Update, outcome string, why error) {
-	if err := m.putUpdate(ctx, u, stepEnded, outcome, why); err != nil {
+	err := m.host.Settled(ctx)
+	if err == nil {
+		err = m.putUpdate(ctx, u, stepEnded, outcome, why)
+	}
+	if err != nil {
 		m.log.Error("mail: the end of the mail server's move could not be written", "outcome", outcome, "err", err)
 		return
 	}

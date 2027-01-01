@@ -137,6 +137,13 @@ func (h *Host) DropCopy(context.Context) error {
 	return root.RemoveAll(coremail.TrialDir)
 }
 
+// Settled has all that was written on this host on its disks: the folders, the
+// definition and the units are on more than one of them, perhaps.
+func (h *Host) Settled(context.Context) error {
+	syscall.Sync()
+	return nil
+}
+
 // SwapData puts the copy in the folder's place, the folder kept beside it.
 // Ended between its two renames it goes on from there, and run again when it
 // is done it does nothing.

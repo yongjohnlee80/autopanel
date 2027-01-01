@@ -194,6 +194,9 @@ type Host interface {
 	// SwapData puts the copy in the folder's place and keeps the folder as it
 	// was beside it. Done already, it does nothing.
 	SwapData(ctx context.Context) error
+	// Settled has all of it on the host's disks, for a record that says so to
+	// be written after it.
+	Settled(ctx context.Context) error
 	// RemoveDefinition takes the mail stack's folder out of the stacks'
 	// directory: the undo of WriteDefinition when a setup fails.
 	RemoveDefinition(ctx context.Context) error

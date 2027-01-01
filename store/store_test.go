@@ -136,6 +136,21 @@ func TestInitMakesRootOnceAndItsSlotsOpen(t *testing.T) {
 
 // engines are the stores each test runs on: SQLite always, PostgreSQL when
 // AUTOPANEL_TEST_POSTGRES_DSN names a disposable, empty schema.
+// TestACommitIsOnTheDisk: what is written here before it is done to the host
+// must outlive a cut of power.
+func TestACommitIsOnTheDisk(t *testing.T) {
+	s := engines(t)[dao.DialectSQLite]
+	rows, err := s.conn.QueryContext(context.Background(), "PRAGMA synchronous")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var level int
+	if !rows.Next() || rows.Scan(&level) != nil || level != 2 {
+		t.Errorf("synchronous = %d; want 2, FULL", level)
+	}
+}
+
 func engines(t *testing.T) map[string]*Store {
 	t.Helper()
 	ctx := context.Background()

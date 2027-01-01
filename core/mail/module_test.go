@@ -499,6 +499,7 @@ func (h *fakeHost) Definition(context.Context) ([]byte, error)        { return h
 func (h *fakeHost) DataSize(context.Context) (int64, int64, error)    { return 0, 0, nil }
 func (h *fakeHost) CopyData(context.Context) error                    { return nil }
 func (h *fakeHost) DropCopy(context.Context) error                    { return nil }
+func (h *fakeHost) Settled(context.Context) error                     { return nil }
 func (h *fakeHost) SwapData(context.Context) error                    { return nil }
 func (h *fakeHost) RemoveDefinition(context.Context) error            { h.definition = nil; return nil }
 func (h *fakeHost) RemoveLoopback(context.Context, int) error         { h.loopback--; return nil }

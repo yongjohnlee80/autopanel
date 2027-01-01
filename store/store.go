@@ -43,7 +43,11 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		if cfg.Path == "" {
 			return nil, errors.New("store: no SQLite path")
 		}
-		dsn := "file:" + cfg.Path + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate"
+		// synchronous(FULL): a commit is on the disk when it answers. A step is
+		// written here before it is taken on the host (an apply, an adoption, a
+		// move of the mail server), and a cut of power must not leave the step
+		// taken and its record gone. With NORMAL the last commits can go.
+		dsn := "file:" + cfg.Path + "?_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate"
 		conn, err = sqlite.OpenNamed(ctx, "autopanel-store", dsn, sqlite.MaxOpenConns(1))
 	case dao.DialectPostgres:
 		conn, err = postgres.OpenNamed(ctx, "autopanel-store", cfg.DSN)
