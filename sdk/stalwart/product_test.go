@@ -126,6 +126,7 @@ func TestTheBannerAndItsMask(t *testing.T) {
 // answers the one-time password before set-up and the administrator and the
 // key after, and records what it was told.
 type fakeBootstrap struct {
+	tuned     map[string]any // the settings for memory it was given, by method
 	mu        sync.Mutex
 	setUp     bool
 	restarted func() bool
@@ -169,6 +170,12 @@ func (s *fakeBootstrap) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case method == "x:NetworkListener/set":
 		s.listeners = args
 		answer(map[string]any{})
+	case method == "x:Search/set" || method == "x:SystemSettings/set":
+		if s.tuned == nil {
+			s.tuned = map[string]any{}
+		}
+		s.tuned[method] = args["update"].(map[string]any)["singleton"]
+		answer(map[string]any{"updated": map[string]any{"singleton": nil}})
 	case method == "x:ApiKey/set":
 		s.keys++
 		answer(map[string]any{"created": map[string]any{"k": map[string]any{"id": "k1", "secret": "the-key"}}})
@@ -221,6 +228,9 @@ func TestBootstrap(t *testing.T) {
 	}
 	if string(env.sealed[provider.SealedAPIKey]) != "the-key" {
 		t.Fatal("the API key is not sealed")
+	}
+	if len(fake.tuned) != 2 {
+		t.Errorf("its settings for memory: %v", fake.tuned)
 	}
 	var admin Admin
 	if err := json.Unmarshal(env.sealed[sealedAdmin], &admin); err != nil || admin.Secret != "permanent" {

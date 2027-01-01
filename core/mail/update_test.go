@@ -28,6 +28,8 @@ type moveWorld struct {
 	folders map[string]*data // "stack", "stack.next", "stack.before"
 	def     string           // the image of the definition as it is written
 	applied string           // the image of the units
+	defLow  bool             // the definition is the one with less memory
+	low     bool             // and so are the units
 	stopped bool             // the stack does not start at a boot
 	runs    string           // the image that serves the stack, "" for none
 	trial   string           // the image that runs as the trial
@@ -49,6 +51,9 @@ type moveWorld struct {
 	unread  int    // how often the store cannot be read after that
 	onTrial func() // called while the trial runs
 	onRead  func() // called when the record was read, before it is answered
+	sick    bool   // the server is ended again and again until it has all it is given, and answers now and then
+	refuses bool   // it takes no settings
+	calls   int    // what a sick server was asked
 	pin     string // the image a later AutoPanel pins, "" for this one's
 	wrong   []string
 }
@@ -57,11 +62,13 @@ type moveWorld struct {
 type data struct {
 	openedBy string
 	mail     []string
+	file     string // the settings it starts with
+	tuned    bool   // and those its API took
 }
 
 func newMoveWorld(t *testing.T) *moveWorld {
-	return &moveWorld{t: t, folders: map[string]*data{"stack": {openedBy: memory.Old, mail: []string{"kept"}}},
-		def: memory.Old, applied: memory.Old, runs: memory.Old, doors: true, room: 1 << 40, failing: map[string]int{}}
+	return &moveWorld{t: t, folders: map[string]*data{"stack": {openedBy: memory.Old, mail: []string{"kept"}, file: "mine"}},
+		defLow: true, low: true, def: memory.Old, applied: memory.Old, runs: memory.Old, doors: true, room: 1 << 40, failing: map[string]int{}}
 }
 
 var errDead = errors.New("the core is not there any more")
@@ -134,19 +141,19 @@ type moveStacks struct {
 }
 
 func (s moveStacks) CheckDraft(_ context.Context, _ string, compose []byte) (services.Review, error) {
-	return services.Review{SHA256: "sha of " + imageOf(compose), Findings: []services.Finding{}}, nil
+	return services.Review{SHA256: "sha of " + imageOf(compose) + lowOf(isLow(compose)), Findings: []services.Finding{}}, nil
 }
 func (s moveStacks) Check(context.Context, string) (services.Review, error) {
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
-	return services.Review{SHA256: "sha of " + s.w.def, Findings: []services.Finding{}}, nil
+	return services.Review{SHA256: "sha of " + s.w.def + lowOf(s.w.defLow), Findings: []services.Finding{}}, nil
 }
 func (s moveStacks) Apply(_ context.Context, _, accept string) error {
 	return s.w.step("Apply", func() error {
-		if accept != "sha of "+s.w.def {
+		if accept != "sha of "+s.w.def+lowOf(s.w.defLow) {
 			return services.ErrChanged
 		}
-		s.w.applied = s.w.def
+		s.w.applied, s.w.low = s.w.def, s.w.defLow
 		return nil
 	})
 }
@@ -169,7 +176,7 @@ func (s moveStacks) Start(context.Context, string) error {
 func (s moveStacks) Up(context.Context, string) (string, int64, error) {
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
-	if s.w.runs == "" {
+	if s.w.runs == "" || s.w.ill() {
 		return "applied", 0, nil
 	}
 	return "applied", time.Now().Unix() + 1, nil
@@ -223,6 +230,31 @@ func (s moveStacks) TrialStop(context.Context, string, []byte, string) error {
 	return s.w.step("TrialStop", func() error { s.w.trial = ""; return nil })
 }
 
+func isLow(compose []byte) bool { return strings.Contains(string(compose), "mem_limit: 250m") }
+
+func lowOf(low bool) string {
+	if low {
+		return ", low"
+	}
+	return ""
+}
+
+// ill reports whether the server that runs is being ended again and again: it
+// is, if it ever is, until it has everything it is given.
+func (w *moveWorld) ill() bool {
+	d := w.folders["stack"]
+	return w.sick && (w.low || d.file != "tuned mine" || !d.tuned)
+}
+
+func (s moveStacks) Stopped(context.Context, string) (bool, error) {
+	s.w.mu.Lock()
+	defer s.w.mu.Unlock()
+	return s.w.stopped, nil
+}
+func (s moveStacks) Restart(context.Context, string) error {
+	return s.w.step("Restart", func() error { return nil })
+}
+
 func imageOf(compose []byte) string {
 	for _, image := range []string{memory.Old, memory.Image} {
 		if strings.Contains(string(compose), image) {
@@ -241,10 +273,24 @@ type moveHost struct {
 func (h moveHost) Definition(context.Context) ([]byte, error) {
 	h.w.mu.Lock()
 	defer h.w.mu.Unlock()
-	return h.m().composeOf(h.w.def, ""), nil
+	return h.m().composeOf(form{h.w.def, h.w.defLow}, ""), nil
 }
 func (h moveHost) WriteDefinition(_ context.Context, b []byte) error {
-	return h.w.step("WriteDefinition", func() error { h.w.def, h.w.loose = imageOf(b), "the definition"; return nil })
+	return h.w.step("WriteDefinition", func() error { h.w.def, h.w.defLow, h.w.loose = imageOf(b), isLow(b), "the definition"; return nil })
+}
+func (h moveHost) StartFile(_ context.Context, dir, _ string) ([]byte, error) {
+	h.w.mu.Lock()
+	defer h.w.mu.Unlock()
+	return []byte(h.w.folders[dir].file), nil
+}
+func (h moveHost) PutStartFile(_ context.Context, dir, _ string, content []byte) error {
+	return h.w.step("PutStartFile", func() error {
+		if dir == "stack" && h.w.runs != "" {
+			h.w.wrong = append(h.w.wrong, "the settings of a server that runs were changed")
+		}
+		h.w.folders[dir].file, h.w.loose = string(content), "the settings"
+		return nil
+	})
 }
 func (h moveHost) Settled(context.Context) error {
 	return h.w.step("Settled", func() error { h.w.loose = ""; return nil })
@@ -337,7 +383,39 @@ func (s moveServer) up() error {
 	if s.trial && s.w.trial == "" || !s.trial && s.w.runs == "" || s.trial && (s.w.broken == "silent" || s.w.broken == "quits") {
 		return errors.New("connection refused")
 	}
+	if !s.trial && s.w.broken == "dumb" && !s.w.low {
+		return errors.New("connection refused")
+	}
+	if s.w.calls++; !s.trial && s.w.ill() && s.w.calls%5 != 0 {
+		return errors.New("connection reset")
+	}
 	return nil
+}
+func (s moveServer) folder() *data {
+	if s.trial {
+		return s.w.folders["stack.next"]
+	}
+	return s.w.folders["stack"]
+}
+func (s moveServer) Tune(context.Context) error {
+	if err := s.up(); err != nil {
+		return err
+	}
+	return s.w.step("Tune", func() error {
+		if s.w.refuses {
+			return errors.New("connection reset")
+		}
+		s.folder().tuned = true
+		return nil
+	})
+}
+func (s moveServer) Tuned(context.Context) (bool, error) {
+	if err := s.up(); err != nil {
+		return false, err
+	}
+	s.w.mu.Lock()
+	defer s.w.mu.Unlock()
+	return s.folder().tuned, nil
 }
 func (s moveServer) Domains(ctx context.Context) ([]provider.Domain, error) {
 	if err := s.up(); err != nil {
@@ -407,8 +485,13 @@ func (w *moveWorld) core(st *fakeStore) *Module {
 
 func quickMoves(t *testing.T) {
 	r, l, tr, tb, le := restartTimeout, listenersOpen, trialTime, trialBegin, lookEvery
+	an, tu, st := answerTime, tuneTime, steadyTime
+	answerTime, tuneTime, steadyTime = 100*time.Millisecond, 100*time.Millisecond, -time.Minute
 	restartTimeout, listenersOpen, trialTime, trialBegin, lookEvery = 200*time.Millisecond, 0, 60*time.Millisecond, 30*time.Millisecond, 2*time.Millisecond
-	t.Cleanup(func() { restartTimeout, listenersOpen, trialTime, trialBegin, lookEvery = r, l, tr, tb, le })
+	t.Cleanup(func() {
+		restartTimeout, listenersOpen, trialTime, trialBegin, lookEvery = r, l, tr, tb, le
+		answerTime, tuneTime, steadyTime = an, tu, st
+	})
 }
 
 func setUpStore() *fakeStore {
@@ -439,6 +522,10 @@ func (w *moveWorld) mustBe(image, why string) {
 		w.t.Errorf("%s: %q runs, defined %q, applied %q, stopped %v, trial %q; want %q", why, w.runs, w.def, w.applied, w.stopped, w.trial, image)
 	case live == nil || live.openedBy != image || !slices.Equal(live.mail, []string{"kept"}):
 		w.t.Errorf("%s: its data is %+v", why, live)
+	case image == memory.Image && (w.defLow || w.low || live.file != "tuned mine" || !live.tuned):
+		w.t.Errorf("%s: it has less memory (defined %v, applied %v), or not its settings: %+v", why, w.defLow, w.low, live)
+	case image == memory.Old && (!w.defLow || !w.low || live.file != "mine"):
+		w.t.Errorf("%s: the old server is not as it was: defined low %v, applied low %v, %+v", why, w.defLow, w.low, live)
 	case w.folders["stack.next"] != nil:
 		w.t.Errorf("%s: the copy is left", why)
 	case image == memory.Image && (w.folders["stack.before"] == nil || w.folders["stack.before"].openedBy != memory.Old):
@@ -520,6 +607,7 @@ func TestATrialThatFailsLeavesTheOldServerAsItWas(t *testing.T) {
 }
 
 func TestAMoveIsRefusedBeforeAnythingIsStopped(t *testing.T) {
+	quickMoves(t)
 	ctx := context.Background()
 	for name, spoil := range map[string]struct {
 		do   func(w *moveWorld, m *Module, st *fakeStore)
@@ -753,7 +841,7 @@ func TestTheDoorsFollowTheStoreAndNothingOlder(t *testing.T) {
 	go func() { m.setDoors(ctx); close(set) }()
 	<-read
 	go func() {
-		if err := m.shut(ctx, &Update{Was: memory.Old, To: memory.Image}); err != nil {
+		if err := m.shut(ctx, &Update{Was: memory.Old, To: memory.Image}, stepCopy); err != nil {
 			t.Error(err)
 		}
 		close(shut)

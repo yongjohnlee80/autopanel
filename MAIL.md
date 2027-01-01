@@ -62,6 +62,7 @@ flowchart LR
 | Need | Why | How to check |
 | --- | --- | --- |
 | A processor that runs Stalwart: x86-64-v2 or arm64 | Stalwart's build exits at once on less. On a virtual machine, set the CPU type to `host` or `x86-64-v2` | Set up mail refuses with "this processor cannot run the mail server" |
+| 2 GB of memory | The mail server may use 512 MB of it when much mail comes in. With less than 1.75 GiB, set-up says so and asks | `free -m` |
 | Port 25 open **outwards** | Other servers receive mail on 25. Many providers block it until asked | `nc -vz gmail-smtp-in.l.google.com 25` from the server |
 | Ports 25, 465, 587, 993 open **inwards** | A firewall on the server or at the provider drops them otherwise | [Checking from outside](#checking-from-outside) |
 | The reverse name (PTR) of the server's address points at the mail host | Receivers distrust a server whose address has no matching name. Only the hosting provider can set it | `dig +short -x 192.0.2.10` answers `mail.example.com.` |
@@ -199,6 +200,18 @@ has and how much room the disk has. On your yes:
   /var/lib/autopanel-services/mail/stack.before`.
 - **It needs room** for a second copy of mail's data. Without it, nothing is stopped.
 - **If the server restarts meanwhile,** AutoPanel goes on, or back, by itself.
+
+### More memory for the mail server
+
+New mail is set up with a mail server that may use 512 MB of memory. One set up by v0.2.22 or earlier
+has 250 MB, and the host check `mail-memory` says so. The same **Update…** changes that, and asks first:
+
+1. Mail stops for about a minute. Other servers keep what they have for you, and try again.
+2. Its settings for memory are changed, and it is started again.
+3. If it does not come up, it is started as it was before.
+
+No mail is moved or changed, and the version stays. Settings for memory that you made in the mail server
+itself are replaced. If the row **Update** says that settings are missing, press **Update…** once more.
 
 From the command line: `sudo autopanel --call mail.update.check`, then
 `sudo autopanel --call mail.update '{"accept":"<the accept it answered>"}'`.

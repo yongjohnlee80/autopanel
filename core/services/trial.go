@@ -133,6 +133,13 @@ func (m *Module) Start(ctx context.Context, name string) error {
 	return err
 }
 
+// Stopped reports whether any service of a stack is kept stopped, for its
+// owner: one that was ended, and is started again, is not.
+func (m *Module) Stopped(ctx context.Context, name string) (bool, error) {
+	svc, err := m.known(ctx, name)
+	return len(svc.Stopped) > 0, err
+}
+
 // Reserve runs hold under the stack's lock, and only when no deploy of it is
 // under way: hold writes down that the owner holds the stack. A deploy is then
 // either admitted before, and hold is not run, or asks Held and is refused. So

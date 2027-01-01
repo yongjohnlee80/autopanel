@@ -2603,6 +2603,22 @@
         <source>The mail server of this host is %1, and this AutoPanel has %2. Mail's data is %3, and %4 are free.</source>
         <translation>此主机的邮件服务器为 %1，此 AutoPanel 带有 %2。邮件数据为 %3，可用空间为 %4。</translation>
     </message>
+    <message id="autopanel.question.mail.memory">
+        <source>The mail server of this host may hold %1 of memory. This AutoPanel gives it %2, and has it index new mail in smaller steps. Its version stays %3.</source>
+        <translation>此主机的邮件服务器最多可使用 %1 内存。此 AutoPanel 会给它 %2，并让它以更小的批次为新邮件建立索引。其版本仍为 %3。</translation>
+    </message>
+    <message id="autopanel.question.mail.memoryPartly">
+        <source>The mail server has more memory, and not all of its settings: it did not answer long enough to take them. It may still be ended for using too much, and no mail is lost by that. This sets them again.</source>
+        <translation>邮件服务器已有更多内存，但设置未全部生效：它没有保持足够长的响应时间来接收设置。它仍可能因占用过多内存而被终止，但不会因此丢失邮件。此操作会重新应用设置。</translation>
+    </message>
+    <message id="autopanel.question.mail.memorySmall">
+        <source>This host has %1 of memory. The mail server and AutoPanel may need more than that together when much mail comes in, and the system then ends some program of this host, not always the mail server. 2 GiB are advised.</source>
+        <translation>此主机有 %1 内存。大量邮件涌入时，邮件服务器与 AutoPanel 合计可能需要更多，届时系统会终止此主机上的某个程序，不一定是邮件服务器。建议 2 GiB。</translation>
+    </message>
+    <message id="autopanel.question.mail.memoryKeeps">
+        <source>No mail is moved or changed. Settings for memory that you made in the mail server itself are replaced.</source>
+        <translation>不会移动或更改任何邮件。您在邮件服务器中自行设置的内存选项会被替换。</translation>
+    </message>
     <message id="autopanel.question.routes.remove">
         <source>Remove route %1?</source>
         <translation>删除路由 %1 吗?</translation>
@@ -3006,6 +3022,10 @@
     <message id="autopanel.title.confirm.mailUpdate">
         <source>Update the mail server</source>
         <translation>更新邮件服务器</translation>
+    </message>
+    <message id="autopanel.title.confirm.mailMemory">
+        <source>Give the mail server more memory</source>
+        <translation>为邮件服务器增加内存</translation>
     </message>
     <message id="autopanel.title.confirm.removeDomain">
         <source>Remove domain</source>
@@ -4087,6 +4107,10 @@
         <source>The mail server is being moved. Mail → Server says how far it is.</source>
         <translation>正在迁移邮件服务器。进度见 邮件 → 服务器。</translation>
     </message>
+    <message id="autopanel.notice.mail.memoryStarted">
+        <source>The mail server is being changed. Mail → Server says how far it is.</source>
+        <translation>正在更改邮件服务器。进度见 邮件 → 服务器。</translation>
+    </message>
     <message id="autopanel.notice.mail.updateUnknown">
         <source>AutoPanel does not know the mail server this host runs, and has no way to move it.</source>
         <translation>AutoPanel 不认识此主机运行的邮件服务器，无法迁移。</translation>
@@ -4111,6 +4135,18 @@
         <source>moved on %1. The data before is kept in %2 of the mail user's home until the next move</source>
         <translation>已于 %1 迁移。之前的数据保存在邮件用户主目录的 %2 中，直到下次迁移</translation>
     </message>
+    <message id="autopanel.value.mail.memoryBack">
+        <source>not given more memory on %1, it runs as it was before: %2</source>
+        <translation>%1 未能增加内存，仍按原来的方式运行：%2</translation>
+    </message>
+    <message id="autopanel.value.mail.memoryGiven">
+        <source>given more memory on %1</source>
+        <translation>已于 %1 增加内存</translation>
+    </message>
+    <message id="autopanel.value.mail.memoryPartly">
+        <source>given more memory on %1, and not all of its settings (Update… tries again): %2</source>
+        <translation>已于 %1 增加内存，但设置未全部生效（“更新…”会重试）：%2</translation>
+    </message>
     <message id="autopanel.value.check.mailAccess">
         <source>AutoPanel's API key no longer signs in to the mail server</source>
         <translation>AutoPanel 的 API 密钥已无法登录邮件服务器</translation>
@@ -4131,6 +4167,14 @@
         <source>The mail server's update is not at its end, and mail is stopped</source>
         <translation>邮件服务器的更新尚未完成，邮件已停止</translation>
     </message>
+    <message id="autopanel.value.check.mailMemory">
+        <source>This AutoPanel gives the mail server more memory than it has: %1</source>
+        <translation>此 AutoPanel 为邮件服务器分配的内存多于其现有内存：%1</translation>
+    </message>
+    <message id="autopanel.value.check.mailMemoryPartly">
+        <source>The mail server has more memory, and not all of its settings for it</source>
+        <translation>邮件服务器已有更多内存，但相应设置未全部生效</translation>
+    </message>
     <message id="autopanel.value.check.memoryKilled">
         <source>Ended by the system for using too much memory in the last day: %1</source>
         <translation>过去一天内因占用过多内存而被系统终止：%1</translation>
@@ -4147,9 +4191,17 @@
         <source>AutoPanel tries again every 20 seconds. The detail says what stops it; mail's data is whole, in the folder it is used from or in the one beside it.</source>
         <translation>AutoPanel 每 20 秒重试一次。详细信息说明了原因；邮件数据完整，位于正在使用的文件夹或其旁边的文件夹中。</translation>
     </message>
+    <message id="autopanel.notice.check.mailMemory">
+        <source>With less, it may be ended when much mail comes in, and starts again by itself. Mail → Server, Update… changes it, after saying what it does. Mail stops for about a minute.</source>
+        <translation>内存较少时，大量邮件涌入可能使其被终止并自动重新启动。邮件 → 服务器 中的“更新…”会在说明操作内容之后进行更改。邮件会中断约一分钟。</translation>
+    </message>
+    <message id="autopanel.notice.check.mailMemoryPartly">
+        <source>It did not answer long enough to take them, so it may still be ended for using too much. No mail is lost by that. Mail → Server, Update… tries again.</source>
+        <translation>它没有保持足够长的响应时间来接收设置，因此仍可能因占用过多内存而被终止。不会因此丢失邮件。邮件 → 服务器 中的“更新…”会重试。</translation>
+    </message>
     <message id="autopanel.notice.check.memoryKilled">
-        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, take in less mail at once.</source>
-        <translation>它会自动重新启动，但正在进行的工作会丢失。如果反复发生，服务大部分时间都处于停止状态：请为您的 stack 设置更高的 mem_limit，或为服务器增加内存。邮件服务器的限制由 AutoPanel 设定：如果是它，请减少一次导入的邮件量。</translation>
+        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, Mail → Server, Update… gives it more where this AutoPanel has more for it.</source>
+        <translation>它会自动重新启动，但正在进行的工作会丢失。如果反复发生，服务大部分时间都处于停止状态：请为您的 stack 设置更高的 mem_limit，或为服务器增加内存。邮件服务器的限制由 AutoPanel 设定：如果是它，且此 AutoPanel 能分配更多，可在 邮件 → 服务器 中用“更新…”增加。</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>

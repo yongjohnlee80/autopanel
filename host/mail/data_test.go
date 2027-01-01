@@ -158,3 +158,75 @@ func TestWhatCannotBeWrittenOutIsSaid(t *testing.T) {
 		t.Error("a folder that cannot be written out was taken for written")
 	}
 }
+
+// TestTheFileAServerStartsWith is read and replaced whole, its mode kept, and
+// through no link the stack's user put there.
+func TestTheFileAServerStartsWith(t *testing.T) {
+	ctx := context.Background()
+	h, read := dataHost(t)
+	home := filepath.Join(h.Services, coremail.Stack)
+	p := filepath.Join(home, "stack/etc/config.json")
+	if err := os.Chmod(p, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := h.StartFile(ctx, "stack", "etc/config.json"); err != nil || string(got) != "old stack/etc/config.json" {
+		t.Errorf("read: %q, %v", got, err)
+	}
+	if got, err := h.StartFile(ctx, "stack", "etc/none"); err != nil || got != nil {
+		t.Errorf("none: %q, %v", got, err)
+	}
+	// what a write that was cut off left does not stop the next
+	if err := os.WriteFile(p+".autopanel-new", []byte("half"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.PutStartFile(ctx, "stack", "etc/config.json", []byte("new")); err != nil || read("stack/etc/config.json") != "new" {
+		t.Errorf("put: %v, %q", err, read("stack/etc/config.json"))
+	}
+	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o640 {
+		t.Errorf("its mode: %v, %v", fi.Mode(), err)
+	}
+	if left, _ := filepath.Glob(p + ".*"); len(left) != 0 {
+		t.Errorf("left: %v", left)
+	}
+
+	outside := filepath.Join(t.TempDir(), "theirs")
+	if err := os.WriteFile(outside, []byte("theirs"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(home, "stack/data/1.sst")
+	for _, to := range []string{outside, inside} {
+		_ = os.Remove(p)
+		if err := os.Symlink(to, p); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := h.StartFile(ctx, "stack", "etc/config.json"); err == nil {
+			t.Errorf("a link to %s was read: %q", to, got)
+		}
+		if err := h.PutStartFile(ctx, "stack", "etc/config.json", []byte("new")); err == nil {
+			t.Errorf("a link to %s was written", to)
+		}
+	}
+	_ = os.Remove(p)
+	if err := os.WriteFile(p, make([]byte, maxStartFile+1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.StartFile(ctx, "stack", "etc/config.json"); err == nil {
+		t.Error("a file of any size was read")
+	}
+}
+
+func TestTheHostsMemory(t *testing.T) {
+	h, _ := dataHost(t)
+	h.MemInfo = filepath.Join(t.TempDir(), "meminfo")
+	if _, err := h.Memory(context.Background()); err == nil {
+		t.Error("no file, and an answer")
+	}
+	for content, want := range map[string]int64{"MemTotal:  2048 kB\nMemFree: 1 kB\n": 2 << 20, "MemFree: 1 kB\n": 0} {
+		if err := os.WriteFile(h.MemInfo, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := h.Memory(context.Background()); got != want || (err == nil) != (want != 0) {
+			t.Errorf("%q: %d, %v", content, got, err)
+		}
+	}
+}

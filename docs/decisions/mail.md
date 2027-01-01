@@ -79,7 +79,7 @@ root's alone.
 
 **Decided:** the stack named `mail` is written by AutoPanel (`mail.setup.apply`), from a definition
 compiled into it: Stalwart pinned by digest, as user 2000 under keep-id, a read-only root, its
-`etc`, `data` and `log` folders as data, every port on loopback only, a 250 MB memory limit, and one
+`etc`, `data` and `log` folders as data, every port on loopback only, a 512 MB memory limit ([why](#the-mail-servers-memory)), and one
 capability. It is then reviewed and applied as any stack. No other stack may be named `mail` or
 publish its loopback ports, and an import of that name is refused (`services.reserved`). A mail
 definition edited by hand is reviewed with a warning, since Mail may no longer manage it. Mail is
@@ -1077,6 +1077,50 @@ does not come up would leave data that the one before was never made to read.
 
 **In the code:** `core/mail/update.go`, `core/services/trial.go`, `host/mail/data.go`;
 `TestACoreThatStopsInAMoveTakesItUp` stops AutoPanel at each step there is.
+
+## The mail server's memory
+
+**Decided:** the mail server may hold 512 MB, and AutoPanel gives it settings that keep it within that:
+
+| Setting | AutoPanel's | Where |
+| --- | --- | --- |
+| what the store gathers before it writes | 16 MB | `etc/config.json`, read at a start |
+| what the store keeps of what it has read | 32 MB | the same |
+| tasks that index new mail at once | 1 | the API, `x:Search` |
+| messages in one such task | 10 | the same |
+| messages being taken in, together | 64 MB | the API, `x:SystemSettings` |
+
+**Why:** the limit protects the rest of the host, and the server's own settings are for a machine it
+has to itself. Up to v0.2.22 it had 250 MB and those settings. **The limit and the settings go
+together:** they were measured together, and neither does alone what both do.
+
+**New mail is set up with them.** A host that has mail keeps what it has until an administrator says
+**Mail › Server › Update…**, like a move to a newer version, and for the same reason: mail stops for it.
+The host check `mail-memory` says that there is more to give.
+
+| Step, in the store | What happens | If AutoPanel stops here |
+| --- | --- | --- |
+| `waiting` | a DNS pass that runs is waited for; mail runs | nothing was changed |
+| `changing` | the gate closes mail's ports, the server stops, its file and its definition are changed, it starts and has to answer once | it is done again from its beginning |
+| `setting` | the API's settings are given in whatever moment it answers, and it is started again | it goes on from here |
+| `going back` | the file and the definition as they were, and a start | it goes on from here |
+
+- **Nothing is copied:** no message is touched, and the version stays. The file as it was is in the
+  record before it is changed.
+- **Nothing is asked of the server before it.** One that is ended again and again at its start hardly
+  answers, and it is the one that needs the step. For the same reason one answer is enough to go on,
+  and the way back waits for none.
+- **A server that answered and did not take every setting keeps what it was given** (`settings
+  missing`): more memory is better than less. The step is offered again, and `mail-memory-partly` says so.
+- **A move to a newer version brings all of it:** the file is changed in the copy, and the API's settings
+  are given to the trial. An older server that does not run steadily cannot be asked what it holds,
+  which a move begins with: it is given memory first, on its own version, and moved after that.
+- **A file of settings that AutoPanel does not know,** such as another store's, is left as it is.
+- **A host with less than 1.75 GiB is told** what that may mean, in the set-up's review and before this
+  step. It is not refused: whoever runs the host may know better what else it does.
+
+**In the code:** `core/mail/memory.go`, `sdk/stalwart/tune.go`;
+`TestACoreThatStopsWhileMemoryIsGivenGoesOn` stops AutoPanel at each step there is.
 
 ## Mail's rules name no mail server
 

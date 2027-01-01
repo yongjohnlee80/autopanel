@@ -918,9 +918,25 @@ func TestUpdateTheMailServer(t *testing.T) {
 		t.Errorf("the daemon was asked %v", got)
 	}
 
+	// More memory is another question: no version moves, and nothing is copied.
+	put(mail.UpdateState{Runs: "v1.4.0", Pinned: "v1.4.0", Available: true, Enough: true, Kind: "memory", Memory: 250 << 20, MemoryTo: 512 << 20, HostMemory: 1 << 30, Small: true, Accept: "more", Plan: []string{"mail stops for about a minute"}})
+	for _, part := range []string{"Give the mail server more memory", "250.0 MiB", "512.0 MiB", "stays v1.4.0", "This host has 1.0 GiB", "1. mail stops for about a minute", "No mail is moved or changed"} {
+		s.WaitForText(t, part)
+	}
+	s.Keys(t, decltest.Rune('y'))
+	s.WaitForText(t, "The mail server is being changed.")
+	if got := f.mailAsked(); !slices.Contains(got, "update more") {
+		t.Errorf("the daemon was asked %v", got)
+	}
+	if q := onLoop(h, func() string { return h.mailMemoryQuestion(mail.UpdateState{Partly: true}) }); !strings.Contains(q, "not all of its settings") || strings.Contains(q, "This host has") {
+		t.Errorf("the question when settings are missing: %s", q)
+	}
+
 	// Mail › Server says how far a move is, and how the last one ended.
 	for want, u := range map[string]*mail.Update{"copying": {Step: "copying", To: "x"}, "moving · no systemd": {Step: "moving", Why: "no systemd", To: "x"},
-		"is kept in stack.before": {Outcome: "updated", At: 1, To: "x"}, "taken back on": {Outcome: "taken back", Why: "it ended", At: 1, To: "x"}} {
+		"is kept in stack.before": {Outcome: "updated", At: 1, To: "x"}, "taken back on": {Outcome: "taken back", Why: "it ended", At: 1, To: "x"},
+		"it runs as it was before: silent": {Kind: "memory", Outcome: "taken back", Why: "silent", At: 1, To: "x"}, "given more memory on": {Kind: "memory", Outcome: "given more memory", At: 1, To: "x"},
+		"(Update… tries again): gone": {Kind: "memory", Outcome: "settings missing", Why: "gone", At: 1, To: "x"}} {
 		rows := onLoop(h, func() string {
 			h.mail.status = mail.Status{SetUp: true, Update: u}
 			out := ""
