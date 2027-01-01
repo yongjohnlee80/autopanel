@@ -150,6 +150,15 @@ func (k *Keeper) round(ctx context.Context) error {
 		}
 		bases = append(bases, u.Base)
 	}
+	running := map[string]bool{}
+	for _, u := range units {
+		running[u.Component] = true
+	}
+	for _, b := range kept { // read in the round before, and gone since
+		if !running[b.Component] && last > 0 && b.At >= last {
+			rows = append(rows, unseen(b))
+		}
+	}
 	rows = oneEach(rows)
 	if err := k.st.Round(ctx, now, rows, late, bases); err != nil {
 		for i := range rows {

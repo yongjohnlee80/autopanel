@@ -200,3 +200,29 @@ func TestRunEndsWithItsContext(t *testing.T) {
 		t.Fatal("it runs on")
 	}
 }
+
+// TestAUnitThatIsGoneWasNotSeenToItsEnd: its last hour is not exact any more,
+// said once.
+func TestAUnitThatIsGoneWasNotSeenToItsEnd(t *testing.T) {
+	ctx, now := context.Background(), at(10, 5, 0)
+	st, h := newStore(), &fakeHost{}
+	k := keeper(h, st, &now)
+	u := seen(now, at(10, 1, 0), 40, 30, 0)
+	u.Component, u.Boot, u.Cgroup = "site", "boot", 7
+	h.units = []Seen{u}
+	hour := [2]any{"site", at(10, 0, 0)}
+	if err := k.round(ctx); err != nil || st.hours[hour].Sampled {
+		t.Fatalf("%v, %+v", err, st.hours)
+	}
+	h.units = nil
+	for range 3 {
+		now += 1200
+		if err := k.round(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := Reading{Component: "site", Hour: at(10, 0, 0), Peak: 40 * mb, Sampled: true, Working: 30 * mb}
+	if len(st.hours) != 1 || st.hours[hour] != want {
+		t.Errorf("got %+v\nwant %+v", st.hours, want)
+	}
+}

@@ -140,15 +140,19 @@ func TestTheCountsAreJudgedApartFromThePeak(t *testing.T) {
 	r.read(seen(at(10, 25, 0), began, 40, 30, 2))
 	r.want(t, "one cgroup", map[int64]Reading{at(10, 0, 0): {Peak: 50 * mb, Sampled: true, Working: 30 * mb, Killed: 2}}, nil)
 
-	r = run{base: &Base{Boot: "boot", Cgroup: 1, Began: began, At: at(10, 30, 0), Peak: 90 * mb, Killed: 5, Held: 9}, last: at(10, 30, 0)}
+	r = run{base: &Base{Component: "core", Boot: "boot", Cgroup: 1, Began: began, At: at(10, 30, 0), Peak: 90 * mb, Killed: 5, Held: 9}, last: at(10, 30, 0)}
 	next := seen(at(10, 35, 0), at(10, 32, 0), 45, 30, 1)
 	next.Cgroup = 2
 	r.read(next)
-	r.want(t, "another cgroup", map[int64]Reading{at(10, 0, 0): {Peak: 45 * mb, Working: 30 * mb, Killed: 1}}, nil)
+	r.want(t, "another cgroup", map[int64]Reading{at(10, 0, 0): {Peak: 45 * mb, Sampled: true, Working: 30 * mb, Killed: 1}}, nil)
 
-	r = run{base: &Base{Boot: "before", Cgroup: 1, Began: began, At: at(10, 30, 0), Peak: 90 * mb, Killed: 5}, last: at(10, 30, 0)}
+	r = run{base: &Base{Component: "core", Boot: "before", Cgroup: 1, Began: began, At: at(10, 30, 0), Peak: 90 * mb, Killed: 5}, last: at(10, 30, 0)}
 	r.read(seen(at(10, 35, 0), at(10, 33, 0), 45, 30, 0))
-	r.want(t, "another boot", map[int64]Reading{at(10, 0, 0): {Peak: 45 * mb, Working: 30 * mb}}, nil)
+	r.want(t, "another boot", map[int64]Reading{at(10, 0, 0): {Peak: 45 * mb, Sampled: true, Working: 30 * mb}}, nil)
+
+	r = run{base: &Base{Component: "core", Boot: "boot", Cgroup: 9, At: at(10, 55, 0), Peak: 90 * mb}, last: at(10, 55, 0)}
+	r.read(seen(at(11, 5, 0), at(11, 2, 0), 45, 30, 0))
+	r.want(t, "the one before ended unseen", map[int64]Reading{at(10, 0, 0): {Sampled: true}, at(11, 0, 0): {Peak: 45 * mb, Working: 30 * mb}}, nil)
 
 	r = run{}
 	no := seen(at(10, 10, 0), began, 0, 30, 0)

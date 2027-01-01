@@ -26,6 +26,8 @@ not, the highest is not known: the row takes the charge of the moment and says `
 
 - **A `sampled` hour is not an all-clear.** A later peak that stays under an earlier one of the same
   start is not seen. The check's advice says so.
+- **A unit that ended after its last reading** leaves that hour `sampled`: what it held until then was
+  not read.
 - **Why it is not started again each round:** kernels before 6.12 refuse that. One way on every host
   means that a check says the same on each.
 - **Over an hour that was missed** the increase is real and its hour is not known. It is given to

@@ -74,7 +74,7 @@ func hourOf(t int64) int64 { return t - t%hour }
 // the highest is not known, and the row says so.
 func fold(base *Base, last int64, s Seen) (rows []Reading, late *Late) {
 	if base != nil && (base.Boot != s.Boot || base.Cgroup != s.Cgroup) {
-		base = nil
+		rows, base = append(rows, unseen(*base)), nil
 	}
 	h, from := hourOf(s.At), s.Began
 	if base != nil {
@@ -110,6 +110,12 @@ func fold(base *Base, last int64, s Seen) (rows []Reading, late *Late) {
 		row.Killed, row.Held = s.Killed, s.Held
 	}
 	return append(rows, row), late
+}
+
+// unseen is the row of a unit that ended after its last reading: it ran on in
+// that hour, and what it held until its end was not read.
+func unseen(b Base) Reading {
+	return Reading{Component: b.Component, Hour: hourOf(b.At), Sampled: true}
 }
 
 // merge is two rows of one hour: what either saw.
