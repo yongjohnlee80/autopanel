@@ -2411,6 +2411,10 @@
         <source>the setup was not kept (AutoPanel restarted, or it changed): Mail → Set up mail again</source>
         <translation>设置未保留（AutoPanel 已重启或设置已变）：请重新执行 邮件 → 设置邮件</translation>
     </message>
+    <message id="autopanel.notice.mail.smallHost">
+        <source>this host has %1 MiB of memory, and the mail server needs at least %2 MiB. A server with 2 GB is advised</source>
+        <translation>本主机有 %1 MiB 内存，而邮件服务器至少需要 %2 MiB。建议使用 2 GB 内存的服务器</translation>
+    </message>
     <message id="autopanel.notice.mail.syncing">
         <source>the DNS, DKIM and certificate pass has started</source>
         <translation>DNS、DKIM 和证书同步已开始</translation>
