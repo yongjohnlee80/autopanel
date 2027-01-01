@@ -431,6 +431,9 @@ type Finding struct {
 //   - mail-access: the API key no longer signs in (Mail → Repair access).
 //   - mail-update: the mail server is older than this AutoPanel's (an alert),
 //     or a move of it is not at its end.
+//   - mail-memory: this AutoPanel gives the mail server more memory than it
+//     has (a notice); mail-memory-partly: it was given, and not all of the
+//     settings that go with it (an alert).
 //   - mail-recovery-active: a repair left the recovery administrator in
 //     place (Mail → Repair access takes it away).
 //

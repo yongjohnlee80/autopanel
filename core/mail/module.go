@@ -127,6 +127,9 @@ type Stacks interface {
 	// Stop stops the stack, and keeps it stopped across a boot, until Start.
 	Stop(ctx context.Context, name string) error
 	Start(ctx context.Context, name string) error
+	// Stopped reports whether the stack was stopped, by a person or by Stop:
+	// one whose service was ended and starts again is not.
+	Stopped(ctx context.Context, name string) (bool, error)
 	// Reserve runs hold, which writes down that mail holds the stack, when no
 	// deploy of the stack is under way; from then on none is admitted.
 	// services.ErrDeploying says that one is, and that hold was not run.
@@ -201,6 +204,13 @@ type Host interface {
 	// SwapData puts the copy in the folder's place and keeps the folder as it
 	// was beside it. Done already, it does nothing.
 	SwapData(ctx context.Context) error
+	// StartFile is a small file of the folder dir in the stack user's home,
+	// nil when there is none; PutStartFile puts another content in its place,
+	// whole or not at all, its owner and mode kept.
+	StartFile(ctx context.Context, dir, path string) ([]byte, error)
+	PutStartFile(ctx context.Context, dir, path string, content []byte) error
+	// Memory is how many bytes of memory the host has.
+	Memory(ctx context.Context) (int64, error)
 	// Settled has all of it on the host's disks, for a record that says so to
 	// be written after it.
 	Settled(ctx context.Context) error
@@ -456,7 +466,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrAdminAccount, Code: -32145, Name: "mail.admin_account", Message: "that address is the mail server's administrator, which AutoPanel manages it with; it is not a mailbox"},
 		{Err: ErrUnreachable, Code: -32221, Name: "mail.unreachable", Message: "the mail server does not answer; a repair would not help: see the stack's state and the host checks"},
 		{Err: ErrNoRepair, Code: -32222, Name: "mail.no_repair", Message: "this mail server cannot be repaired by AutoPanel"},
-		{Err: ErrUpdating, Code: -32295, Name: "mail.updating", Message: "the mail server is being moved to a newer version: mail.update.check says how far it is"},
+		{Err: ErrUpdating, Code: -32295, Name: "mail.updating", Message: "the mail server is being moved to a newer version, or given more memory: mail.update.check says how far it is"},
 		{Err: ErrNoMove, Code: -32296, Name: "mail.no_move", Message: "this AutoPanel has no move for the mail server this host runs"},
 		{Err: ErrNotLasting, Code: -32338, Name: "mail.store_not_lasting", Message: "AutoPanel's PostgreSQL does not wait for its disk (fsync is off), so a cut of power in the move could lose mail: turn fsync on first"},
 		{Err: ErrNoRoom, Code: -32297, Name: "mail.no_room", Message: "the disk has no room for a copy of mail's data"},
@@ -537,10 +547,10 @@ func (m *Module) Verbs() []module.Verb {
 			c.Since = 11
 			return c
 		}(), m.repair),
-		module.Handle(module.Contract{Verb: "mail.update.check", Area: "mail.admin", Discloses: module.Plain, Since: 16, Result: "{runs, pinned, available, size?, free?, enough?, accept?, plan?, step?, outcome?, why?, at?, kept?}",
-			Doc: "Whether the mail server this host runs is older than this AutoPanel's, what moving it would do and how much is copied for it, and how far a move is or how the last one ended. Changes nothing."}, m.updateCheck),
+		module.Handle(module.Contract{Verb: "mail.update.check", Area: "mail.admin", Discloses: module.Plain, Since: 16, Result: "{runs, pinned, available, size?, free?, enough?, accept?, plan?, step?, outcome?, why?, at?, kept?, kind?, memory?, memory_to?, host_memory?, small?, partly?}",
+			Doc: "Whether the mail server this host runs is older than this AutoPanel's, what moving it would do and how much is copied for it, and how far a move is or how the last one ended. With kind memory, what is available gives the server more memory and leaves its version. Changes nothing."}, m.updateCheck),
 		module.Handle(func() module.Contract {
-			c := adminChange("mail.update", "{accept}", "Moves the mail server to this AutoPanel's version, as mail.update.check reviewed it: mail stops, its data is copied, the new version is tried on the copy with no way in or out, and is used only when it has everything the old one had. Else the old one is started again on its own data, which the new one never opened. Answers once the move has begun; mail.update.check says how it goes.")
+			c := adminChange("mail.update", "{accept}", "Moves the mail server to this AutoPanel's version, as mail.update.check reviewed it: mail stops, its data is copied, the new version is tried on the copy with no way in or out, and is used only when it has everything the old one had. Else the old one is started again on its own data, which the new one never opened. With kind memory it is stopped for about a minute, given its new limit and settings, and started again. Answers once the move has begun; mail.update.check says how it goes.")
 			c.Since, c.Result = 16, "{step}"
 			return c
 		}(), m.update),
@@ -579,10 +589,15 @@ func (m *Module) Review(ctx context.Context, name string, compose []byte) []serv
 		return []services.Finding{{ID: "mail-recovery", Severity: services.Warning,
 			Detail: "the mail server's recovery administrator, for one start: Mail → Repair access takes it away again"}}
 	}
-	if _, older := m.runsOlder(compose); older {
-		return nil // it is AutoPanel's, of the version before: Findings says so
-	}
-	if string(compose) != string(m.compose()) {
+	// One of a version before, or with less memory, is AutoPanel's too:
+	// Findings says so.
+	if _, ours := m.formOf(compose); ours {
+		if had, err := m.host.Memory(ctx); err == nil && had < SmallHost && m.setupOpen.Load() {
+			now, _ := m.product.Memory()
+			return []services.Finding{{ID: "mail-small-host", Severity: services.Warning,
+				Detail: fmt.Sprintf("this host has %d MiB of memory, and the mail server may use %d: when much mail comes in, the system may end a program of this host for want of memory. 2 GiB are advised", had>>20, now>>20)}}
+		}
+	} else {
 		return []services.Finding{{ID: "not-autopanels", Severity: services.Warning,
 			Detail: "the mail stack's definition is not the one AutoPanel wrote; Mail may not manage it"}}
 	}
@@ -693,6 +708,7 @@ func (m *Module) status(ctx context.Context, _ struct{}) (Status, error) {
 		out.SyncErrors = []string{}
 	}
 	if u, err := m.lastUpdate(ctx); err == nil && u.To != "" {
+		u.File = nil // the store's alone
 		out.Update = &u
 	}
 	out.RecordsNotOK = []RecordsCount{}
@@ -1157,10 +1173,10 @@ func (m *Module) restartWait(ctx context.Context) (time.Time, error) {
 	if err := m.stacks.Restart(ctx, Stack); err != nil {
 		return time.Time{}, err
 	}
-	deadline := time.Now().Add(2 * time.Minute)
+	deadline := time.Now().Add(restartTimeout)
 	for time.Now().Before(deadline) {
 		if _, since, err := m.stacks.Up(ctx, Stack); err == nil && since >= before {
-			time.Sleep(3 * time.Second) // its listeners open a moment after the process starts
+			sleep(ctx, listenersOpen)
 			return time.Unix(since, 0), nil
 		}
 		select {

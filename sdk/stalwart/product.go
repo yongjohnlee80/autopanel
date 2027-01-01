@@ -67,6 +67,10 @@ func (Product) Compose(st provider.Stack) []byte {
 	if st.Image != "" {
 		image = st.Image
 	}
+	memory := memoryNow
+	if st.Earlier {
+		memory = memoryEarlier
+	}
 	var b strings.Builder
 	b.WriteString(`# Mail: Stalwart, written by AutoPanel. It is changed from Mail, not by hand.
 services:
@@ -91,7 +95,7 @@ services:
 `)
 	}
 	b.WriteString(`      - "127.0.0.1:` + strconv.Itoa(manage) + ":" + strconv.Itoa(manageInside) + `"
-    mem_limit: 250m
+    mem_limit: ` + strconv.Itoa(memory) + `m
     read_only: true
     tmpfs:
       - /tmp
@@ -158,8 +162,8 @@ const sealedAdmin = "admin"
 // Bootstrap: the one-time password Stalwart printed sets it up, which answers
 // with the permanent administrator (sealed at once); a restart ends the
 // one-time password; the administrator moves the listeners to the ports and
-// the trust the gate needs and makes AutoPanel's API key (sealed); a restart
-// applies the listeners.
+// the trust the gate needs, gives the server its settings for memory and makes
+// AutoPanel's API key (sealed); a restart applies them.
 func (Product) Bootstrap(ctx context.Context, env provider.Env) error {
 	set := env.Settings()
 	var admin Admin
@@ -197,6 +201,9 @@ func (Product) Bootstrap(ctx context.Context, env provider.Env) error {
 	if err := c.ConfigureListeners(ctx, Listeners, forwarder); err != nil {
 		return fmt.Errorf("the listeners: %w", err)
 	}
+	if err := c.Tune(ctx); err != nil {
+		return fmt.Errorf("the settings for memory: %w", err)
+	}
 	if _, err := env.Sealed(ctx, provider.SealedAPIKey); errors.Is(err, provider.ErrNoSecret) {
 		_, key, err := c.CreateAPIKey(ctx, keyDescription)
 		if err != nil {
@@ -208,5 +215,5 @@ func (Product) Bootstrap(ctx context.Context, env provider.Env) error {
 	} else if err != nil {
 		return err
 	}
-	return env.Restart(ctx) // the listeners apply at a start
+	return env.Restart(ctx) // the listeners and the settings for memory apply at a start
 }

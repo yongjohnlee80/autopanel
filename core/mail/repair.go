@@ -205,10 +205,10 @@ func (m *Module) diagnose(ctx context.Context) (Diagnosis, error) {
 }
 
 // composeRecovery is the mail stack's definition with the recovery
-// administrator, by reference, on image: the one the stack runs (runsImage),
+// administrator, by reference, in form f: the one the stack runs (runsForm),
 // as a repair moves no mail server to another version.
-func (m *Module) composeRecovery(image string) []byte {
-	return m.composeOf(image, "${sealed:"+sealedRecovery+"}")
+func (m *Module) composeRecovery(f form) []byte {
+	return m.composeOf(f, "${sealed:"+sealedRecovery+"}")
 }
 
 // recoveryReview is the review of the definition with the recovery
@@ -216,11 +216,11 @@ func (m *Module) composeRecovery(image string) []byte {
 func (m *Module) recoveryReview(ctx context.Context) (services.Review, error) {
 	m.repairOpen.Store(true)
 	defer m.repairOpen.Store(false)
-	image, err := m.runsImage(ctx)
+	f, err := m.runsForm(ctx)
 	if err != nil {
 		return services.Review{}, err
 	}
-	return m.stacks.CheckDraft(ctx, Stack, m.composeRecovery(image))
+	return m.stacks.CheckDraft(ctx, Stack, m.composeRecovery(f))
 }
 
 func (m *Module) step(ctx context.Context, what string) {
@@ -295,11 +295,11 @@ func (m *Module) repair(ctx context.Context, p RepairAsk) (Repaired, error) {
 			return out, nil
 		case CaseLeftover:
 			m.step(ctx, "recovery_leftover: removing the recovery administrator")
-			image, err := m.runsImage(ctx)
+			f, err := m.runsForm(ctx)
 			if err != nil {
 				return out, err
 			}
-			if err := m.endRecovery(ctx, image); err != nil {
+			if err := m.endRecovery(ctx, f); err != nil {
 				return out, with(ErrRepairFails, err.Error())
 			}
 			out.Done = append(out.Done, "the recovery administrator a stopped repair left was removed")
@@ -352,7 +352,7 @@ func (m *Module) newKey(ctx context.Context, rep provider.Repairer) (provider.Ke
 // the recovery administrator is given to the stack, it is taken away again
 // before this returns.
 func (m *Module) recover(ctx context.Context, rep provider.Repairer, accept string) (kr provider.KeyRepair, err error) {
-	image, err := m.runsImage(ctx) // one answer for the whole repair
+	f, err := m.runsForm(ctx) // one answer for the whole repair
 	if err != nil {
 		return kr, err
 	}
@@ -368,13 +368,13 @@ func (m *Module) recover(ctx context.Context, rep provider.Repairer, accept stri
 	m.step(ctx, "admin_lost: the definition with the recovery administrator, applied")
 	m.repairOpen.Store(true)
 	defer m.repairOpen.Store(false)
-	if err := m.host.WriteDefinition(ctx, m.composeRecovery(image)); err != nil {
-		return kr, errors.Join(err, m.endRecovery(context.WithoutCancel(ctx), image))
+	if err := m.host.WriteDefinition(ctx, m.composeRecovery(f)); err != nil {
+		return kr, errors.Join(err, m.endRecovery(context.WithoutCancel(ctx), f))
 	}
 	// From here the recovery administrator may be running: the end runs
 	// whatever happens.
 	defer func() {
-		if eerr := m.endRecovery(context.WithoutCancel(ctx), image); eerr != nil {
+		if eerr := m.endRecovery(context.WithoutCancel(ctx), f); eerr != nil {
 			err = errors.Join(err, fmt.Errorf("removing the recovery administrator: %w", eerr))
 		}
 	}()
@@ -405,9 +405,9 @@ func (m *Module) recover(ctx context.Context, rep provider.Repairer, accept stri
 // it, reviewed and applied (a restart), then a check that it no longer signs
 // in, and only then its value deleted from the vault. Run with the vault's
 // value deleted first, a failed apply would leave a stack that cannot start.
-func (m *Module) endRecovery(ctx context.Context, image string) error {
+func (m *Module) endRecovery(ctx context.Context, f form) error {
 	m.step(ctx, "recovery: the definition without the recovery administrator, applied")
-	if err := m.host.WriteDefinition(ctx, m.composeOf(image, "")); err != nil {
+	if err := m.host.WriteDefinition(ctx, m.composeOf(f, "")); err != nil {
 		return err
 	}
 	r, err := m.stacks.Check(ctx, Stack)
@@ -498,10 +498,10 @@ func (m *Module) noteAccess(err error) {
 }
 
 // isRecovery reports whether compose is the definition with the recovery
-// administrator, on any image AutoPanel runs.
+// administrator, in any form AutoPanel writes.
 func (m *Module) isRecovery(compose []byte) bool {
-	for _, image := range m.images() {
-		if string(compose) == string(m.composeOf(image, "${sealed:"+sealedRecovery+"}")) {
+	for _, f := range m.forms() {
+		if string(compose) == string(m.composeRecovery(f)) {
 			return true
 		}
 	}

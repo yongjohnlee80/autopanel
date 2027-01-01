@@ -89,16 +89,35 @@ type Update struct {
 	// Def is the SHA-256 of the definition that was accepted and tried: the
 	// move ends with it and no other, whatever AutoPanel takes it up.
 	Def string `json:"def"`
+	// Of a step that gives the server more memory (memory.go): Kind is "memory",
+	// Earlier that the definition before is the earlier one, and File the
+	// settings the server started with, when they were changed.
+	Kind    string `json:"kind,omitempty"`
+	Earlier bool   `json:"earlier,omitempty"`
+	File    []byte `json:"file,omitempty"`
 }
 
 // holds reports whether the move has mail stopped, or is about to.
-func (u Update) holds() bool { return u.Step != stepEnded && u.Step != stepPull }
+func (u Update) holds() bool { return u.Step != stepEnded && !u.before() }
+
+// before reports whether the move was admitted and has changed nothing yet.
+func (u Update) before() bool { return u.Step == stepPull || u.Step == stepWait }
 
 // UpdateState is mail.update.check's answer.
 type UpdateState struct {
 	Runs      string `json:"runs"`   // the version this host runs; "" when it is none AutoPanel knows
 	Pinned    string `json:"pinned"` // this AutoPanel's
 	Available bool   `json:"available"`
+	// Kind is "memory" when what is available gives the server more memory and
+	// leaves its version: from Memory to MemoryTo bytes, on a host that has
+	// HostMemory. Small says that this is little for it, and Partly that only
+	// settings differ: not taken, or changed in the server since.
+	Kind       string `json:"kind,omitempty"`
+	Memory     int64  `json:"memory,omitempty"`
+	MemoryTo   int64  `json:"memory_to,omitempty"`
+	HostMemory int64  `json:"host_memory,omitempty"`
+	Small      bool   `json:"small,omitempty"`
+	Partly     bool   `json:"partly,omitempty"`
 	// What a move would do, when one is available.
 	Size   int64    `json:"size,omitempty"` // bytes to copy
 	Free   int64    `json:"free,omitempty"`
@@ -127,32 +146,22 @@ func (m *Module) images() []string {
 	return out
 }
 
-// runsOlder answers the version of the older image compose is AutoPanel's own
-// definition with.
-func (m *Module) runsOlder(compose []byte) (image string, older bool) {
-	for image := range m.product.Moves() {
-		if string(compose) == string(m.composeOf(image, "")) {
-			return image, true
-		}
-	}
-	return "", false
-}
-
-// runsImage is the image of the stack's written definition. One that cannot be
+// runsForm is the form of the stack's written definition. One that cannot be
 // read, or names an image AutoPanel never wrote, is an error and no guess: a
 // definition written in its place would move the server's own data to another
 // version, untried and unasked.
-func (m *Module) runsImage(ctx context.Context) (string, error) {
+func (m *Module) runsForm(ctx context.Context) (form, error) {
 	def, err := m.host.Definition(ctx)
 	if err != nil {
-		return "", fmt.Errorf("reading the mail stack's definition: %w", err)
+		return form{}, fmt.Errorf("reading the mail stack's definition: %w", err)
 	}
 	// The one service's own image, as the services module reads it: not a
 	// digest that stands anywhere in the text.
 	if st, _ := services.Parse(def, nil); len(st.Services) == 1 && slices.Contains(m.images(), st.Services[0].Image) {
-		return st.Services[0].Image, nil
+		_, earlier := m.product.Memory()
+		return form{st.Services[0].Image, st.Services[0].MemLimit == earlier}, nil
 	}
-	return "", with(ErrNotOurs, "it names an image that is none of AutoPanel's")
+	return form{}, with(ErrNotOurs, "it names an image that is none of AutoPanel's")
 }
 
 func sumOf(def []byte) string {
@@ -163,11 +172,16 @@ func sumOf(def []byte) string {
 // accepted is the definition u was accepted with. An AutoPanel that writes it
 // differently, or does not know its image, does not end the move.
 func (m *Module) accepted(u *Update) ([]byte, error) {
-	def := m.composeOf(u.To, "")
-	if !slices.Contains(m.images(), u.To) || sumOf(def) != u.Def {
-		return nil, errors.New("this AutoPanel is another than the one the move was begun with, and does not write the definition that was accepted: install that one again, and it ends the move")
+	if slices.Contains(m.images(), u.To) {
+		// The earlier one too: a move that the AutoPanel before this one began
+		// ends with what it was begun with.
+		for _, earlier := range []bool{false, true} {
+			if def := m.composeOf(form{u.To, earlier}, ""); sumOf(def) == u.Def {
+				return def, nil
+			}
+		}
 	}
-	return def, nil
+	return nil, errors.New("this AutoPanel is another than the one the move was begun with, and does not write the definition that was accepted: install that one again, and it ends the move")
 }
 
 // trialOf is the definition image is tried with: without mail's ports, and
@@ -195,11 +209,11 @@ func (m *Module) setDoors(ctx context.Context) {
 // shut writes that the move holds mail, and closes its ports. While a deploy of
 // the stack is under way it does neither: the deploy has the stack, and mail
 // would be closed for as long as it takes.
-func (m *Module) shut(ctx context.Context, u *Update) error {
+func (m *Module) shut(ctx context.Context, u *Update, step string) error {
 	return m.stacks.Reserve(ctx, Stack, func() error {
 		m.doorMu.Lock()
 		defer m.doorMu.Unlock()
-		err := m.putUpdate(ctx, u, stepCopy, "", nil)
+		err := m.putUpdate(ctx, u, step, "", nil)
 		m.streams(false)
 		return err
 	})
@@ -253,14 +267,26 @@ func (m *Module) updateCheck(ctx context.Context, _ struct{}) (UpdateState, erro
 	if err != nil {
 		return UpdateState{}, err
 	}
-	image, older := m.runsOlder(def)
-	switch {
-	case older:
-		out.Runs = m.product.Moves()[image]
-	case string(def) == string(m.compose()):
-		out.Runs = m.product.Version()
+	runs, ours := m.formOf(def)
+	if !ours {
+		return out, nil
 	}
-	if !older || last.Step != stepEnded {
+	older := runs.image != m.product.Image()
+	if out.Runs = m.product.Version(); older {
+		out.Runs = m.product.Moves()[runs.image]
+	}
+	if last.Step != stepEnded {
+		return out, nil
+	}
+	// An older server that is ended again and again cannot be asked what it
+	// has, which a move begins with: it is given memory first, and moved once
+	// it runs. One that was given it is not offered it again: what it has not
+	// done yet by itself, the same once more does not help.
+	lacks := runs.earlier || last.Outcome == endPartly
+	if older && lacks && !m.steady(ctx) || !older && (lacks || m.untuned(ctx)) {
+		return out, m.offerMemory(ctx, &out, runs, last)
+	}
+	if !older {
 		return out, nil
 	}
 	rev, err := m.stacks.CheckDraft(ctx, Stack, m.compose())
@@ -325,17 +351,32 @@ func (m *Module) update(ctx context.Context, p UpdateAsk) (Moving, error) {
 	if err := m.store.Lasting(ctx); err != nil {
 		return Moving{}, errors.Join(ErrNotLasting, err)
 	}
-	had, err := holds(ctx, m.client())
-	if err != nil {
-		return Moving{}, serverErr(err)
-	}
 	def, err := m.host.Definition(ctx)
 	if err != nil {
 		return Moving{}, err
 	}
-	was, _ := m.runsOlder(def)
-	u := Update{Was: was, To: m.product.Image(), Def: sumOf(m.compose())}
-	if err := m.putUpdate(ctx, &u, stepPull, "", nil); err != nil {
+	was, ours := m.formOf(def)
+	if !ours {
+		return Moving{}, ErrChanged
+	}
+	u := Update{Was: was.image, To: m.product.Image(), Def: sumOf(m.compose())}
+	var had []string
+	if st.Kind == kindMemory {
+		// The last of its settings go through the API, with the sealed key.
+		if _, err := m.vault.Get(ctx, sealedKey); errors.Is(err, ErrLocked) {
+			return Moving{}, err
+		}
+		if u, err = m.beginMemory(ctx, was); err != nil {
+			return Moving{}, err
+		}
+	} else if had, err = holds(ctx, m.client()); err != nil {
+		return Moving{}, serverErr(err)
+	}
+	first := stepPull
+	if u.Kind == kindMemory {
+		first = stepWait
+	}
+	if err := m.putUpdate(ctx, &u, first, "", nil); err != nil {
 		return Moving{}, err
 	}
 	// The two locks go with the move: a removal, a set-up and a repair wait
@@ -347,7 +388,11 @@ func (m *Module) update(ctx context.Context, p UpdateAsk) (Moving, error) {
 		defer m.movers.Done()
 		defer m.pendMu.Unlock()
 		defer m.setupMu.Unlock()
-		m.move(own, u, had)
+		if u.Kind == kindMemory {
+			m.giveMemory(own, u)
+		} else {
+			m.move(own, u, had)
+		}
 	}()
 	return Moving{Step: u.Step}, nil
 }
@@ -414,7 +459,7 @@ func (m *Module) move(ctx context.Context, u Update, had []string) {
 
 // try stops mail, copies its data, and has the new server answer on the copy.
 func (m *Module) try(ctx context.Context, u *Update, had []string) error {
-	if err := m.shut(ctx, u); err != nil {
+	if err := m.shut(ctx, u, stepCopy); err != nil {
 		return err
 	}
 	if err := m.stacks.Stop(ctx, Stack); err != nil {
@@ -422,6 +467,9 @@ func (m *Module) try(ctx context.Context, u *Update, had []string) error {
 	}
 	if err := m.host.CopyData(ctx); err != nil {
 		return fmt.Errorf("copying mail's data: %w", err)
+	}
+	if err := m.tuneStart(ctx, TrialDir); err != nil {
+		return fmt.Errorf("the settings of its start: %w", err)
 	}
 	if err := m.putUpdate(ctx, u, stepTry, "", nil); err != nil {
 		return err
@@ -444,6 +492,11 @@ func (m *Module) try(ctx context.Context, u *Update, had []string) error {
 	}
 	if missing := lacking(had, has); len(missing) > 0 {
 		return fmt.Errorf("the new version lacks %s", strings.Join(missing[:min(3, len(missing))], ", "))
+	}
+	// Its settings for memory are in the copy, and so in use from its first
+	// start as the mail server.
+	if err := m.until(ctx, restartTimeout, func(ctx context.Context) error { return m.clientAt(m.trialBase).Tune(ctx) }); err != nil {
+		return fmt.Errorf("the new version's settings for memory: %w", err)
 	}
 	if err := m.stacks.TrialStop(ctx, Stack, m.trialOf(u.To), TrialDir); err != nil {
 		return fmt.Errorf("stopping the trial: %w", err)
@@ -649,7 +702,7 @@ func (m *Module) settleUpdate(ctx context.Context) bool {
 		return true
 	}
 	if !m.pendMu.TryLock() {
-		return u.Step == stepPull // the move that holds it is at work
+		return u.before() // the move that holds it is at work
 	}
 	defer m.pendMu.Unlock()
 	m.setupMu.Lock()
@@ -659,8 +712,13 @@ func (m *Module) settleUpdate(ctx context.Context) bool {
 	}
 	ctx, cancel := m.life(ctx)
 	defer cancel()
+	if u.Kind == kindMemory && !u.before() {
+		m.updating.Store(true)
+		m.settleMemory(ctx, &u)
+		return u.Step == stepEnded
+	}
 	switch u.Step {
-	case stepPull: // nothing was changed
+	case stepPull, stepWait: // nothing was changed
 		m.endUpdate(ctx, &u, endBack, errors.New("AutoPanel stopped before anything was changed"))
 	case stepMove:
 		m.updating.Store(true)
@@ -689,8 +747,12 @@ func (m *Module) updateFindings(ctx context.Context) []Finding {
 	if err != nil {
 		return nil
 	}
-	if image, older := m.runsOlder(def); older {
-		return []Finding{{ID: "mail-update", Alert: true, Detail: m.product.Moves()[image] + " → " + m.product.Version()}}
+	runs, ours := m.formOf(def)
+	switch {
+	case !ours || u.Step != stepEnded:
+		return nil
+	case runs.image != m.product.Image():
+		return []Finding{{ID: "mail-update", Alert: true, Detail: m.product.Moves()[runs.image] + " → " + m.product.Version()}}
 	}
-	return nil
+	return m.memoryFindings(runs, u)
 }

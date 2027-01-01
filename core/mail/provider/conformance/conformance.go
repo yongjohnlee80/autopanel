@@ -490,6 +490,17 @@ func Run(t *testing.T, tg Target) {
 		}
 	})
 
+	t.Run("Tune", func(t *testing.T) {
+		for range 2 { // and once more, as a step that is taken up again does
+			if err := s.Tune(ctx); err != nil {
+				t.Fatalf("Tune: %v", err)
+			}
+			if ok, err := s.Tuned(ctx); err != nil || !ok {
+				t.Errorf("Tuned = %v, %v after Tune", ok, err)
+			}
+		}
+	})
+
 	t.Run("RemovingADomainTakesItsDKIMKeys", func(t *testing.T) {
 		gone, err := s.AddDomain(ctx, "gone."+tg.Domain)
 		if err != nil {

@@ -108,6 +108,12 @@ type Server interface {
 	// when id is ""), and has it served. It answers whether the server must
 	// restart before it serves it.
 	ServeCertificate(ctx context.Context, id, chainPEM, keyPEM string) (restart bool, err error)
+
+	// Tune gives the running server AutoPanel's settings for how much it does
+	// at once, so that it stays within its definition's memory. They hold from
+	// its next start. Tuned reports whether it has them.
+	Tune(ctx context.Context) error
+	Tuned(ctx context.Context) (bool, error)
 }
 
 // Product is a mail server as AutoPanel runs it: its stack definition, what
@@ -129,6 +135,16 @@ type Product interface {
 	// Moves are the images a stack may be moved from to Image, each with its
 	// version: the moves that were tried with stored mail, and no other.
 	Moves() map[string]string
+	// Memory is how many bytes Compose lets the server hold, and how many it
+	// did in the definition Stack.Earlier asks for.
+	Memory() (now, earlier int64)
+	// TuneFile is the file, in the stack's folder, of the settings the server
+	// reads at its start and that Server.Tune does not reach. TuneStart is
+	// its content with AutoPanel's settings for memory, and everything else as
+	// it was; known is false for a content AutoPanel does not know, which is
+	// left alone. What it answers, given to it again, stays the same.
+	TuneFile() string
+	TuneStart(content []byte) (tuned []byte, known bool)
 	// CPU is nil when a processor of arch with these /proc/cpuinfo flags runs
 	// the server.
 	CPU(arch string, flags map[string]bool) error
@@ -226,6 +242,9 @@ type Stack struct {
 	// Image is the image to run in place of the product's own: what a stack
 	// runs that has not been moved yet. "" for the product's.
 	Image string
+	// Earlier asks for the definition as AutoPanel wrote it before it gave the
+	// server more memory: what a stack runs that was not given it yet.
+	Earlier bool
 }
 
 // PortMap is one of mail's ports: its name (smtp, submissions, submission,
