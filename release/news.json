@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "kind": "release",
+    "title": "AutoPanel v0.2.22 is out",
+    "body": [
+      "Mail in a browser.",
+      "A failed upgrade is put back.",
+      "A failed deploy is taken back."
+    ],
+    "at": 1798797895
+  }
+]
