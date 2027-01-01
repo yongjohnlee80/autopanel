@@ -246,3 +246,31 @@ func TestABootstrapCarriesOnAfterAFailure(t *testing.T) {
 		t.Fatalf("carried on: %v, keys %d", err, fake.keys)
 	}
 }
+
+// TestANewServerIsSetUpThoughAnothersSecretsAreLeft: mail was removed with its
+// data and what was sealed for it stayed. The new server refuses that
+// administrator, prints its one-time password, and gets a key of its own.
+func TestANewServerIsSetUpThoughAnothersSecretsAreLeft(t *testing.T) {
+	old, _ := json.Marshal(Admin{Username: "admin@example.net", Secret: "of-the-server-before"})
+	for name, tc := range map[string]struct {
+		printed bool
+		want    bool
+	}{"a new server": {true, true}, "a server that was set up, and is another's": {false, false}} {
+		env := &fakeEnv{sealed: map[string][]byte{sealedAdmin: old, provider.SealedAPIKey: []byte("old-key")}, printed: tc.printed}
+		fake := &fakeBootstrap{setUp: !tc.printed}
+		fake.restarted = func() bool { return env.restarts > 1 }
+		srv := httptest.NewServer(fake)
+		env.base = srv.URL
+		err := (Product{}).Bootstrap(context.Background(), env)
+		srv.Close()
+		if (err == nil) != tc.want {
+			t.Errorf("%s: %v", name, err)
+		}
+		if tc.want && (fake.keys != 1 || string(env.sealed[provider.SealedAPIKey]) != "the-key" || env.restarts != 3) {
+			t.Errorf("%s: %d keys made, %q sealed, %d restarts", name, fake.keys, env.sealed[provider.SealedAPIKey], env.restarts)
+		}
+		if !tc.want && (fake.keys != 0 || string(env.sealed[sealedAdmin]) != string(old)) {
+			t.Errorf("%s: it was changed: %d keys, %q", name, fake.keys, env.sealed[sealedAdmin])
+		}
+	}
+}

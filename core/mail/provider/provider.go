@@ -141,8 +141,12 @@ type Product interface {
 	// through env it reads the first start's credential, restarts the stack,
 	// and seals what it must keep, the API key (SealedAPIKey) above all. It is
 	// safe to run again after any failure: each step checks what the one
-	// before left in env's sealed values.
+	// before left in env's sealed values. Values that are another server's, one
+	// that is gone, do not stop it.
 	Bootstrap(ctx context.Context, env Env) error
+	// Sealed are the names of all that Bootstrap seals. They go when the
+	// server's data goes: kept, they would be taken for the next server's.
+	Sealed() []string
 	// Client is the server's API at base, signing in with the sealed API key.
 	// apiKey is called for every request and its answer is never kept: the
 	// key is sealed, and a vault locked later must stop the client.

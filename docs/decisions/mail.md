@@ -910,7 +910,10 @@ gone the check was passed. Then, in order:
 5. the settings;
 6. last, the record that says mail is set up.
 
-The server's API key stays unless `purge` is given, since its data stays too. `services.remove`
+The server's API key and its administrator stay unless `purge` is given, since its data stays too.
+With it they go: kept, they would be taken for the next server's, and refused by it. A set-up that
+meets such a value all the same asks the server: one that refuses it after a start, and prints the
+one-time password of a server that was never set up, is set up as new. `services.remove`
 refuses the mail stack: removed from Services, it would leave mail's record, loopback rule and
 firewall rules behind.
 

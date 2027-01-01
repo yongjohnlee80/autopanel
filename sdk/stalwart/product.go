@@ -155,11 +155,17 @@ func (Product) Client(base string, apiKey func(context.Context) (string, error))
 // lost API key, never used otherwise.
 const sealedAdmin = "admin"
 
+func (Product) Sealed() []string { return []string{sealedAdmin, provider.SealedAPIKey} }
+
 // Bootstrap: the one-time password Stalwart printed sets it up, which answers
 // with the permanent administrator (sealed at once); a restart ends the
 // one-time password; the administrator moves the listeners to the ports and
 // the trust the gate needs and makes AutoPanel's API key (sealed); a restart
 // applies the listeners.
+//
+// A sealed administrator that the server refuses is one of two: its server was
+// set up and not started since, or it is of a server that is gone.
+// neverSetUp tells them apart.
 func (Product) Bootstrap(ctx context.Context, env provider.Env) error {
 	set := env.Settings()
 	var admin Admin
@@ -168,7 +174,14 @@ func (Product) Bootstrap(ctx context.Context, env provider.Env) error {
 	} else if !errors.Is(err, provider.ErrNoSecret) {
 		return err
 	}
-	if admin.Secret == "" {
+	fresh := admin.Secret == ""
+	if !fresh {
+		var err error
+		if fresh, err = neverSetUp(ctx, env, admin); err != nil {
+			return err
+		}
+	}
+	if fresh {
 		once, err := env.FirstCredential(ctx)
 		if err != nil {
 			return fmt.Errorf("the one-time password: %w", err)
@@ -197,7 +210,8 @@ func (Product) Bootstrap(ctx context.Context, env provider.Env) error {
 	if err := c.ConfigureListeners(ctx, Listeners, forwarder); err != nil {
 		return fmt.Errorf("the listeners: %w", err)
 	}
-	if _, err := env.Sealed(ctx, provider.SealedAPIKey); errors.Is(err, provider.ErrNoSecret) {
+	// A key from before this server was set up is not its key.
+	if _, err := env.Sealed(ctx, provider.SealedAPIKey); fresh || errors.Is(err, provider.ErrNoSecret) {
 		_, key, err := c.CreateAPIKey(ctx, keyDescription)
 		if err != nil {
 			return fmt.Errorf("the API key: %w", err)
@@ -209,4 +223,25 @@ func (Product) Bootstrap(ctx context.Context, env provider.Env) error {
 		return err
 	}
 	return env.Restart(ctx) // the listeners apply at a start
+}
+
+// neverSetUp reports whether the server is one that the sealed administrator
+// is not of: it still refuses them after a start, and prints at that start the
+// one-time password that only a server that was never set up prints.
+func neverSetUp(ctx context.Context, env provider.Env, admin Admin) (bool, error) {
+	c := NewClient(env.Base(), Basic(admin.Username, admin.Secret))
+	if _, err := c.Domains(ctx); !errors.Is(err, ErrUnauthorized) {
+		return false, err
+	}
+	if err := env.Restart(ctx); err != nil {
+		return false, err
+	}
+	_, err := c.Domains(ctx)
+	if !errors.Is(err, ErrUnauthorized) {
+		return false, err
+	}
+	if _, once := env.FirstCredential(ctx); once != nil {
+		return false, fmt.Errorf("signing in as the administrator: %w", err)
+	}
+	return true, nil
 }

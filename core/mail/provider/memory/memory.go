@@ -789,6 +789,8 @@ func (p *Product) Mask(lines []string) []string {
 	return out
 }
 
+func (p *Product) Sealed() []string { return []string{"admin", provider.SealedAPIKey} }
+
 // Bootstrap reads the first credential, seals the administrator and the API
 // key, and restarts twice, as a real server's might; each step is skipped
 // when the sealed value it leaves is there.
