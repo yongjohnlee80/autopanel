@@ -71,6 +71,10 @@ func planOf(in BuildInput, docs []SnapDoc, kit Kit) *Plan {
 	for _, k := range kit.Scripts {
 		p.add(strings.TrimPrefix(k.Path, "/"), "")
 	}
+	if page := searchPage(in); page != "" {
+		p.add(page, "")
+		p.add(strings.TrimPrefix(kit.Search.Path, "/"), "")
+	}
 	return p
 }
 

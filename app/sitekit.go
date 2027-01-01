@@ -111,6 +111,10 @@ func siteBuild(stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "autopanel --site-build: the kit's scripts:", err)
 		return 1
 	}
+	if err := writeSearchScript(p); err != nil {
+		fmt.Fprintln(stderr, "autopanel --site-build: the search's script:", err)
+		return 1
+	}
 	// What Astro keeps beside the pages while it builds is not a page: the
 	// output check would refuse a hidden name anyway.
 	if err := os.RemoveAll(filepath.Join(p.Out, ".prerender")); err != nil {
@@ -368,6 +372,14 @@ func kitScriptFiles() []kitScript {
 	}
 }
 
+//go:embed sitekit_search.js
+var searchScript string
+
+// SearchScript is the script of the search page, which loads no other.
+func SearchScript() coresite.KitScript {
+	return coresite.KitScript{Path: "/_kit/search.js", Integrity: sri(searchScript)}
+}
+
 // KitScripts are the kit's scripts as the output check knows them.
 func KitScripts() []coresite.KitScript {
 	var out []coresite.KitScript
@@ -396,7 +408,9 @@ func writeKitIndex(p kitPaths) error {
 	idx := struct {
 		Scripts      []script `json:"scripts"`
 		MermaidTheme string   `json:"mermaidTheme"`
-	}{MermaidTheme: "default"}
+		Search       script   `json:"search"`
+		Index        string   `json:"index"`
+	}{MermaidTheme: "default", Search: script(SearchScript()), Index: "/" + coresite.SearchIndexPath}
 	for _, k := range kitScriptFiles() {
 		idx.Scripts = append(idx.Scripts, script{Path: k.Path, Integrity: k.Integrity})
 	}
@@ -423,6 +437,25 @@ func writeKitScripts(p kitPaths) error {
 		}
 	}
 	return nil
+}
+
+// writeSearchScript puts the search page's script in the output of a build that
+// has one: a held document's has none.
+func writeSearchScript(p kitPaths) error {
+	raw, err := os.ReadFile(filepath.Join(p.Content, "build.json"))
+	if err != nil {
+		return err
+	}
+	var in coresite.BuildInput
+	if err := json.Unmarshal(raw, &in); err != nil || in.Search == "" {
+		return err
+	}
+	dst, err := os.OpenRoot(p.Out)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	return dst.WriteFile(strings.TrimPrefix(SearchScript().Path, "/"), []byte(searchScript), 0o644)
 }
 
 // renderBody is one document's body, rendered.

@@ -84,6 +84,12 @@ func pagePolicy(m Manifest, mermaid bool) string {
 	return p
 }
 
+// searchPolicy is pagePolicy for the search page: the kit's search script, and the
+// one address that it may ask, which is the index's.
+func searchPolicy(m Manifest) string {
+	return pagePolicy(m, false) + "; script-src '" + m.SearchHash + "'; connect-src https://" + m.Host + "/" + coresite.SearchIndexPath
+}
+
 // activePolicy is the content host's, on a direct load as in a frame: the
 // document is sandboxed with scripts and without an origin, loads nothing
 // from anywhere, sends no form, and is framed by its site alone.
@@ -263,6 +269,8 @@ func (s Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case path.Base(name) == "_doc.html":
 		h.Set("Content-Security-Policy", inertPolicy)
+	case m.Search != "" && name == m.Search && m.SearchHash != "":
+		h.Set("Content-Security-Policy", searchPolicy(m))
 	default:
 		h.Set("Content-Security-Policy", pagePolicy(m, contains(m.Mermaid, name)))
 	}

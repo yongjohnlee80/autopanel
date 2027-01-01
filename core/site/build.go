@@ -76,6 +76,10 @@ type Manifest struct {
 	// Scripts are the kit's scripts' paths: the only .js the serving process
 	// serves.
 	Scripts []string `json:"scripts,omitempty"`
+	// Search is the one page that may load the kit's search script, and SearchHash
+	// that script's hash: its policy names it, and the index's own address.
+	Search     string `json:"search,omitempty"`
+	SearchHash string `json:"search_hash,omitempty"`
 	// Host is the site's own host, and ContentHost the one its active .html
 	// documents are served from: the serving process answers the content
 	// host from the directory ActiveDir of this site's pages, and nothing of
@@ -90,7 +94,8 @@ type Kit struct {
 	// Image is the kit's image, by digest: another image builds every page
 	// again.
 	Image   string
-	Scripts []KitScript
+	Scripts []KitScript // on a page with a diagram
+	Search  KitScript   // on the search page, and nowhere else
 }
 
 // BuildInput is the build's index (build.json): what the kit lays out, at
@@ -106,6 +111,8 @@ type BuildInput struct {
 	Base    string        `json:"base,omitempty"`
 	Folders []InputFolder `json:"folders"`
 	Docs    []InputDoc    `json:"docs"`
+	// Search is the search page's path, "" for a site with no public document.
+	Search string `json:"search,omitempty"`
 }
 
 // InputFolder is one public folder of a build: its page at Page lists its
@@ -544,6 +551,8 @@ func (b *Builds) buildPublic(ctx context.Context, snap Snapshot, config Config) 
 	if _, err := CheckOutput(out, CheckOptions{
 		Mermaid:     func(p string) bool { return pages[path.Clean(p)] },
 		KitScripts:  b.kit.Scripts,
+		Search:      searchPage(in),
+		SearchKit:   b.kit.Search,
 		ContentHost: s.ContentHost,
 		Active:      active,
 		Plan:        planOf(in, snap.Docs, b.kit),
@@ -563,8 +572,13 @@ func (b *Builds) buildPublic(ctx context.Context, snap Snapshot, config Config) 
 		return ErrSuperseded // something public was withdrawn while it ran: its output may hold it
 	}
 	hashes, scripts := b.kitManifest()
-	return b.pipe.Publish(job, Manifest{Build: snap.Build, SecurityGen: s.SecurityGen, Mermaid: mermaid,
-		ScriptHashes: hashes, Scripts: scripts, Host: s.Host, ContentHost: s.ContentHost})
+	m := Manifest{Build: snap.Build, SecurityGen: s.SecurityGen, Mermaid: mermaid,
+		ScriptHashes: hashes, Scripts: scripts, Host: s.Host, ContentHost: s.ContentHost}
+	if m.Search = searchPage(in); m.Search != "" {
+		m.SearchHash = b.kit.Search.Integrity
+		m.Scripts = append(m.Scripts, strings.TrimPrefix(b.kit.Search.Path, "/"))
+	}
+	return b.pipe.Publish(job, m)
 }
 
 // buildIndex makes the index that a search of the site reads, in a job of its
@@ -604,6 +618,9 @@ func (b *Builds) publicJob(ctx context.Context, snap Snapshot, config Config) (j
 			return job, in, fmt.Errorf("%s runs its scripts, and the site has no content host", sd.Path)
 		}
 		in.Docs = append(in.Docs, doc)
+	}
+	if len(in.Docs) > 0 {
+		in.Search = SearchPath
 	}
 	return job, in, b.writeBuild(job, in, config)
 }

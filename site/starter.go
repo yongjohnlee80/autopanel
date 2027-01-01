@@ -4,8 +4,8 @@ package kit
 
 import "embed"
 
-// Layouts are the kit's three layouts, at src/layouts: the ones of the image that
+// Layouts are the kit's four layouts, at src/layouts: the ones of the image that
 // a release builds from the same tree.
 //
-//go:embed src/layouts/Article.astro src/layouts/List.astro src/layouts/Home.astro
+//go:embed src/layouts/Article.astro src/layouts/List.astro src/layouts/Home.astro src/layouts/Search.astro
 var Layouts embed.FS

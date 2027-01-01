@@ -19,7 +19,7 @@ export interface InputDoc {
   slug: string; path: string; folder: string; format: 'md' | 'xmd' | 'html'; order?: number;
   active?: boolean; meta?: Record<string, unknown>; source: string; dir: string; page: string; mermaid?: boolean;
 }
-export interface BuildInput { build: number; host: string; held?: boolean; base?: string; folders: InputFolder[]; docs: InputDoc[] }
+export interface BuildInput { build: number; host: string; held?: boolean; base?: string; search?: string; folders: InputFolder[]; docs: InputDoc[] }
 
 function readJSON<T>(name: string): T {
   return JSON.parse(readFileSync(join(contentDir, name), 'utf8')) as T;
@@ -78,7 +78,7 @@ export function latest(n: number): Entry[] {
 // reads the page it ends up in.
 // The kit's scripts, which the binary writes into the output, and Mermaid's
 // theme: loaded only on a page the core says draws a diagram.
-export interface KitIndex { scripts: { path: string; integrity: string }[]; mermaidTheme: string }
+export interface KitIndex { scripts: { path: string; integrity: string }[]; mermaidTheme: string; search?: { path: string; integrity: string }; index?: string }
 const kitFile = join(fragmentsDir, '_kit.json');
 export const kit: KitIndex = existsSync(kitFile)
   ? (JSON.parse(readFileSync(kitFile, 'utf8')) as KitIndex)
@@ -115,3 +115,26 @@ export function siteLink(to: string): string {
 export function absolute(path: string): string {
   return 'https://' + input.host + href(path);
 }
+
+// The search page's path, "" for a site that has none (no public document), and
+// the file that its script reads.
+export const searchPath: string = input.search ?? '';
+export const searchIndex: string = kit.index ?? '';
+
+// The few words the kit says itself, in the configuration's language.
+export interface Words { search: string; searchFor: string; searchNone: string; searchFound: string; searchFailed: string; searchNoScript: string }
+const spoken: Record<string, Words> = {
+  en: { search: 'Search', searchFor: 'Words to look for', searchNone: 'No document holds all of these words.', searchFound: 'Shown: %1 of %2',
+    searchFailed: 'The search could not be loaded. Try again in a moment.', searchNoScript: 'Searching needs JavaScript, which is turned off in this browser.' },
+  ko: { search: '검색', searchFor: '찾을 단어', searchNone: '이 단어가 모두 들어 있는 문서가 없습니다.', searchFound: '%2건 중 %1건 표시',
+    searchFailed: '검색을 불러오지 못했습니다. 잠시 후 다시 시도하세요.', searchNoScript: '검색에는 JavaScript가 필요하지만 이 브라우저에서는 꺼져 있습니다.' },
+  es: { search: 'Buscar', searchFor: 'Palabras que buscar', searchNone: 'Ningún documento contiene todas estas palabras.', searchFound: 'Se muestran %1 de %2',
+    searchFailed: 'No se pudo cargar la búsqueda. Inténtelo de nuevo en un momento.', searchNoScript: 'La búsqueda necesita JavaScript, que está desactivado en este navegador.' },
+  zh: { search: '搜索', searchFor: '要查找的词', searchNone: '没有文档包含所有这些词。', searchFound: '显示 %1 / %2',
+    searchFailed: '无法加载搜索。请稍后再试。', searchNoScript: '搜索需要 JavaScript，而此浏览器已将其关闭。' },
+  ja: { search: '検索', searchFor: '探す言葉', searchNone: 'これらの言葉をすべて含む文書はありません。', searchFound: '%2 件中 %1 件を表示',
+    searchFailed: '検索を読み込めませんでした。しばらくしてからもう一度お試しください。', searchNoScript: '検索には JavaScript が必要ですが、このブラウザーでは無効になっています。' },
+  pt: { search: 'Buscar', searchFor: 'Palavras a procurar', searchNone: 'Nenhum documento contém todas estas palavras.', searchFound: 'Mostrando %1 de %2',
+    searchFailed: 'Não foi possível carregar a busca. Tente de novo em instantes.', searchNoScript: 'A busca precisa de JavaScript, que está desativado neste navegador.' },
+};
+export const words: Words = spoken[(config.language ?? 'en').toLowerCase().split(/[-_]/)[0]] ?? spoken.en;

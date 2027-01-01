@@ -7,6 +7,7 @@ those you don't want to change: a page without a layout of yours is AutoPanel's.
 layouts/Article.astro    a document's page
 layouts/List.astro       a folder's page
 layouts/Home.astro       the home page
+layouts/Search.astro     the search page: keep its `<div id="search" …>`, which the search fills
 components/              your own .astro, .ts and .json files
 styles/                  your own .css files
 assets/                  images and fonts, served at /_theme/<name>
@@ -21,7 +22,7 @@ They are [Astro](https://docs.astro.build) components. Each is given what its pa
 |---|---|
 | `kit:input` | the site's documents, folders and configuration, and what reads them: `fragment(doc)` is a document's text as HTML, `children(path)` what a folder holds, `latest(20)` the newest documents, `href(path)` a page's address |
 | `kit:Base` | AutoPanel's whole frame: head, menu, footer. `<Base look="docs" …>` gives it the look of Docs |
-| `kit:Head` | a page's head alone, for a frame of your own |
+| `kit:Head` | a page's head alone, for a frame of your own; the search page's takes `search` |
 | `../styles/mine.css`, `../components/Card.astro` | your own files |
 
 `Home.astro` lists the newest documents. To list what the site's root holds, as Docs does, write

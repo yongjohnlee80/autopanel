@@ -142,6 +142,7 @@ func integrity(body string) string {
 const (
 	scriptM   = "m()"
 	scriptS   = "s()"
+	scriptQ   = "q()" // the search's
 	emptyFeed = `<?xml version="1.0"?><rss version="2.0"><channel><title>t</title><link>https://example.org/</link><description>d</description></channel></rss>`
 )
 
@@ -163,6 +164,10 @@ func kit(content, out string) error {
 		"feed.xml": emptyFeed, "sitemap.xml": emptyFeed, "robots.txt": "User-agent: *\n", "_kit/m.js": scriptM, "_kit/s.js": scriptS}
 	if in.Held {
 		files["feed.xml"] = strings.Replace(emptyFeed, "<title>t", "<title>"+in.Docs[0].Slug, 1)
+	}
+	if in.Search != "" {
+		files[in.Search+"/index.html"] = `<!doctype html><title>search</title><div id="search"></div><script src="/_kit/q.js" integrity="` + integrity(scriptQ) + `" defer></script>`
+		files["_kit/q.js"] = scriptQ
 	}
 	for _, f := range in.Folders {
 		files[f.Page] = "<!doctype html><title>" + f.Path + "</title>"
@@ -278,7 +283,7 @@ func buildSetup(t *testing.T) *buildFixture {
 		t.Fatal(err)
 	}
 	p := &pipe{t: t, dir: t.TempDir()}
-	b := site.NewBuilds(st.Sites(), p, site.Kit{Scripts: []site.KitScript{{Path: "/_kit/m.js", Integrity: integrity(scriptM)}, {Path: "/_kit/s.js", Integrity: integrity(scriptS)}}},
+	b := site.NewBuilds(st.Sites(), p, site.Kit{Scripts: []site.KitScript{{Path: "/_kit/m.js", Integrity: integrity(scriptM)}, {Path: "/_kit/s.js", Integrity: integrity(scriptS)}}, Search: site.KitScript{Path: "/_kit/q.js", Integrity: integrity(scriptQ)}},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	m := site.NewModule(st.Sites(), people{"user:ann": {ID: ann.ID, Name: "ann"}, "user:root": {ID: 999, Name: "root", Admin: true}})
 	m.SetBuilds(b)

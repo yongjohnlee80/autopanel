@@ -154,7 +154,7 @@ func siteBuilds(cfg Config, st coresite.Store, log *slog.Logger) (*coresite.Buil
 	if os.Getuid() != 0 || image == "" {
 		return nil, nil
 	}
-	kit := coresite.Kit{Image: image, Scripts: KitScripts()}
+	kit := coresite.Kit{Image: image, Scripts: KitScripts(), Search: SearchScript()}
 	p := &sitePipeline{
 		files:   hostsite.Files{Dir: SiteDir(), Owner: Owner{UID: 0, GID: 0}},
 		builder: hostsite.Builder{Host: hostservices.New(cfg.Services, cfg.Stacks), Image: image},

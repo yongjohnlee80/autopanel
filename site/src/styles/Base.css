@@ -16,6 +16,8 @@ a { color: var(--accent); }
 .entry { margin: 0 0 1.25rem; }
 .entry time { display: block; font-size: 0.85rem; opacity: 0.7; }
 .entry-folder > a::before { content: "▸ "; }
+#search-words { display: block; width: 100%; margin: 0.25rem 0 1rem; padding: 0.5rem; font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 3px; }
+#search p { margin: 0.25rem 0 1rem; overflow-wrap: anywhere; }
 .crumbs { font-size: 0.9rem; margin-bottom: 1rem; }
 .crumbs a + a::before { content: " / "; color: var(--text); }
 .doc pre { overflow-x: auto; padding: 0.75rem; background: rgba(0, 0, 0, 0.04); }

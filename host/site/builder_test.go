@@ -259,3 +259,21 @@ func TestAFailureThatIsNotKnownKeepsItsWords(t *testing.T) {
 		t.Fatalf("%q, %v", log, err)
 	}
 }
+
+// TestTheIndexsJobHasNoTheme: the same container with the kit's other program, and
+// no theme mounted, though one is in the job's folder.
+func TestTheIndexsJobHasNoTheme(t *testing.T) {
+	h := &fakeHost{}
+	b := Builder{Host: h, Image: "ghcr.io/example/kit@" + testDigest}
+	w := Work{Host: "blog.example.com", Dir: t.TempDir(), Content: "/w/content", Out: "/w/out"}
+	if err := os.MkdirAll(filepath.Join(w.Dir, "theme", "layouts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Index(context.Background(), w); err != nil {
+		t.Fatal(err)
+	}
+	line := strings.Join(h.argv, " ")
+	if !strings.Contains(line, `--entrypoint=["/usr/local/bin/autopanel","--site-index"] `+b.Image) || strings.Contains(line, "theme") || !strings.Contains(line, "--network=none") {
+		t.Errorf("the index's job: %s", line)
+	}
+}

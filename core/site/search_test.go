@@ -114,3 +114,51 @@ func TestWhatIsNoIndex(t *testing.T) {
 		t.Errorf("a link: %v", err)
 	}
 }
+
+// TestTheSearchPageIsThePlans: a site with a public document has its search page at
+// an address that no folder can take, and the manifest names it with its script;
+// one without has neither, and a build that makes one is refused.
+func TestTheSearchPageIsThePlans(t *testing.T) {
+	f := buildSetup(t)
+	if _, err := call[site.NodeView](t, f.m, "user:ann", "site.folder.add", site.FolderAsk{Site: "blog.example.com", Path: "search", Visibility: "public"}); err != nil {
+		t.Fatal(err)
+	}
+	f.put(t, "hello", "public", "# Hello")
+	if err := f.b.BuildOnce(f.ctx, f.blog.ID); err != nil {
+		t.Fatal(err)
+	}
+	m := f.pipe.published[len(f.pipe.published)-1]
+	if m.Search != "_search/index.html" || m.SearchHash != integrity(scriptQ) || m.Scripts[len(m.Scripts)-1] != "_kit/q.js" {
+		t.Errorf("the manifest: %+v", m)
+	}
+	for _, h := range m.ScriptHashes {
+		if h == m.SearchHash {
+			t.Error("a diagram's page may run the search's script")
+		}
+	}
+	f.pipe.theme = func(content, out string) error { // a theme's page that searches too
+		if err := kit(content, out); err != nil {
+			return err
+		}
+		page := filepath.Join(out, "hello", "index.html")
+		return os.WriteFile(page, []byte(`<!doctype html><title>h</title><script src="/_kit/q.js" integrity="`+integrity(scriptQ)+`" defer></script>`), 0o644)
+	}
+	f.put(t, "hello", "public", "# Hello again")
+	if err := f.b.BuildOnce(f.ctx, f.blog.ID); err == nil || !strings.Contains(err.Error(), "hello/index.html: a <script> element") {
+		t.Errorf("the search's script on a document's page: %v", err)
+	}
+
+	g := buildSetup(t)
+	g.pipe.theme = func(content, out string) error {
+		if err := kit(content, out); err != nil {
+			return err
+		}
+		return write(out, "_search/index.html", "<!doctype html><title>s</title>")
+	}
+	if _, err := g.b.Ask(g.ctx, g.blog.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.b.BuildOnce(g.ctx, g.blog.ID); !errors.Is(err, site.ErrOutput) || !strings.Contains(err.Error(), "_search") {
+		t.Errorf("a search page of a site with nothing to find: %v", err)
+	}
+}

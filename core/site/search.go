@@ -38,6 +38,9 @@ const (
 	// SearchIndexPath is where the core puts the index in a site's pages. It is in
 	// no plan, so a build that writes there is refused.
 	SearchIndexPath = "_kit/search.json"
+	// SearchPath is the search page's address. No folder and no document can be
+	// there, public or held: a slug begins with a letter or a digit.
+	SearchPath = "_search"
 	// SearchIndexFile is the one file the index's job writes.
 	SearchIndexFile = "search.json"
 	// SearchDocText is the most of one document's words that the index holds, and
@@ -48,6 +51,15 @@ const (
 	searchTitleMax    = 1 << 10
 	searchHeadingsMax = 500
 )
+
+// searchPage is the search page's file in the output of the build that is given
+// in, "" for none.
+func searchPage(in BuildInput) string {
+	if in.Search == "" {
+		return ""
+	}
+	return PagePath(in.Search)
+}
 
 // CheckIndex reads the output of an index's job, and answers the index as the core
 // writes it. It is one file, of that shape and within its bounds, and each of its

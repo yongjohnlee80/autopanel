@@ -1034,13 +1034,14 @@ sudo autopanel --call site.node.list '{"site": "blog.example.com"}'
   1.4 MiB. `autopanel --call` takes a document as one argument, which the system holds to
   128 KiB.
 
-**A theme of your own** is a folder on the host, with one or more of the three layouts:
+**A theme of your own** is a folder on the host, with one or more of the four layouts:
 
 ```text
 mine/
   layouts/Article.astro    a document's page
   layouts/List.astro       a folder's page
   layouts/Home.astro       the home page
+  layouts/Search.astro     the search page
   components/              its own .astro, .ts and .json files
   styles/                  its own .css files
   assets/                  images and fonts, served at /_theme/<name>

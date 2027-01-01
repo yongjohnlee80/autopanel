@@ -44,6 +44,7 @@ export default defineConfig({
       'theme:Article': layout('Article'),
       'theme:List': layout('List'),
       'theme:Home': layout('Home'),
+      'theme:Search': layout('Search'),
       // What a layout may lean on, the kit's own ones and a theme's alike:
       // what is published, the kit's frame, and its head alone.
       'kit:input': `${src}lib/input.ts`,

@@ -36,6 +36,10 @@ type CheckOptions struct {
 	// KitScripts are the scripts a diagram page may load: the kit's own, by
 	// path and integrity.
 	KitScripts []KitScript
+	// Search is the site's search page, "" for none, and SearchKit the one script
+	// it may load, which no other page may.
+	Search    string
+	SearchKit KitScript
 	// ContentHost is where an active .html document is served from; "" when
 	// the site has none.
 	ContentHost string
@@ -305,7 +309,11 @@ func (c *checker) check(rel string) error {
 func (c *checker) kitScript(rel string, data []byte) bool {
 	sum := sha256.Sum256(data)
 	got := "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
-	for _, k := range c.opt.KitScripts {
+	kit := c.opt.KitScripts
+	if c.opt.Search != "" {
+		kit = append(slices.Clone(kit), c.opt.SearchKit)
+	}
+	for _, k := range kit {
 		if strings.TrimPrefix(k.Path, "/") == rel && k.Integrity == got {
 			return true
 		}
