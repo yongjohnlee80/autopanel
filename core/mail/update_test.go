@@ -773,7 +773,7 @@ func TestNobodyElseStartsTheServerInAMove(t *testing.T) {
 		t.Fatalf("no verb %s", verb)
 		return nil
 	}
-	verbs := []string{"services.start", "services.stop", "services.restart", "services.pull", "services.apply", "services.prepare", "services.add"}
+	verbs := []string{"services.start", "services.stop", "services.restart", "services.pull", "services.deploy", "services.deploy.resolve", "services.apply", "services.prepare", "services.add"}
 	for _, step := range []string{stepCopy, stepTry, stepMove, stepBack} {
 		st.updating = `{"step":"` + step + `"}`
 		starts := mach.starts
