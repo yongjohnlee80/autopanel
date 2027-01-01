@@ -55,6 +55,7 @@ type Server struct {
 	keys     map[string]*provider.DKIMKey
 	certs    map[string]*provider.Certificate
 	calls    []string
+	tuned    bool
 }
 
 type account struct {
@@ -764,11 +765,25 @@ func (p *Product) Compose(st provider.Stack) []byte {
 	for i, pm := range ports {
 		fmt.Fprintf(&b, "      - \"127.0.0.1:%d:%d\"\n", pm.Loopback, 3000+i)
 	}
-	fmt.Fprintf(&b, "      - \"127.0.0.1:%d:8080\"\n    read_only: true\n    cap_drop:\n      - ALL\n    restart: unless-stopped\n", manage)
+	now, earlier := p.Memory()
+	if st.Earlier {
+		now = earlier
+	}
+	fmt.Fprintf(&b, "      - \"127.0.0.1:%d:8080\"\n    mem_limit: %dm\n    read_only: true\n    cap_drop:\n      - ALL\n    restart: unless-stopped\n", manage, now>>20)
 	if st.Recovery != "" {
 		fmt.Fprintf(&b, "    environment:\n      RECOVERY: \"%s\"\n", st.Recovery)
 	}
 	return []byte(b.String())
+}
+
+func (p *Product) Memory() (now, earlier int64) { return 512 << 20, 250 << 20 }
+
+// TuneFile holds "mine", or "tuned mine": what is not the product's is left.
+func (p *Product) TuneFile() string { return "etc/start" }
+
+func (p *Product) TuneStart(content []byte) ([]byte, bool) {
+	own := strings.TrimPrefix(string(content), "tuned ")
+	return []byte("tuned " + own), own == "mine"
 }
 
 func (p *Product) CPU(string, map[string]bool) error { return p.CPUError }
@@ -788,6 +803,8 @@ func (p *Product) Mask(lines []string) []string {
 	}
 	return out
 }
+
+func (p *Product) Sealed() []string { return []string{"admin", provider.SealedAPIKey} }
 
 // Bootstrap reads the first credential, seals the administrator and the API
 // key, and restarts twice, as a real server's might; each step is skipped
@@ -821,6 +838,11 @@ func (p *Product) Bootstrap(ctx context.Context, env provider.Env) error {
 		p.ours = 1
 	} else if err != nil {
 		return err
+	}
+	if p.Server != nil {
+		if err := p.Server.Tune(ctx); err != nil {
+			return err
+		}
 	}
 	return env.Restart(ctx)
 }
@@ -1083,4 +1105,35 @@ func (p *Product) RecoverySignsIn(_ context.Context, _ string, recovery []byte) 
 		return nil
 	}
 	return provider.ErrUnauthorized
+}
+
+// Tune and Tuned: the settings are one switch.
+func (s *Server) Tune(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.enter("Tune"); err != nil {
+		return err
+	}
+	s.tuned = true
+	return nil
+}
+
+func (s *Server) Tuned(context.Context) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tuned, s.enter("Tuned")
+}
+
+func (k keyed) Tune(ctx context.Context) error {
+	if err := k.check(ctx); err != nil {
+		return err
+	}
+	return k.s.Tune(ctx)
+}
+
+func (k keyed) Tuned(ctx context.Context) (bool, error) {
+	if err := k.check(ctx); err != nil {
+		return false, err
+	}
+	return k.s.Tuned(ctx)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	coremail "github.com/yongjohnlee80/autopanel/core/mail"
 	hostservices "github.com/yongjohnlee80/autopanel/host/services"
+	"github.com/yongjohnlee80/autopanel/internal/sysinfo"
 )
 
 // THE MAIL SERVER'S DATA, copied and put in place when the server is moved to
@@ -127,6 +129,101 @@ func (h *Host) copyAsUser(ctx context.Context, from, to string) error {
 		return err
 	}
 	return h.run(ctx, "/usr/bin/sync", "--file-system", to)
+}
+
+// maxStartFile bounds the file of settings a mail server starts with.
+const maxStartFile = 64 << 10
+
+// openStartFile opens dir's file path: a plain file of the stack user's, and
+// no link or pipe of that user's in its place.
+func openStartFile(root *os.Root, dir, path string) (*os.File, os.FileInfo, error) {
+	f, err := root.OpenFile(filepath.Join(dir, path), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && (!fi.Mode().IsRegular() || fi.Size() > maxStartFile) {
+		err = fmt.Errorf("%s is no small file", path)
+	}
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return f, fi, nil
+}
+
+// StartFile reads dir's file path; nil when there is none.
+func (h *Host) StartFile(_ context.Context, dir, path string) ([]byte, error) {
+	root, err := h.home()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, _, err := openStartFile(root, dir, path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, maxStartFile))
+}
+
+// PutStartFile puts content in the place of dir's file path, which is there.
+// It is written beside it, and has its owner and mode before it has its name.
+func (h *Host) PutStartFile(_ context.Context, dir, path string, content []byte) (err error) {
+	root, err := h.home()
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	old, fi, err := openStartFile(root, dir, path)
+	if err != nil {
+		return err
+	}
+	old.Close()
+	to := filepath.Join(dir, path)
+	tmp := to + ".autopanel-new"
+	if err := root.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = root.Remove(tmp)
+		}
+	}()
+	_, err = f.Write(content)
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && err == nil {
+		err = f.Chown(int(st.Uid), int(st.Gid))
+	}
+	if err == nil {
+		err = f.Chmod(fi.Mode().Perm())
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return root.Rename(tmp, to)
+}
+
+// Memory is the host's, in bytes.
+func (h *Host) Memory(context.Context) (int64, error) {
+	f, err := os.Open(h.MemInfo)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	total, _ := sysinfo.ParseMeminfo(f)
+	if total == 0 {
+		return 0, fmt.Errorf("%s does not say how much memory there is", h.MemInfo)
+	}
+	return int64(total), nil
 }
 
 // DropCopy removes the copy; none there is no error.

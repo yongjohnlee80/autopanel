@@ -54,6 +54,12 @@ func (e *bootEnv) FirstCredential(ctx context.Context) (string, error) {
 }
 
 func (e *bootEnv) Restart(ctx context.Context) error {
+	// The server has made its file of settings by its first restart. It reads
+	// it at a start alone, so it is changed while it runs: one that were
+	// stopped for it would stay stopped if this core ended here.
+	if err := e.m.tuneStart(ctx, dataDir); err != nil {
+		return err
+	}
 	since, err := e.m.restartWait(ctx)
 	if err == nil {
 		e.since = since

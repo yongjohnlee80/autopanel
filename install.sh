@@ -529,7 +529,7 @@ start_old() {
   start_ran
   if [ -z "$ran" ]; then
     forget_upgrade
-    warn "the upgrade to $to was taken back: $from is installed. It was not running before, and is not started"
+    warn "the upgrade to $to was taken back: $from is installed. It was not running before, and is not started. To start it: sudo systemctl start autopanel-core autopanel-gate"
   elif answered "$from" autopanel-core 90 in-use old && gate_up; then
     forget_upgrade
     warn "the upgrade to $to was taken back: $from runs again, with the store as it was"
@@ -579,7 +579,8 @@ on_exit() {
   fi
   case "$(upgrade_log step)" in
     staging)
-      warn "nothing was replaced; starting what ran"
+      if [ -n "$(upgrade_log ran)" ]; then warn "nothing was replaced; starting what ran"
+      else warn "nothing was replaced. AutoPanel was not running before, and is not started. To start it: sudo systemctl start autopanel-core autopanel-gate"; fi
       forget_staging ;;
     checkpointed|probation)
       ( take_back )

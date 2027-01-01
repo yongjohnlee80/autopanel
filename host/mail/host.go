@@ -28,13 +28,14 @@ type Host struct {
 	Services string // the stacks' homes: /var/lib/autopanel-services
 	GateUser string // the gate's user: the one the loopback rule lets through
 	CPUInfo  string // /proc/cpuinfo
+	MemInfo  string // /proc/meminfo
 	// copies copies a folder of the stack user's home; a test gives its own.
 	copies func(ctx context.Context, from, to string) error
 }
 
 // New is the host for the units' layout.
 func New(stacks, servicesRoot, gateUser string) *Host {
-	h := &Host{Root: "/", Stacks: stacks, Services: servicesRoot, GateUser: gateUser, CPUInfo: "/proc/cpuinfo"}
+	h := &Host{Root: "/", Stacks: stacks, Services: servicesRoot, GateUser: gateUser, CPUInfo: "/proc/cpuinfo", MemInfo: "/proc/meminfo"}
 	h.copies = h.copyAsUser
 	return h
 }
