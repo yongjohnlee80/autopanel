@@ -777,8 +777,7 @@ refuses it, which it does as soon as the app password is destroyed.
 **Decided:** a member's mailbox is read for the browser by a process of its own, `autopanel --mail`,
 as a user of its own. The gate passes it `/v1/mail/` of the application host. For every request it
 asks the core whose mailbox the request is for, on a socket only its user reaches, and is handed that
-mailbox's app password for that request alone. The page itself is a later step: today the process
-answers its calls and nothing shows them.
+mailbox's app password for that request alone. The page is a section of its own, below.
 
 **Why a process of its own:** it reads what strangers send. The gate holds every connection of the
 host, and the core every key; neither should parse a message.
@@ -853,6 +852,29 @@ no other, and signs in to neither IMAP nor SMTP.
 `TestAStalwartMailboxIsWritten`,
 `TestTheBoundsOfASession`, `TestEveryCallIsOfTheMailboxsOwnAccount`,
 `TestTheMailboxsPathsGoToTheMailPage`, `TestTheMailPagesUnit`.
+
+
+## The mail page
+
+**Decided:** a message opens beside the list, and one is written in the same place. On a narrow
+screen one of them shows at a time. It is part of the one bundle of the applications, under their
+policy, and is offered to a user with a mailbox joined to them.
+
+- **A draft is saved one save after another,** each in place of the one before. A change made while one
+  is under way is saved after it. Sending waits for the last one, so what goes out is what is on
+  the screen.
+- **A send whose answer was lost is asked again with the same draft.** The mail server knows it as sent
+  already, and the page says so. What was typed after it went out becomes a new message.
+- **Nothing typed is thrown away by a failure:** a full mailbox, a server that stops or a session that
+  ends leaves the text in the page, and the sign-in comes over it. Another person who signs in
+  there gets a page made anew.
+- **The layout as it was sent is shown on request only,** in a frame with no scripts and no origin of its
+  own. The text comes first.
+- **A full mailbox and one that may not send are errors of their own:** the member can mend the first
+  and not the second.
+- **A message that is gone already counts as deleted,** so that two open pages do not argue.
+
+**In the code:** `apps/src/mail` (`box.js` the lists, `draft.js` a draft's life), `host/webmail`.
 
 ## Removing mail
 
