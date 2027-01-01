@@ -2331,6 +2331,10 @@
         <source>the setup was not kept (AutoPanel restarted, or it changed): Mail → Set up mail again</source>
         <translation>la configuración no se conservó (AutoPanel se reinició o cambió): Correo → Configurar el correo de nuevo</translation>
     </message>
+    <message id="autopanel.notice.mail.smallHost">
+        <source>this host has %1 MiB of memory, and the mail server needs at least %2 MiB. A server with 2 GB is advised</source>
+        <translation>este servidor tiene %1 MiB de memoria, y el servidor de correo necesita al menos %2 MiB. Se recomienda un servidor con 2 GB</translation>
+    </message>
     <message id="autopanel.notice.mail.syncing">
         <source>the DNS, DKIM and certificate pass has started</source>
         <translation>comenzó la pasada de DNS, DKIM y certificado</translation>

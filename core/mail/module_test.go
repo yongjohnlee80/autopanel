@@ -501,6 +501,7 @@ type fakeHost struct {
 	smtpErr       error // what a connection out to port 25 meets
 	smtpTries     int
 	memory        int64             // the host's; 0: 4 GiB
+	memoryErr     error             // what Memory fails with, when set
 	startErr      error             // what PutStartFile answers, when set
 	start         map[string]string // the files a server starts with, by their path
 }
@@ -516,10 +517,10 @@ func (h *fakeHost) DropCopy(context.Context) error                    { return n
 func (h *fakeHost) Settled(context.Context) error                     { return nil }
 func (h *fakeHost) SwapData(context.Context) error                    { return nil }
 func (h *fakeHost) Memory(context.Context) (int64, error) {
-	if h.memory == 0 {
+	if h.memory == 0 && h.memoryErr == nil {
 		return 4 << 30, nil
 	}
-	return h.memory, nil
+	return h.memory, h.memoryErr
 }
 func (h *fakeHost) StartFile(_ context.Context, dir, path string) ([]byte, error) {
 	h.mu.Lock()

@@ -731,14 +731,22 @@ func (h *host) askMailSetup() error {
 			}
 			h.busy = true
 			var out mail.Setup
+			has := "—" // the host's memory, in MiB, where it is too little
 			h.background(func(ctx context.Context) (err error) {
 				out, err = h.client.MailSetup(ctx, host, domain)
+				if errors.Is(err, mail.ErrSmallHost) { // the refusal's figure is in the daemon's English
+					if m, merr := h.client.Metrics(ctx); merr == nil {
+						has = strconv.FormatUint(m.Host.MemTotal>>20, 10)
+					}
+				}
 				return err
 			}, func(err error) {
 				h.busy = false
 				switch {
 				case errors.Is(err, mail.ErrNotRegistered):
 					h.promptRefused(h.trf("autopanel.notice.mail.notRegistered", domain))
+				case errors.Is(err, mail.ErrSmallHost):
+					h.promptRefused(h.trf("autopanel.notice.mail.smallHost", has, strconv.Itoa(mail.SmallHost>>20)))
 				case errors.Is(err, mail.ErrSetUp):
 					h.promptDone()
 					h.say(h.tr("autopanel.notice.mail.setUp"))

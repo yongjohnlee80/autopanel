@@ -2331,6 +2331,10 @@
         <source>the setup was not kept (AutoPanel restarted, or it changed): Mail → Set up mail again</source>
         <translation>設定は保持されていません（AutoPanel が再起動したか、変更されました）。メール → メールを設定 をやり直してください</translation>
     </message>
+    <message id="autopanel.notice.mail.smallHost">
+        <source>this host has %1 MiB of memory, and the mail server needs at least %2 MiB. A server with 2 GB is advised</source>
+        <translation>このホストのメモリは %1 MiB で、メールサーバーには少なくとも %2 MiB が必要です。2 GB のサーバーを推奨します</translation>
+    </message>
     <message id="autopanel.notice.mail.syncing">
         <source>the DNS, DKIM and certificate pass has started</source>
         <translation>DNS・DKIM・証明書の同期を開始しました</translation>

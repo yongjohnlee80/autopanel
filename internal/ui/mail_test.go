@@ -40,6 +40,7 @@ type fakeMail struct {
 	joinSeq  int             // the next join's id
 	joinsErr error           // or its refusal: a role that may not read users' names
 	accErr   error           // what mail.account.list fails with: the mail server down
+	small    bool            // the host has too little memory for mail
 }
 
 // appSecret is the secret the fake daemon answers for its n-th app password.
@@ -55,6 +56,9 @@ func (f *fakeClient) MailSetup(_ context.Context, host, domain string) (mail.Set
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.mail.setups = append(f.mail.setups, host+" "+domain)
+	if f.mail.small {
+		return mail.Setup{}, fmt.Errorf("%w (the daemon's words)", mail.ErrSmallHost)
+	}
 	if domain != "example.com" && domain != "example.net" {
 		return mail.Setup{}, mail.ErrNotRegistered
 	}
@@ -989,4 +993,34 @@ func TestRepairAccess(t *testing.T) {
 		return slices.Contains(f.mail.asks, "repair the-review")
 	})
 	s.WaitForText(t, "1 older key")
+}
+
+// TestASmallHostIsRefusedInTheUsersLanguage: the refusal is the panel's own
+// sentence, with what the host has and what mail needs.
+func TestASmallHostIsRefusedInTheUsersLanguage(t *testing.T) {
+	f := newFakeClient()
+	f.mail.small = true
+	h, s := startHost(t, f)
+	s.WaitForText(t, "CA LE staging")
+	run(t, h, h.mailSetup)
+	s.WaitForText(t, "Set up mail: the mail host")
+	s.Keys(t, enter)
+	s.WaitForText(t, "Set up mail: the first domain")
+	s.Keys(t, enter)
+	s.WaitForText(t, "this host has 2048 MiB of memory") // as the fake's metrics say
+	s.WaitForText(t, "at least 1792 MiB")
+	run(t, h, func() error { return h.setLanguage("ko_KR") })
+	s.Keys(t, enter)
+	s.WaitForText(t, "2048 MiB이고")
+	if strings.Contains(s.String(), "the daemon's words") {
+		t.Errorf("the daemon's English is shown:\n%s", s)
+	}
+
+	// Nothing says how much there is: the refusal still stands.
+	run(t, h, func() error { return h.setLanguage("en") })
+	f.mu.Lock()
+	f.metricsErr = errors.New("gone")
+	f.mu.Unlock()
+	s.Keys(t, enter)
+	s.WaitForText(t, "this host has — MiB")
 }

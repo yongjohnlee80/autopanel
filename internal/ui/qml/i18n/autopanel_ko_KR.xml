@@ -2331,6 +2331,10 @@
         <source>the setup was not kept (AutoPanel restarted, or it changed): Mail → Set up mail again</source>
         <translation>설정이 유지되지 않았습니다(AutoPanel이 다시 시작되었거나 바뀌었습니다). 메일 → 메일 설정을 다시 하세요</translation>
     </message>
+    <message id="autopanel.notice.mail.smallHost">
+        <source>this host has %1 MiB of memory, and the mail server needs at least %2 MiB. A server with 2 GB is advised</source>
+        <translation>이 호스트의 메모리는 %1 MiB이고, 메일 서버에는 최소 %2 MiB가 필요합니다. 2GB 서버를 권장합니다</translation>
+    </message>
     <message id="autopanel.notice.mail.syncing">
         <source>the DNS, DKIM and certificate pass has started</source>
         <translation>DNS, DKIM, 인증서 동기화를 시작했습니다</translation>

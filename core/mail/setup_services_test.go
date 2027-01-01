@@ -337,7 +337,11 @@ func TestNewMailIsRefusedOnASmallHost(t *testing.T) {
 	if m.setupOpen.Load() || h.definition != nil {
 		t.Fatalf("the refusal left something: open %v, a definition of %d bytes", m.setupOpen.Load(), len(h.definition))
 	}
-	h.memory = SmallHost
+	h.memory, h.memoryErr = 0, errors.New("no meminfo")
+	if _, err := m.setup(ctx, ask); err != nil {
+		t.Fatalf("a host whose memory cannot be read: %v; want its review", err)
+	}
+	h.memory, h.memoryErr = SmallHost, nil
 	out, err := m.setup(ctx, ask)
 	if err != nil {
 		t.Fatalf("a host of 1.75 GiB: %v", err)
