@@ -407,6 +407,17 @@ func (u uiClient) Prefs(ctx context.Context) (ui.Prefs, error) {
 	return p, u.call(ctx, "sys.prefs.get", nil, &p)
 }
 
+func (u uiClient) News(ctx context.Context) (held bool, items []ui.NewsItem, err error) {
+	var n News
+	if err := u.call(ctx, "sys.news", nil, &n); err != nil {
+		return false, nil, err
+	}
+	for _, it := range n.Items {
+		items = append(items, ui.NewsItem(it))
+	}
+	return n.Held, items, nil
+}
+
 func (u uiClient) SetPrefs(ctx context.Context, p ui.Prefs) error {
 	return u.call(ctx, "sys.prefs.set", Prefs{Theme: p.Theme, Language: p.Language}, nil)
 }

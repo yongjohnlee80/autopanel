@@ -381,6 +381,9 @@ type Client interface {
 	// The panel's preferences, kept by the daemon.
 	Prefs(ctx context.Context) (Prefs, error)
 	SetPrefs(ctx context.Context, p Prefs) error
+	// News is what the newest release's notice says, newest first; held is
+	// false when the daemon never had one.
+	News(ctx context.Context) (held bool, items []NewsItem, err error)
 }
 
 // Run shows the TUI until the user quits or ctx ends. version is the panel's

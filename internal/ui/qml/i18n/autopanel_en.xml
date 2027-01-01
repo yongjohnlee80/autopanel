@@ -4771,6 +4771,18 @@
         <source>Ne&amp;wsletter</source>
         <translation>Ne&amp;wsletter</translation>
     </message>
+    <message id="autopanel.note.news.failed">
+        <source>The news could not be read.</source>
+        <translation>The news could not be read.</translation>
+    </message>
+    <message id="autopanel.note.news.held">
+        <source>From the newest release's notice.</source>
+        <translation>From the newest release's notice.</translation>
+    </message>
+    <message id="autopanel.note.news.none">
+        <source>The newest release's notice has no news.</source>
+        <translation>The newest release's notice has no news.</translation>
+    </message>
     <message id="autopanel.note.news.samples">
         <source>Samples: no news is read yet.</source>
         <translation>Samples: no news is read yet.</translation>

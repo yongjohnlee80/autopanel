@@ -4771,6 +4771,18 @@
         <source>Ne&amp;wsletter</source>
         <translation>ニュースレター(&amp;W)</translation>
     </message>
+    <message id="autopanel.note.news.failed">
+        <source>The news could not be read.</source>
+        <translation>ニュースを読み取れませんでした。</translation>
+    </message>
+    <message id="autopanel.note.news.held">
+        <source>From the newest release's notice.</source>
+        <translation>最新リリースのお知らせより。</translation>
+    </message>
+    <message id="autopanel.note.news.none">
+        <source>The newest release's notice has no news.</source>
+        <translation>最新リリースのお知らせにニュースはありません。</translation>
+    </message>
     <message id="autopanel.note.news.samples">
         <source>Samples: no news is read yet.</source>
         <translation>サンプルです。ニュースはまだ取得しません。</translation>

@@ -69,6 +69,9 @@ type sysModule struct {
 	certRows func(ctx context.Context) []CertRow
 	// mailFindings are mail's own host checks; nil in a test without mail.
 	mailFindings func(ctx context.Context) []mail.Finding
+	// updates knows the newest release; nil where no verb runs (the list of
+	// contracts).
+	updates *updates
 	// sampler answers each metrics read with the host's rates since the read
 	// before it, whoever made that one.
 	sampler *sysinfo.Sampler
@@ -94,13 +97,14 @@ func (m *sysModule) Errors() []module.PublicError {
 		{Err: sysinfo.ErrUnsupported, Code: -32181, Name: "sys.unsupported", Message: "this host has no source for it"},
 		{Err: errNoGateControl, Code: -32182, Name: "sys.no_gate_control", Message: "this core does not run the gate's unit; start and stop the gate by hand"},
 		{Err: errGateControl, Code: -32183, Name: "sys.gate_control_failed", Message: "the gate's unit did not do it; the core's log says why"},
+		{Err: errUpdateOff, Code: -32293, Name: "sys.update_off", Message: "the check for a newer release is off; turn it on first"},
 	}
 }
 
 func (m *sysModule) Verbs() []module.Verb {
 	return append([]module.Verb{module.Handle(module.Contract{Verb: "sys.status", Public: true, Discloses: module.Plain, Since: 1,
 		Result: "{version, https, http, store, ca, challenge, routes, uptime}",
-		Doc:    "The running AutoPanel: its listeners, store, certificate issuer and route count."}, m.status)}, append(m.monitorVerbs(), m.checkVerbs()...)...)
+		Doc:    "The running AutoPanel: its listeners, store, certificate issuer and route count."}, m.status)}, append(append(m.monitorVerbs(), m.checkVerbs()...), m.updateVerbs()...)...)
 }
 
 func (m *sysModule) status(context.Context, struct{}) (Status, error) {

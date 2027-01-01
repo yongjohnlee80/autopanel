@@ -4771,6 +4771,18 @@
         <source>Ne&amp;wsletter</source>
         <translation>通讯(&amp;W)</translation>
     </message>
+    <message id="autopanel.note.news.failed">
+        <source>The news could not be read.</source>
+        <translation>无法读取消息。</translation>
+    </message>
+    <message id="autopanel.note.news.held">
+        <source>From the newest release's notice.</source>
+        <translation>来自最新版本的通知。</translation>
+    </message>
+    <message id="autopanel.note.news.none">
+        <source>The newest release's notice has no news.</source>
+        <translation>最新版本的通知中没有消息。</translation>
+    </message>
     <message id="autopanel.note.news.samples">
         <source>Samples: no news is read yet.</source>
         <translation>以下为示例：尚未读取任何消息。</translation>

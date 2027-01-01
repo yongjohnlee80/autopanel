@@ -28,7 +28,7 @@ import (
 //	Ports         sys.ports: the listening sockets
 //	Activity      sys.audit.list: the newest audit entries
 //	Mail          mail.status and mail.queue: its state, what waits to leave, the records not ok
-//	Newsletter    nothing: the samples compiled into the panel (newsletter.go)
+//	Newsletter    sys.news, every ten minutes (newsletter.go)
 //
 // A read that fails shows in its widget, in one line, and the widget keeps
 // what it last showed: a dialog would stop the screen every few seconds. Each
@@ -64,6 +64,10 @@ type widgets struct {
 	certErr    error
 	portsErr   error
 	auditErr   error
+	news       []NewsItem
+	newsHeld   bool // the daemon has a notice: news is what it says
+	newsErr    error
+	newsReadAt time.Time
 }
 
 func newWidgets() widgets {
@@ -548,6 +552,7 @@ func (h *host) poll() {
 	wantLogins := h.panelShown("logins")
 	wantCerts := h.panelShown("certList")
 	wantMail := h.shown("mailWidget") && time.Since(h.wid.mailReadAt) >= h.mailEvery
+	wantNews := h.shown("newsWidget") && time.Since(h.wid.newsReadAt) >= newsEvery
 	// The Mail widget hidden and not yet offered: whether mail is set up now,
 	// from here or by anyone else. Its queue is read only while it is shown.
 	wantMailState := !wantMail && !h.mailWidgetByHand && !h.mailWidgetOffered && time.Since(h.mailAskedAt) >= h.mailEvery
@@ -567,6 +572,9 @@ func (h *host) poll() {
 		mailQueued                                        mail.QueueView
 		mailAllowed                                       bool
 		mailErr                                           error
+		news                                              []NewsItem
+		newsHeld                                          bool
+		newsErr                                           error
 	)
 	h.polling, h.pollAgain = true, false
 	h.background(func(ctx context.Context) error {
@@ -595,6 +603,9 @@ func (h *host) poll() {
 				mailQueued, mailAllowed, mailErr = h.client.MailQueue(ctx)
 			}
 		}
+		if wantNews {
+			newsHeld, news, newsErr = h.client.News(ctx)
+		}
 		if wantMailState {
 			mailState, mailStateErr = h.client.MailStatus(ctx)
 		}
@@ -621,6 +632,13 @@ func (h *host) poll() {
 				h.setStacks(views)
 			}
 			h.renderStackSummary()
+		}
+		if wantNews {
+			h.wid.newsErr, h.wid.newsReadAt = newsErr, now
+			if newsErr == nil {
+				h.wid.newsHeld, h.wid.news = newsHeld, news
+			}
+			h.renderNews()
 		}
 		if wantPorts {
 			h.wid.portsErr = portsErr

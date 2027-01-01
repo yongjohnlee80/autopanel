@@ -369,6 +369,9 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	sys := &sysModule{cfg: cfg, sampler: sysinfo.NewSampler(), table: table, engine: st.Engine(), started: time.Now(), challenge: sw.Challenge, ca: sw.CA,
 		st: st, log: log, counts: counts, listeners: readListeners, sshLogins: readSSHLogins, firewall: fwm.Read, gate: gc, serviceUsers: svcs.Users,
 		moreChecks: ownerChecks(mailOn, st.Services(), st.Forwards(), st), certRows: sw.rows, mailFindings: mailMod.Findings}
+	if sys.updates, err = newUpdates(ctx, st, log); err != nil {
+		return err
+	}
 	am, err := auth.New(st.Users(), st, st, vault, func(ctx context.Context) {
 		if err := sw.rebuild(ctx); err != nil {
 			log.Error("certificates after unlock", "err", err)
@@ -520,6 +523,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	run("drive pass", func(ctx context.Context) error {
 		return tidyDrives(ctx, tidied{drives, driveKeeper.turned}, driveTidyEvery, log)
 	})
+	run("updates", func(ctx context.Context) error { sys.updates.Run(ctx); return nil })
 	if os.Getuid() == 0 { // mail runs a stack and loads a kernel rule: root's work
 		run("mail", mailMod.Run)
 	}
