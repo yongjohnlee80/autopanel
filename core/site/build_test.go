@@ -40,6 +40,7 @@ type pipe struct {
 	downs     []string
 	held      map[int64]heldFiles // what PublishHeld was last given, by node
 	kept      map[int64]int64     // what SweepHeld was last told to keep
+	noTheme   error               // what Theme answers, if anything
 }
 
 type heldFiles struct {
@@ -83,7 +84,7 @@ func (p *pipe) Theme(_ site.Job, name string, data []byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.inputs["theme/"+name] = string(data)
-	return nil
+	return p.noTheme
 }
 
 func (p *pipe) Run(_ context.Context, j site.Job) (string, error) {

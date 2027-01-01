@@ -217,3 +217,23 @@ func TestWhatIsNoTheme(t *testing.T) {
 		t.Errorf("the themes after it: %+v, %v", list, err)
 	}
 }
+
+// TestAThemesFailureNamesNoFolderOfTheHost: a build's error is read by whoever may
+// read the site.
+func TestAThemesFailureNamesNoFolderOfTheHost(t *testing.T) {
+	f := buildSetup(t)
+	if _, err := f.theme(t, "mine", "one"); err != nil {
+		t.Fatal(err)
+	}
+	f.put(t, "hello", "public", "# Hello")
+	if err := f.configure(t, "blog.example.com", "title: Notes\ntheme: mine\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.pipe.noTheme = errors.New("open /var/lib/panel/site/work: no space left on device")
+	if err := f.b.BuildOnce(f.ctx, f.blog.ID); err == nil {
+		t.Fatal("the build passed")
+	}
+	if s := f.status(t); s.State != site.BuildFailed || !strings.Contains(s.Error, "the theme's ") || strings.Contains(s.Error, "/var/lib") {
+		t.Fatalf("the status: %+v", s)
+	}
+}

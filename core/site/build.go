@@ -586,7 +586,9 @@ func (b *Builds) writeTheme(ctx context.Context, job Job, snap Snapshot) error {
 	}
 	for _, f := range files {
 		if err := b.pipe.Theme(job, f.Path, f.Data); err != nil {
-			return err
+			// a build's error is read by whoever may read the site, and this one names the host's folders
+			b.log.Error("site: a theme's file", "site", snap.Site.Host, "theme", snap.Theme, "file", f.Path, "err", err)
+			return fmt.Errorf("the theme's %s could not be put in the build's folder; the core's log has the reason", f.Path)
 		}
 	}
 	return nil

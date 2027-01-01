@@ -60,7 +60,7 @@ func (t *themeReader) folder(d *os.File, at string) error {
 		for _, e := range entries {
 			name := path.Join(at, e.Name())
 			switch {
-			case name == "README.md":
+			case name == "README.md" && e.Type().IsRegular():
 			case at == "" && e.IsDir():
 				if err := coresite.ThemeFolder(name); err != nil {
 					return err

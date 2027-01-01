@@ -222,8 +222,8 @@ of its own. It is kept in the store, whole, and any site of the host may name it
   the configuration is set, and the site's use of it is a row of its own, which a removal meets: a theme
   in use is not removed, and the refusal names the sites. Whoever sets, puts or removes takes the
   theme's row first, so of two at once the second sees what the first did.
-- **Going back to an AutoPanel without themes** gives such a site the kit's journal, and leaves the rest
-  of its configuration.
+- **Going back to an AutoPanel without themes** gives such a site the kit's journal and a build of its
+  pages, and leaves the rest of its configuration.
 
 **In the code:** `core/site/theme.go`, `store/themes.go`, `host/site/theme.go` (the folder, read);
 `TestAThemeFromItsFolderToAPage`, `TestASettingMeetsAThemesChange`.

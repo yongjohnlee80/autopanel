@@ -677,12 +677,16 @@ func checkThemes(t *testing.T, ctx context.Context, db dao.DataConn) {
 	}
 	must("DELETE FROM site WHERE host = 'gone.example.com'")
 	count("site_theme_use", 1)
+	must("UPDATE site SET build = 3, live_build = 3, build_state = 'live' WHERE host IN ('one.example.com', 'two.example.com')")
 	if name, err := deployments.Runner().Revert(ctx, db, 18); err != nil {
 		t.Fatalf("reverting 000018 = %q, %v", name, err)
 	}
 	if err := exec("SELECT name FROM site_theme"); err == nil {
 		t.Fatal("site_theme outlived its revert")
 	}
+	// The pages that are live are the theme's: the earlier core owes that site a build, and no other.
+	count("site WHERE host = 'one.example.com' AND build = 4 AND live_build = 3 AND build_state = 'waiting'", 1)
+	count("site WHERE host = 'two.example.com' AND build = 3 AND live_build = 3 AND build_state = 'live'", 1)
 	for host, want := range map[string]string{"one": "journal", "two": "docs"} {
 		rows, err := db.QueryContext(ctx, "SELECT config FROM site WHERE host = '"+host+".example.com'")
 		if err != nil {

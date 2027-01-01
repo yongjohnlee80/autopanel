@@ -888,6 +888,10 @@ func (ss sites) StartBuild(ctx context.Context, id int64) (snap site.Snapshot, e
 				return err
 			}
 		}
+		if err := trows.Err(); err != nil {
+			_ = trows.Close()
+			return err
+		}
 		if err := trows.Close(); err != nil {
 			return err
 		}
@@ -930,13 +934,18 @@ func (ss sites) StartBuild(ctx context.Context, id int64) (snap site.Snapshot, e
 // FinishBuild records build n's end. A build that went live is served from
 // now on, unless a later one already is; the site is up again. A failed one
 // leaves what was served, or leaves the site down if it was. Either way the
-// state is waiting when a newer build is owed.
+// state is waiting when a newer build is owed: the site's row is taken before it
+// is read, so that one asked for meanwhile is seen here or asked for after this.
 func (ss sites) FinishBuild(ctx context.Context, id, n int64, failure string, at int64) (out site.Site, err error) {
 	if len(failure) > 4000 {
 		failure = failure[len(failure)-4000:]
 	}
 	err = ss.s.tx(ctx, func(tx dao.TxConn) error {
-		v, err := ss.oneSite(ctx, tx, "SELECT "+siteCols+" FROM site WHERE id = ?", id)
+		q := "SELECT " + siteCols + " FROM site WHERE id = ?"
+		if ss.s.Engine() == dao.DialectPostgres {
+			q += " FOR UPDATE"
+		}
+		v, err := ss.oneSite(ctx, tx, q, id)
 		if err != nil {
 			return err
 		}

@@ -150,3 +150,48 @@ func TestASettingMeetsAThemesChange(t *testing.T) {
 		}
 	})
 }
+
+// TestABuildThatFailsLeavesTheNextOneOwed: a theme is put again as an older build
+// ends in failure. The newer build is still owed, which a core that starts anew
+// knows by the store alone. PostgreSQL only: SQLite has one writer.
+func TestABuildThatFailsLeavesTheNextOneOwed(t *testing.T) {
+	s, ok := engines(t)[dao.DialectPostgres]
+	if !ok {
+		t.Skip("PostgreSQL only: set AUTOPANEL_TEST_POSTGRES_DSN")
+	}
+	ctx, ss := context.Background(), s.Sites()
+	v, err := ss.AddSite(ctx, site.Site{Host: "fails.example.com", CreatedAt: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := ss.AskBuild(ctx, v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ss.StartBuild(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	asking, err := s.conn.Begin(ctx) // as PutTheme asks, before its commit
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = asking.Rollback() }() // a failure here leaves nobody waiting
+	if _, err := asking.ExecContext(ctx, askBuild+" WHERE id = $1", v.ID); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() {
+		_, err := ss.FinishBuild(ctx, v.ID, n, "the theme does not build", 2)
+		ended <- err
+	}()
+	waitsForALock(t, s, "SELECT id, host, content_host")
+	if err := asking.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	if owed, err := ss.Owed(ctx); err != nil || len(owed) != 1 || owed[0].Build != n+1 || owed[0].BuildState != site.BuildWaiting {
+		t.Fatalf("owed: %+v, %v", owed, err)
+	}
+}

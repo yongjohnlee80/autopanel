@@ -151,10 +151,14 @@ func (w Work) Theme() (string, error) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return "", nil
-	case err != nil:
-		return "", err
+	case err != nil: // without the path: a site's readers read a build's error
+		var at *fs.PathError
+		if errors.As(err, &at) {
+			err = at.Err
+		}
+		return "", fmt.Errorf("site: the folder of the build's theme: %w", err)
 	case !info.IsDir():
-		return "", fmt.Errorf("site: %s is not a directory", w.themeDir())
+		return "", errors.New("site: the folder of the build's theme is none")
 	}
 	return w.themeDir(), nil
 }

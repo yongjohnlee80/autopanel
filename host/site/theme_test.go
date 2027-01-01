@@ -57,11 +57,14 @@ func TestAThemesFolderHoldsPlainFilesAlone(t *testing.T) {
 		"a link to a file in it":    func(dir string) error { return os.Symlink("a.css", filepath.Join(dir, "styles/b.css")) },
 		"a link to a folder":        func(dir string) error { return os.Symlink(filepath.Dir(outside), filepath.Join(dir, "components")) },
 		"a README that is a folder": func(dir string) error { return os.Mkdir(filepath.Join(dir, "styles/README.md"), 0o755) },
-		"a pipe":                    func(dir string) error { return unix.Mkfifo(filepath.Join(dir, "styles/b.css"), 0o644) },
-		"a folder of another name":  func(dir string) error { return os.Mkdir(filepath.Join(dir, "pages"), 0o755) },
-		"a folder in a folder":      func(dir string) error { return os.Mkdir(filepath.Join(dir, "styles/deep.css"), 0o755) },
-		"a file at its root":        func(dir string) error { return os.WriteFile(filepath.Join(dir, "x.css"), nil, 0o644) },
-		"a hidden folder":           func(dir string) error { return os.Mkdir(filepath.Join(dir, ".git"), 0o755) },
+		"a README that is a link": func(dir string) error {
+			return errors.Join(os.Remove(filepath.Join(dir, "README.md")), os.Symlink("layouts/Home.astro", filepath.Join(dir, "README.md")))
+		},
+		"a pipe":                   func(dir string) error { return unix.Mkfifo(filepath.Join(dir, "styles/b.css"), 0o644) },
+		"a folder of another name": func(dir string) error { return os.Mkdir(filepath.Join(dir, "pages"), 0o755) },
+		"a folder in a folder":     func(dir string) error { return os.Mkdir(filepath.Join(dir, "styles/deep.css"), 0o755) },
+		"a file at its root":       func(dir string) error { return os.WriteFile(filepath.Join(dir, "x.css"), nil, 0o644) },
+		"a hidden folder":          func(dir string) error { return os.Mkdir(filepath.Join(dir, ".git"), 0o755) },
 		"a file that is too large": func(dir string) error {
 			return os.Truncate(filepath.Join(dir, "assets/a.png"), coresite.MaxThemeFile+1)
 		},
