@@ -17,7 +17,7 @@ and its reason change together or not at all.
 | the gate | 464 MiB, slowed at 420 | 180 MiB | arithmetic, below |
 | the sites' serving process | 24 MiB, slowed at 20 | 12 MiB | not measured under a load yet |
 | the drive's process | 192 MiB | 160 MiB | measured with every place taken |
-| the mail page's process | 64 MiB | 40 MiB | measured with twelve of the worst messages opened at once |
+| the mail page's process | 64 MiB | 40 MiB | measured with the largest messages opened twelve at a time, drafts saved, and every transfer's place taken by a slow one: 45 MiB |
 | the tunnel agent, on its own machine | 64 MiB | 48 MiB | not measured under a load yet |
 | a try of a bucket | 128 MiB | 96 MiB | not measured yet |
 | a site's build | 768 MiB, its container 512 MB | | the container's limit |

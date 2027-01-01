@@ -4131,6 +4131,10 @@
         <source>The mail server's update is not at its end, and mail is stopped</source>
         <translation>メールサーバーの更新が完了しておらず、メールは停止しています</translation>
     </message>
+    <message id="autopanel.value.check.memoryKilled">
+        <source>Ended by the system for using too much memory in the last day: %1</source>
+        <translation>過去 24 時間にメモリ不足でシステムに終了されました: %1</translation>
+    </message>
     <message id="autopanel.notice.check.mailRecoveryActive">
         <source>A repair stopped half way and left it. Mail › Server › Repair access takes it away first.</source>
         <translation>修復が途中で止まり、これが残りました。メール › サーバー › アクセスを修復 で最初に取り除きます。</translation>
@@ -4142,6 +4146,10 @@
     <message id="autopanel.notice.check.mailUpdateStuck">
         <source>AutoPanel tries again every 20 seconds. The detail says what stops it; mail's data is whole, in the folder it is used from or in the one beside it.</source>
         <translation>AutoPanel は 20 秒ごとに再試行します。原因は詳細に表示されます。メールのデータは、使用中のフォルダーかその隣のフォルダーに完全な形で残っています。</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryKilled">
+        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, take in less mail at once.</source>
+        <translation>自動で再起動しますが、処理中の内容は失われます。何度も起きる場合、サービスはほとんど停止しています。ご自身のスタックなら mem_limit を上げるか、サーバーのメモリを増やしてください。メールサーバーの上限は AutoPanel が決めています。メールサーバーの場合は、一度に取り込むメールを減らしてください。</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
