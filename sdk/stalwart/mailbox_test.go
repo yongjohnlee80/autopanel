@@ -505,8 +505,8 @@ func TestAStalwartMailboxIsWritten(t *testing.T) {
 		len(m.From) != 1 || m.From[0].Address != "ana"+at || len(m.Bcc) != 1 {
 		t.Fatalf("the draft: %+v, %v", m, err)
 	}
-	if filed, err := ana.Send(ctx, second); err != nil || !filed {
-		t.Fatalf("sending: filed %v, %v", filed, err)
+	if o, err := ana.Send(ctx, second); err != nil || !o.Sent || !o.Filed || len(o.Missed) != 0 {
+		t.Fatalf("sending: %+v, %v", o, err)
 	}
 	if _, err := ana.Send(ctx, second); !errors.Is(err, provider.ErrNotADraft) {
 		t.Errorf("sending it again: %v; want ErrNotADraft", err)
@@ -670,10 +670,10 @@ func TestASentMessageIsADraftNoMore(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"methodResponses": append([]any{[]any{method, answer, "c"}}, then...)})
 		}))
-		filed, err := (Product{}).Mailbox(ts.URL, "acc", "ana@example.net", "s").Send(context.Background(), "d")
+		o, err := (Product{}).Mailbox(ts.URL, "acc", "ana@example.net", "s").Send(context.Background(), "d")
 		ts.Close()
-		if err != nil || filed != c.filed || asked != c.markAsked {
-			t.Errorf("%s: filed %v, the mark asked %v, %v; want %v, %v", name, filed, asked, err, c.filed, c.markAsked)
+		if err != nil || !o.Sent || o.Filed != c.filed || asked != c.markAsked {
+			t.Errorf("%s: %+v, the mark asked %v, %v; want filed %v, %v", name, o, asked, err, c.filed, c.markAsked)
 		}
 	}
 }

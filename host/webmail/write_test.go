@@ -17,14 +17,14 @@ import (
 // mailbox as it was asked.
 func TestADraftIsCheckedBeforeItIsWritten(t *testing.T) {
 	b := newBench(t, DefaultLimits())
-	resp, body := b.do("POST", "draft", "ana", `{"answers":"m1","to":[{"name":"Ben, B","address":"ben@example.org"}],"bcc":[{"address":"eve@example.org"}],"subject":"Grüße","text":"a\nb",
-"files":[{"upload":"u1","name":"a.pdf"},{"message":"m1","file":2}]}`)
+	resp, body := b.do("POST", "draft", "ana", `{"answers":"m1","to":[{"name":"Ben\u202E, B","address":"ben@example.org"}],"bcc":[{"address":"eve@example.org"}],"subject":"Grüße","text":"a\nb",
+"files":[{"upload":"u1","name":"a\u202E.pdf"},{"message":"m1","file":2},{"message":"m2","whole":true,"name":"Hello.eml"}]}`)
 	if resp.StatusCode != 200 || !strings.Contains(body, `"id":"d1"`) || len(b.box.drafts) != 1 {
 		t.Fatalf("a draft: %d %s", resp.StatusCode, body)
 	}
 	d := b.box.drafts[0]
 	if d.Answers != "m1" || len(d.To) != 1 || d.To[0] != (provider.Person{Name: "Ben, B", Address: "ben@example.org"}) || len(d.Cc) != 0 || len(d.Bcc) != 1 || d.Subject != "Grüße" || d.Text != "a\nb" ||
-		len(d.Files) != 2 || d.Files[0].Upload != "u1" || d.Files[0].Name != "a.pdf" || d.Files[1].Message != "m1" || d.Files[1].N != 2 {
+		len(d.Files) != 3 || d.Files[2].Message != "m2" || !d.Files[2].Whole || d.Files[2].Name != "Hello.eml" || d.Files[1].Whole || d.Files[0].Upload != "u1" || d.Files[0].Name != "a.pdf" || d.Files[1].Message != "m1" || d.Files[1].N != 2 {
 		t.Errorf("it came as %+v", d)
 	}
 	if resp, _ := b.do("POST", "draft", "ana", `{"text":"`+strings.Repeat("a", provider.MaxDraftText)+`"}`); resp.StatusCode != 200 {
@@ -48,6 +48,9 @@ func TestADraftIsCheckedBeforeItIsWritten(t *testing.T) {
 		"too many":                {`{"to":[` + many + `]}`, 422, "mail.too_many"},
 		"a file of two places":    {`{"files":[{"upload":"u","message":"m1"}]}`, 400, "mail.bad_request"},
 		"a file of none":          {`{"files":[{"name":"x"}]}`, 400, "mail.bad_request"},
+		"an upload, whole":        {`{"files":[{"upload":"u","whole":true}]}`, 400, "mail.bad_request"},
+		"the second whole one":    {`{"files":[{"message":"m1","whole":true,"file":1}]}`, 400, "mail.bad_request"},
+		"a mark in an address":    {`{"to":[{"address":"a\u202Eb@example.org"}]}`, 422, "mail.bad_address"},
 		"a file name of lines":    {`{"files":[{"upload":"u","name":"a\nb"}]}`, 400, "mail.bad_request"},
 	} {
 		if resp, body := b.do("POST", "draft", "ana", c.ask); resp.StatusCode != c.code || errorName(body) != c.name {
@@ -168,5 +171,41 @@ func TestAnUploadIsATransfer(t *testing.T) {
 	b.srv.take(who)
 	if resp, body := b.do("POST", "upload", "ana", "x"); resp.StatusCode != 503 || errorName(body) != "mail.busy" {
 		t.Errorf("no place: %d %s", resp.StatusCode, body)
+	}
+}
+
+// TestWhyNothingWasKeptOrSent: a full mailbox and one that may not send are
+// errors of their own, and a send that was refused is not counted.
+func TestWhyNothingWasKeptOrSent(t *testing.T) {
+	b := newBench(t, DefaultLimits())
+	for err, want := range map[error][2]any{provider.ErrFull: {507, "mail.full"}, provider.ErrMayNotSend: {403, "mail.may_not_send"}} {
+		b.box.err = err
+		if resp, body := b.do("POST", "send", "ana", `{"id":"d1"}`); resp.StatusCode != want[0] || errorName(body) != want[1] {
+			t.Errorf("%v: %d %s", err, resp.StatusCode, body)
+		}
+	}
+	if n := len(b.srv.sent["ana@example.net"]); n != 0 {
+		t.Errorf("%d were counted as sent", n)
+	}
+}
+
+// TestASendSaysWhomItMissed: one that went to nobody is an answer and no
+// error, for the page has to say to whom. It counts as one of the hour all the
+// same: else a member could ask without end which mailboxes there are.
+func TestASendSaysWhomItMissed(t *testing.T) {
+	b := newBench(t, DefaultLimits())
+	for _, c := range []struct {
+		of      provider.Outcome
+		want    string
+		counted int
+	}{
+		{provider.Outcome{Draft: true, Missed: []provider.Missed{{Address: "a@example.org", Later: true}}}, `{"sent":false,"draft":true,"filed":false,"missed":[{"address":"a@example.org","later":true}]}`, 1},
+		{provider.Outcome{Sent: true, Filed: true}, `{"sent":true,"draft":false,"filed":true,"missed":[]}`, 2},
+	} {
+		b.box.outcome = &c.of
+		resp, body := b.do("POST", "send", "ana", `{"id":"d1"}`)
+		if n := len(b.srv.sent["ana@example.net"]); resp.StatusCode != 200 || strings.TrimSpace(body) != c.want || n != c.counted {
+			t.Errorf("%+v: %d %s, %d counted; want %s, %d", c.of, resp.StatusCode, body, n, c.want, c.counted)
+		}
 	}
 }

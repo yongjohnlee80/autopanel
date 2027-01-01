@@ -216,7 +216,7 @@ var webmailAllows = []string{"authenticate",
 	"jmapMailboxGet", "jmapEmailQuery", "jmapEmailGet", // read
 	"jmapEmailCreate", "jmapEmailUpdate", "jmapEmailDestroy", // drafts, move, mark, delete
 	"jmapBlobUpload", "jmapBlobGet", // attachments
-	"jmapIdentityGet", "jmapEmailSubmissionCreate", "emailSend"} // send
+	"jmapIdentityGet", "jmapEmailSubmissionCreate", "jmapEmailSubmissionGet", "emailSend"} // send
 
 func (s server) AddScopedAppPassword(ctx context.Context, accountID, name string, scope provider.Scope, expires time.Time, room int) (provider.AppPassword, string, error) {
 	if err := scope.Valid(); err != nil {
