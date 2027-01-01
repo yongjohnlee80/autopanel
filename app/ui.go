@@ -407,6 +407,24 @@ func (u uiClient) Prefs(ctx context.Context) (ui.Prefs, error) {
 	return p, u.call(ctx, "sys.prefs.get", nil, &p)
 }
 
+func (u uiClient) update(ctx context.Context, verb string, param any) (ui.UpdateInfo, error) {
+	var up Update
+	err := u.call(ctx, verb, param, &up)
+	return ui.UpdateInfo(up), err
+}
+
+func (u uiClient) UpdateInfo(ctx context.Context) (ui.UpdateInfo, error) {
+	return u.update(ctx, "sys.update.get", nil)
+}
+
+func (u uiClient) UpdateCheck(ctx context.Context) (ui.UpdateInfo, error) {
+	return u.update(ctx, "sys.update.check", nil)
+}
+
+func (u uiClient) UpdateSet(ctx context.Context, check bool) (ui.UpdateInfo, error) {
+	return u.update(ctx, "sys.update.set", UpdateSet{Check: check})
+}
+
 func (u uiClient) News(ctx context.Context) (held bool, items []ui.NewsItem, err error) {
 	var n News
 	if err := u.call(ctx, "sys.news", nil, &n); err != nil {

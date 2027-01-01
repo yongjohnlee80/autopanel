@@ -734,6 +734,57 @@ func (m *Module) settleUpdate(ctx context.Context) bool {
 	return u.Step == stepEnded
 }
 
+// Standing is the mail server's part of sys.update.get.
+type Standing struct {
+	Runs   string `json:"runs"`             // "" when its definition is none of AutoPanel's, or cannot be read
+	Pinned string `json:"pinned"`           // what this AutoPanel has
+	Offer  string `json:"offer"`            // what mail.update has for it: "version", "memory" or ""
+	Step   string `json:"step,omitempty"`   // of a move or a change of memory that runs
+	Unread bool   `json:"unread,omitempty"` // it cannot be told whether mail is set up: nothing else is said
+}
+
+// What mail.update has for the server, beside kindMemory.
+const offerVersion = "version"
+
+// Standing is how the mail server stands beside this AutoPanel, as the store
+// and the definition say it; nil when mail is not set up. The server is not
+// asked: mail.update.check does that, and may offer the memory first to an
+// older one that hardly runs. What could not be read is in the answer, and
+// err says why, for the log.
+func (m *Module) Standing(ctx context.Context) (*Standing, error) {
+	if _, ok, err := m.store.State(ctx); err != nil {
+		return &Standing{Unread: true}, err
+	} else if !ok {
+		return nil, nil
+	}
+	out := &Standing{Pinned: m.product.Version()}
+	last, err := m.lastUpdate(ctx)
+	if err != nil {
+		return out, err
+	}
+	out.Step = last.Step
+	def, err := m.host.Definition(ctx)
+	if err != nil {
+		return out, err
+	}
+	runs, ours := m.formOf(def)
+	if !ours {
+		return out, nil
+	}
+	older := runs.image != m.product.Image()
+	if out.Runs = out.Pinned; older {
+		out.Runs = m.product.Moves()[runs.image]
+	}
+	switch {
+	case last.Step != stepEnded:
+	case older:
+		out.Offer = offerVersion
+	case runs.earlier || last.Outcome == endPartly:
+		out.Offer = kindMemory
+	}
+	return out, nil
+}
+
 // updateFindings are the host checks of a move.
 func (m *Module) updateFindings(ctx context.Context) []Finding {
 	u, err := m.lastUpdate(ctx)

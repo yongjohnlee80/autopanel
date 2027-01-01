@@ -169,7 +169,7 @@ func (h *host) endSession() {
 // sessionDialogs are the dialogs that show or ask for something of a session's:
 // all but the login's own, the keys and About.
 var sessionDialogs = []string{"routeDialog", "browseDialog", "reviewDialog", "planDialog", "promptDialog",
-	"secretDialog", "totpDialog", "onceDialog", "appPasswordDialog", "dnsDialog", "driveDevicesDialog", "confirmDialog"}
+	"secretDialog", "totpDialog", "onceDialog", "appPasswordDialog", "dnsDialog", "updateDialog", "driveDevicesDialog", "confirmDialog"}
 
 // cleanSlate puts what the panels and the widgets were read into back to its
 // start. The lists are the models on screen, so they are emptied and kept.
@@ -193,6 +193,7 @@ func (h *host) cleanSlate() {
 	h.mon, h.stk, h.fw, h.wid, h.brw, h.form, h.mail, h.acct, h.sit, h.fwd, h.tun, h.drv = mon, stk, fw, wid, brw, form, m, acct, sit, fwd, tun, drv
 	h.routes, h.domains, h.domainsRead, h.status = nil, nil, false, nil
 	h.mailWidgetDue, h.mailAskedAt = false, time.Time{}
+	h.upd = updateState{asked: h.upd.asked + 1} // nor does a poll of this session speak in the next
 
 	vals := map[string]any{}
 	for name, v := range h.sessionState() {
