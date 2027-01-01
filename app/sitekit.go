@@ -277,11 +277,29 @@ func copyImages(p kitPaths) error {
 // build was given one, in the output's ThemeDir, where its layouts name them.
 // It runs after Astro, which empties the output as it begins. The rest of a
 // theme is its source, and is never served.
+//
+// The theme is the root, and its assets a folder in it: opened by its whole
+// path, a link in that place would make another folder the root.
 func copyThemeAssets(p kitPaths) error {
-	src, err := os.OpenRoot(filepath.Join(p.Project, "src", "theme", "assets"))
+	theme, err := os.OpenRoot(filepath.Join(p.Project, "src", "theme"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
+	if err != nil {
+		return err
+	}
+	defer theme.Close()
+	info, err := theme.Lstat("assets")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("the theme's assets is no folder")
+	}
+	src, err := theme.OpenRoot("assets")
 	if err != nil {
 		return err
 	}
