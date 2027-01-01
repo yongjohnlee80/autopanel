@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -360,5 +361,44 @@ func TestTheCoresUmaskDoesNotCloseABuild(t *testing.T) {
 		if got := mode(t, p).Perm(); got != 0o755 {
 			t.Errorf("%s: mode %v; want 0755", p, got)
 		}
+	}
+}
+
+// TestAJobsThemeFolder: a theme's files go under the job's theme folder and no
+// higher, and what stands in that folder's place is never taken for a theme. The
+// error names no folder of the host's: a site's readers may read it.
+func TestAJobsThemeFolder(t *testing.T) {
+	me := Owner{UID: os.Getuid(), GID: os.Getgid()}
+	f := Files{Dir: filepath.Join(t.TempDir(), "site"), Owner: me, Builder: me}
+	w, err := f.Fresh("blog.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir, err := w.Theme(); err != nil || dir != "" {
+		t.Fatalf("a job that was given none: %q, %v", dir, err)
+	}
+	if err := f.WriteTheme(w, "layouts/Home.astro", []byte("home")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.WriteTheme(w, "../content/build.json", []byte("x")); err == nil {
+		t.Error("a file above the theme was written")
+	}
+	dir, err := w.Theme()
+	if err != nil || dir != filepath.Join(w.Dir, "theme") {
+		t.Fatalf("its theme: %q, %v", dir, err)
+	}
+
+	if err := errors.Join(os.RemoveAll(dir), os.WriteFile(dir, []byte("a file"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Theme(); err == nil || strings.Contains(err.Error(), w.Dir) {
+		t.Errorf("a file in its place: %v", err)
+	}
+	if err := f.WriteTheme(w, "layouts/Home.astro", []byte("home")); err == nil {
+		t.Error("a theme was written over a file")
+	}
+	away := Work{Host: w.Host, Dir: filepath.Join(dir, "under-a-file")} // what Lstat answers is no "not there"
+	if _, err := away.Theme(); err == nil || strings.Contains(err.Error(), w.Dir) {
+		t.Errorf("a folder that can't be looked at: %v", err)
 	}
 }
