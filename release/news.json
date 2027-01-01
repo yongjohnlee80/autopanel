@@ -1,6 +1,16 @@
 [
   {
     "kind": "release",
+    "title": "AutoPanel v0.2.23 is out",
+    "body": [
+      "Mail gets more memory.",
+      "Then: Mail › Server › Update…",
+      "Fixes for mail and PostgreSQL."
+    ],
+    "at": 1798831085
+  },
+  {
+    "kind": "release",
     "title": "AutoPanel v0.2.22 is out",
     "body": [
       "Mail in a browser.",
