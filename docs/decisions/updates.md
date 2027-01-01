@@ -86,11 +86,15 @@ too, and what ran is started again.
   later can clear a unit's conditions with an empty `ConditionPathExists=`. The installer asks systemd
   for each unit's conditions, before anything is stopped, once the new units are in, and before
   anything is put back; a host where the fence is not among them is not upgraded.
+  systemd reads no drop-in for a unit without a file, and an older release has not all five: for the
+  question each missing one gets a file in `/run` that does nothing, and that goes again.
 - **A journal that cannot be read decides nothing.** It ends with a line that says it is whole. One
   that is cut short, unreadable or not there while the fence is up leaves everything as it is: no
   unit is started, and no copy is removed. It is a person's to look at.
 - **Nothing is copied over a store that may be in use:** every unit is seen stopped first, by what
   systemd says of it.
+- **The store is `autopanel.db` with its `-wal` and `-shm`.** Any other file beside it is somebody's own: it is
+  not copied, and not touched when the store is put back.
 - **Nothing is started on what is not known:** a kept copy that is missing or altered, or a store
   that cannot be put back, leaves AutoPanel stopped, says what is missing and keeps the rest for
   another try.

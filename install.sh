@@ -249,9 +249,15 @@ journal_whole() {
 
 # fenced: systemd has the fence among the conditions of every unit. A drop-in
 # of the host's that is read later can have taken it out again, by an empty
-# ConditionPathExists=; the file alone says nothing of that.
+# ConditionPathExists=; the file alone says nothing of that. systemd reads no
+# drop-in of a unit that has no file, which the release before may not have:
+# such a unit can't start, and is passed over but for "fenced all".
 fenced() {
   for u in $ALL; do
+    if [ "$(systemctl show -p LoadState --value "$u" 2>/dev/null)" = not-found ]; then
+      [ "${1:-}" != all ] || return 1
+      continue
+    fi
     at=$(busctl call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager LoadUnit s "$u.service" 2>/dev/null) || return 1
     at=${at#*\"}
     busctl get-property org.freedesktop.systemd1 "${at%\"}" org.freedesktop.systemd1.Unit Conditions 2>/dev/null |
@@ -259,14 +265,33 @@ fenced() {
   done
 }
 # fence_ready gives each unit its condition. While $FENCE is not there, it holds.
-fence_ready() {
+fence_ready() { # [all]
   for u in $ALL; do
     install -d -m 0755 "$UNIT_DIR/$u.service.d" &&
       printf '# install.sh: nothing of AutoPanel starts in the middle of an upgrade.\n[Unit]\nConditionPathExists=!%s\n' "$FENCE" \
         > "$UNIT_DIR/$u.service.d/fence.conf" &&
       sync "$UNIT_DIR/$u.service.d/fence.conf" "$UNIT_DIR/$u.service.d" || return 1
   done
-  sync "$UNIT_DIR" && systemctl daemon-reload && fenced
+  sync "$UNIT_DIR" && systemctl daemon-reload && fenced "${1:-}"
+}
+# fence_tried asks it of every unit there will be, before anything is stopped. A
+# unit this host does not have yet is there for the question alone, in /run, and
+# does nothing: what the host adds to it would else be seen only once the new
+# files are in, when nothing could be put back under it.
+fence_tried() {
+  for u in $ALL; do
+    [ "$(systemctl show -p LoadState --value "$u" 2>/dev/null)" != not-found ] ||
+      printf '[Unit]\nDescription=asked about by install.sh, and never started\nRefuseManualStart=yes\n[Service]\nExecStart=/bin/true\n' \
+        > "$RUN_UNITS/$u.service" || return 1
+  done
+  held=0
+  fence_ready all || held=1
+  stand_ins_gone
+  return $held
+}
+stand_ins_gone() {
+  for u in $ALL; do rm -f "${RUN_UNITS:?}/$u.service"; done
+  systemctl daemon-reload || true
 }
 # fence_gone takes the conditions away again, where nothing has begun.
 fence_gone() {
@@ -362,7 +387,10 @@ EOF
   case "$1" in
     sqlite)
       [ -f "$STATE_DIR/autopanel.db" ] || return 1
-      for f in "$STATE_DIR"/autopanel.db*; do cp -p "$f" "$KEPT/" || return 1; done ;;
+      # These three are the store. What else lies beside it is somebody's own.
+      for f in autopanel.db autopanel.db-wal autopanel.db-shm; do
+        [ ! -f "$STATE_DIR/$f" ] || cp -p "$STATE_DIR/$f" "$KEPT/" || return 1
+      done ;;
     postgres) tool --store-keep "$KEPT" || return 1 ;;
     none) ;;
     *) return 1 ;;
@@ -396,10 +424,10 @@ store_back() {
   case "$(upgrade_log store)" in
     sqlite)
       # Every file is checked before the first is replaced.
-      dbs=$(sed -n 's/^kept=[0-9a-f]* \(autopanel\.db.*\)$/\1/p' "$JOURNAL")
+      dbs=$(sed -n -e 's/^kept=[0-9a-f]* \(autopanel\.db\)$/\1/p' -e 's/^kept=[0-9a-f]* \(autopanel\.db-[a-z]*\)$/\1/p' "$JOURNAL")
       [ -n "$dbs" ] || return 1
       for f in $dbs; do whole "$f" || return 1; done
-      rm -f "${STATE_DIR:?}"/autopanel.db* || return 1
+      rm -f "${STATE_DIR:?}/autopanel.db" "${STATE_DIR:?}/autopanel.db-wal" "${STATE_DIR:?}/autopanel.db-shm" || return 1
       for f in $dbs; do put_back_file "$f" "$STATE_DIR/$f" || return 1; done ;;
     postgres) whole store.dump && tool --store-restore "$KEPT" "$(upgrade_log store-id)" ;;
     none) ;; # not kept: opens says whether the version before can use it
@@ -574,6 +602,7 @@ resume() {
     [ ! -f "$KEPT/core.service" ] || rm -rf "${KEPT:?}"
     rm -f "${TOOL_KEPT:?}"
     [ ! -f "$RUN_UNITS/$PROBATION.service" ] || forget_probation
+    stand_ins_gone
     tidy_apps
     return 0
   fi
@@ -711,7 +740,7 @@ can_upgrade() {
     forget_probation
     die "the new version cannot be tried by itself, because of $why. This host's settings for every service change it: ${added:-none was found}. Nothing was changed"
   fi
-  if ! fence_ready; then
+  if ! fence_tried; then
     forget_probation
     [ -e "$FENCE" ] || fence_gone
     die "systemd does not keep AutoPanel's units from starting in the middle of an upgrade: a drop-in of this host's clears their conditions (an empty ConditionPathExists=), or busctl does not answer. Nothing was changed"
@@ -746,7 +775,7 @@ upgrade() {
   step probation
   install_files
   is_trial || die "the new version cannot be tried by itself, because of $why"
-  fenced || die "the new units could be started in the middle of the upgrade"
+  fenced all || die "the new units could be started in the middle of the upgrade"
   systemctl start "$PROBATION" || true # the answer says how it went
   # A large store takes a while to bring up to date: it is given an hour as
   # long as it runs, and one that has stopped is not waited for.

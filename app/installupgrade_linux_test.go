@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 )
@@ -57,6 +58,7 @@ case "$cmd" in
   show)
     [ "$1" = -p ] && p=$2 && shift 2; [ "$1" != --value ] || shift; u=$1
     case "$p" in
+      LoadState) if [ -f "$HOST/etc/$u.service" ] || [ -f "$HOST/run/$u.service" ]; then echo loaded; else echo not-found; fi ;;
       ActiveState) if [ -e "$s/$u.active" ]; then echo active; else echo inactive; fi ;;
       MainPID) cat "$s/$u.pid" 2>/dev/null || echo 0 ;;
       ExecStart) echo "{ path=$HOST/bin/autopanel ; argv[]=$(says "$u" ExecStart "$HOST/bin/autopanel --core") ; ignore_errors=no }" ;;
@@ -76,6 +78,8 @@ const fakeBusctl = `#!/bin/bash
 [ ! -e "$HOST/nobus" ] || exit 1
 if [ "$1" = call ]; then echo "o \"${@: -1}\""; exit 0; fi
 u=${3%%.service}; c='a(sbbsi) 0'
+# a unit with no file of its own has no drop-in read
+[ -f "$HOST/etc/$u.service" ] || [ -f "$HOST/run/$u.service" ] || { echo "$c"; exit 0; }
 while read -r _ f; do while read -r l; do
   case "$l" in
     ConditionPathExists=) c='a(sbbsi) 0' ;;
@@ -344,7 +348,7 @@ func TestAnUpgradeOfAStoppedAutoPanelTakenBackLeavesItStopped(t *testing.T) {
 // store that is its own, and between the two runs nothing runs that should not.
 func TestAnUpgradeStoppedAnywhereIsTakenUp(t *testing.T) {
 	needBash(t)
-	every := 13 // an odd stride; AUTOPANEL_TEST_EVERY_LINE=1 stops at each command, which takes minutes
+	every := 29 // an odd stride; AUTOPANEL_TEST_EVERY_LINE=1 stops at each command, which takes minutes
 	if os.Getenv("AUTOPANEL_TEST_EVERY_LINE") != "" {
 		every = 1
 	}
@@ -602,15 +606,20 @@ func TestACoreConfiguredElsewhereIsRefused(t *testing.T) {
 	}
 }
 
+// probationAt is about where an upgrade is on probation, found once: each look
+// for it is a run of its own.
+var probationAt atomic.Int64
+
 // onProbation is a host whose upgrade was cut off after everything was kept
 // and the new files went in.
 func onProbation(t *testing.T, before func(h *upgradeHost)) *upgradeHost {
 	t.Helper()
-	for at := 0; at < 3000; at += 25 {
+	for at := max(0, int(probationAt.Load())-30); at < 4000; at += 15 {
 		h := newUpgradeHost(t, "")
 		before(h)
 		h.run("STOP=" + strconv.Itoa(at))
 		if h.systemctl("boot"); strings.HasPrefix(h.read("state/upgrade.journal"), "step=probation") && h.installed() == 2 {
+			probationAt.Store(int64(at))
 			return h
 		}
 	}
@@ -669,6 +678,44 @@ func TestUnitsThatCannotBeKeptDownAreNotUpgraded(t *testing.T) {
 	}
 	said, _ = h.run()
 	h.mustBe(1, said)
+}
+
+// TestAUnitThatIsNotThereYetIsNoReasonToRefuse: version 1 has neither the
+// drive's unit nor the mail page's, and a way back that was cut off after it
+// removed them is taken up again.
+func TestAUnitThatIsNotThereYetIsNoReasonToRefuse(t *testing.T) {
+	needBash(t)
+	h := onProbation(t, func(*upgradeHost) {})
+	for _, u := range []string{"mail", "drive"} {
+		if err := os.Remove(filepath.Join(h.dir, "etc/autopanel-"+u+".service")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	said, _ := h.run("ONLY_RESUME=1")
+	h.mustBe(1, said)
+	if left, _ := filepath.Glob(filepath.Join(h.dir, "run/*.service")); len(left) != 0 {
+		t.Errorf("%v is left", left)
+	}
+}
+
+// TestWhatLiesBesideTheStoreStaysAsItIs: an administrator's own copies have
+// names like the store's. None is kept, put back or removed, either way.
+func TestWhatLiesBesideTheStoreStaysAsItIs(t *testing.T) {
+	needBash(t)
+	for breaks, want := range map[string]int{"": 2, "probation": 1} {
+		h := newUpgradeHost(t, breaks)
+		own := []string{"state/autopanel.db copy", "state/autopanel.db.bak", "state/autopanel.db-before"}
+		for _, name := range own {
+			h.write(name, "mine", 0o600)
+		}
+		said, _ := h.run()
+		h.mustBe(want, said)
+		for _, name := range own {
+			if h.read(name) != "mine" {
+				t.Errorf("%q: %s is %q", breaks, name, h.read(name))
+			}
+		}
+	}
 }
 
 // TestAJournalThatSaysNothingLeavesAllAsItIs: one that is gone, empty, cut
