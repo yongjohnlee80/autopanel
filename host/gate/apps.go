@@ -172,21 +172,28 @@ func driveDown(w http.ResponseWriter, _ *http.Request, _ error) {
 }
 
 // mailPrefix is where the application's host serves a member's mailbox, and
-// mailBody the most a request there may send.
+// mailBody the most a request there may send, or mailUpload a file to attach.
 const (
-	mailPrefix = "/v1/mail/"
-	mailBody   = 256 << 10
+	mailPrefix     = "/v1/mail/"
+	mailUploadPath = mailPrefix + "upload"
+	mailBody       = 256 << 10
+	mailUpload     = 18 << 20
 )
 
 // serveMail passes a request for a member's mailbox to the mail page's
 // process, which asks the core whose mailbox it is, as serveDrive does with a
-// file's bytes. What a browser sends is small: an operation's JSON.
+// file's bytes. What a browser sends is small, an operation's JSON,
+// but for a file to attach.
 func (a *apiServer) serveMail(w http.ResponseWriter, r *http.Request, id string) {
 	if a.mail == nil {
 		apiError(w, http.StatusNotFound, 0, "app.not_found", "not found")
 		return
 	}
-	if r.ContentLength > mailBody { // one that says no length, the process counts
+	most := int64(mailBody)
+	if r.URL.EscapedPath() == mailUploadPath {
+		most = mailUpload
+	}
+	if r.ContentLength > most { // one that says no length, the process counts
 		brief(w, r)
 		apiError(w, http.StatusRequestEntityTooLarge, 0, "mail.too_large", "the request is too large")
 		return

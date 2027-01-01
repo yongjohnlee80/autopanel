@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -43,7 +44,59 @@ type fakeBox struct {
 	file func() io.ReadCloser
 	size int64
 	err  error
+	*wrote
 }
+
+// wrote is what a mailbox was asked to write.
+type wrote struct {
+	mu      sync.Mutex
+	drafts  []provider.Draft
+	sent    []string
+	changes []string
+	up      string
+	hold    chan struct{} // when set, a send waits for it
+}
+
+func (b fakeBox) did(what string, a ...any) error {
+	b.wrote.mu.Lock()
+	defer b.wrote.mu.Unlock()
+	b.changes = append(b.changes, strings.TrimSpace(what+" "+fmt.Sprintln(a...)))
+	return b.err
+}
+
+func (b fakeBox) Upload(_ context.Context, r io.Reader, size int64) (string, error) {
+	got, err := io.ReadAll(r)
+	if err != nil || int64(len(got)) != size {
+		return "", errors.Join(err, errors.New("cut"))
+	}
+	b.up = string(got)
+	return "blob", b.err
+}
+func (b fakeBox) SaveDraft(_ context.Context, d provider.Draft) (string, error) {
+	b.drafts = append(b.drafts, d)
+	return "d1", b.err
+}
+func (b fakeBox) Send(ctx context.Context, id string) (bool, error) {
+	if b.hold != nil {
+		<-b.hold
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	b.wrote.mu.Lock()
+	defer b.wrote.mu.Unlock()
+	if b.err == nil {
+		b.sent = append(b.sent, b.Answer.Address+" "+id)
+	}
+	return b.err == nil, b.err
+}
+func (b fakeBox) Move(_ context.Context, ids []string, folder string) error {
+	return b.did("move", ids, folder)
+}
+func (b fakeBox) Mark(_ context.Context, ids []string, seen, flagged *bool) error {
+	return b.did("mark", ids, seen != nil && *seen, flagged != nil)
+}
+func (b fakeBox) Delete(_ context.Context, ids []string) error { return b.did("delete", ids) }
 
 func (b fakeBox) Address() string { return b.Answer.Address }
 func (b fakeBox) Folders(context.Context) ([]provider.Folder, error) {
@@ -91,7 +144,7 @@ func newBench(t *testing.T, l Limits) *bench {
 	b := &bench{T: t, core: &fakeCore{by: map[string]Answer{
 		"ana": {Status: coremail.WayOK, Account: "A", Address: "ana@example.net", Secret: "app_a"},
 		"ben": {Status: coremail.WayOK, Account: "B", Address: "ben@example.net", Secret: "app_b"}}},
-		box: fakeBox{html: "<p>x</p>", file: text("<script>x</script>")}}
+		box: fakeBox{wrote: &wrote{}, html: "<p>x</p>", file: text("<script>x</script>")}}
 	var mu sync.Mutex
 	b.srv = NewServer(b.core, func(a Answer) provider.Mailbox {
 		mu.Lock()
@@ -205,7 +258,7 @@ func TestAGetIsThisPagesOwn(t *testing.T) {
 		{"GET", "message/m1/file/0", []string{"Sec-Fetch-Site", "cross-site"}, 403},
 		{"POST", "message/m1/raw", nil, 405}, {"GET", "box", nil, 405}, {"GET", "message", nil, 405},
 		{"GET", "message/m1/file/00", nil, 404}, {"GET", "message/m1/file/-1", nil, 404}, {"GET", "message/m1/file/1", nil, 404}, {"GET", "message/m2/html", nil, 404},
-		{"GET", "message/m1", nil, 404}, {"POST", "jmap", nil, 404}, {"POST", "send", nil, 404}, {"GET", "message/m1/raw/x", nil, 404}, {"GET", "", nil, 404},
+		{"GET", "message/m1", nil, 404}, {"POST", "jmap", nil, 404}, {"GET", "send", nil, 405}, {"GET", "upload", nil, 405}, {"POST", "sends", nil, 404}, {"GET", "message/m1/raw/x", nil, 404}, {"GET", "", nil, 404},
 	} {
 		if resp, body := b.do(c.method, c.path, "ana", "", c.head...); resp.StatusCode != c.want {
 			t.Errorf("%s %s %v: %d %s; want %d", c.method, c.path, c.head, resp.StatusCode, body, c.want)
