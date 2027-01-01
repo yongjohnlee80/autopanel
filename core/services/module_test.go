@@ -1559,6 +1559,56 @@ func TestGoingBackAfterAStartThatALaterPlanReplaced(t *testing.T) {
 	}
 }
 
+// TestWhatWasNeverStartedIsNotRestarted: a stack that was prepared, and whose
+// first add failed late, is started by the next one and no more; and a service a
+// person stopped stays stopped, whatever was tried meanwhile.
+func TestWhatWasNeverStartedIsNotRestarted(t *testing.T) {
+	ctx, late := context.Background(), errors.New("the store does not answer")
+	f := setup(t)
+	if _, err := f.m.prepare(ctx, Accept{Name: "shop", Accept: f.accept("shop")}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.fail = map[string]error{"SetApplied": late}
+	if _, err := f.m.add(ctx, Accept{Name: "shop", Accept: f.accept("shop")}); err == nil {
+		t.Fatal("the add did not fail")
+	}
+	f.h.calls("")
+	if _, err := f.m.add(ctx, Accept{Name: "shop", Accept: f.accept("shop")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.h.calls("restart"); len(got) != 0 {
+		t.Errorf("a prepared stack, added again: %v", got)
+	}
+	if svc, err := f.s.Get(ctx, "shop"); err != nil || svc.State != Deployed {
+		t.Fatalf("%+v, %v", svc.State, err)
+	}
+
+	f = setup(t)
+	f.add("shop")
+	if _, err := f.m.stop(ctx, Ref{Name: "shop", Service: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	f.h.registry["example.com/web:2"] = digestB
+	f.h.defs["shop"]["compose.yaml"] = strings.Replace(site, "example.com/web:1", "example.com/web:2", 1)
+	f.s.fail = map[string]error{"SetApplied": late}
+	for range 2 { // late, then at a pull
+		if _, err := f.apply("shop"); err == nil {
+			t.Fatal("the apply did not fail")
+		}
+		f.h.defs["shop"]["compose.yaml"] = strings.Replace(site, "example.com/web:1", "example.com/web:3", 1)
+	}
+	f.h.calls("")
+	f.h.defs["shop"]["compose.yaml"] = site
+	if _, err := f.apply("shop"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.h.calls("") {
+		if (strings.HasPrefix(c, "start") || strings.HasPrefix(c, "restart")) && strings.Contains(c, "shop-web") {
+			t.Errorf("a service that was stopped: %s", c)
+		}
+	}
+}
+
 // TestANewServicesFailedStartIsNotKept: a service that was never applied can run
 // from an apply that did not finish; the next one restarts it onto its own.
 func TestANewServicesFailedStartIsNotKept(t *testing.T) {

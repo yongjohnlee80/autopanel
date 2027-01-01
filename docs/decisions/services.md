@@ -280,7 +280,8 @@ refusals), `host/services/stage.go` (`commit`); `TestAnApplyNeverWritesData`,
 **Decided:** before an apply changes the host it records, with the stack's row, everything the
 stack had before together with everything the apply may make. When it ends, that record is
 replaced by what was applied. An apply that fails leaves the record, and the stack is shown as
-incomplete, with the step it stopped at.
+incomplete, with the step it stopped at. It is written once more when the images are there, before
+any service changes, so that a core that stops in an apply leaves what it was about to start too.
 
 **Why:** an apply writes unit files, and a unit file on disk starts at the next boot. A service
 the new file no longer has is stopped and its unit deleted. A service that a failed apply added,
@@ -296,10 +297,12 @@ managed file it mounts or reads differs from what was last applied. A changed co
 leaves the unit's text as it was, and a file mounted into a container keeps showing its old
 content after it is replaced, so without the restart what was reviewed would not be what runs.
 "Changed" is measured against what was applied, never against the disk, which after a failure
-already holds the new files.
+already holds the new files. **It restarts as well what an apply that did not finish may have
+started,** though nothing differs from what was applied: another image may run there, and a start
+leaves what runs. Each such plan names the services that the ones before it may have started.
 
 **In the code:** `core/services/apply.go` (`run`, `base`, `sameInputs`), `core/services/manifest.go`
-(`Pending`, `union`); `TestAnApplyRemovesWhatTheFileNoLongerHas`, `TestARetryRestartsWhatChanged`,
+(`Pending`, `mayRun`, `union`); `TestGoingBackAfterAStartThatALaterPlanReplaced`, `TestAnApplyRemovesWhatTheFileNoLongerHas`, `TestARetryRestartsWhatChanged`,
 `TestAnApplyRestartsWhatItsChangeTouches`.
 
 ## An image runs by its digest
