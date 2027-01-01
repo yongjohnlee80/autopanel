@@ -11,6 +11,7 @@ export default {
   ended: 'You were signed out. Sign in again.',
   ended_over: 'You were signed out. Sign in again to go on where you were.',
   out_unsure: 'Signing out may not have reached the server.',
+  out_unsaved: 'Not all of what you were writing could be kept. Sign out again to leave without it.',
   new_title: 'Choose a new passphrase',
   new_why: 'Your passphrase was set for you. Choose one only you know before you go on.',
   new_old: 'The one you signed in with',

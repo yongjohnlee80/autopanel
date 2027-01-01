@@ -11,6 +11,7 @@ export default {
   ended: 'Se cerró su sesión. Vuelva a iniciarla.',
   ended_over: 'Se cerró su sesión. Vuelva a iniciarla para seguir donde estaba.',
   out_unsure: 'Es posible que el cierre de sesión no haya llegado al servidor.',
+  out_unsaved: 'No se pudo guardar todo lo que escribías. Vuelve a cerrar sesión para salir sin ello.',
   new_title: 'Elija una nueva frase de contraseña',
   new_why: 'Otra persona estableció su frase de contraseña. Antes de seguir, elija una que solo usted conozca.',
   new_old: 'La que usó para iniciar sesión',

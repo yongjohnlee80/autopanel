@@ -24,7 +24,7 @@
 {#snippet who(key, list)}
   {#if list?.length}
     <dt>{t(key)}</dt>
-    <dd>{#each list as p, i (i)}{i ? ', ' : ''}<bdi>{p.name ? `${p.name} <${p.address}>` : p.address}</bdi>{/each}</dd>
+    <dd>{#each list as p, i (i)}{i ? ', ' : ''}{#if p.name}<bdi>{p.name}</bdi> {'<'}<bdi>{p.address}</bdi>{'>'}{:else}<bdi>{p.address}</bdi>{/if}{/each}</dd>
   {/if}
 {/snippet}
 

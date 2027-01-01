@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"time"
 )
 
@@ -75,10 +76,10 @@ type Mailbox interface {
 	SaveDraft(ctx context.Context, d Draft) (string, error)
 	// Send sends a draft and files it with the sent messages, as one act of the
 	// server's. ErrNotADraft when it is none: it was sent already, or never was
-	// one. ErrNotOwnDraft when it says it is from anyone but the mailbox. filed
-	// is false when it went out and is still among the drafts, as one: sent
-	// again, it would go out twice.
-	Send(ctx context.Context, id string) (filed bool, err error)
+	// one. ErrNotOwnDraft when it says it is from anyone but the mailbox. No
+	// error says that the server took it, and not yet that it took it for
+	// anybody: Outcome says that.
+	Send(ctx context.Context, id string) (Outcome, error)
 	// Move files messages in one folder, and no other. Move, Mark and Delete pass
 	// over a message that is gone.
 	Move(ctx context.Context, ids []string, folder string) error
@@ -91,8 +92,8 @@ type Mailbox interface {
 
 // Draft is a message being written.
 type Draft struct {
-	Replaces    string // the draft it takes the place of; "" for a new one
-	Answers     string // the message it is a reply to; "" for none
+	Replaces    string // the draft it takes the place of; "" for a new one. What that one answers, this one does
+	Answers     string // the message it is a reply to; "" for none. One that is gone is no thread, and no error
 	To, Cc, Bcc []Person
 	Subject     string
 	Text        string
@@ -100,13 +101,35 @@ type Draft struct {
 }
 
 // DraftFile is a file of a draft: one that was uploaded, or the n-th of a
-// message in the mailbox (the draft it replaces, or one that is forwarded).
+// message in the mailbox (the draft it replaces, or one that is forwarded), or
+// with Whole that message itself, as it was received.
 type DraftFile struct {
 	Upload  string
 	Message string
 	N       int
-	Name    string // for an upload; a message's file keeps its own
+	Whole   bool
+	Name    string // for an upload and a whole message; a message's file keeps its own
 	Type    string
+}
+
+// Outcome is what became of a message that was sent.
+type Outcome struct {
+	// Sent is false when the server refused it for everyone it is for. Draft
+	// then says that it is a draft again.
+	Sent, Draft bool
+	// Filed is false when it went out and is still among the drafts, as one:
+	// sent again, it would go out twice.
+	Filed bool
+	// Missed are those the server refused it for at once: it has no such
+	// mailbox, or takes no more for them now. What another host says later
+	// comes to the mailbox as a message.
+	Missed []Missed
+}
+
+// Missed is one a message did not go to. Later: the server takes it another time.
+type Missed struct {
+	Address string
+	Later   bool
 }
 
 // Folder is one of a mailbox's folders.
@@ -121,6 +144,18 @@ type Folder struct {
 
 // Person is an address with the name it was written with.
 type Person struct{ Name, Address string }
+
+// Undirected is s without the marks that turn the direction of what follows
+// them. A stranger's name with one would have the address shown beside it, or
+// the end of a file's name, read backwards.
+func Undirected(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= '\u202A' && r <= '\u202E' || r >= '\u2066' && r <= '\u2069' {
+			return -1
+		}
+		return r
+	}, s)
+}
 
 // Head is a message in a list.
 type Head struct {

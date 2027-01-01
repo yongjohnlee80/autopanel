@@ -25,6 +25,7 @@ export class Session {
   #who = 0; // the account's id: a name can be another person's later
   #lost = () => {};
   #back = new Set();
+  #out = new Set();
 
   constructor(fetcher = (...a) => fetch(...a), newRequest = () => new XMLHttpRequest()) {
     this.#fetch = fetcher;
@@ -36,11 +37,57 @@ export class Session {
     this.#lost = fn;
   }
 
-  /** fn is run each time the same person has signed in again after that, so
-   *  that work which stopped goes on. The answer takes fn away again. */
-  onBack(fn) {
-    this.#back.add(fn);
-    return () => this.#back.delete(fn);
+  /** The session as the page of who is signed in now has it, and the only way to
+   *  ask anything by it. A page can outlive its person's session: another may
+   *  have signed in over it before it is taken down. What it asks then is
+   *  refused here and never sent, for it would be done as the other. */
+  mine() {
+    const who = this.#who;
+    const theirs = (ask) => {
+      if (who && who === this.#who) return ask();
+      throw new CallError(401, 'app.unauthorized', 'this page is of a person who is not signed in any more', 0);
+    };
+    const kept = (set) => (fn) => {
+      set.add(fn);
+      return () => set.delete(fn);
+    };
+    return {
+      /** One call of a verb. A session that has ended is told of once, and thrown. */
+      call: async (verb, param = {}) => theirs(() => this.#post(`/v1/call/${verb}`, param)),
+      /** The same for a path of this host's API that is not a verb's. */
+      post: async (path, param = {}) => theirs(() => this.#post(path, param)),
+      /** Sends body (a File) to a path of this host's API, telling onProgress(sent,
+       *  total) as it goes. done is its answer, or throws CallError; stop() ends it,
+       *  and done throws "app.stopped". The token goes with it and is not shown.
+       *  method is the path's own. */
+      put: (...a) => {
+        try {
+          return theirs(() => this.#put(...a));
+        } catch (e) {
+          if (!(e instanceof CallError)) throw e;
+          return { done: Promise.reject(e), stop() {} };
+        }
+      },
+      /** fn is run each time the same person has signed in again after the session
+       *  ended, so that work which stopped goes on. The answer takes fn away again. */
+      onBack: kept(this.#back),
+      /** fn is run before this person signs out, to keep what is not kept yet. It
+       *  throws when it can't. The answer takes fn away again. */
+      onOut: kept(this.#out),
+    };
+  }
+
+  /** What the page does before its person signs out. false: something could not be
+   *  kept, or took longer than a person waits. */
+  async parting(most = 10_000) {
+    let late;
+    const all = Promise.all([...this.#out].map(async (fn) => fn())).then(() => true, () => false);
+    const over = new Promise((done) => (late = setTimeout(done, most, false)));
+    try {
+      return await Promise.race([all, over]);
+    } finally {
+      clearTimeout(late);
+    }
   }
 
   // over looks at a refusal of a request that was sent with token: was it that
@@ -104,7 +151,10 @@ export class Session {
     this.#csrf = s.csrf;
     const user = this.#is(s);
     if (before && before === user.id && !user.must_change) for (const fn of [...this.#back]) fn();
-    else this.#back.clear(); // the work was another person's, or its page gives way to a new passphrase
+    else { // the work was another person's, or its page gives way to a new passphrase
+      this.#back.clear();
+      this.#out.clear();
+    }
     return user;
   }
 
@@ -115,16 +165,11 @@ export class Session {
       this.#csrf = '';
       this.#who = 0;
       this.#back.clear();
+      this.#out.clear();
     }
   }
 
-  /** One call of a verb. A session that has ended is told of once, and thrown. */
-  call(verb, param = {}) {
-    return this.post(`/v1/call/${verb}`, param);
-  }
-
-  /** The same for a path of this host's API that is not a verb's. */
-  async post(path, param = {}) {
+  async #post(path, param) {
     if (!path.startsWith('/v1/')) throw new TypeError('post: a path of the API');
     const token = this.#csrf;
     try {
@@ -135,11 +180,7 @@ export class Session {
     }
   }
 
-  /** Sends body (a File) to a path of this host's API, telling onProgress(sent,
-   *  total) as it goes. done is its answer, or throws CallError; stop() ends it,
-   *  and done throws "app.stopped". The token goes with it and is not shown.
-   *  method is the path's own. */
-  put(path, body, onProgress = () => {}, method = 'PUT') {
+  #put(path, body, onProgress = () => {}, method = 'PUT') {
     if (!path.startsWith('/v1/')) throw new TypeError('put: a path of the API');
     const token = this.#csrf;
     const r = this.#newRequest();

@@ -1,17 +1,18 @@
 <script>
   // A message that is being written. It saves itself a few seconds after the last
   // change; what is answered stays under it, and is not sent along.
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { NotYet } from './draft.js';
 
-  let { speech, draft, turned, quote, heading, said, onback, onsent, onkept, ondropped } = $props();
+  let { speech, draft, turned, quote, heading, note, said, onback, onsent, onkept, ondropped } = $props();
   const { t, say, size } = $derived(speech);
 
   const first = untrack(() => draft.fields); // a form is of one draft, and made anew for another
   const fields = $state({ ...first });
   let more = $state(!!(first.cc || first.bcc));
   let bad = $state.raw(null);
-  let busy = $state(false);
+  let busy = $state(false); // nothing is written meanwhile: it would not be in what is kept or sent
+  let going = $state(false); // it is being sent
   let picker = $state(null);
   let form = $state(null);
   const now = $derived((turned, { files: draft.files.map((f) => ({ ...f, of: f })), saving: draft.saving, saved: draft.saved, error: draft.error, dirty: draft.dirty }));
@@ -41,6 +42,7 @@
 
   async function doing(what) {
     if (busy) return;
+    const was = document.activeElement;
     busy = true;
     bad = null;
     try {
@@ -48,12 +50,17 @@
     } catch (e) {
       bad = e;
     }
-    busy = false;
+    busy = going = false;
+    await tick();
+    if (bad && was?.isConnected) was.focus(); // a form that could not be used had lost it
   }
 
   const send = (e) => {
     e.preventDefault();
-    doing(async () => onsent((await draft.send()).filed));
+    doing(async () => {
+      going = true;
+      onsent(await draft.send());
+    });
   };
   const keep = () =>
     doing(async () => {
@@ -77,10 +84,13 @@
   }
 </script>
 
-<form class="write" bind:this={form} onsubmit={send} ondragover={(e) => e.dataTransfer?.types.includes('Files') && e.preventDefault()} ondrop={dropped}>
+<!-- A file let go beside the form would be opened by the browser in the page's place. -->
+<svelte:window ondragover={(e) => e.dataTransfer?.types.includes('Files') && e.preventDefault()} ondrop={(e) => e.dataTransfer?.types.includes('Files') && e.preventDefault()} />
+<p class="gone" aria-live="polite">{going ? t('sending') : ''}</p>
+<form class="write" bind:this={form} inert={busy} aria-busy={busy} onsubmit={send} ondragover={(e) => e.dataTransfer?.types.includes('Files') && e.preventDefault()} ondrop={dropped}>
   <div class="top">
     <h1>{t(heading)}</h1>
-    <span class="hint" role="status">{standing}</span>
+    <span class="hint" role="status">{going ? t('sending') : standing}</span>
   </div>
   <label>{t('to')}<input bind:value={fields.to} autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email"></label>
   {#if more}
@@ -90,6 +100,7 @@
   {/if}
   <label>{t('subject')}<input bind:value={fields.subject} maxlength="900" autocomplete="off"></label>
   <textarea bind:value={fields.text} aria-label={t('text')} dir="auto"></textarea>
+  {#if note}<p class="hint">{t(note)}</p>{/if}
   {#if now.files.length}
     <ul class="files">
       {#each now.files as f (f.key)}
@@ -111,5 +122,5 @@
     <button type="button" class="quiet" disabled={busy} onclick={keep}>{t('close_keep')}</button>
     <button type="button" class="quiet" disabled={busy} onclick={drop}>{t('delete_draft')}</button>
   </p>
-  {#if quote}<p class="text quoted" dir="auto">{said(quote)}</p>{/if}
+  {#if quote?.text.trim()}<p class="text quoted" dir="auto">{said(quote)}</p>{/if}
 </form>

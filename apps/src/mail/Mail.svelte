@@ -4,7 +4,7 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import { keepFocus } from '../lib/focus.js';
   import { arranged, answerTo, folderAt, fwdSubject, Messages, pathOf, reSubject, where, when, written } from './box.js';
-  import { Draft } from './draft.js';
+  import { Draft, NotYet, passedOn } from './draft.js';
   import words from './words/index.js';
   import Reader from './Reader.svelte';
   import Writer from './Writer.svelte';
@@ -36,6 +36,8 @@
   let turned = $state(0); // the draft changed, for the same reason as seen
   let quote = $state.raw(null); // the message that is answered, under the form
   let heading = $state('new_message');
+  let note = $state(''); // what the form says of the message it is made from
+  let left = null; // the draft that was written last, which may still be being kept
   let told = $state('');
   let bad = $state('');
   let undo = $state.raw(null); // what puts the last change back
@@ -163,15 +165,16 @@
 
   // WRITING
 
-  function begin(from, title = 'new_message', under = null) {
+  function begin(from, title = 'new_message', under = null, about = '') {
     draft = new Draft(call, (p, file, on) => session.put(p, file, on, 'POST'), from, () => turned++);
     heading = title;
     quote = under;
+    note = about;
   }
 
-  function write(from, title, under) {
+  function write(from, title, under, about) {
     quiet();
-    begin(from, title, under);
+    begin(from, title, under, about);
     router.go('/mail/write');
   }
 
@@ -182,7 +185,10 @@
     write({ answers: m.id, to: written(to), cc: written(cc), subject: reSubject(m.subject) }, 'reply', m);
   }
 
-  const forward = (m) => write({ subject: fwdSubject(m.subject), text: `\n\n${said(m)}`, files: m.files.map((f, i) => ({ message: m.id, file: i, name: f.name || t('unnamed'), size: f.size })) }, 'forward');
+  function forward(m) {
+    const { whole, files } = passedOn(m, t('unnamed'), t('message'));
+    write({ subject: fwdSubject(m.subject), text: m.text.trim() ? `\n\n${said(m)}` : '', files }, 'forward', null, whole ? 'goes_whole' : '');
+  }
 
   const goOn = (m) =>
     write({ id: m.id, to: written(m.to), cc: written(m.cc), bcc: written(m.bcc), subject: m.subject, text: m.text, files: m.files.map((f, i) => ({ message: m.id, file: i, name: f.name || t('unnamed'), size: f.size })) }, 'draft');
@@ -191,20 +197,29 @@
   // back to it when it could not be.
   async function leave() {
     const d = draft;
-    const was = [heading, quote];
+    const was = [heading, quote, note];
     draft = null;
-    if (!d.dirty) return;
+    left = d;
     try {
+      const fresh = d.dirty;
       await d.save();
-      told = t('kept');
+      const out = d.leftOut;
+      if (out) told = t('kept_without', { address: out });
+      else if (fresh) told = t('kept');
+      else return;
       if (folder?.role === 'drafts') messages.again();
       look();
     } catch {
       if (draft) return; // another is being written by now; this one is the browser's to warn of no more
       draft = d;
-      [heading, quote] = was;
+      [heading, quote, note] = was;
       router.go('/mail/write');
     }
+  }
+
+  function sent({ filed, missed }) {
+    close(filed ? t('sent') : t('sent_not_filed'));
+    if (missed.length) bad = t('sent_but', { who: missed.join(', ') });
   }
 
   function close(words) {
@@ -222,6 +237,14 @@
       messages.again();
       if (failed && reading) read(reading);
       if (draft?.dirty) draft.save().catch(() => {});
+    }));
+  onMount(() =>
+    session.onOut(async () => {
+      await left?.save();
+      if (!draft) return;
+      await draft.save();
+      if (draft?.sending) throw new NotYet('files_going');
+      if (draft?.leftOut) throw new NotYet('bad_address', { address: draft.leftOut });
     }));
   onMount(() => keepFocus());
   onMount(look);
@@ -336,8 +359,8 @@
     <section class="read" aria-label={t(at?.write ? 'writing' : 'message')}>
       {#if at?.write && draft}
         {#key draft.key}
-          <Writer speech={own} {draft} {turned} {quote} {heading} {said} onback={back}
-            onsent={(filed) => close(t(filed ? 'sent' : 'sent_not_filed'))} onkept={() => close(t('kept'))} ondropped={() => close(t('draft_deleted'))} />
+          <Writer speech={own} {draft} {turned} {quote} {heading} {note} {said} onback={back}
+            onsent={sent} onkept={() => close(t('kept'))} ondropped={() => close(t('draft_deleted'))} />
         {/key}
       {:else if open && reading}
         {#key open.id}

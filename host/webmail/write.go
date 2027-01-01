@@ -44,7 +44,7 @@ func line(v string, most int) bool {
 // reads as another, or as a name with one, is refused.
 func person(p personView) (provider.Person, bool) {
 	a, err := mail.ParseAddress(p.Address)
-	if err != nil || a.Name != "" || a.Address != p.Address || !line(p.Address, 254) || !line(p.Name, 200) {
+	if err != nil || a.Name != "" || a.Address != p.Address || provider.Undirected(p.Address) != p.Address || !line(p.Address, 254) || !line(p.Name, 200) {
 		return provider.Person{}, false
 	}
 	return provider.Person(p), true
@@ -55,6 +55,7 @@ func everyone(lists ...[]personView) (out [][]provider.Person, err error) {
 	for _, l := range lists {
 		ps := make([]provider.Person, 0, len(l))
 		for _, v := range l {
+			v.Name = provider.Undirected(v.Name)
 			p, ok := person(v)
 			if !ok {
 				return nil, errBadAddress
@@ -83,6 +84,7 @@ type draftAsk struct {
 		Upload  string `json:"upload"`
 		Message string `json:"message"`
 		File    int    `json:"file"`
+		Whole   bool   `json:"whole"`
 		Name    string `json:"name"`
 	} `json:"files"`
 }
@@ -101,16 +103,16 @@ func draft(ctx context.Context, box provider.Mailbox, body []byte) (any, error) 
 	}
 	d := provider.Draft{Replaces: q.Replaces, Answers: q.Answers, To: people[0], Cc: people[1], Bcc: people[2], Subject: q.Subject, Text: q.Text}
 	for _, f := range q.Files {
-		if (f.Upload == "") == (f.Message == "") || f.File < 0 || !line(f.Name, 255) {
+		if (f.Upload == "") == (f.Message == "") || f.File < 0 || f.Whole && (f.Message == "" || f.File != 0) || !line(f.Name, 255) {
 			return nil, errBadAsk
 		}
-		name := f.Name
+		name := provider.Undirected(f.Name)
 		if name == "" {
 			name = "attachment"
 		}
 		// A type is what its receiver's program would open it with: the page
 		// does not say, and nothing here guesses.
-		d.Files = append(d.Files, provider.DraftFile{Upload: f.Upload, Message: f.Message, N: f.File, Name: name, Type: "application/octet-stream"})
+		d.Files = append(d.Files, provider.DraftFile{Upload: f.Upload, Message: f.Message, N: f.File, Whole: f.Whole, Name: name, Type: "application/octet-stream"})
 	}
 	id, err := box.SaveDraft(ctx, d)
 	if err != nil {
@@ -139,14 +141,31 @@ func (s *Server) send(ctx context.Context, box provider.Mailbox, body []byte) (a
 	// The browser that goes away does not end a message half way.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTime)
 	defer cancel()
-	filed, err := box.Send(ctx, q.ID)
-	if !refusedToSend(err) {
+	o, err := box.Send(ctx, q.ID)
+	if err != nil && !refusedToSend(err) || err == nil && o.Sent {
 		s.didSend(who) // what went out, and what may have: its answer was lost
 	}
 	if err != nil {
 		return nil, err
 	}
-	return map[string]bool{"sent": true, "filed": filed}, nil
+	out := sentView{Sent: o.Sent, Draft: o.Draft, Filed: o.Filed, Missed: make([]missedView, 0, len(o.Missed))}
+	for _, m := range o.Missed {
+		out.Missed = append(out.Missed, missedView(m))
+	}
+	return out, nil
+}
+
+// sentView is what became of a message: see provider.Outcome.
+type sentView struct {
+	Sent   bool         `json:"sent"`
+	Draft  bool         `json:"draft"`
+	Filed  bool         `json:"filed"`
+	Missed []missedView `json:"missed"`
+}
+
+type missedView struct {
+	Address string `json:"address"`
+	Later   bool   `json:"later"`
 }
 
 // refusedToSend reports an error that says nothing was sent.

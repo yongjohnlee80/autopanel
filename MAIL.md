@@ -373,6 +373,7 @@ opened. Links open in a new tab, which is not told where it came from. A file is
 | Files in a message | 25 |
 | People a message goes to | 50, Cc and Bcc included |
 | Messages a mailbox sends from the page | 30 an hour |
+| Messages from one domain to one person of this server | 25 an hour, the mail server's own limit. The page says when it stops one |
 | Text shown of one message | 256 KB. The whole message can be downloaded, up to 50 MB |
 
 **Who can read it:**

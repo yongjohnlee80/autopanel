@@ -17,6 +17,16 @@ export const mostFile = 18 * 1024 * 1024; // MaxUpload
 export const mostFiles = 25;
 export const mostAll = 25 * 1024 * 1024; // MaxSend, of which a file takes a third more than its size
 
+/** The files of a message that is passed on. What its text and its listed files
+ *  do not hold goes along as the message itself, whole: it may have a layout and
+ *  no text, more text than is shown, or more files than are listed. */
+export function passedOn(m, unnamed, untitled) {
+  const whole = (m.html && !m.text.trim()) || m.cut || m.more_files || m.files.length > mostFiles;
+  if (!whole) return { whole: false, files: m.files.map((f, i) => ({ message: m.id, file: i, name: f.name || unnamed, size: f.size })) };
+  const name = [...m.subject.replace(/[\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069/\\]+/gu, ' ').trim()].slice(0, 60).join('');
+  return { whole: true, files: [{ message: m.id, whole: true, name: `${name || untitled}.eml`, size: m.size }] };
+}
+
 let made = 0;
 
 export class Draft {
@@ -61,6 +71,11 @@ export class Draft {
   /** Nothing in it that a person wrote: it is not worth a draft. */
   get empty() {
     return !this.id && !this.files.length && Object.values(this.#fields).every((v) => !v.trim());
+  }
+
+  /** An address in it that does not read, and so is not in what is kept; ''. */
+  get leftOut() {
+    return ['to', 'cc', 'bcc'].flatMap((k) => people(this.#fields[k]).bad)[0] ?? '';
   }
 
   get sending() {
@@ -124,7 +139,7 @@ export class Draft {
       replaces: this.id, answers: this.#answers,
       to: people(to).people, cc: people(cc).people, bcc: people(bcc).people,
       subject: subject.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim(), text: text.replaceAll('\0', ''),
-      files: files.map((f) => (f.message ? { message: f.message, file: f.file } : { upload: f.upload, name: f.name.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ') })),
+      files: files.map((f) => (f.whole ? { message: f.message, whole: true, name: f.name } : f.message ? { message: f.message, file: f.file } : { upload: f.upload, name: f.name.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ') })),
     };
   }
 
@@ -147,7 +162,7 @@ export class Draft {
       this.id = id;
       // The new draft has them now: an upload is not kept for long, and the draft
       // they came from is gone.
-      files.forEach((f, i) => Object.assign(f, { message: id, file: i, upload: undefined }));
+      files.forEach((f, i) => Object.assign(f, { message: id, file: i, upload: undefined, whole: undefined }));
       this.#kept = rev;
       this.saved = Date.now();
       this.error = null;
@@ -187,8 +202,7 @@ export class Draft {
   /** Throws when somebody it is for could not be kept. Answers how many it is for. */
   checkPeople() {
     const all = ['to', 'cc', 'bcc'].map((k) => people(this.#fields[k]));
-    const bad = all.flatMap((p) => p.bad)[0];
-    if (bad) throw new NotYet('bad_address', { address: bad });
+    if (this.leftOut) throw new NotYet('bad_address', { address: this.leftOut });
     const n = all.reduce((sum, p) => sum + p.people.length, 0);
     if (n > 50) throw new NotYet('too_many_people');
     return n;
@@ -202,20 +216,29 @@ export class Draft {
   }
 
   /** Saves and sends it. filed is false when it went out and could not be put with
-   *  the sent ones. Asked again after no answer, it never goes out twice: the
+   *  the sent ones. missed are the addresses it did not go to. When it went to
+   *  nobody that is thrown, and it is a draft as before. Asked again after no answer, it never goes out twice: the
    *  draft is no draft any more once it was sent. */
   async send() {
     this.check();
     if (!this.id) this.#rev++; // one with nothing but an address is saved too
-    await this.save();
+    do await this.save(); while (this.dirty); // what goes out is all that was written until now
     try {
-      const { filed } = await this.#call('send', { id: this.id });
+      const { sent, draft, filed, missed } = await this.#call('send', { id: this.id });
+      if (!sent) {
+        if (!draft) { // it is not among the drafts any more: what is here is a new one
+          this.id = '';
+          this.#rev++;
+        }
+        const never = missed.filter((m) => !m.later);
+        throw new NotYet(never.length ? 'refused' : 'refused_now', { who: (never.length ? never : missed).map((m) => m.address).join(', ') });
+      }
       this.#gone = true;
-      return { filed };
+      return { filed, missed: missed.map((m) => m.address) };
     } catch (e) {
       if (e.name === 'mail.not_a_draft') {
         this.#gone = true;
-        return { filed: true };
+        return { filed: true, missed: [] };
       }
       throw this.#failed(e);
     }

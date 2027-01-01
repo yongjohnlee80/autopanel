@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { Draft, mostFile, mostText } from '../src/mail/draft.js';
+import { Draft, mostFile, mostText, passedOn } from '../src/mail/draft.js';
 
 const refusal = (name, status = 400) => Object.assign(new Error(name), { name, status });
 
@@ -15,7 +15,7 @@ function mailbox() {
     if (name === 'draft') {
       if (q.replaces && b.sent.includes(q.replaces)) throw refusal('mail.not_a_draft', 409);
       if (q.replaces && !b.drafts.has(q.replaces)) throw refusal('mail.no_message', 404);
-      for (const f of q.files) if (f.message && f.message !== 'other' && !b.drafts.get(f.message)?.files[f.file]) throw refusal('mail.no_message', 404);
+      for (const f of q.files) if (f.message && !['other', 'm1'].includes(f.message) && !b.drafts.get(f.message)?.files[f.file]) throw refusal('mail.no_message', 404);
       const id = `d${++b.n}`;
       b.drafts.set(id, q);
       b.drafts.delete(q.replaces);
@@ -28,7 +28,13 @@ function mailbox() {
       b.drafts.delete(q.id);
       const lost = b.fail.sent?.shift();
       if (lost) throw lost;
-      return { sent: true, filed: true };
+      const missed = b.missed?.shift();
+      if (missed?.all) {
+        b.sent.pop();
+        if (missed.draft) b.drafts.set(q.id, b.out);
+        return { sent: false, draft: missed.draft, filed: false, missed: missed.all };
+      }
+      return { sent: true, draft: false, filed: true, missed: missed ?? [] };
     }
     if (name === 'delete') for (const id of q.ids) b.drafts.delete(id);
     return { done: true };
@@ -117,7 +123,7 @@ test('a send whose answer was lost is asked again, and goes out once', async () 
   b.fail.sent = [refusal('app.no_answer', 0)];
   const d = new Draft(b.call, b.put, { to: 'ben@example.com', text: 'hi' });
   await assert.rejects(d.send(), (e) => e.name === 'app.no_answer');
-  assert.deepEqual(await d.send(), { filed: true });
+  assert.deepEqual(await d.send(), { filed: true, missed: [] });
   assert.equal(b.sent.length, 1);
 });
 
@@ -180,4 +186,58 @@ test('a message passed on has its files before anything is changed in it', async
   assert.deepEqual(b.calls[0][1].files, [{ message: 'other', file: 2 }]);
   const kept = new Draft(b.call, b.put, { id: 'd1', text: 'x', files: [{ message: 'd1', file: 0, name: 'a.pdf', size: 5 }] });
   assert.equal(kept.dirty, false); // a draft that was opened is as the mailbox has it
+});
+
+test('what is written until it goes out is in it', async () => {
+  const b = mailbox();
+  const d = new Draft(b.call, b.put, { to: 'ben@example.com' });
+  d.write('text', 'Yes');
+  const sent = d.send();
+  while (!b.calls.length) await null; // the save is on its way
+  d.write('text', 'Yes, but not before Monday');
+  await sent;
+  assert.equal(b.out.text, 'Yes, but not before Monday');
+  assert.equal(b.sent.length, 1);
+});
+
+test('an address that is left out of what is kept is known', async () => {
+  const b = mailbox();
+  const d = new Draft(b.call, b.put, { to: 'ben@example.com' });
+  assert.equal(d.leftOut, '');
+  d.write('cc', 'ana.example.com');
+  await d.save();
+  assert.equal(d.leftOut, 'ana.example.com');
+  assert.deepEqual(b.calls[0][1].cc, []);
+});
+
+test('a message goes along whole when its text and its files do not hold all of it', async () => {
+  const m = { id: 'm1', subject: 'Re: a/b\u202E\n', text: 'hi', html: true, cut: false, more_files: false, size: 9, files: [{ name: '', size: 5 }] };
+  assert.deepEqual(passedOn(m, 'unnamed', 'Message'), { whole: false, files: [{ message: 'm1', file: 0, name: 'unnamed', size: 5 }] });
+  const whole = { whole: true, files: [{ message: 'm1', whole: true, name: 'Re: a b.eml', size: 9 }] };
+  for (const how of [{ text: ' \n' }, { cut: true }, { more_files: true }, { files: Array(26).fill({ name: 'x', size: 1 }) }]) assert.deepEqual(passedOn({ ...m, ...how }, 'unnamed', 'Message'), whole);
+  assert.equal(passedOn({ ...m, text: '', subject: '' }, 'unnamed', 'Message').files[0].name, 'Message.eml');
+  assert.ok(new TextEncoder().encode(passedOn({ ...m, text: '', subject: '😀'.repeat(200) }, '', '').files[0].name).length <= 255);
+  assert.equal(passedOn({ ...m, text: '', html: false }, 'unnamed', 'Message').whole, false); // empty, and nothing is hidden
+
+  const b = mailbox();
+  const d = new Draft(b.call, b.put, { files: whole.files });
+  await d.save();
+  assert.deepEqual(b.calls[0][1].files, [{ message: 'm1', whole: true, name: 'Re: a b.eml' }]);
+  d.write('text', 'see the file');
+  await d.save();
+  assert.deepEqual(b.calls[1][1].files, [{ message: 'd1', file: 0 }]); // the draft's own by now
+});
+
+test('a message that went to nobody is not said to be sent, and can be sent again', async () => {
+  const b = mailbox();
+  const a = (address, later = false) => ({ address, later });
+  b.missed = [{ all: [a('bne@example.com'), a('noa@example.com', true)], draft: true }, { all: [a('noa@example.com', true)], draft: false }, [a('noa@example.com')]];
+  const d = new Draft(b.call, b.put, { to: 'bne@example.com, noa@example.com', text: 'hi' });
+  await assert.rejects(d.send(), (e) => e.key === 'refused' && e.values.who === 'bne@example.com');
+  assert.equal(d.id, 'd1'); // the draft is as it was
+  d.write('to', 'ben@example.com, noa@example.com');
+  await assert.rejects(d.send(), (e) => e.key === 'refused_now' && e.values.who === 'noa@example.com');
+  assert.deepEqual(await d.send(), { filed: true, missed: ['noa@example.com'] }); // as a new draft, since the one before is none
+  assert.equal(b.sent.length, 1);
+  assert.equal(b.out.text, 'hi');
 });

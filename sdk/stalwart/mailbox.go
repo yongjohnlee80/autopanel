@@ -180,7 +180,7 @@ type person struct {
 func people(ps []person) []provider.Person {
 	out := make([]provider.Person, 0, min(len(ps), provider.MaxPeople))
 	for _, p := range ps[:min(len(ps), provider.MaxPeople)] {
-		out = append(out, provider.Person{Name: deref(p.Name), Address: p.Email})
+		out = append(out, provider.Person{Name: provider.Undirected(deref(p.Name)), Address: provider.Undirected(p.Email)})
 	}
 	return out
 }
@@ -386,7 +386,7 @@ func (m *mailbox) Message(ctx context.Context, id string) (provider.Message, err
 }
 
 func (p bodyPart) attachment() provider.Attachment {
-	return provider.Attachment{Name: deref(p.Name), Type: p.Type, Size: p.Size}
+	return provider.Attachment{Name: provider.Undirected(deref(p.Name)), Type: p.Type, Size: p.Size}
 }
 
 func (m *mailbox) HTML(ctx context.Context, id string) (string, error) {

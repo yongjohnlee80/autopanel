@@ -11,6 +11,7 @@ export default {
   ended: 'Sua sessão foi encerrada. Entre de novo.',
   ended_over: 'Sua sessão foi encerrada. Entre de novo para continuar de onde parou.',
   out_unsure: 'Talvez a saída não tenha chegado ao servidor.',
+  out_unsaved: 'Nem tudo o que você escrevia pôde ser salvo. Saia de novo para sair sem isso.',
   new_title: 'Escolha uma nova frase secreta',
   new_why: 'Sua frase secreta foi definida por outra pessoa. Antes de continuar, escolha uma que só você saiba.',
   new_old: 'A que você usou para entrar',
