@@ -267,6 +267,10 @@
         <source>&amp;Copy the line</source>
         <translation>行をコピー(&amp;c)</translation>
     </message>
+    <message id="autopanel.button.update.mail">
+        <source>&amp;Mail server…</source>
+        <translation>メールサーバー(&amp;m)…</translation>
+    </message>
     <message id="autopanel.button.update.off">
         <source>&amp;Turn the check off</source>
         <translation>確認をオフ(&amp;t)</translation>
@@ -1538,6 +1542,26 @@
     <message id="autopanel.label.update.how">
         <source>To upgrade, run this line on the server:</source>
         <translation>更新するには、サーバーで次の行を実行します:</translation>
+    </message>
+    <message id="autopanel.label.update.mailMemory">
+        <source>The mail server: %1. This AutoPanel has more memory or settings for it.</source>
+        <translation>メールサーバー: %1。この AutoPanel には、メールサーバーに与えるメモリまたは設定がまだあります。</translation>
+    </message>
+    <message id="autopanel.label.update.mailOlder">
+        <source>The mail server: %1. This AutoPanel has %2.</source>
+        <translation>メールサーバー: %1。この AutoPanel には %2 があります。</translation>
+    </message>
+    <message id="autopanel.label.update.mailRuns">
+        <source>The mail server is being changed: %1.</source>
+        <translation>メールサーバーを変更しています: %1。</translation>
+    </message>
+    <message id="autopanel.label.update.mailSame">
+        <source>The mail server: %1, the one this AutoPanel has.</source>
+        <translation>メールサーバー: %1（この AutoPanel のものと同じ）。</translation>
+    </message>
+    <message id="autopanel.label.update.mailUnknown">
+        <source>The mail server: AutoPanel cannot tell which one runs.</source>
+        <translation>メールサーバー: どのバージョンが動いているか、AutoPanel には分かりません。</translation>
     </message>
     <message id="autopanel.label.update.newer">
         <source>A newer release: %1, published %2</source>
@@ -3034,6 +3058,10 @@
     <message id="autopanel.tip.update.copy">
         <source>Copy the upgrade's line to the clipboard</source>
         <translation>更新の行をクリップボードにコピーします</translation>
+    </message>
+    <message id="autopanel.tip.update.mail">
+        <source>Review what this AutoPanel has for the mail server. Nothing changes before you accept</source>
+        <translation>この AutoPanel がメールサーバーに用意しているものを確認します。承認するまで何も変わりません</translation>
     </message>
     <message id="autopanel.tip.update.toggle">
         <source>Turn the daily check for a newer release on or off</source>

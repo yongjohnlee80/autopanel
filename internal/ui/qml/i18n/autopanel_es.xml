@@ -267,6 +267,10 @@
         <source>&amp;Copy the line</source>
         <translation>&amp;Copiar la línea</translation>
     </message>
+    <message id="autopanel.button.update.mail">
+        <source>&amp;Mail server…</source>
+        <translation>Servidor de correo (&amp;m)…</translation>
+    </message>
     <message id="autopanel.button.update.off">
         <source>&amp;Turn the check off</source>
         <translation>Desac&amp;tivar la consulta</translation>
@@ -1538,6 +1542,26 @@
     <message id="autopanel.label.update.how">
         <source>To upgrade, run this line on the server:</source>
         <translation>Para actualizar, ejecute esta línea en el servidor:</translation>
+    </message>
+    <message id="autopanel.label.update.mailMemory">
+        <source>The mail server: %1. This AutoPanel has more memory or settings for it.</source>
+        <translation>El servidor de correo: %1. Este AutoPanel tiene más memoria o ajustes para él.</translation>
+    </message>
+    <message id="autopanel.label.update.mailOlder">
+        <source>The mail server: %1. This AutoPanel has %2.</source>
+        <translation>El servidor de correo: %1. Este AutoPanel tiene %2.</translation>
+    </message>
+    <message id="autopanel.label.update.mailRuns">
+        <source>The mail server is being changed: %1.</source>
+        <translation>Se está cambiando el servidor de correo: %1.</translation>
+    </message>
+    <message id="autopanel.label.update.mailSame">
+        <source>The mail server: %1, the one this AutoPanel has.</source>
+        <translation>El servidor de correo: %1, el que tiene este AutoPanel.</translation>
+    </message>
+    <message id="autopanel.label.update.mailUnknown">
+        <source>The mail server: AutoPanel cannot tell which one runs.</source>
+        <translation>El servidor de correo: AutoPanel no puede saber cuál se ejecuta.</translation>
     </message>
     <message id="autopanel.label.update.newer">
         <source>A newer release: %1, published %2</source>
@@ -3034,6 +3058,10 @@
     <message id="autopanel.tip.update.copy">
         <source>Copy the upgrade's line to the clipboard</source>
         <translation>Copiar al portapapeles la línea para actualizar</translation>
+    </message>
+    <message id="autopanel.tip.update.mail">
+        <source>Review what this AutoPanel has for the mail server. Nothing changes before you accept</source>
+        <translation>Revisar lo que este AutoPanel tiene para el servidor de correo. Nada cambia antes de que acepte</translation>
     </message>
     <message id="autopanel.tip.update.toggle">
         <source>Turn the daily check for a newer release on or off</source>

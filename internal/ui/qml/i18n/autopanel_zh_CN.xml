@@ -267,6 +267,10 @@
         <source>&amp;Copy the line</source>
         <translation>复制该行(&amp;c)</translation>
     </message>
+    <message id="autopanel.button.update.mail">
+        <source>&amp;Mail server…</source>
+        <translation>邮件服务器(&amp;m)…</translation>
+    </message>
     <message id="autopanel.button.update.off">
         <source>&amp;Turn the check off</source>
         <translation>关闭检查(&amp;t)</translation>
@@ -1538,6 +1542,26 @@
     <message id="autopanel.label.update.how">
         <source>To upgrade, run this line on the server:</source>
         <translation>要升级，请在服务器上运行此行：</translation>
+    </message>
+    <message id="autopanel.label.update.mailMemory">
+        <source>The mail server: %1. This AutoPanel has more memory or settings for it.</source>
+        <translation>邮件服务器：%1。本 AutoPanel 可为它提供更多内存或设置。</translation>
+    </message>
+    <message id="autopanel.label.update.mailOlder">
+        <source>The mail server: %1. This AutoPanel has %2.</source>
+        <translation>邮件服务器：%1。本 AutoPanel 带有 %2。</translation>
+    </message>
+    <message id="autopanel.label.update.mailRuns">
+        <source>The mail server is being changed: %1.</source>
+        <translation>正在更改邮件服务器：%1。</translation>
+    </message>
+    <message id="autopanel.label.update.mailSame">
+        <source>The mail server: %1, the one this AutoPanel has.</source>
+        <translation>邮件服务器：%1，与本 AutoPanel 所带的相同。</translation>
+    </message>
+    <message id="autopanel.label.update.mailUnknown">
+        <source>The mail server: AutoPanel cannot tell which one runs.</source>
+        <translation>邮件服务器：AutoPanel 无法判断运行的是哪个版本。</translation>
     </message>
     <message id="autopanel.label.update.newer">
         <source>A newer release: %1, published %2</source>
@@ -3034,6 +3058,10 @@
     <message id="autopanel.tip.update.copy">
         <source>Copy the upgrade's line to the clipboard</source>
         <translation>将升级命令行复制到剪贴板</translation>
+    </message>
+    <message id="autopanel.tip.update.mail">
+        <source>Review what this AutoPanel has for the mail server. Nothing changes before you accept</source>
+        <translation>查看本 AutoPanel 为邮件服务器提供的内容。在您接受之前不会有任何更改</translation>
     </message>
     <message id="autopanel.tip.update.toggle">
         <source>Turn the daily check for a newer release on or off</source>

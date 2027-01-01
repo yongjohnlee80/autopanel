@@ -9,6 +9,7 @@ import (
 
 	"github.com/yongjohnlee80/golib/tui/decl/decltest"
 
+	"github.com/yongjohnlee80/autopanel/core/mail"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
 )
 
@@ -118,4 +119,51 @@ func TestTheUpgradesLineIsTheReadmes(t *testing.T) {
 	if !strings.Contains(string(b), "\n"+UpdateLine+"\n") {
 		t.Errorf("the README does not have %q as a line of its own", UpdateLine)
 	}
+}
+
+// TestUpdateSaysHowTheMailServerStands: a line for each way it can stand, and
+// a button only where there is something to review, which opens that review.
+func TestUpdateSaysHowTheMailServerStands(t *testing.T) {
+	f := newFakeClient()
+	h, s := openHost(t, f, 170, 56)
+	signIn(t, s)
+	s.WaitForText(t, "CA LE staging")
+	show := func(m *mail.Standing) {
+		f.mu.Lock()
+		f.update = UpdateInfo{Running: "v0.2.24", Check: true, Mail: m}
+		f.mu.Unlock()
+		run(t, h, h.openUpdate)
+		s.WaitForText(t, "This AutoPanel: v0.2.24")
+	}
+	for _, tc := range []struct {
+		stands  *mail.Standing
+		want    string
+		offered bool
+	}{
+		{nil, "No release's notice has been read yet", false},
+		{&mail.Standing{Runs: "v1.4.0", Pinned: "v1.4.0"}, "The mail server: v1.4.0, the one this AutoPanel has.", false},
+		{&mail.Standing{Pinned: "v1.4.0"}, "cannot tell which one runs", false},
+		{&mail.Standing{Runs: "v1.1.0", Pinned: "v1.4.0", Step: "copying"}, "is being changed: copying", false},
+		{&mail.Standing{Runs: "v1.4.0", Pinned: "v1.4.0", Offer: "memory"}, "has more memory or settings for it", true},
+		{&mail.Standing{Runs: "v1.1.0", Pinned: "v1.4.0", Offer: "version"}, "The mail server: v1.1.0. This AutoPanel has v1.4.0.", true},
+	} {
+		show(tc.stands)
+		s.WaitForText(t, tc.want)
+		if got := strings.Contains(s.String(), "Mail server…"); got != tc.offered {
+			t.Errorf("%+v: the button is shown: %v\n%s", tc.stands, got, s)
+		}
+		if tc.stands == nil && strings.Contains(s.String(), "The mail server:") {
+			t.Errorf("no mail is set up, and it is spoken of:\n%s", s)
+		}
+		if !tc.offered {
+			run(t, h, func() error { return h.p.Call("updateDialog", "close") })
+			gone(t, s, "This AutoPanel:")
+		}
+	}
+	f.mu.Lock()
+	f.mail.update = mail.UpdateState{Runs: "v1.1.0", Pinned: "v1.4.0", Available: true, Enough: true, Size: 3 << 30, Free: 40 << 30, Accept: "the-review", Plan: []string{"mail stops"}}
+	f.mu.Unlock()
+	run(t, h, h.updateMail)
+	s.WaitForText(t, "1. mail stops")
+	gone(t, s, "This AutoPanel:")
 }

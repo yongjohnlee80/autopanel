@@ -267,6 +267,10 @@
         <source>&amp;Copy the line</source>
         <translation>줄 복사(&amp;c)</translation>
     </message>
+    <message id="autopanel.button.update.mail">
+        <source>&amp;Mail server…</source>
+        <translation>메일 서버(&amp;m)…</translation>
+    </message>
     <message id="autopanel.button.update.off">
         <source>&amp;Turn the check off</source>
         <translation>확인 끄기(&amp;t)</translation>
@@ -1538,6 +1542,26 @@
     <message id="autopanel.label.update.how">
         <source>To upgrade, run this line on the server:</source>
         <translation>업그레이드하려면 서버에서 이 줄을 실행하세요:</translation>
+    </message>
+    <message id="autopanel.label.update.mailMemory">
+        <source>The mail server: %1. This AutoPanel has more memory or settings for it.</source>
+        <translation>메일 서버: %1. 이 AutoPanel은 메일 서버에 더 줄 메모리나 설정이 있습니다.</translation>
+    </message>
+    <message id="autopanel.label.update.mailOlder">
+        <source>The mail server: %1. This AutoPanel has %2.</source>
+        <translation>메일 서버: %1. 이 AutoPanel에는 %2이(가) 있습니다.</translation>
+    </message>
+    <message id="autopanel.label.update.mailRuns">
+        <source>The mail server is being changed: %1.</source>
+        <translation>메일 서버를 변경하는 중입니다: %1.</translation>
+    </message>
+    <message id="autopanel.label.update.mailSame">
+        <source>The mail server: %1, the one this AutoPanel has.</source>
+        <translation>메일 서버: %1, 이 AutoPanel의 버전과 같습니다.</translation>
+    </message>
+    <message id="autopanel.label.update.mailUnknown">
+        <source>The mail server: AutoPanel cannot tell which one runs.</source>
+        <translation>메일 서버: 어떤 버전이 실행 중인지 AutoPanel이 알 수 없습니다.</translation>
     </message>
     <message id="autopanel.label.update.newer">
         <source>A newer release: %1, published %2</source>
@@ -3034,6 +3058,10 @@
     <message id="autopanel.tip.update.copy">
         <source>Copy the upgrade's line to the clipboard</source>
         <translation>업그레이드 줄을 클립보드에 복사합니다</translation>
+    </message>
+    <message id="autopanel.tip.update.mail">
+        <source>Review what this AutoPanel has for the mail server. Nothing changes before you accept</source>
+        <translation>이 AutoPanel이 메일 서버에 제공하는 것을 검토합니다. 수락하기 전에는 아무것도 바뀌지 않습니다</translation>
     </message>
     <message id="autopanel.tip.update.toggle">
         <source>Turn the daily check for a newer release on or off</source>

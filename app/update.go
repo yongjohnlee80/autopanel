@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yongjohnlee80/autopanel/core/mail"
 	"github.com/yongjohnlee80/autopanel/internal/module"
 	relnotice "github.com/yongjohnlee80/autopanel/internal/notice" // the package's own notice is a severity (checks.go)
 )
@@ -69,6 +70,9 @@ type Update struct {
 	CheckedAt int64  `json:"checked_at"`      // the last fetch that was answered, whatever it brought; 0 when none was
 	Error     string `json:"error,omitempty"` // why the last fetch brought nothing that is believed
 	Check     bool   `json:"check"`           // the daily check is on
+	// Mail is the mail server beside what this AutoPanel has for it; nil when
+	// mail is not set up.
+	Mail *mail.Standing `json:"mail,omitempty"`
 }
 
 // UpdateSet is sys.update.set's param.
@@ -107,7 +111,8 @@ type updates struct {
 	base   string
 	client *http.Client
 	now    func() time.Time
-	wake   chan struct{} // the check was turned on
+	wake   chan struct{}                                 // the check was turned on
+	mail   func(context.Context) (*mail.Standing, error) // nil in a test that has none
 
 	fetching sync.Mutex // one fetch at a time; taken before mu
 
@@ -179,10 +184,16 @@ func (u *updates) get(ctx context.Context, _ struct{}) (Update, error) {
 	if err != nil {
 		return Update{}, err
 	}
+	var ms *mail.Standing
+	if u.mail != nil {
+		if ms, err = u.mail(ctx); err != nil { // what is known of a release is still answered
+			u.log.Warn("updates: how the mail server stands was not read", "err", err)
+		}
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return Update{Running: Version, Newest: u.held.Version, Newer: u.has && relnotice.Newer(u.held.Version, Version),
-		Published: u.held.Published, CheckedAt: u.checked, Error: u.failed, Check: on}, nil
+		Published: u.held.Published, CheckedAt: u.checked, Error: u.failed, Check: on, Mail: ms}, nil
 }
 
 func (u *updates) check(ctx context.Context, _ struct{}) (Update, error) {
@@ -376,10 +387,10 @@ func (m *sysModule) updateVerbs() []module.Verb {
 	if u == nil { // the list of contracts, and a core in a test
 		u = &updates{}
 	}
-	const shape = "{running, newest, newer, published, checked_at, error?, check}"
+	const shape = "{running, newest, newer, published, checked_at, error?, check, mail?: {runs, pinned, offer, step?}}"
 	return []module.Verb{
 		module.Handle(module.Contract{Verb: "sys.update.get", Area: "sys.admin", Since: updateSince, Result: shape,
-			Doc: "The running version and the newest release known, from the last signed notice; when it was last asked for, and why that brought nothing (unreachable, none, unsigned, malformed or no_key). Fetches nothing."}, u.get),
+			Doc: "The running version and the newest release known, from the last signed notice; when it was last asked for, and why that brought nothing (unreachable, none, unsigned, malformed or no_key). With mail set up, also the mail server that runs, the one this AutoPanel has, and what mail.update offers (version, memory or nothing). Fetches nothing, and does not ask the mail server."}, u.get),
 		module.Handle(module.Contract{Verb: "sys.update.check", Area: "sys.admin", Since: updateSince, Result: shape,
 			Doc: "Asks for the newest release's notice now, then answers as sys.update.get does. Refused while the check is off."}, u.check),
 		module.Handle(module.Contract{Verb: "sys.update.set", Area: "sys.admin", Since: updateSince, Param: "{check}", Result: shape, Mutates: true,

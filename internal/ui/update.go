@@ -5,11 +5,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yongjohnlee80/autopanel/core/mail"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
 )
 
 // UPDATE — System › Update…: which AutoPanel runs, whether a newer one is
-// released, and the one line that upgrades. The panel says the line; it does
+// released, and the one line that upgrades; and the mail server beside what
+// this AutoPanel has for it, with the way to its reviewed step. The panel says the line; it does
 // not run it. The line is compiled in: nothing a notice says is shown as a
 // command. Only an admin is told, by the daemon and so here: the status bar
 // gains a word, and nothing blinks or asks.
@@ -30,8 +32,9 @@ type UpdateInfo struct {
 	Newer     bool
 	Published int64
 	CheckedAt int64
-	Error     string // why the last check brought nothing: unreachable, none, unsigned, malformed or no_key
-	Check     bool   // the daily check is on
+	Error     string         // why the last check brought nothing: unreachable, none, unsigned, malformed or no_key
+	Check     bool           // the daily check is on
+	Mail      *mail.Standing // nil when mail is not set up
 }
 
 // updateState is the session's.
@@ -105,6 +108,30 @@ func (h *host) updateCall(ask func(context.Context) (UpdateInfo, error), then fu
 	return nil
 }
 
+// updateMail is Mail server…: the dialog gives its place to the review that
+// Mail › Server › Update… opens.
+func (h *host) updateMail() error {
+	_ = h.p.Call("updateDialog", "close")
+	return h.mailUpdate()
+}
+
+// mailStanding is the dialog's line on the mail server; offered, that
+// mail.update has something for it.
+func (h *host) mailStanding(m *mail.Standing) (line string, offered bool) {
+	runs, pinned := plainLine(m.Runs), plainLine(m.Pinned)
+	switch {
+	case m.Step != "":
+		return h.trf("autopanel.label.update.mailRuns", plainLine(m.Step)), false
+	case m.Runs == "":
+		return h.tr("autopanel.label.update.mailUnknown"), false
+	case m.Offer == "version":
+		return h.trf("autopanel.label.update.mailOlder", runs, pinned), true
+	case m.Offer == "memory":
+		return h.trf("autopanel.label.update.mailMemory", runs), true
+	}
+	return h.trf("autopanel.label.update.mailSame", runs), false
+}
+
 // updateCopy is Copy the line.
 func (h *host) updateCopy() error {
 	note := h.tr("autopanel.notice.update.noClipboard")
@@ -140,12 +167,19 @@ func (h *host) renderUpdate() {
 	if why != "" {
 		lines = append(lines, h.tr(why))
 	}
+	offered := false
+	if u.Mail != nil {
+		var line string
+		line, offered = h.mailStanding(u.Mail)
+		lines = append(lines, "", line)
+	}
 	_ = h.p.SetMany(map[string]any{
-		"App.updateText":   strings.Join(lines, "\n"),
-		"App.updateNewer":  u.Newer,
-		"App.updateLine":   UpdateLine,
-		"App.updateToggle": h.tr(toggle),
-		"App.updateCheck":  u.Check,
-		"App.updateNote":   "", "App.updateNoteShown": false,
+		"App.updateMailOffered": offered,
+		"App.updateText":        strings.Join(lines, "\n"),
+		"App.updateNewer":       u.Newer,
+		"App.updateLine":        UpdateLine,
+		"App.updateToggle":      h.tr(toggle),
+		"App.updateCheck":       u.Check,
+		"App.updateNote":        "", "App.updateNoteShown": false,
 	})
 }

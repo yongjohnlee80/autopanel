@@ -59,8 +59,14 @@ is the README's: nothing a notice says is shown as a command. The panel reads wh
 an administrator's sign-in and once an hour, and the status bar gains a few words; nothing
 blinks or asks.
 
+**The mail server is beside it:** which version runs, which one this AutoPanel has, and whether there
+is a newer version or more memory for it. That is read from mail's record and its definition, and the
+mail server is not asked. **Mail server…** opens the same review as **Mail → Server → Update…**, which
+does ask, and decides. A definition that cannot be read is said to be unknown, and never up to date.
+
 **In the code:** `app/update.go`, `internal/ui/update.go`; `TestOffNothingLeavesTheHost`,
-`TestANoticeThatIsNotBelievedChangesNothing`, `TestANoticeEditedInTheStoreIsNotBelieved`.
+`TestANoticeThatIsNotBelievedChangesNothing`, `TestANoticeEditedInTheStoreIsNotBelieved`,
+`TestStanding`.
 
 ### An upgrade is tried before it is used, and put back when it fails
 

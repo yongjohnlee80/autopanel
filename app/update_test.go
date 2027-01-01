@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yongjohnlee80/autopanel/core/mail"
 	relnotice "github.com/yongjohnlee80/autopanel/internal/notice" // the package's own notice is a severity (checks.go)
 )
 
@@ -411,5 +413,38 @@ func TestARedirectIsFollowedOnlyToGitHubsHosts(t *testing.T) {
 	b.updates.base, b.updates.client = from.URL+"/", noticeClient(noticeHosts)
 	if got := b.mustCheck(t); got.Error != noticeUnreachable {
 		t.Errorf("a redirect elsewhere: %+v", got)
+	}
+}
+
+// TestTheMailServerStandsInTheAnswer: and what cannot be read of it takes
+// nothing from what is known of a release.
+func TestTheMailServerStandsInTheAnswer(t *testing.T) {
+	b := newUpdateBench(t, "v0.2.20")
+	ctx := context.Background()
+	said := func() string {
+		t.Helper()
+		u, err := b.get(ctx, struct{}{})
+		if err != nil || u.Running != "v0.2.20" || !u.Check {
+			t.Fatalf("%+v, %v", u, err)
+		}
+		raw, err := json.Marshal(u.Mail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	for _, tc := range []struct {
+		stands *mail.Standing
+		err    error
+		want   string
+	}{
+		{nil, nil, "null"},
+		{nil, errors.New("the store is away"), "null"},
+		{&mail.Standing{Runs: "v1", Pinned: "v2", Offer: "version"}, nil, `{"runs":"v1","pinned":"v2","offer":"version"}`},
+	} {
+		b.updates.mail = func(context.Context) (*mail.Standing, error) { return tc.stands, tc.err }
+		if got := said(); got != tc.want {
+			t.Errorf("%+v, %v: %s; want %s", tc.stands, tc.err, got, tc.want)
+		}
 	}
 }

@@ -63,6 +63,7 @@ func (h *host) commandTable() map[string]decl.HandlerFunc {
 		"App.setAPI":            none(h.setAPI),
 		"App.openUpdate":        none(h.openUpdate),
 		"App.updateCopy":        none(h.updateCopy),
+		"App.updateMail":        none(h.updateMail),
 		"App.updateAsk":         none(h.updateAsk),
 		"App.updateToggleCheck": none(h.updateToggle),
 		"App.mailOpenPorts":     none(h.mailOpenPorts),

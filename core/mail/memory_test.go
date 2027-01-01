@@ -294,3 +294,44 @@ func TestNewMailStartsWithItsSettings(t *testing.T) {
 		t.Errorf("it was started again without them: %v", err)
 	}
 }
+
+// TestStanding: how the server stands beside this AutoPanel is told without
+// asking it, and a definition that cannot be read is not one that is the same.
+func TestStanding(t *testing.T) {
+	ctx := context.Background()
+	if s, err := newMoveWorld(t).core(&fakeStore{}).Standing(ctx); s != nil || err != nil {
+		t.Errorf("no mail is set up: %+v, %v", s, err)
+	}
+	for name, tc := range map[string]struct {
+		def  string
+		low  bool
+		last Update
+		want Standing
+	}{
+		"older":                      {memory.Old, true, Update{}, Standing{Runs: "v1", Pinned: "v2", Offer: "version"}},
+		"the same, with less memory": {memory.Image, true, Update{}, Standing{Runs: "v2", Pinned: "v2", Offer: "memory"}},
+		"a setting is missing":       {memory.Image, false, Update{Outcome: endPartly}, Standing{Runs: "v2", Pinned: "v2", Offer: "memory"}},
+		"the same":                   {memory.Image, false, Update{Outcome: endRoom}, Standing{Runs: "v2", Pinned: "v2"}},
+		"a move runs":                {memory.Old, true, Update{Step: stepWait}, Standing{Runs: "v1", Pinned: "v2", Step: stepWait}},
+		"a definition of somebody":   {"example.test/other:1", false, Update{}, Standing{Pinned: "v2"}},
+	} {
+		w := newMoveWorld(t)
+		w.def, w.defLow = tc.def, tc.low
+		m := w.core(setUpStore())
+		if tc.last.Step != "" || tc.last.Outcome != "" {
+			u := tc.last
+			if err := m.putUpdate(ctx, &u, tc.last.Step, tc.last.Outcome, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := m.Standing(ctx); err != nil || got == nil || *got != tc.want {
+			t.Errorf("%s: %+v, %v; want %+v", name, got, err, tc.want)
+		}
+	}
+	m, st, _, _, h, _ := newTestModule(t)
+	st.state = setUpStore().state
+	h.definitionErr = errors.New("no such file")
+	if got, err := m.Standing(ctx); err != nil || got == nil || got.Runs != "" || got.Offer != "" || got.Pinned == "" {
+		t.Errorf("a definition that cannot be read: %+v, %v", got, err)
+	}
+}

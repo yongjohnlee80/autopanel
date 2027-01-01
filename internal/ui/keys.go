@@ -187,6 +187,7 @@ var tips = map[string]string{
 	"App.tipUpdateCopy":         "autopanel.tip.update.copy",
 	"App.tipUpdateAsk":          "autopanel.tip.update.ask",
 	"App.tipUpdateToggle":       "autopanel.tip.update.toggle",
+	"App.tipUpdateMail":         "autopanel.tip.update.mail",
 	"App.tipMailReload":         "autopanel.tip.mail.reload",
 	"App.tipMailAccountAdd":     "autopanel.tip.mail.accountAdd",
 	"App.tipMailAccountLock":    "autopanel.tip.mail.accountLock",

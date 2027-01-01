@@ -55,7 +55,9 @@ checks that before it changes anything.
 **When a newer release is out,** an administrator sees it in the panel's status bar, and
 **System → Update…** shows its version and the line above, to run on the server. AutoPanel never
 downloads or installs a release by itself. To know of one, the server asks GitHub once a day for a
-small signed file; the request says nothing of the server, and **Update…** turns it off.
+small signed file; the request says nothing of the server, and **Update…** turns it off. With mail set
+up, it also says whether this AutoPanel has a newer mail server or more memory for it, and opens the
+review of that step.
 
 **Upgrading from v0.1.4 or earlier** moves the one `autopanel` service to the two described in
 [How it runs](#how-it-runs). The sites are down for the few seconds between the old service

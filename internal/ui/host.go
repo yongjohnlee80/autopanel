@@ -261,6 +261,7 @@ func (h *host) sessionState() map[string]any {
 		"App.aboutDaemon":         "-",
 		"App.updateText":          "",
 		"App.updateNewer":         false,
+		"App.updateMailOffered":   false,
 		"App.updateLine":          "",
 		"App.updateToggle":        "",
 		"App.updateCheck":         false,
