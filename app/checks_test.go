@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/user"
 	"reflect"
 	"strconv"
 	"strings"
@@ -229,5 +230,20 @@ func TestAServiceKilledForMemoryIsSaid(t *testing.T) {
 	fakeHostReads(t, nil, nil) // a journal that can't be read
 	if got := memoryKilled(context.Background(), now); got != "" {
 		t.Errorf("with no journal: %q", got)
+	}
+}
+
+// TestAJournalsUserIsNamed: an entry's user is named as the host names it, and
+// one the host does not know has no name, so that it is taken for no stack's.
+func TestAJournalsUserIsNamed(t *testing.T) {
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := lookupUser(me.Uid); got != me.Username {
+		t.Errorf("the user %s is named %q, want %q", me.Uid, got, me.Username)
+	}
+	if got := lookupUser("4294967293"); got != "" {
+		t.Errorf("a user that nobody is is named %q", got)
 	}
 }
