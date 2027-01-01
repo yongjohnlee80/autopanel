@@ -763,6 +763,9 @@ or the environment. A token never manages users, tokens or passphrases, follows 
 demoted owner's tokens are demoted, a removed owner's stop), and is named on the audit log as
 `token <name> of <user>`. **Revoke** ends one at once.
 
+A token of the role `deployer` names one stack. It may deploy that stack and read how the deploy
+ended, and nothing else. It is for a build server, and it goes when the stack is removed.
+
 **Sessions.** The panel asks for the login again after 30 minutes without a key, and the daemon
 ends any login after 12 hours. An upgrade starts the daemon again and ends every login: an open
 panel says so, waits for the daemon and asks for the login again.
@@ -899,14 +902,47 @@ curl -s https://api.example.com/v1/contracts -H "Authorization: Bearer $TOKEN"  
 
 - A call is `POST /v1/call/<verb>` with the verb's parameter as a JSON body: the same verbs,
   results and errors as `autopanel --call`.
-- Only verbs marked public are served. Today those are reads: the status, the host checks, routes,
-  domains, certificates, stacks, and (with an admin's token) the firewall.
-- A token made with the viewer role reaches all of those but the firewall.
+- Only verbs marked public are served. Today those are reads (the status, the host checks, routes,
+  domains, certificates, stacks, and with an admin's token the firewall) and one that changes
+  something: the deploy of a stack.
+- A token made with the viewer role reaches all of the reads but the firewall and the deploys.
 - Limits: 60 requests a minute from one address, 8 calls at once, a 64 KiB body.
 - A refused call is on **System → Audit log**, with the token, its owner and the address. A read
   that succeeds is not: a monitor that polls leaves the log alone.
 
 Why it is built this way: [docs/decisions/api.md](docs/decisions/api.md).
+
+#### Deploy a stack from a build
+
+Make a token of the role `deployer` for the stack (**Users → API tokens…**) and keep it as a secret
+of the build server. A build's last step, once it has pushed the image:
+
+```sh
+api=https://api.example.com/v1/call
+ask() {
+  curl -fsS -X POST "$api/$1" -H "Authorization: Bearer $DEPLOY_TOKEN" \
+    -H "Content-Type: application/json" -d "$2"
+}
+
+started=$(ask services.deploy '{"name":"shop"}') || exit 1     # refused: nothing was deployed
+id=$(printf %s "$started" | jq -er .id) || exit 1
+outcome=running
+for _ in $(seq 120); do                      # ten minutes at most
+  sleep 5
+  last=$(ask services.deploy.get "{\"name\":\"shop\",\"id\":\"$id\"}") || continue
+  outcome=$(printf %s "$last" | jq -r .outcome)
+  [ "$outcome" = running ] || break
+done
+printf '%s\n' "$last" | jq .
+[ "$outcome" = stayed ]                      # or unchanged with no why: the tag had not moved
+```
+
+- **The image's tag stays the same:** the stack's definition names `shop:live`, say, and the build
+  moves that tag. A deploy never changes the definition.
+- **An image that does not come up is taken back,** and `why` says what was seen. Up means running
+  for 15 seconds without a restart, and healthy when the image or the definition has a health check.
+- **`unchanged` with a `why`** is a deploy that could not begin, such as an image that could not be
+  pulled.
 
 ### Publish a site
 

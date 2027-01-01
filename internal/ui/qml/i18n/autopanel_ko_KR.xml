@@ -1259,6 +1259,14 @@
         <source>A name for the token (what will use it)</source>
         <translation>토큰 이름 (무엇이 쓸지)</translation>
     </message>
+    <message id="autopanel.label.prompt.tokenRole">
+        <source>Role: admin, operator, mail or viewer; or deployer, to deploy one stack and nothing else</source>
+        <translation>역할: admin, operator, mail, viewer. 스택 하나의 배포만이면 deployer</translation>
+    </message>
+    <message id="autopanel.label.prompt.tokenStack">
+        <source>The one stack the token may deploy:</source>
+        <translation>토큰이 배포할 수 있는 단 하나의 스택:</translation>
+    </message>
     <message id="autopanel.label.prompt.totpOff">
         <source>A code from the app, to turn two-factor off</source>
         <translation>2단계 인증을 끄려면 앱의 코드</translation>
@@ -1766,6 +1774,14 @@
     <message id="autopanel.notice.account.badRole">
         <source>a role is admin, operator, mail, viewer or member</source>
         <translation>역할은 admin, operator, mail, viewer, member 중 하나입니다</translation>
+    </message>
+    <message id="autopanel.notice.account.badTokenRole">
+        <source>a token's role is admin, operator, mail, viewer or deployer</source>
+        <translation>토큰의 역할은 admin, operator, mail, viewer, deployer 중 하나입니다</translation>
+    </message>
+    <message id="autopanel.notice.account.badTokenStack">
+        <source>enter the name of a stack</source>
+        <translation>스택의 이름을 입력하십시오</translation>
     </message>
     <message id="autopanel.notice.account.disabled">
         <source>%1 disabled</source>
@@ -2547,6 +2563,10 @@
         <source>Remove %1? Its containers stop, and its units and its user %2 are deleted. Remove keeps its directory, with its data, owned by root; Remove with its directory deletes that too. The folder it was imported from is not touched.</source>
         <translation>%1을(를) 제거할까요? 컨테이너가 중지되고, 유닛과 사용자 %2이(가) 삭제됩니다. 제거는 데이터가 든 디렉터리를 root 소유로 남기고, 디렉터리까지 제거는 그것도 삭제합니다. 가져온 원본 폴더는 건드리지 않습니다.</translation>
     </message>
+    <message id="autopanel.question.stacks.removeTokens">
+        <source>API tokens that deploy only this stack, and go with it: %1.</source>
+        <translation>이 스택만 배포하는 API 토큰도 함께 제거됩니다: %1개.</translation>
+    </message>
     <message id="autopanel.question.stacks.resolveDeploy">
         <source>The last deploy of %1 was not put back: %2. Yes tries the way back to the images before it again. Keep as installed records the units on the host as they are now.</source>
         <translation>%1의 마지막 배포를 되돌리지 못했습니다: %2. 예는 이전 이미지로 되돌리기를 다시 시도합니다. 설치된 대로 유지는 호스트의 유닛을 지금 그대로 기록합니다.</translation>
@@ -3263,6 +3283,10 @@
         <source>New API token</source>
         <translation>새 API 토큰</translation>
     </message>
+    <message id="autopanel.title.prompt.tokenStack">
+        <source>Stack</source>
+        <translation>스택</translation>
+    </message>
     <message id="autopanel.title.prompt.totpOff">
         <source>Turn off two-factor</source>
         <translation>2단계 인증 끄기</translation>
@@ -3330,6 +3354,10 @@
     <message id="autopanel.value.about.what">
         <source>A lightweight control plane for self-hosted web services.</source>
         <translation>셀프 호스팅 웹 서비스를 위한 가벼운 컨트롤 플레인입니다.</translation>
+    </message>
+    <message id="autopanel.value.account.deploys">
+        <source>deployer: only the deploys of %1</source>
+        <translation>deployer: %1의 배포만</translation>
     </message>
     <message id="autopanel.value.account.disabled">
         <source>disabled</source>

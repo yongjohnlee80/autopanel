@@ -27,9 +27,10 @@ const (
 
 // Service is a stack as the store keeps it.
 type Service struct {
-	Name  string
-	ID    string // its own: no other stack ever has it, of the same name or another
-	State State
+	Name   string
+	ID     string // its own: no other stack ever has it, of the same name or another
+	Tokens int    // the tokens that may deploy it and nothing else, and go with it
+	State  State
 	// Legacy marks a row an older AutoPanel made from a template. It has no
 	// definition, and can only be removed.
 	Legacy    bool
@@ -292,6 +293,7 @@ type Module struct {
 	running sync.WaitGroup
 	pace    pace
 	audit   Auditor
+	limits  Limits
 	log     *slog.Logger
 }
 
@@ -374,7 +376,8 @@ type View struct {
 	Changed    bool        `json:"changed"`          // the definition differs from the one applied
 	Source     *SourceView `json:"source,omitempty"` // where it was imported from, and whether that changed since
 	Containers []Container `json:"containers"`
-	Deploy     *DeployView `json:"deploy,omitempty"` // the deploy under way, or the last
+	Deploy     *DeployView `json:"deploy,omitempty"`        // the deploy under way, or the last
+	Tokens     int         `json:"deploy_tokens,omitempty"` // the tokens that may deploy it alone, and go when it is removed
 }
 
 // Container is one of a stack's containers, as the host reports it now.
@@ -452,7 +455,7 @@ type Folder struct {
 }
 
 const (
-	viewShape   = "{name, state, step, user, sha256, changed, source?: {path, imported_at, state}, containers: [{service, image, digest, ports: [{proto, from, to}], stopped, health, active, sub, memory_bytes, restarts, since, cpu_nanos}], deploy?: " + deployShape + "}"
+	viewShape   = "{name, state, step, user, sha256, changed, source?: {path, imported_at, state}, containers: [{service, image, digest, ports: [{proto, from, to}], stopped, health, active, sub, memory_bytes, restarts, since, cpu_nanos}], deploy?: " + deployShape + ", deploy_tokens?}"
 	deployShape = "{name, id, outcome, services?: [{service, image, was, now}], why?}"
 	deploy      = "services.deploy"
 	// reviewShape is a review, as services.check and services.source.check answer it.
@@ -478,9 +481,9 @@ func (m *Module) Verbs() []module.Verb {
 			"Registers a stack and applies it; on a prepared stack, starts it. Refused unless accept is the sha256 its review answered. Needs Podman 4.9 or newer. With from, the stack is imported: that folder is read again, held to accept, and only then written into the stacks' directory, root's alone, with where it came from."), m.add),
 		module.Handle(change("services.apply", "{name, accept, source?}",
 			"Applies a registered stack's definition as it is now: stops and removes what it no longer has, replaces its configuration, restarts what changed. Also finishes an apply that did not end. A stack's data is never written. With source, the stack's recorded source is read again, held to accept, and written over its definition first."), m.applyVerb),
-		module.Handle(module.Contract{Verb: "services.deploy", Since: 17, Param: "{name, service?, wait?}", Result: deployShape, Mutates: true, Privileged: true, Right: deploy,
+		module.Handle(module.Contract{Verb: "services.deploy", Area: "services.deploy", Public: true, Discloses: module.Plain, Since: 17, Param: "{name, service?, wait?}", Result: deployShape, Mutates: true, Privileged: true, Right: deploy,
 			Doc: "Deploys a stack, or one service of it: its images are pulled again, and what moved is restarted onto the new image, watched, and put back when it is not up within wait seconds (120 unless said; 30 to 600). It answers at once with the deploy's id: services.deploy.get says how it ended."}, m.deploy),
-		module.Handle(module.Contract{Verb: "services.deploy.get", Since: 17, Discloses: module.Plain, Param: "{name, id?}", Result: deployShape,
+		module.Handle(module.Contract{Verb: "services.deploy.get", Area: "services.deploy", Public: true, Since: 17, Discloses: module.Plain, Param: "{name, id?}", Result: deployShape,
 			Doc: "A stack's deploy by its id, or its last. Its outcome is running; then stayed (the new images run), unchanged (nothing was changed), taken back (the images before run again, and why), kept, or not put back: that one waits for services.deploy.resolve, or the core's next start."}, m.deployGet),
 		module.Handle(module.Contract{Verb: "services.deploy.resolve", Since: 17, Param: "{name, keep?}", Result: deployShape, Mutates: true, Privileged: true, Right: deploy,
 			Doc: "Ends a deploy that was not put back: tries the way back again, or with keep records the units that are installed as the stack's."}, m.resolve),
@@ -564,7 +567,7 @@ func (m *Module) available(ctx context.Context, _ struct{}) ([]Folder, error) {
 // view is s with what the host says of it. A host that cannot say leaves a
 // container "unknown": the row is still worth showing.
 func (m *Module) view(ctx context.Context, s Service) View {
-	v := View{Name: s.Name, State: string(s.State), User: UserOf(s.Name), SHA256: s.Applied.Manifest.SHA256, Containers: []Container{}, Deploy: s.deployed()}
+	v := View{Name: s.Name, State: string(s.State), User: UserOf(s.Name), SHA256: s.Applied.Manifest.SHA256, Containers: []Container{}, Deploy: s.deployed(), Tokens: s.Tokens}
 	m.mu.Lock()
 	busy := m.busy[s.Name]
 	m.mu.Unlock()
@@ -676,6 +679,11 @@ func (m *Module) applied(ctx context.Context, r Ref) (Service, error) {
 	if err != nil {
 		return Service{}, err
 	}
+	return m.ready(svc, r)
+}
+
+// ready holds svc to what a change of its containers needs.
+func (m *Module) ready(svc Service, r Ref) (Service, error) {
 	if len(svc.Applied.Units) == 0 {
 		return Service{}, ErrNotApplied
 	}

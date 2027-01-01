@@ -196,6 +196,9 @@ func TestEveryPublicVerbAnswersWithTheVaultLocked(t *testing.T) {
 	}
 	for _, verb := range publicVerbs {
 		ans := ask(verb)
+		if strings.HasPrefix(verb, "services.deploy") && ans.Error != nil && ans.Error.Name == "services.bad_name" {
+			continue // it answers that no stack was named: a deploy needs no vault
+		}
 		if ans.Error != nil {
 			t.Errorf("%s with the vault locked failed as a whole: %+v", verb, *ans.Error)
 			continue

@@ -96,6 +96,11 @@ The first set is seven reads: `sys.status`, `sys.checks`, `gate.route.list`, `ga
 `certs.list`, `services.list` and `sys.firewall.get` (the admin's; a viewer's token reaches the
 other six).
 
+**One public verb changes something: `services.deploy`.** It is there for a build server, with a
+token that may deploy one stack and do nothing else ([roles](auth.md#roles)). Every other public
+verb is a plain read, and a test holds the set. A verb's own refusal of the caller is answered 403,
+as the role's is.
+
 **Every public verb answers with the vault locked.** After a restart with no keyfile the vault
 stays locked until root logs in, and a token still signs in, since it is checked against its
 hash. So a verb in the set may not fail as a whole for want of a secret. The one that reads

@@ -9,6 +9,7 @@ import (
 
 	tuidecl "github.com/yongjohnlee80/golib/tui/decl"
 
+	"github.com/yongjohnlee80/autopanel/core/services"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
 )
 
@@ -408,9 +409,13 @@ func (h *host) tokenDetail() string {
 		return h.tr("autopanel.note.account.tokens")
 	}
 	t := a.tokenList[a.tokenAt]
+	role := string(t.Role)
+	if t.Stack != "" {
+		role = h.trf("autopanel.value.account.deploys", t.Stack)
+	}
 	return facts(h,
 		[2]string{"autopanel.label.account.name", t.Name},
-		[2]string{"autopanel.label.account.role", string(t.Role)},
+		[2]string{"autopanel.label.account.role", role},
 		[2]string{"autopanel.label.account.owner", t.Owner},
 		[2]string{"autopanel.label.account.created", day(t.CreatedAt)},
 		[2]string{"autopanel.label.account.expires", day(t.ExpiresAt)},
@@ -420,6 +425,38 @@ func (h *host) tokenDetail() string {
 func (h *host) tokenMoved(row int) error {
 	h.acct.tokenAt = row
 	return h.p.Set("App.tokenDetail", h.tokenDetail())
+}
+
+// askTokenRole asks a token's role, viewer unless changed; and for a
+// deployer's, the one stack it may deploy.
+func (h *host) askTokenRole(then func(role auth.Role, stack string)) error {
+	return h.prompt("autopanel.title.prompt.userRole", "autopanel.label.prompt.tokenRole", string(auth.RoleViewer), func(text string) error {
+		r := auth.Role(strings.ToLower(strings.TrimSpace(text)))
+		if r != auth.RoleDeployer {
+			if !r.Valid() || r == auth.RoleMember {
+				h.promptRefused(h.tr("autopanel.notice.account.badTokenRole"))
+				return nil
+			}
+			h.promptDone()
+			then(r, "")
+			return nil
+		}
+		h.promptDone()
+		first := ""
+		if len(h.stk.views) > 0 {
+			first = h.stk.views[0].Name
+		}
+		return h.prompt("autopanel.title.prompt.tokenStack", "autopanel.label.prompt.tokenStack", first, func(text string) error {
+			stack := strings.TrimSpace(text)
+			if !services.ValidName(stack) {
+				h.promptRefused(h.tr("autopanel.notice.account.badTokenStack"))
+				return nil
+			}
+			h.promptDone()
+			then(r, stack)
+			return nil
+		})
+	})
 }
 
 // tokenCreate asks a name, a role (viewer unless changed) and the days, then
@@ -432,7 +469,7 @@ func (h *host) tokenCreate() error {
 			return nil
 		}
 		h.promptDone()
-		return h.askRole("viewer", func(role auth.Role) {
+		return h.askTokenRole(func(role auth.Role, stack string) {
 			_ = h.prompt("autopanel.title.prompt.tokenDays", "autopanel.label.prompt.tokenDays", "90", func(text string) error {
 				days, err := strconv.Atoi(strings.TrimSpace(text))
 				if err != nil || days < 1 || days > 365 {
@@ -444,7 +481,7 @@ func (h *host) tokenCreate() error {
 				_ = h.askSecret(h.tr("autopanel.title.prompt.tokenName"), h.tr("autopanel.label.prompt.passphraseOld"), func(pass string) {
 					var nt auth.NewToken
 					h.background(func(ctx context.Context) (err error) {
-						nt, err = h.client.TokenCreate(ctx, name, string(role), days, pass)
+						nt, err = h.client.TokenCreate(ctx, name, string(role), stack, days, pass)
 						return err
 					}, func(err error) {
 						h.busy = false
