@@ -135,6 +135,10 @@
         <source>&amp;Take over…</source>
         <translation>接管(&amp;t)…</translation>
     </message>
+    <message id="autopanel.button.mail.update">
+        <source>&amp;Update…</source>
+        <translation>更新(&amp;u)…</translation>
+    </message>
     <message id="autopanel.button.panel.close">
         <source>Close (&amp;q)</source>
         <translation>关闭(&amp;q)</translation>
@@ -1042,6 +1046,10 @@
     <message id="autopanel.label.mail.loopback">
         <source>Loopback rule</source>
         <translation>回环规则</translation>
+    </message>
+    <message id="autopanel.label.mail.move">
+        <source>Update</source>
+        <translation>更新</translation>
     </message>
     <message id="autopanel.label.mail.port">
         <source>Port</source>
@@ -2487,6 +2495,10 @@
         <source>Replace %1 %2, which AutoPanel did not write? Now: %3 · Wanted: %4 · An SPF record is merged (AutoPanel adds itself to it); any other is deleted and AutoPanel's published.</source>
         <translation>替换 AutoPanel 未写入的 %1 %2？当前：%3 · 需要：%4 · SPF 记录会合并（AutoPanel 将自己加入），其他记录会删除并发布 AutoPanel 的记录。</translation>
     </message>
+    <message id="autopanel.question.mail.update">
+        <source>The mail server of this host is %1, and this AutoPanel has %2. Mail's data is %3, and %4 are free.</source>
+        <translation>此主机的邮件服务器为 %1，此 AutoPanel 带有 %2。邮件数据为 %3，可用空间为 %4。</translation>
+    </message>
     <message id="autopanel.question.routes.remove">
         <source>Remove route %1?</source>
         <translation>删除路由 %1 吗?</translation>
@@ -2683,6 +2695,10 @@
         <source>Replace the record another wrote that holds the selected record's place</source>
         <translation>替换占据所选记录位置的他人记录</translation>
     </message>
+    <message id="autopanel.tip.mail.update">
+        <source>Move the mail server to this AutoPanel's version: its data is copied first, and the new version is tried on the copy</source>
+        <translation>将邮件服务器迁移到此 AutoPanel 的版本：先复制其数据，并在副本上试运行新版本</translation>
+    </message>
     <message id="autopanel.tip.panel.close">
         <source>Close the panel</source>
         <translation>关闭面板</translation>
@@ -2866,6 +2882,10 @@
     <message id="autopanel.title.confirm.mailTakeover">
         <source>Take a record over</source>
         <translation>接管记录</translation>
+    </message>
+    <message id="autopanel.title.confirm.mailUpdate">
+        <source>Update the mail server</source>
+        <translation>更新邮件服务器</translation>
     </message>
     <message id="autopanel.title.confirm.removeDomain">
         <source>Remove domain</source>
@@ -3879,6 +3899,26 @@
         <source>The mail server does not answer, and a repair would not help: %1</source>
         <translation>邮件服务器没有应答，修复也无济于事：%1</translation>
     </message>
+    <message id="autopanel.notice.mail.updateNoRoom">
+        <source>The disk has no room for a copy of mail's data: it is %1, and %2 are free. Nothing was changed.</source>
+        <translation>磁盘空间不足以复制邮件数据：数据为 %1，可用 %2。未作任何更改。</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateNone">
+        <source>The mail server is this AutoPanel's version already: %1</source>
+        <translation>邮件服务器已是此 AutoPanel 的版本：%1</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateRuns">
+        <source>The mail server is being moved already: %1</source>
+        <translation>邮件服务器已在迁移中：%1</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateStarted">
+        <source>The mail server is being moved. Mail → Server says how far it is.</source>
+        <translation>正在迁移邮件服务器。进度见 邮件 → 服务器。</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateUnknown">
+        <source>AutoPanel does not know the mail server this host runs, and has no way to move it.</source>
+        <translation>AutoPanel 不认识此主机运行的邮件服务器，无法迁移。</translation>
+    </message>
     <message id="autopanel.notice.mail.repairChanged">
         <source>The mail server changed since it was checked: repair access again</source>
         <translation>检查之后邮件服务器有了变化：请再次修复访问</translation>
@@ -3890,6 +3930,14 @@
     <message id="autopanel.value.mail.keys">
         <source>%1 older key(s) of AutoPanel's destroyed; kept: %2</source>
         <translation>已销毁 AutoPanel 的 %1 个旧密钥；保留：%2</translation>
+    </message>
+    <message id="autopanel.value.mail.moveBack">
+        <source>taken back on %1, the version before runs on its own data: %2</source>
+        <translation>已于 %1 撤回，之前的版本使用其自身的数据运行：%2</translation>
+    </message>
+    <message id="autopanel.value.mail.moveUpdated">
+        <source>moved on %1. The data before is kept in %2 of the mail user's home until the next move</source>
+        <translation>已于 %1 迁移。之前的数据保存在邮件用户主目录的 %2 中，直到下次迁移</translation>
     </message>
     <message id="autopanel.value.check.mailAccess">
         <source>AutoPanel's API key no longer signs in to the mail server</source>
@@ -3903,9 +3951,25 @@
         <source>The mail server's recovery administrator is still in place: %1</source>
         <translation>邮件服务器的恢复管理员仍然存在：%1</translation>
     </message>
+    <message id="autopanel.value.check.mailUpdate">
+        <source>The mail server is older than this AutoPanel's</source>
+        <translation>邮件服务器的版本早于此 AutoPanel 所带的版本</translation>
+    </message>
+    <message id="autopanel.value.check.mailUpdateStuck">
+        <source>The mail server's update is not at its end, and mail is stopped</source>
+        <translation>邮件服务器的更新尚未完成，邮件已停止</translation>
+    </message>
     <message id="autopanel.notice.check.mailRecoveryActive">
         <source>A repair stopped half way and left it. Mail › Server › Repair access takes it away first.</source>
         <translation>一次修复中途停止，留下了它。邮件 › 服务器 › 修复访问 会先将其移除。</translation>
+    </message>
+    <message id="autopanel.notice.check.mailUpdate">
+        <source>A newer version may mend security faults. Mail → Server, Update… moves it, after saying what it does and how much is copied. Mail is down meanwhile.</source>
+        <translation>较新的版本可能修复了安全问题。邮件 → 服务器 中的“更新…”会在说明操作内容和复制量之后进行迁移。期间邮件会中断。</translation>
+    </message>
+    <message id="autopanel.notice.check.mailUpdateStuck">
+        <source>AutoPanel tries again every 20 seconds. The detail says what stops it; mail's data is whole, in the folder it is used from or in the one beside it.</source>
+        <translation>AutoPanel 每 20 秒重试一次。详细信息说明了原因；邮件数据完整，位于正在使用的文件夹或其旁边的文件夹中。</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>

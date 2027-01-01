@@ -65,10 +65,14 @@ func ManageURL() string { return "http://127.0.0.1:" + strconv.Itoa(ManagePort) 
 
 // compose is the definition AutoPanel writes: the product's, with mail's
 // loopback ports.
-func (m *Module) compose() []byte {
+func (m *Module) compose() []byte { return m.composeOf("", "") }
+
+// composeOf is compose with another image than the product's, and with a
+// recovery administrator's reference, when they are given.
+func (m *Module) composeOf(image, recovery string) []byte {
 	ports := make([]provider.PortMap, len(Ports))
 	for i, p := range Ports {
 		ports[i] = provider.PortMap{Name: p.Name, Loopback: p.Loopback}
 	}
-	return m.product.Compose(provider.Stack{Name: Stack, Ports: ports, Manage: ManagePort})
+	return m.product.Compose(provider.Stack{Name: Stack, Ports: ports, Manage: ManagePort, Image: image, Recovery: recovery})
 }

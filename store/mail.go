@@ -59,6 +59,18 @@ func (ms mailStore) Create(ctx context.Context, host, firstDomain string) error 
 	})
 }
 
+// updatingSetting holds the record of the last move of the mail server.
+const updatingSetting = "mail.update"
+
+func (ms mailStore) Updating(ctx context.Context) (string, error) {
+	v, _, err := ms.s.Setting(ctx, updatingSetting)
+	return v, err
+}
+
+func (ms mailStore) SetUpdating(ctx context.Context, record string) error {
+	return ms.s.PutSetting(ctx, updatingSetting, record)
+}
+
 // Drop drops mail's rows, whatever its state: mail.remove's last step.
 func (ms mailStore) Drop(ctx context.Context) error {
 	return ms.s.tx(ctx, func(tx dao.TxConn) error {

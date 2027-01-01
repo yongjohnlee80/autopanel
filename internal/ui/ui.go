@@ -300,6 +300,11 @@ type Client interface {
 	MailSetupApply(ctx context.Context, accept string, open []int) error
 	// MailPortsOpen opens mail's public ports in the firewall, as mail's.
 	MailPortsOpen(ctx context.Context, ports []int) error
+	// MailUpdateCheck says whether the mail server is older than this
+	// AutoPanel's and what moving it does; MailUpdate moves it (accept: that
+	// review's), and answers once the move has begun.
+	MailUpdateCheck(ctx context.Context) (mail.UpdateState, error)
+	MailUpdate(ctx context.Context, accept string) error
 	// MailRepairCheck tells why AutoPanel cannot manage the mail server, and
 	// changes nothing; MailRepair repairs it (accept: admin_lost's review).
 	MailRepairCheck(ctx context.Context) (mail.Diagnosis, error)

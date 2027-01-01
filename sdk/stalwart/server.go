@@ -208,14 +208,15 @@ func (s server) AddAppPassword(ctx context.Context, accountID, device string, ex
 	})
 }
 
-// webmailAllows is provider.UseWebmail in Stalwart's names. No IMAP name and
-// no emailSend: it signs in to neither IMAP nor SMTP, and still sends through
-// JMAP.
+// webmailAllows is provider.UseWebmail in Stalwart's names. No IMAP name, so it
+// does not sign in to IMAP. emailSend is what sending takes, through JMAP too
+// since v1.2.2, and lets it sign in to SMTP: from this host's own network
+// alone, as everything it does.
 var webmailAllows = []string{"authenticate",
 	"jmapMailboxGet", "jmapEmailQuery", "jmapEmailGet", // read
 	"jmapEmailCreate", "jmapEmailUpdate", "jmapEmailDestroy", // drafts, move, mark, delete
 	"jmapBlobUpload", "jmapBlobGet", // attachments
-	"jmapIdentityGet", "jmapEmailSubmissionCreate"} // send
+	"jmapIdentityGet", "jmapEmailSubmissionCreate", "emailSend"} // send
 
 func (s server) AddScopedAppPassword(ctx context.Context, accountID, name string, scope provider.Scope, expires time.Time, room int) (provider.AppPassword, string, error) {
 	if err := scope.Valid(); err != nil {

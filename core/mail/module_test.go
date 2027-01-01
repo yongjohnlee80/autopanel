@@ -23,7 +23,9 @@ import (
 // --- fakes ---------------------------------------------------------------------
 
 type fakeStore struct {
-	onBoxOf    func() // when set, called as a row is read, under the lock
+	updating   string
+	updateErr  func(record string) error // what SetUpdating answers, when set and not nil
+	onBoxOf    func()                    // when set, called as a row is read, under the lock
 	mu         sync.Mutex
 	state      *State
 	domains    []string
@@ -325,6 +327,24 @@ func (v *fakeVault) Delete(_ context.Context, n string) error {
 	return nil
 }
 
+func (s *fakeStore) Updating(context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.updating, nil
+}
+
+func (s *fakeStore) SetUpdating(_ context.Context, record string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.updateErr != nil {
+		if err := s.updateErr(record); err != nil {
+			return err
+		}
+	}
+	s.updating = record
+	return nil
+}
+
 type fakeRegistry []string
 
 func (r fakeRegistry) All(context.Context) ([]gate.Domain, error) {
@@ -441,6 +461,17 @@ func (s *fakeStacks) Restart(context.Context, string) error {
 	return nil
 }
 
+func (s *fakeStacks) Stop(context.Context, string) error              { return nil }
+func (s *fakeStacks) Start(context.Context, string) error             { return nil }
+func (s *fakeStacks) PullImage(context.Context, string, string) error { return nil }
+func (s *fakeStacks) TrialStart(context.Context, string, []byte, string) error {
+	return errors.New("no trial here")
+}
+func (s *fakeStacks) TrialRuns(context.Context, string, []byte, string) (bool, bool, error) {
+	return false, true, nil
+}
+func (s *fakeStacks) TrialStop(context.Context, string, []byte, string) error { return nil }
+
 type fakeHost struct {
 	onIP       func()   // when set, called as the host's address is asked for, before it is answered
 	ipErr      error    // what PublicIPv4 answers, when set
@@ -463,6 +494,11 @@ func (h *fakeHost) CPU() (string, map[string]bool, error) {
 	return "amd64", map[string]bool{"sse4_2": true}, nil
 }
 func (h *fakeHost) WriteDefinition(_ context.Context, b []byte) error { h.definition = b; return nil }
+func (h *fakeHost) Definition(context.Context) ([]byte, error)        { return h.definition, nil }
+func (h *fakeHost) DataSize(context.Context) (int64, int64, error)    { return 0, 0, nil }
+func (h *fakeHost) CopyData(context.Context) error                    { return nil }
+func (h *fakeHost) DropCopy(context.Context) error                    { return nil }
+func (h *fakeHost) SwapData(context.Context) error                    { return nil }
 func (h *fakeHost) RemoveDefinition(context.Context) error            { h.definition = nil; return nil }
 func (h *fakeHost) RemoveLoopback(context.Context, int) error         { h.loopback--; return nil }
 func (h *fakeHost) StackUID(context.Context) (int, error)             { return 990, nil }

@@ -487,6 +487,14 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 				continue
 			}
 		}
+		// Nor does an image named by its digest that the stack's user has: it
+		// was pulled ahead (PullImage), and the registry has no say in it.
+		if repo, pick := ImageRef(s.Image); strings.HasPrefix(pick, "@") {
+			if has, err := m.host.HasImage(ctx, p.Name, repo+pick); err == nil && has {
+				digests[s.Name] = pick[1:]
+				continue
+			}
+		}
 		d, err := m.host.Pull(ctx, p.Name, s.Image)
 		if err != nil {
 			return fail("pull", err)

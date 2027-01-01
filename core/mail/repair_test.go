@@ -124,7 +124,7 @@ func TestTheDiagnosis(t *testing.T) {
 		t.Fatalf("a recovery value left in the vault: %+v", d)
 	}
 	delete(f.v.m, sealedRecovery)
-	f.h.definition = f.m.composeRecovery()
+	f.h.definition = f.m.composeRecovery(context.Background())
 	if d := f.check(t); d.Case != CaseLeftover {
 		t.Fatalf("a definition left with the reference: %+v", d)
 	}
@@ -258,7 +258,7 @@ func failAt(step string) func(string) error {
 func TestALeftoverIsFinishedFirst(t *testing.T) {
 	f := newRepair(t)
 	f.v.m[sealedRecovery] = []byte("recovery:left")
-	f.h.definition = f.m.composeRecovery()
+	f.h.definition = f.m.composeRecovery(context.Background())
 	f.p.Start([]byte("recovery:left"))
 	f.revoke()
 	r, err := f.m.repair(context.Background(), RepairAsk{})
@@ -347,7 +347,7 @@ func TestTheGuardKnowsTheRecovery(t *testing.T) {
 	if got := f.m.Sealed(Stack); len(got) != 1 || got[0] != "recovery" || f.m.Sealed("blog") != nil {
 		t.Fatalf("sealed keys: %v", got)
 	}
-	if fs := f.m.Review(context.Background(), Stack, f.m.composeRecovery()); len(fs) != 1 || fs[0].ID != "mail-recovery" || fs[0].Severity != services.Warning {
+	if fs := f.m.Review(context.Background(), Stack, f.m.composeRecovery(context.Background())); len(fs) != 1 || fs[0].ID != "mail-recovery" || fs[0].Severity != services.Warning {
 		t.Fatalf("the recovery definition's review: %+v", fs)
 	}
 }

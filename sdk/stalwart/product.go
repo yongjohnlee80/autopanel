@@ -3,7 +3,7 @@
 // It alone knows Stalwart's image, ports, first start, objects and quirks;
 // core/mail knows none of them.
 //
-// Pinned: Stalwart v1.1.0. What it does that the code relies on was tested
+// Pinned: Stalwart v1.4.0. What it does that the code relies on was tested
 // against that version on a throwaway machine (docs/decisions/mail.md).
 //
 // Decision: docs/decisions/mail.md#mails-rules-name-no-mail-server
@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"strconv"
 	"strings"
@@ -22,9 +23,18 @@ import (
 )
 
 // Image is the Stalwart AutoPanel runs, pinned by digest. A new Stalwart is a
-// new AutoPanel release, applied through the usual review. v1.x keeps its
-// schema, so a v1 upgrade needs no migration.
-const Image = "docker.io/stalwartlabs/stalwart@sha256:f772aa6ef8cd8018969fa491640f1436b0270eb14e2c219b5f37f1a77020837e" // v1.1.0
+// new AutoPanel release, and a host that has mail is moved to it by an
+// administrator (mail.update). Stalwart changes its settings at its first
+// start from v1.2.4 on: an older image is not started on data a newer one has
+// opened.
+const Image = "docker.io/stalwartlabs/stalwart@sha256:268bd7156574885e3ef61bda9875a3cf264210461a006930543af978854c1353" // v1.4.0
+
+// moves are the images a stack may be moved from to Image. A pair is here only
+// once a server with stored mail was taken over by Image and its way back was
+// seen: the same major version is a label and no proof.
+var moves = map[string]string{
+	"docker.io/stalwartlabs/stalwart@sha256:f772aa6ef8cd8018969fa491640f1436b0270eb14e2c219b5f37f1a77020837e": "v1.1.0",
+}
 
 // inside are Stalwart's own ports in its container, by mail's port names:
 // high ports, so it binds nothing below 1024.
@@ -43,18 +53,25 @@ func (Product) Name() string { return "Stalwart" }
 // Service is the compose service Compose writes.
 func (Product) Service() string { return "stalwart" }
 
+func (Product) Image() string            { return Image }
+func (Product) Version() string          { return "v1.4.0" }
+func (Product) Moves() map[string]string { return maps.Clone(moves) }
+
 // Compose is the definition AutoPanel writes: Stalwart pinned, as user 2000
 // (keep-id: its files are the stack user's on the host), with a read-only
 // root, its three writable folders as data, every port on loopback only, and
 // one capability, which the binary carries as a file capability and without
 // which the kernel refuses to run it (Stalwart binds no port below 1024).
 func (Product) Compose(st provider.Stack) []byte {
-	ports, manage := st.Ports, st.Manage
+	ports, manage, image := st.Ports, st.Manage, Image
+	if st.Image != "" {
+		image = st.Image
+	}
 	var b strings.Builder
 	b.WriteString(`# Mail: Stalwart, written by AutoPanel. It is changed from Mail, not by hand.
 services:
   stalwart:
-    image: ` + Image + `
+    image: ` + image + `
     user: "2000:2000"
 `)
 	if st.Recovery != "" {

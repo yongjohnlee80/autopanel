@@ -205,13 +205,10 @@ func (m *Module) diagnose(ctx context.Context) (Diagnosis, error) {
 }
 
 // composeRecovery is the mail stack's definition with the recovery
-// administrator, by reference.
-func (m *Module) composeRecovery() []byte {
-	ports := make([]provider.PortMap, len(Ports))
-	for i, p := range Ports {
-		ports[i] = provider.PortMap{Name: p.Name, Loopback: p.Loopback}
-	}
-	return m.product.Compose(provider.Stack{Name: Stack, Ports: ports, Manage: ManagePort, Recovery: "${sealed:" + sealedRecovery + "}"})
+// administrator, by reference, on the image the stack runs: a repair moves no
+// mail server to another version.
+func (m *Module) composeRecovery(ctx context.Context) []byte {
+	return m.composeOf(m.runsImage(ctx), "${sealed:"+sealedRecovery+"}")
 }
 
 // recoveryReview is the review of the definition with the recovery
@@ -219,7 +216,7 @@ func (m *Module) composeRecovery() []byte {
 func (m *Module) recoveryReview(ctx context.Context) (services.Review, error) {
 	m.repairOpen.Store(true)
 	defer m.repairOpen.Store(false)
-	return m.stacks.CheckDraft(ctx, Stack, m.composeRecovery())
+	return m.stacks.CheckDraft(ctx, Stack, m.composeRecovery(ctx))
 }
 
 func (m *Module) step(ctx context.Context, what string) {
@@ -343,7 +340,7 @@ func (m *Module) recover(ctx context.Context, rep provider.Repairer, accept stri
 	m.step(ctx, "admin_lost: the definition with the recovery administrator, applied")
 	m.repairOpen.Store(true)
 	defer m.repairOpen.Store(false)
-	if err := m.host.WriteDefinition(ctx, m.composeRecovery()); err != nil {
+	if err := m.host.WriteDefinition(ctx, m.composeRecovery(ctx)); err != nil {
 		return kr, errors.Join(err, m.endRecovery(context.WithoutCancel(ctx)))
 	}
 	// From here the recovery administrator may be running: the end runs
@@ -382,7 +379,7 @@ func (m *Module) recover(ctx context.Context, rep provider.Repairer, accept stri
 // value deleted first, a failed apply would leave a stack that cannot start.
 func (m *Module) endRecovery(ctx context.Context) error {
 	m.step(ctx, "recovery: the definition without the recovery administrator, applied")
-	if err := m.host.WriteDefinition(ctx, m.compose()); err != nil {
+	if err := m.host.WriteDefinition(ctx, m.composeOf(m.runsImage(ctx), "")); err != nil {
 		return err
 	}
 	r, err := m.stacks.Check(ctx, Stack)
@@ -473,7 +470,12 @@ func (m *Module) noteAccess(err error) {
 }
 
 // isRecovery reports whether compose is the definition with the recovery
-// administrator.
+// administrator, on any image AutoPanel runs.
 func (m *Module) isRecovery(compose []byte) bool {
-	return string(compose) == string(m.composeRecovery())
+	for _, image := range m.images() {
+		if string(compose) == string(m.composeOf(image, "${sealed:"+sealedRecovery+"}")) {
+			return true
+		}
+	}
+	return false
 }

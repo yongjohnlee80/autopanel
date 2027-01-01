@@ -650,6 +650,11 @@ says what it will do, and on your yes does it: a new key made by Stalwart's admi
 the administrator is lost too, Stalwart's recovery administrator for one restart to give it a new
 secret, taken away again whatever happens. No account, domain or message is touched.
 
+**When a new AutoPanel has a newer mail server,** the host check `mail-update` says so, and nothing is
+changed by itself. **Mail → Server → Update…** says what it does and how much it copies, and on your
+yes mail stops, its data is copied, and the new version is tried on the copy before it is used. If the
+trial fails, the version before runs again as it was. See [MAIL.md](MAIL.md#moving-to-a-newer-mail-server).
+
 #### The panels
 
 **Domains** lists the domains that receive mail; the right side shows each record the selected one
