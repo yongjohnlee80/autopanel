@@ -961,3 +961,47 @@ func TestADomainGoesWithItsKeysOnceNothingElseHoldsIt(t *testing.T) {
 		t.Fatalf("the domain goes last, after its two keys: %v", fake.sets)
 	}
 }
+
+// TestASetUpEndedHalfWayGoesOnAgainstStalwart ends the set-up of a real, fresh
+// Stalwart before the restart that follows the sealing, and begins it again. A key of
+// another server's is sealed all along.
+func TestASetUpEndedHalfWayGoesOnAgainstStalwart(t *testing.T) {
+	name, url := os.Getenv("AUTOPANEL_TEST_STALWART_HALF"), os.Getenv("AUTOPANEL_TEST_STALWART")
+	if name == "" || url == "" {
+		t.Skip("needs a fresh throwaway Stalwart: AUTOPANEL_TEST_STALWART_HALF and AUTOPANEL_TEST_STALWART")
+	}
+	env := &endedEnv{podmanEnv: podmanEnv{t: t, name: name, base: url, sealed: map[string][]byte{provider.SealedAPIKey: []byte("another-servers")}}}
+	ctx := context.Background()
+	if err := (Product{}).Bootstrap(ctx, env); !errors.Is(err, errEnded) {
+		t.Fatalf("the first try: %v", err)
+	}
+	a, err := sealedAdminOf(ctx, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = NewClient(url, Basic(a.Username, a.Secret)).Domains(ctx)
+	t.Logf("before its restart the administrator signs in: %v", err)
+	if err := (Product{}).Bootstrap(ctx, env); err != nil {
+		t.Fatalf("the second try: %v", err)
+	}
+	s := Product{}.Client(url, func(context.Context) (string, error) { return string(env.sealed[provider.SealedAPIKey]), nil })
+	if _, err := s.Domains(ctx); err != nil {
+		t.Errorf("the sealed key does not sign in: %v", err)
+	}
+}
+
+var errEnded = errors.New("ended")
+
+// endedEnv is a podmanEnv whose first restart does not happen.
+type endedEnv struct {
+	podmanEnv
+	ended bool
+}
+
+func (e *endedEnv) Restart(ctx context.Context) error {
+	if !e.ended {
+		e.ended = true
+		return errEnded
+	}
+	return e.podmanEnv.Restart(ctx)
+}

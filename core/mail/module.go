@@ -2161,10 +2161,13 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (Removed, error) {
 			return Removed{}, err
 		}
 	}
-	for _, name := range []string{sealedConfig, sealedKey} {
-		if name == sealedKey && !p.Purge {
-			continue // the server's data stays, and so does the key that opens it
+	names := []string{sealedConfig}
+	if p.Purge { // else the server's data stays, and so does what opens it
+		for _, name := range m.product.Sealed() {
+			names = append(names, sealedServer+name)
 		}
+	}
+	for _, name := range names {
 		if err := m.vault.Delete(ctx, name); err != nil && !errors.Is(err, ErrNoSecret) {
 			return Removed{}, err
 		}

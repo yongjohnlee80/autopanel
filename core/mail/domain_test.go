@@ -2052,3 +2052,25 @@ func TestAFaultAtTheStopKeepsTheRecordItsWeek(t *testing.T) {
 		})
 	}
 }
+
+// TestRemovingMailWithItsDataForgetsWhatOpenedIt: each secret the server's
+// set-up sealed goes with its data, and stays with it.
+func TestRemovingMailWithItsDataForgetsWhatOpenedIt(t *testing.T) {
+	ctx := context.Background()
+	for _, purge := range []bool{true, false} {
+		m, st, v, _, _, _ := newTestModule(t)
+		st.state = &State{Host: "mail.example.net", CreatedAt: 1, Bootstrapped: 1}
+		for _, name := range prod(m).Sealed() {
+			v.m[sealedServer+name] = []byte("x")
+		}
+		v.m[sealedKey] = []byte(prod(m).Key)
+		if _, err := m.remove(ctx, RemoveAsk{Purge: purge}); err != nil {
+			t.Fatalf("purge %v: %v", purge, err)
+		}
+		for _, name := range prod(m).Sealed() {
+			if _, left := v.m[sealedServer+name]; left == purge {
+				t.Errorf("purge %v: %s is left: %v", purge, name, left)
+			}
+		}
+	}
+}

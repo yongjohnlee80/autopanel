@@ -910,7 +910,12 @@ gone the check was passed. Then, in order:
 5. the settings;
 6. last, the record that says mail is set up.
 
-The server's API key stays unless `purge` is given, since its data stays too. `services.remove`
+The server's API key and its administrator stay unless `purge` is given, since its data stays too.
+With it they go. A set-up after a removal begins a new server either way, and **what is sealed of the one
+before is replaced then**: the data that was kept is opened by nothing AutoPanel holds from there on.
+The set-up asks the server. One that refuses the administrator, also after a start, and prints at its
+starts the one-time password of a server that was never set up, is set up as new; a key it refuses is
+made anew. `services.remove`
 refuses the mail stack: removed from Services, it would leave mail's record, loopback rule and
 firewall rules behind.
 
