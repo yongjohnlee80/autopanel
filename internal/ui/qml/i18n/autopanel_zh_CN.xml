@@ -259,6 +259,26 @@
         <source>&amp;Revoke…</source>
         <translation>撤销(&amp;r)…</translation>
     </message>
+    <message id="autopanel.button.update.ask">
+        <source>&amp;Ask now</source>
+        <translation>立即查询(&amp;a)</translation>
+    </message>
+    <message id="autopanel.button.update.copy">
+        <source>&amp;Copy the line</source>
+        <translation>复制该行(&amp;c)</translation>
+    </message>
+    <message id="autopanel.button.update.mail">
+        <source>&amp;Mail server…</source>
+        <translation>邮件服务器(&amp;m)…</translation>
+    </message>
+    <message id="autopanel.button.update.off">
+        <source>&amp;Turn the check off</source>
+        <translation>关闭检查(&amp;t)</translation>
+    </message>
+    <message id="autopanel.button.update.on">
+        <source>&amp;Turn the check on</source>
+        <translation>开启检查(&amp;t)</translation>
+    </message>
     <message id="autopanel.button.users.add">
         <source>&amp;Add…</source>
         <translation>添加(&amp;a)…</translation>
@@ -1511,6 +1531,62 @@
         <source>Waiting to enrol. Its token is good until %1. If the token is lost, remove the agent and add it again.</source>
         <translation>正在等待注册。其令牌有效期至 %1。如果令牌丢失，请移除该代理后重新添加。</translation>
     </message>
+    <message id="autopanel.label.update.after">
+        <source>The new version is tried before it is used. What runs now is kept with its store, and put back if the new one does not answer. Your sites are down for these seconds.</source>
+        <translation>新版本在启用前会先试运行。当前版本连同其存储会被保留，若新版本没有响应则恢复。这几秒内您的网站将中断。</translation>
+    </message>
+    <message id="autopanel.label.update.asked">
+        <source>Last asked: %1</source>
+        <translation>上次查询：%1</translation>
+    </message>
+    <message id="autopanel.label.update.how">
+        <source>To upgrade, run this line on the server:</source>
+        <translation>要升级，请在服务器上运行此行：</translation>
+    </message>
+    <message id="autopanel.label.update.mailMemory">
+        <source>The mail server: %1. This AutoPanel has more memory or settings for it.</source>
+        <translation>邮件服务器：%1。本 AutoPanel 可为它提供更多内存或设置。</translation>
+    </message>
+    <message id="autopanel.label.update.mailOlder">
+        <source>The mail server: %1. This AutoPanel has %2.</source>
+        <translation>邮件服务器：%1。本 AutoPanel 带有 %2。</translation>
+    </message>
+    <message id="autopanel.label.update.mailRuns">
+        <source>The mail server is being changed: %1.</source>
+        <translation>正在更改邮件服务器：%1。</translation>
+    </message>
+    <message id="autopanel.label.update.mailSame">
+        <source>The mail server: %1, the one this AutoPanel has.</source>
+        <translation>邮件服务器：%1，与本 AutoPanel 所带的相同。</translation>
+    </message>
+    <message id="autopanel.label.update.mailUnknown">
+        <source>The mail server: AutoPanel cannot tell which one runs.</source>
+        <translation>邮件服务器：AutoPanel 无法判断运行的是哪个版本。</translation>
+    </message>
+    <message id="autopanel.label.update.mailUnread">
+        <source>Mail: its state could not be read.</source>
+        <translation>邮件：无法读取其状态。</translation>
+    </message>
+    <message id="autopanel.label.update.newer">
+        <source>A newer release: %1, published %2</source>
+        <translation>较新的版本：%1，发布于 %2</translation>
+    </message>
+    <message id="autopanel.label.update.off">
+        <source>The daily check is off: nothing leaves this server until it is turned on.</source>
+        <translation>每日检查已关闭：开启之前，本服务器不会向外发送任何内容。</translation>
+    </message>
+    <message id="autopanel.label.update.running">
+        <source>This AutoPanel: %1</source>
+        <translation>本 AutoPanel：%1</translation>
+    </message>
+    <message id="autopanel.label.update.same">
+        <source>Nothing newer is released. The newest known is %1, published %2.</source>
+        <translation>没有更新的版本。已知最新版本为 %1，发布于 %2。</translation>
+    </message>
+    <message id="autopanel.label.update.unknown">
+        <source>No release's notice has been read yet, so whether there is a newer one is not known.</source>
+        <translation>尚未读取任何版本的通知，因此不知道是否有更新的版本。</translation>
+    </message>
     <message id="autopanel.menu.certs.cloudflare">
         <source>&amp;Cloudflare token…</source>
         <translation>Cloudflare 令牌(&amp;c)…</translation>
@@ -1662,6 +1738,10 @@
     <message id="autopanel.menu.system.title">
         <source>S&amp;ystem</source>
         <translation>系统(&amp;y)</translation>
+    </message>
+    <message id="autopanel.menu.system.update">
+        <source>&amp;Update…</source>
+        <translation>更新(&amp;u)…</translation>
     </message>
     <message id="autopanel.menu.terminal.close">
         <source>&amp;Close this shell</source>
@@ -2331,6 +2411,10 @@
         <source>the setup was not kept (AutoPanel restarted, or it changed): Mail → Set up mail again</source>
         <translation>设置未保留（AutoPanel 已重启或设置已变）：请重新执行 邮件 → 设置邮件</translation>
     </message>
+    <message id="autopanel.notice.mail.smallHost">
+        <source>this host has %1 MiB of memory, and the mail server needs at least %2 MiB. A server with 2 GB is advised</source>
+        <translation>本主机有 %1 MiB 内存，而邮件服务器至少需要 %2 MiB。建议使用 2 GB 内存的服务器</translation>
+    </message>
     <message id="autopanel.notice.mail.syncing">
         <source>the DNS, DKIM and certificate pass has started</source>
         <translation>DNS、DKIM 和证书同步已开始</translation>
@@ -2531,6 +2615,34 @@
         <source>%1 is removed</source>
         <translation>已移除 %1</translation>
     </message>
+    <message id="autopanel.notice.update.copied">
+        <source>The line is on the clipboard.</source>
+        <translation>该行已在剪贴板中。</translation>
+    </message>
+    <message id="autopanel.notice.update.malformed">
+        <source>The last notice could not be read. A later release may be needed to read it.</source>
+        <translation>无法读取上次的通知。可能需要更新的版本才能读取。</translation>
+    </message>
+    <message id="autopanel.notice.update.noClipboard">
+        <source>This terminal takes no clipboard copy: select the line with the mouse.</source>
+        <translation>此终端不支持复制到剪贴板：请用鼠标选择该行。</translation>
+    </message>
+    <message id="autopanel.notice.update.noKey">
+        <source>This build cannot check for a newer release: it has no key to know a notice by.</source>
+        <translation>此构建没有用于验证通知的密钥，无法检查更新的版本。</translation>
+    </message>
+    <message id="autopanel.notice.update.none">
+        <source>The newest release has no notice.</source>
+        <translation>最新版本没有通知。</translation>
+    </message>
+    <message id="autopanel.notice.update.unreachable">
+        <source>The last check got no answer from GitHub. It is tried again every hour.</source>
+        <translation>上次检查未收到 GitHub 的响应。每小时会重试一次。</translation>
+    </message>
+    <message id="autopanel.notice.update.unsigned">
+        <source>The last notice was not signed by AutoPanel's project, and is not believed.</source>
+        <translation>上次的通知没有 AutoPanel 项目的签名，不予采信。</translation>
+    </message>
     <message id="autopanel.notice.widget.readFailed">
         <source>read failed: %1</source>
         <translation>读取失败：%1</translation>
@@ -2666,6 +2778,10 @@
     <message id="autopanel.status.bar.loading">
         <source>loading…</source>
         <translation>正在加载…</translation>
+    </message>
+    <message id="autopanel.status.bar.newer">
+        <source>%1 · a newer release: System → Update…</source>
+        <translation>%1 · 有更新的版本：系统 → 更新…</translation>
     </message>
     <message id="autopanel.status.bar.readAt">
         <source>read at %1</source>
@@ -2943,6 +3059,22 @@
         <source>Remove the selected agent and close its tunnel</source>
         <translation>移除所选代理并关闭其隧道</translation>
     </message>
+    <message id="autopanel.tip.update.ask">
+        <source>Ask GitHub for the newest release's notice now</source>
+        <translation>立即向 GitHub 查询最新版本的通知</translation>
+    </message>
+    <message id="autopanel.tip.update.copy">
+        <source>Copy the upgrade's line to the clipboard</source>
+        <translation>将升级命令行复制到剪贴板</translation>
+    </message>
+    <message id="autopanel.tip.update.mail">
+        <source>Review what this AutoPanel has for the mail server. Nothing changes before you accept</source>
+        <translation>查看本 AutoPanel 为邮件服务器提供的内容。在您接受之前不会有任何更改</translation>
+    </message>
+    <message id="autopanel.tip.update.toggle">
+        <source>Turn the daily check for a newer release on or off</source>
+        <translation>开启或关闭每日的新版本检查</translation>
+    </message>
     <message id="autopanel.tip.users.add">
         <source>Add a panel user</source>
         <translation>添加面板用户</translation>
@@ -3110,6 +3242,10 @@
     <message id="autopanel.title.dialog.tunnelToken">
         <source>Enrolment token</source>
         <translation>注册令牌</translation>
+    </message>
+    <message id="autopanel.title.dialog.update">
+        <source>Update</source>
+        <translation>更新</translation>
     </message>
     <message id="autopanel.title.form.add">
         <source>Add route</source>

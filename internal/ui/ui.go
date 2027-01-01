@@ -390,6 +390,12 @@ type Client interface {
 	// The panel's preferences, kept by the daemon.
 	Prefs(ctx context.Context) (Prefs, error)
 	SetPrefs(ctx context.Context, p Prefs) error
+	// UpdateInfo is what the daemon knows of a newer release, UpdateCheck asks
+	// for the newest one's notice first, and UpdateSet turns the daily check on
+	// or off. An admin's.
+	UpdateInfo(ctx context.Context) (UpdateInfo, error)
+	UpdateCheck(ctx context.Context) (UpdateInfo, error)
+	UpdateSet(ctx context.Context, check bool) (UpdateInfo, error)
 	// News is what the newest release's notice says, newest first; held is
 	// false when the daemon never had one.
 	News(ctx context.Context) (held bool, items []NewsItem, err error)

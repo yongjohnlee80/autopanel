@@ -259,6 +259,26 @@
         <source>&amp;Revoke…</source>
         <translation>폐기(&amp;r)…</translation>
     </message>
+    <message id="autopanel.button.update.ask">
+        <source>&amp;Ask now</source>
+        <translation>지금 확인(&amp;a)</translation>
+    </message>
+    <message id="autopanel.button.update.copy">
+        <source>&amp;Copy the line</source>
+        <translation>줄 복사(&amp;c)</translation>
+    </message>
+    <message id="autopanel.button.update.mail">
+        <source>&amp;Mail server…</source>
+        <translation>메일 서버(&amp;m)…</translation>
+    </message>
+    <message id="autopanel.button.update.off">
+        <source>&amp;Turn the check off</source>
+        <translation>확인 끄기(&amp;t)</translation>
+    </message>
+    <message id="autopanel.button.update.on">
+        <source>&amp;Turn the check on</source>
+        <translation>확인 켜기(&amp;t)</translation>
+    </message>
     <message id="autopanel.button.users.add">
         <source>&amp;Add…</source>
         <translation>추가(&amp;a)…</translation>
@@ -1511,6 +1531,62 @@
         <source>Waiting to enrol. Its token is good until %1. If the token is lost, remove the agent and add it again.</source>
         <translation>등록을 기다리는 중입니다. 토큰은 %1까지 유효합니다. 토큰을 잃어버렸다면 에이전트를 제거하고 다시 추가하십시오.</translation>
     </message>
+    <message id="autopanel.label.update.after">
+        <source>The new version is tried before it is used. What runs now is kept with its store, and put back if the new one does not answer. Your sites are down for these seconds.</source>
+        <translation>새 버전은 사용하기 전에 시험합니다. 지금 실행 중인 것은 저장소와 함께 보관되며, 새 버전이 응답하지 않으면 되돌립니다. 그 몇 초 동안 사이트가 중단됩니다.</translation>
+    </message>
+    <message id="autopanel.label.update.asked">
+        <source>Last asked: %1</source>
+        <translation>마지막 확인: %1</translation>
+    </message>
+    <message id="autopanel.label.update.how">
+        <source>To upgrade, run this line on the server:</source>
+        <translation>업그레이드하려면 서버에서 이 줄을 실행하세요:</translation>
+    </message>
+    <message id="autopanel.label.update.mailMemory">
+        <source>The mail server: %1. This AutoPanel has more memory or settings for it.</source>
+        <translation>메일 서버: %1. 이 AutoPanel은 메일 서버에 더 줄 메모리나 설정이 있습니다.</translation>
+    </message>
+    <message id="autopanel.label.update.mailOlder">
+        <source>The mail server: %1. This AutoPanel has %2.</source>
+        <translation>메일 서버: %1. 이 AutoPanel에는 %2이(가) 있습니다.</translation>
+    </message>
+    <message id="autopanel.label.update.mailRuns">
+        <source>The mail server is being changed: %1.</source>
+        <translation>메일 서버를 변경하는 중입니다: %1.</translation>
+    </message>
+    <message id="autopanel.label.update.mailSame">
+        <source>The mail server: %1, the one this AutoPanel has.</source>
+        <translation>메일 서버: %1, 이 AutoPanel의 버전과 같습니다.</translation>
+    </message>
+    <message id="autopanel.label.update.mailUnknown">
+        <source>The mail server: AutoPanel cannot tell which one runs.</source>
+        <translation>메일 서버: 어떤 버전이 실행 중인지 AutoPanel이 알 수 없습니다.</translation>
+    </message>
+    <message id="autopanel.label.update.mailUnread">
+        <source>Mail: its state could not be read.</source>
+        <translation>메일: 상태를 읽을 수 없었습니다.</translation>
+    </message>
+    <message id="autopanel.label.update.newer">
+        <source>A newer release: %1, published %2</source>
+        <translation>더 새로운 릴리스: %1, %2 공개</translation>
+    </message>
+    <message id="autopanel.label.update.off">
+        <source>The daily check is off: nothing leaves this server until it is turned on.</source>
+        <translation>매일 확인이 꺼져 있습니다. 켜기 전에는 이 서버에서 아무것도 나가지 않습니다.</translation>
+    </message>
+    <message id="autopanel.label.update.running">
+        <source>This AutoPanel: %1</source>
+        <translation>이 AutoPanel: %1</translation>
+    </message>
+    <message id="autopanel.label.update.same">
+        <source>Nothing newer is released. The newest known is %1, published %2.</source>
+        <translation>더 새로운 릴리스가 없습니다. 알려진 최신은 %1, %2 공개입니다.</translation>
+    </message>
+    <message id="autopanel.label.update.unknown">
+        <source>No release's notice has been read yet, so whether there is a newer one is not known.</source>
+        <translation>아직 릴리스 알림을 읽지 않아 더 새로운 것이 있는지 알 수 없습니다.</translation>
+    </message>
     <message id="autopanel.menu.certs.cloudflare">
         <source>&amp;Cloudflare token…</source>
         <translation>Cloudflare 토큰(&amp;c)…</translation>
@@ -1662,6 +1738,10 @@
     <message id="autopanel.menu.system.title">
         <source>S&amp;ystem</source>
         <translation>시스템(&amp;y)</translation>
+    </message>
+    <message id="autopanel.menu.system.update">
+        <source>&amp;Update…</source>
+        <translation>업데이트(&amp;u)…</translation>
     </message>
     <message id="autopanel.menu.terminal.close">
         <source>&amp;Close this shell</source>
@@ -2331,6 +2411,10 @@
         <source>the setup was not kept (AutoPanel restarted, or it changed): Mail → Set up mail again</source>
         <translation>설정이 유지되지 않았습니다(AutoPanel이 다시 시작되었거나 바뀌었습니다). 메일 → 메일 설정을 다시 하세요</translation>
     </message>
+    <message id="autopanel.notice.mail.smallHost">
+        <source>this host has %1 MiB of memory, and the mail server needs at least %2 MiB. A server with 2 GB is advised</source>
+        <translation>이 호스트의 메모리는 %1 MiB이고, 메일 서버에는 최소 %2 MiB가 필요합니다. 2GB 서버를 권장합니다</translation>
+    </message>
     <message id="autopanel.notice.mail.syncing">
         <source>the DNS, DKIM and certificate pass has started</source>
         <translation>DNS, DKIM, 인증서 동기화를 시작했습니다</translation>
@@ -2531,6 +2615,34 @@
         <source>%1 is removed</source>
         <translation>%1이(가) 제거되었습니다</translation>
     </message>
+    <message id="autopanel.notice.update.copied">
+        <source>The line is on the clipboard.</source>
+        <translation>줄이 클립보드에 있습니다.</translation>
+    </message>
+    <message id="autopanel.notice.update.malformed">
+        <source>The last notice could not be read. A later release may be needed to read it.</source>
+        <translation>마지막 알림을 읽지 못했습니다. 읽으려면 더 새로운 릴리스가 필요할 수 있습니다.</translation>
+    </message>
+    <message id="autopanel.notice.update.noClipboard">
+        <source>This terminal takes no clipboard copy: select the line with the mouse.</source>
+        <translation>이 터미널은 클립보드 복사를 받지 않습니다. 마우스로 줄을 선택하세요.</translation>
+    </message>
+    <message id="autopanel.notice.update.noKey">
+        <source>This build cannot check for a newer release: it has no key to know a notice by.</source>
+        <translation>이 빌드에는 알림을 확인할 키가 없어 더 새로운 릴리스를 확인할 수 없습니다.</translation>
+    </message>
+    <message id="autopanel.notice.update.none">
+        <source>The newest release has no notice.</source>
+        <translation>최신 릴리스에 알림이 없습니다.</translation>
+    </message>
+    <message id="autopanel.notice.update.unreachable">
+        <source>The last check got no answer from GitHub. It is tried again every hour.</source>
+        <translation>마지막 확인에서 GitHub이 응답하지 않았습니다. 한 시간마다 다시 시도합니다.</translation>
+    </message>
+    <message id="autopanel.notice.update.unsigned">
+        <source>The last notice was not signed by AutoPanel's project, and is not believed.</source>
+        <translation>마지막 알림은 AutoPanel 프로젝트가 서명하지 않아 신뢰하지 않습니다.</translation>
+    </message>
     <message id="autopanel.notice.widget.readFailed">
         <source>read failed: %1</source>
         <translation>읽기 실패: %1</translation>
@@ -2666,6 +2778,10 @@
     <message id="autopanel.status.bar.loading">
         <source>loading…</source>
         <translation>불러오는 중…</translation>
+    </message>
+    <message id="autopanel.status.bar.newer">
+        <source>%1 · a newer release: System → Update…</source>
+        <translation>%1 · 더 새로운 릴리스: 시스템 → 업데이트…</translation>
     </message>
     <message id="autopanel.status.bar.readAt">
         <source>read at %1</source>
@@ -2943,6 +3059,22 @@
         <source>Remove the selected agent and close its tunnel</source>
         <translation>선택한 에이전트를 제거하고 터널을 닫습니다</translation>
     </message>
+    <message id="autopanel.tip.update.ask">
+        <source>Ask GitHub for the newest release's notice now</source>
+        <translation>지금 GitHub에 최신 릴리스 알림을 요청합니다</translation>
+    </message>
+    <message id="autopanel.tip.update.copy">
+        <source>Copy the upgrade's line to the clipboard</source>
+        <translation>업그레이드 줄을 클립보드에 복사합니다</translation>
+    </message>
+    <message id="autopanel.tip.update.mail">
+        <source>Review what this AutoPanel has for the mail server. Nothing changes before you accept</source>
+        <translation>이 AutoPanel이 메일 서버에 제공하는 것을 검토합니다. 수락하기 전에는 아무것도 바뀌지 않습니다</translation>
+    </message>
+    <message id="autopanel.tip.update.toggle">
+        <source>Turn the daily check for a newer release on or off</source>
+        <translation>더 새로운 릴리스를 매일 확인할지 켜거나 끕니다</translation>
+    </message>
     <message id="autopanel.tip.users.add">
         <source>Add a panel user</source>
         <translation>패널 사용자 추가</translation>
@@ -3110,6 +3242,10 @@
     <message id="autopanel.title.dialog.tunnelToken">
         <source>Enrolment token</source>
         <translation>등록 토큰</translation>
+    </message>
+    <message id="autopanel.title.dialog.update">
+        <source>Update</source>
+        <translation>업데이트</translation>
     </message>
     <message id="autopanel.title.form.add">
         <source>Add route</source>

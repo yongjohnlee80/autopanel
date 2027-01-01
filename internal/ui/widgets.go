@@ -492,6 +492,7 @@ func (h *host) renderWidgets() {
 	h.renderActivity()
 	h.renderMailWidget()
 	h.renderNews()
+	h.renderUpdate()
 }
 
 func firstErr(errs ...error) error {
@@ -552,6 +553,7 @@ func (h *host) poll() {
 	wantLogins := h.panelShown("logins")
 	wantCerts := h.panelShown("certList")
 	wantMail := h.shown("mailWidget") && time.Since(h.wid.mailReadAt) >= h.mailEvery
+	wantUpdate, updateAsked := h.updateDue(), h.upd.asked
 	wantNews := h.shown("newsWidget") && time.Since(h.wid.newsReadAt) >= newsEvery
 	// The Mail widget hidden and not yet offered: whether mail is set up now,
 	// from here or by anyone else. Its queue is read only while it is shown.
@@ -575,6 +577,8 @@ func (h *host) poll() {
 		news                                              []NewsItem
 		newsHeld                                          bool
 		newsErr                                           error
+		update                                            UpdateInfo
+		updateErr                                         error
 	)
 	h.polling, h.pollAgain = true, false
 	h.background(func(ctx context.Context) error {
@@ -602,6 +606,9 @@ func (h *host) poll() {
 			if mailTold && mailIsSetUp(mailStatus) {
 				mailQueued, mailAllowed, mailErr = h.client.MailQueue(ctx)
 			}
+		}
+		if wantUpdate {
+			update, updateErr = h.client.UpdateInfo(ctx)
 		}
 		if wantNews {
 			newsHeld, news, newsErr = h.client.News(ctx)
@@ -632,6 +639,9 @@ func (h *host) poll() {
 				h.setStacks(views)
 			}
 			h.renderStackSummary()
+		}
+		if wantUpdate {
+			h.updatePolled(updateAsked, update, updateErr)
 		}
 		if wantNews {
 			h.wid.newsErr, h.wid.newsReadAt = newsErr, now

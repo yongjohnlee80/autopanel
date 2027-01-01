@@ -356,6 +356,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	if sys.updates, err = newUpdates(ctx, st, log); err != nil {
 		return err
 	}
+	sys.updates.mail = mailMod.Standing
 	am, err := auth.New(st.Users(), st, st, vault, func(ctx context.Context) {
 		if err := sw.rebuild(ctx); err != nil {
 			log.Error("certificates after unlock", "err", err)

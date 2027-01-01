@@ -275,6 +275,7 @@ var (
 	ErrBadHost           = errors.New("mail: the mail host is not a host name")
 	ErrNotRegistered     = errors.New("mail: the domain is not in the registry")
 	ErrCPU               = errors.New("mail: this processor cannot run the mail server")
+	ErrSmallHost         = errors.New("mail: this host has too little memory for the mail server")
 	ErrLocked            = errors.New("mail: the vault is locked")
 	ErrNoSecret          = errors.New("mail: no such sealed value")
 	ErrDomainExists      = errors.New("mail: the domain receives mail already")
@@ -433,6 +434,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrBadHost, Code: -32133, Name: "mail.bad_host", Message: "the mail host is a host name with a dot: mail.example.com"},
 		{Err: ErrNotRegistered, Code: -32134, Name: "mail.not_registered", Message: "the domain is not in the registry: add it under Domains first"},
 		{Err: ErrCPU, Code: -32135, Name: "mail.cpu", Message: "this processor cannot run the mail server"},
+		{Err: ErrSmallHost, Code: -32337, Name: "mail.small_host", Message: "this host has too little memory for the mail server: it needs at least 1.75 GiB, and 2 GB are advised"},
 		{Err: ErrLocked, Code: -32136, Name: "mail.locked", Message: "the vault is locked: log in as root first"},
 		{Err: ErrDomainExists, Code: -32137, Name: "mail.domain_exists", Message: "the domain receives mail already"},
 		{Err: ErrNoDomain, Code: -32138, Name: "mail.no_domain", Message: "the domain does not receive mail"},
@@ -868,6 +870,13 @@ func (m *Module) setup(ctx context.Context, p SetupAsk) (Setup, error) {
 		return Setup{}, err
 	} else if err := m.product.CPU(arch, flags); err != nil {
 		return Setup{}, with(ErrCPU, err.Error())
+	}
+	if had, err := m.host.Memory(ctx); err == nil && had < SmallHost {
+		// A set-up that has its stack already goes on: refusing it would
+		// leave half of one. Its review says that the host is small.
+		if _, _, err := m.stacks.Up(ctx, Stack); errors.Is(err, services.ErrNotFound) {
+			return Setup{}, with(ErrSmallHost, fmt.Sprintf("it has %d MiB", had>>20))
+		}
 	}
 	if _, err := m.vault.Get(ctx, sealedConfig); errors.Is(err, ErrLocked) { // the apply seals the settings
 		return Setup{}, err

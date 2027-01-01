@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -318,6 +319,44 @@ func TestASetupLeftOpenClosesTheGuardWhenItEnds(t *testing.T) {
 	}
 	if !m.setupOpen.Load() {
 		t.Fatal("a setup waiting to be applied left the guard closed")
+	}
+}
+
+// TestNewMailIsRefusedOnASmallHost: before anything is made. A set-up that has
+// its stack goes on, and its review says that the host is small; a host whose
+// memory cannot be read is not refused.
+func TestNewMailIsRefusedOnASmallHost(t *testing.T) {
+	ctx := context.Background()
+	ask := SetupAsk{Host: "mail.example.net", Domain: "example.net"}
+	m, _, _, _, h, _ := wired(t)
+	h.memory = SmallHost - 1
+	_, err := m.setup(ctx, ask)
+	if !errors.Is(err, ErrSmallHost) || !strings.Contains(err.Error(), "it has 1791 MiB") {
+		t.Fatalf("a host of 1791 MiB: %v", err)
+	}
+	if m.setupOpen.Load() || h.definition != nil {
+		t.Fatalf("the refusal left something: open %v, a definition of %d bytes", m.setupOpen.Load(), len(h.definition))
+	}
+	h.memory, h.memoryErr = 0, errors.New("no meminfo")
+	if _, err := m.setup(ctx, ask); err != nil {
+		t.Fatalf("a host whose memory cannot be read: %v; want its review", err)
+	}
+	h.memory, h.memoryErr = SmallHost, nil
+	out, err := m.setup(ctx, ask)
+	if err != nil {
+		t.Fatalf("a host of 1.75 GiB: %v", err)
+	}
+	// The stack is added, and the set-up fails after it.
+	if err := h.WriteDefinition(ctx, m.compose()); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.stacks.Add(ctx, Stack, out.SHA256); err != nil {
+		t.Fatal(err)
+	}
+	h.memory = SmallHost - 1
+	out, err = m.setup(ctx, ask)
+	if err != nil || !slices.ContainsFunc(out.Review.Findings, func(f services.Finding) bool { return f.ID == "mail-small-host" }) {
+		t.Fatalf("a set-up that has its stack: %v, %+v; want it to go on, and say that the host is small", err, out.Review.Findings)
 	}
 }
 

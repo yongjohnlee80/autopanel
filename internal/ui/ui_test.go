@@ -33,6 +33,9 @@ type fakeClient struct {
 	mu         sync.Mutex
 	news       []NewsItem // nil: the daemon never had a notice
 	newsErr    error
+	update     UpdateInfo
+	updateAsks []string
+	updateErr  error
 	routes     []gate.RouteView
 	domains    []gate.DomainView
 	nextID     int64
@@ -51,6 +54,7 @@ type fakeClient struct {
 	sshNote    string
 
 	metricsErr   error // what Metrics answers, when set
+	noMemory     bool  // Metrics could not read how much the host has
 	metricsReads int
 	domainAsks   []string // "add example.org" or "remove example.com"
 	api          API      // the HTTPS API's settings
@@ -415,7 +419,11 @@ func (f *fakeClient) Metrics(context.Context) (Metrics, error) {
 	if f.metricsErr != nil {
 		return Metrics{}, f.metricsErr
 	}
-	return someMetrics(), nil
+	m := someMetrics()
+	if f.noMemory {
+		m.Host.MemTotal = 0
+	}
+	return m, nil
 }
 
 func (f *fakeClient) Certificates(context.Context) ([]Cert, error) {
@@ -452,6 +460,28 @@ func (f *fakeClient) Prefs(context.Context) (Prefs, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.prefs, nil
+}
+
+func (f *fakeClient) updateAsked(what string, change func()) (UpdateInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.updateAsks = append(f.updateAsks, what)
+	if f.updateErr == nil && change != nil {
+		change()
+	}
+	return f.update, f.updateErr
+}
+
+func (f *fakeClient) UpdateInfo(context.Context) (UpdateInfo, error) {
+	return f.updateAsked("get", nil)
+}
+
+func (f *fakeClient) UpdateCheck(context.Context) (UpdateInfo, error) {
+	return f.updateAsked("check", func() { f.update.CheckedAt = time.Now().Unix() })
+}
+
+func (f *fakeClient) UpdateSet(_ context.Context, on bool) (UpdateInfo, error) {
+	return f.updateAsked(fmt.Sprint("set ", on), func() { f.update.Check = on })
 }
 
 func (f *fakeClient) News(context.Context) (bool, []NewsItem, error) {

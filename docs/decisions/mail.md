@@ -1121,8 +1121,9 @@ The host check `mail-memory` says that there is more to give.
   are given to the trial. An older server that does not run steadily cannot be asked what it holds,
   which a move begins with: it is given memory first, on its own version, and moved after that.
 - **A file of settings that AutoPanel does not know,** such as another store's, is left as it is.
-- **A host with less than 1.75 GiB is told** what that may mean, in the set-up's review and before this
-  step. It is not refused: whoever runs the host may know better what else it does.
+- **New mail is refused on a host with less than 1.75 GiB,** before anything is made. A host whose
+  memory cannot be read is not refused. One that has mail already, or a set-up of it half done, goes on:
+  it is told what its memory may mean, in the review and before this step.
 
 **In the code:** `core/mail/memory.go`, `sdk/stalwart/tune.go`;
 `TestACoreThatStopsWhileMemoryIsGivenGoesOn` stops AutoPanel at each step there is.

@@ -259,6 +259,26 @@
         <source>&amp;Revoke…</source>
         <translation>Revogar(&amp;r)…</translation>
     </message>
+    <message id="autopanel.button.update.ask">
+        <source>&amp;Ask now</source>
+        <translation>Consult&amp;ar agora</translation>
+    </message>
+    <message id="autopanel.button.update.copy">
+        <source>&amp;Copy the line</source>
+        <translation>&amp;Copiar a linha</translation>
+    </message>
+    <message id="autopanel.button.update.mail">
+        <source>&amp;Mail server…</source>
+        <translation>Servidor de e-&amp;mail…</translation>
+    </message>
+    <message id="autopanel.button.update.off">
+        <source>&amp;Turn the check off</source>
+        <translation>Desa&amp;tivar a consulta</translation>
+    </message>
+    <message id="autopanel.button.update.on">
+        <source>&amp;Turn the check on</source>
+        <translation>A&amp;tivar a consulta</translation>
+    </message>
     <message id="autopanel.button.users.add">
         <source>&amp;Add…</source>
         <translation>Adicionar(&amp;a)…</translation>
@@ -1511,6 +1531,62 @@
         <source>Waiting to enrol. Its token is good until %1. If the token is lost, remove the agent and add it again.</source>
         <translation>Aguardando a inscrição. Seu token vale até %1. Se o token for perdido, remova o agente e adicione-o de novo.</translation>
     </message>
+    <message id="autopanel.label.update.after">
+        <source>The new version is tried before it is used. What runs now is kept with its store, and put back if the new one does not answer. Your sites are down for these seconds.</source>
+        <translation>A versão nova é testada antes de ser usada. O que roda agora é guardado com o seu armazenamento e reposto se a nova não responder. Seus sites ficam fora do ar nesses segundos.</translation>
+    </message>
+    <message id="autopanel.label.update.asked">
+        <source>Last asked: %1</source>
+        <translation>Última consulta: %1</translation>
+    </message>
+    <message id="autopanel.label.update.how">
+        <source>To upgrade, run this line on the server:</source>
+        <translation>Para atualizar, execute esta linha no servidor:</translation>
+    </message>
+    <message id="autopanel.label.update.mailMemory">
+        <source>The mail server: %1. This AutoPanel has more memory or settings for it.</source>
+        <translation>O servidor de e-mail: %1. Este AutoPanel tem mais memória ou ajustes para ele.</translation>
+    </message>
+    <message id="autopanel.label.update.mailOlder">
+        <source>The mail server: %1. This AutoPanel has %2.</source>
+        <translation>O servidor de e-mail: %1. Este AutoPanel tem %2.</translation>
+    </message>
+    <message id="autopanel.label.update.mailRuns">
+        <source>The mail server is being changed: %1.</source>
+        <translation>O servidor de e-mail está sendo alterado: %1.</translation>
+    </message>
+    <message id="autopanel.label.update.mailSame">
+        <source>The mail server: %1, the one this AutoPanel has.</source>
+        <translation>O servidor de e-mail: %1, o que este AutoPanel tem.</translation>
+    </message>
+    <message id="autopanel.label.update.mailUnknown">
+        <source>The mail server: AutoPanel cannot tell which one runs.</source>
+        <translation>O servidor de e-mail: o AutoPanel não consegue saber qual está em execução.</translation>
+    </message>
+    <message id="autopanel.label.update.mailUnread">
+        <source>Mail: its state could not be read.</source>
+        <translation>E-mail: não foi possível ler o estado dele.</translation>
+    </message>
+    <message id="autopanel.label.update.newer">
+        <source>A newer release: %1, published %2</source>
+        <translation>Uma versão mais recente: %1, publicada em %2</translation>
+    </message>
+    <message id="autopanel.label.update.off">
+        <source>The daily check is off: nothing leaves this server until it is turned on.</source>
+        <translation>A consulta diária está desligada: nada sai deste servidor até que seja ligada.</translation>
+    </message>
+    <message id="autopanel.label.update.running">
+        <source>This AutoPanel: %1</source>
+        <translation>Este AutoPanel: %1</translation>
+    </message>
+    <message id="autopanel.label.update.same">
+        <source>Nothing newer is released. The newest known is %1, published %2.</source>
+        <translation>Não há nada mais recente. A última versão conhecida é %1, publicada em %2.</translation>
+    </message>
+    <message id="autopanel.label.update.unknown">
+        <source>No release's notice has been read yet, so whether there is a newer one is not known.</source>
+        <translation>Ainda não se leu o aviso de nenhuma versão, então não se sabe se há uma mais recente.</translation>
+    </message>
     <message id="autopanel.menu.certs.cloudflare">
         <source>&amp;Cloudflare token…</source>
         <translation>Token do Cloudflare(&amp;c)…</translation>
@@ -1662,6 +1738,10 @@
     <message id="autopanel.menu.system.title">
         <source>S&amp;ystem</source>
         <translation>Sistema(&amp;y)</translation>
+    </message>
+    <message id="autopanel.menu.system.update">
+        <source>&amp;Update…</source>
+        <translation>At&amp;ualizar…</translation>
     </message>
     <message id="autopanel.menu.terminal.close">
         <source>&amp;Close this shell</source>
@@ -2331,6 +2411,10 @@
         <source>the setup was not kept (AutoPanel restarted, or it changed): Mail → Set up mail again</source>
         <translation>a configuração não foi mantida (o AutoPanel reiniciou ou ela mudou): E-mail → Configurar e-mail de novo</translation>
     </message>
+    <message id="autopanel.notice.mail.smallHost">
+        <source>this host has %1 MiB of memory, and the mail server needs at least %2 MiB. A server with 2 GB is advised</source>
+        <translation>este servidor tem %1 MiB de memória, e o servidor de e-mail precisa de pelo menos %2 MiB. Recomenda-se um servidor com 2 GB</translation>
+    </message>
     <message id="autopanel.notice.mail.syncing">
         <source>the DNS, DKIM and certificate pass has started</source>
         <translation>a passada de DNS, DKIM e certificado começou</translation>
@@ -2531,6 +2615,34 @@
         <source>%1 is removed</source>
         <translation>%1 foi removido</translation>
     </message>
+    <message id="autopanel.notice.update.copied">
+        <source>The line is on the clipboard.</source>
+        <translation>A linha está na área de transferência.</translation>
+    </message>
+    <message id="autopanel.notice.update.malformed">
+        <source>The last notice could not be read. A later release may be needed to read it.</source>
+        <translation>Não foi possível ler o último aviso. Pode ser preciso uma versão posterior para lê-lo.</translation>
+    </message>
+    <message id="autopanel.notice.update.noClipboard">
+        <source>This terminal takes no clipboard copy: select the line with the mouse.</source>
+        <translation>Este terminal não aceita cópia para a área de transferência: selecione a linha com o mouse.</translation>
+    </message>
+    <message id="autopanel.notice.update.noKey">
+        <source>This build cannot check for a newer release: it has no key to know a notice by.</source>
+        <translation>Esta compilação não pode consultar se há uma versão mais recente: não tem chave para reconhecer um aviso.</translation>
+    </message>
+    <message id="autopanel.notice.update.none">
+        <source>The newest release has no notice.</source>
+        <translation>A versão mais recente não tem aviso.</translation>
+    </message>
+    <message id="autopanel.notice.update.unreachable">
+        <source>The last check got no answer from GitHub. It is tried again every hour.</source>
+        <translation>A última consulta não teve resposta do GitHub. Tenta-se de novo a cada hora.</translation>
+    </message>
+    <message id="autopanel.notice.update.unsigned">
+        <source>The last notice was not signed by AutoPanel's project, and is not believed.</source>
+        <translation>O último aviso não foi assinado pelo projeto AutoPanel e não é aceito.</translation>
+    </message>
     <message id="autopanel.notice.widget.readFailed">
         <source>read failed: %1</source>
         <translation>a leitura falhou: %1</translation>
@@ -2666,6 +2778,10 @@
     <message id="autopanel.status.bar.loading">
         <source>loading…</source>
         <translation>carregando…</translation>
+    </message>
+    <message id="autopanel.status.bar.newer">
+        <source>%1 · a newer release: System → Update…</source>
+        <translation>%1 · uma versão mais recente: Sistema → Atualizar…</translation>
     </message>
     <message id="autopanel.status.bar.readAt">
         <source>read at %1</source>
@@ -2943,6 +3059,22 @@
         <source>Remove the selected agent and close its tunnel</source>
         <translation>Remover o agente selecionado e fechar seu túnel</translation>
     </message>
+    <message id="autopanel.tip.update.ask">
+        <source>Ask GitHub for the newest release's notice now</source>
+        <translation>Pedir agora ao GitHub o aviso da versão mais recente</translation>
+    </message>
+    <message id="autopanel.tip.update.copy">
+        <source>Copy the upgrade's line to the clipboard</source>
+        <translation>Copiar para a área de transferência a linha de atualização</translation>
+    </message>
+    <message id="autopanel.tip.update.mail">
+        <source>Review what this AutoPanel has for the mail server. Nothing changes before you accept</source>
+        <translation>Revisar o que este AutoPanel tem para o servidor de e-mail. Nada muda antes de você aceitar</translation>
+    </message>
+    <message id="autopanel.tip.update.toggle">
+        <source>Turn the daily check for a newer release on or off</source>
+        <translation>Ligar ou desligar a consulta diária de versões novas</translation>
+    </message>
     <message id="autopanel.tip.users.add">
         <source>Add a panel user</source>
         <translation>Adicionar um usuário do painel</translation>
@@ -3110,6 +3242,10 @@
     <message id="autopanel.title.dialog.tunnelToken">
         <source>Enrolment token</source>
         <translation>Token de inscrição</translation>
+    </message>
+    <message id="autopanel.title.dialog.update">
+        <source>Update</source>
+        <translation>Atualizar</translation>
     </message>
     <message id="autopanel.title.form.add">
         <source>Add route</source>

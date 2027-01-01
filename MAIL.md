@@ -62,7 +62,7 @@ flowchart LR
 | Need | Why | How to check |
 | --- | --- | --- |
 | A processor that runs Stalwart: x86-64-v2 or arm64 | Stalwart's build exits at once on less. On a virtual machine, set the CPU type to `host` or `x86-64-v2` | Set up mail refuses with "this processor cannot run the mail server" |
-| 2 GB of memory | The mail server may use 512 MB of it when much mail comes in. With less than 1.75 GiB, set-up says so and asks | `free -m` |
+| 2 GB of memory | The mail server may use 512 MB of it when much mail comes in. With less than 1.75 GiB, set-up refuses, and says how much the server has | `free -m` |
 | Port 25 open **outwards** | Other servers receive mail on 25. Many providers block it until asked | `nc -vz gmail-smtp-in.l.google.com 25` from the server |
 | Ports 25, 465, 587, 993 open **inwards** | A firewall on the server or at the provider drops them otherwise | [Checking from outside](#checking-from-outside) |
 | The reverse name (PTR) of the server's address points at the mail host | Receivers distrust a server whose address has no matching name. Only the hosting provider can set it | `dig +short -x 192.0.2.10` answers `mail.example.com.` |

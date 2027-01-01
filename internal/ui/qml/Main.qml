@@ -21,7 +21,7 @@
 import tui 1.0
 import autopanel 1.0              // App: the panel's state and commands
 import autopanel.theme.dark 1.0   // the Theme singleton; System › Theme switches it
-import autopanel.dialogs 1.0      // Login, RouteDialog, BrowseDialog, SiteThemeDialog, ReviewDialog, PromptDialog, SecretDialog, DnsDialog, TotpDialog, OnceDialog, AppPasswordDialog, ConfirmDialog, PlanDialog
+import autopanel.dialogs 1.0      // Login, RouteDialog, BrowseDialog, SiteThemeDialog, ReviewDialog, PromptDialog, SecretDialog, DnsDialog, UpdateDialog, TotpDialog, OnceDialog, AppPasswordDialog, ConfirmDialog, PlanDialog
 import autopanel.views 1.0        // Keys, About
 import tui.panels 1.0             // Panel: the panels the menus open (golib)
 import tui.tiles 1.0              // TilePanel: the widgets of the main screen (golib)
@@ -87,6 +87,7 @@ Window {
             MenuItem { text: qsTrId("autopanel.menu.system.firewall"); enabled: App.isAdmin; onTriggered: App.openFirewall() }
             MenuItem { text: qsTrId("autopanel.menu.system.checks"); onTriggered: App.openChecks() }
             MenuItem { text: qsTrId("autopanel.menu.system.api"); enabled: App.isAdmin; onTriggered: App.setAPI() }
+            MenuItem { text: qsTrId("autopanel.menu.system.update"); enabled: App.isAdmin; onTriggered: App.openUpdate() }
             MenuSeparator {}
             Menu {
                 title: qsTrId("autopanel.menu.system.theme")
@@ -1787,6 +1788,7 @@ Window {
     OnceDialog { id: onceDialog }
     AppPasswordDialog { id: appPasswordDialog }
     DnsDialog { id: dnsDialog }
+    UpdateDialog { id: updateDialog }
     ConfirmDialog { id: confirmDialog }
     Keys { id: keysDialog }
     About { id: aboutDialog }
