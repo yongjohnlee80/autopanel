@@ -142,8 +142,10 @@ func (s *Server) send(ctx context.Context, box provider.Mailbox, body []byte) (a
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTime)
 	defer cancel()
 	o, err := box.Send(ctx, q.ID)
-	if err != nil && !refusedToSend(err) || err == nil && o.Sent {
-		s.didSend(who) // what went out, and what may have: its answer was lost
+	if !refusedToSend(err) {
+		// What went out, and what may have: its answer was lost. One that went to
+		// nobody counts too: it asked the server about everybody it was for.
+		s.didSend(who)
 	}
 	if err != nil {
 		return nil, err

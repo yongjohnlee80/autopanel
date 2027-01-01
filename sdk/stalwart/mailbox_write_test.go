@@ -96,6 +96,10 @@ func (s *writable) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"blobId": id})
 		return
 	}
+	if blob, ok := strings.CutPrefix(r.URL.Path, "/jmap/download/acc/"); ok {
+		_, _ = io.WriteString(w, s.put[strings.TrimSuffix(blob, "/file")])
+		return
+	}
 	var q struct {
 		MethodCalls [][3]json.RawMessage `json:"methodCalls"`
 	}
@@ -398,7 +402,8 @@ func TestAnAnswerOutlivesWhatItAnswers(t *testing.T) {
 // as it came, under the name it is given.
 func TestAMessageGoesAlongWhole(t *testing.T) {
 	m := newWritable(t)
-	m.add("letter", "in", map[string]any{"blobId": "raw1"})
+	m.put["raw1"] = "Subject: Hello\r\n\r\nBcc: is only text here\r\n"
+	m.add("letter", "in", map[string]any{"blobId": "raw1", "size": len(m.put["raw1"])})
 	m.add("odd", "in", map[string]any{"blobId": "../x"})
 	file := provider.DraftFile{Message: "letter", Whole: true, Name: "Hello.eml", Type: "application/octet-stream"}
 	id, err := m.SaveDraft(context.Background(), provider.Draft{Files: []provider.DraftFile{file}})
@@ -409,6 +414,39 @@ func TestAMessageGoesAlongWhole(t *testing.T) {
 	file.Message = "odd"
 	if _, err := m.SaveDraft(context.Background(), provider.Draft{Files: []provider.DraftFile{file}}); !errors.Is(err, provider.ErrGone) {
 		t.Errorf("one with no content: %v; want ErrGone", err)
+	}
+}
+
+// TestAMessagePassedOnNamesNoBlindCopy: what its owner sent is kept with them.
+// Nothing else in it changes, and one whose headers have no end is not read.
+func TestAMessagePassedOnNamesNoBlindCopy(t *testing.T) {
+	long := "To: " + strings.Repeat("a@x.org, ", 9000) + "b@x.org\r\n"
+	for what, c := range map[string][2]string{
+		"one line":           {"To: a@x.org\r\nBcc: hid@x.org\r\nSubject: s\r\n\r\nbody\r\nBcc: text\r\n", "To: a@x.org\r\nSubject: s\r\n\r\nbody\r\nBcc: text\r\n"},
+		"folded lines":       {"Bcc: hid@x.org,\r\n hid2@x.org,\r\n\thid3@x.org\r\nTo: a@x.org\r\n\r\nb", "To: a@x.org\r\n\r\nb"},
+		"written otherwise":  {"bCC : hid@x.org\nRESENT-BCC: hid@x.org\nX-Bcc-Note: kept\n\nb", "X-Bcc-Note: kept\n\nb"},
+		"twice, and no body": {"Bcc: hid@x.org\r\nTo: a@x.org\r\nBcc: hid@x.org", "To: a@x.org\r\n"},
+		"a line of blanks":   {"Bcc: hid@x.org,\r\n \r\n hid2@x.org\r\nTo: a@x.org\r\n\r\nb", "To: a@x.org\r\n\r\nb"},
+		"long lines":         {long + "Bcc: " + strings.Repeat("hid@x.org, ", 9000) + "hid@x.org\r\nSubject: s\r\n\r\nb", long + "Subject: s\r\n\r\nb"},
+	} {
+		m := newWritable(t)
+		m.put["raw1"] = c[0]
+		m.add("letter", "se", map[string]any{"blobId": "raw1", "size": len(c[0])})
+		id, err := m.SaveDraft(context.Background(), provider.Draft{Files: []provider.DraftFile{{Message: "letter", Whole: true, Name: "m.eml", Type: "application/octet-stream"}}})
+		if err != nil {
+			t.Errorf("%s: %v", what, err)
+			continue
+		}
+		blob := m.messages[id]["attachments"].([]any)[0].(map[string]any)["blobId"].(string)
+		if blob == "raw1" || m.put[blob] != c[1] {
+			t.Errorf("%s: %s is %.200q; want %.200q", what, blob, m.put[blob], c[1])
+		}
+	}
+	m := newWritable(t)
+	m.put["raw1"] = "X: " + strings.Repeat("a", maxHead)
+	m.add("letter", "se", map[string]any{"blobId": "raw1", "size": len(m.put["raw1"])})
+	if _, err := m.SaveDraft(context.Background(), provider.Draft{Files: []provider.DraftFile{{Message: "letter", Whole: true, Name: "m.eml"}}}); !errors.Is(err, provider.ErrTooLarge) || len(m.messages) != 1 {
+		t.Errorf("headers without an end: %v; want ErrTooLarge and no draft", err)
 	}
 }
 

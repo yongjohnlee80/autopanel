@@ -190,7 +190,8 @@ func TestWhyNothingWasKeptOrSent(t *testing.T) {
 }
 
 // TestASendSaysWhomItMissed: one that went to nobody is an answer and no
-// error, for the page has to say to whom; and it is not counted as sent.
+// error, for the page has to say to whom. It counts as one of the hour all the
+// same: else a member could ask without end which mailboxes there are.
 func TestASendSaysWhomItMissed(t *testing.T) {
 	b := newBench(t, DefaultLimits())
 	for _, c := range []struct {
@@ -198,8 +199,8 @@ func TestASendSaysWhomItMissed(t *testing.T) {
 		want    string
 		counted int
 	}{
-		{provider.Outcome{Draft: true, Missed: []provider.Missed{{Address: "a@example.org", Later: true}}}, `{"sent":false,"draft":true,"filed":false,"missed":[{"address":"a@example.org","later":true}]}`, 0},
-		{provider.Outcome{Sent: true, Filed: true}, `{"sent":true,"draft":false,"filed":true,"missed":[]}`, 1},
+		{provider.Outcome{Draft: true, Missed: []provider.Missed{{Address: "a@example.org", Later: true}}}, `{"sent":false,"draft":true,"filed":false,"missed":[{"address":"a@example.org","later":true}]}`, 1},
+		{provider.Outcome{Sent: true, Filed: true}, `{"sent":true,"draft":false,"filed":true,"missed":[]}`, 2},
 	} {
 		b.box.outcome = &c.of
 		resp, body := b.do("POST", "send", "ana", `{"id":"d1"}`)

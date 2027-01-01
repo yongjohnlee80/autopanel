@@ -102,7 +102,7 @@ type Draft struct {
 
 // DraftFile is a file of a draft: one that was uploaded, or the n-th of a
 // message in the mailbox (the draft it replaces, or one that is forwarded), or
-// with Whole that message itself, as it was received.
+// with Whole that message itself, without the lines that name its blind copies.
 type DraftFile struct {
 	Upload  string
 	Message string

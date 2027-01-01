@@ -96,6 +96,7 @@
     if (over) return; // the session had ended: the sign-in is shown over the page
     if (!kept && !unsaved) {
       unsaved = true;
+      setTimeout(() => (unsaved = false), 60_000); // what is written after that is warned of again
       return;
     }
     unsaved = false;

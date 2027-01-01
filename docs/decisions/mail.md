@@ -883,7 +883,8 @@ policy, and is offered to a user with a mailbox joined to them.
   signs out when asked again.
 - **The form can't be written in while it is kept or sent:** the words would be in neither.
 - **A message that is passed on goes along whole, as a file, when its text and its files don't hold all of
-  it:** it has a layout and no text, or more text or files than are read. The form says so.
+  it:** it has a layout and no text, or more text or files than are read. The form says so. The lines that
+  name its blind copies are taken out by the process, for what a member sent is kept with them.
 - **An answer stays in its thread** when its draft is gone on with, and when what it answers is deleted
   meanwhile.
 - **No name turns the direction of what stands beside it:** the marks that do are taken out of names,

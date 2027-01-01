@@ -1,6 +1,8 @@
 package stalwart
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -163,7 +165,7 @@ func (m *mailbox) SaveDraft(ctx context.Context, d provider.Draft) (string, erro
 		if f.Message != "" {
 			e, ok := held[f.Message]
 			if !ok {
-				if e, err = m.email(ctx, f.Message, map[string]any{"properties": []string{"id", "blobId", "attachments"}, "bodyProperties": partProperties}); err != nil {
+				if e, err = m.email(ctx, f.Message, map[string]any{"properties": []string{"id", "blobId", "size", "attachments"}, "bodyProperties": partProperties}); err != nil {
 					return "", err
 				}
 				held[f.Message] = e
@@ -172,7 +174,11 @@ func (m *mailbox) SaveDraft(ctx context.Context, d provider.Draft) (string, erro
 				if !blobForm(e.BlobID) {
 					return "", provider.ErrGone
 				}
-				part["blobId"] = e.BlobID
+				blob, err := m.toldToAll(ctx, e.BlobID, e.Size)
+				if err != nil {
+					return "", err
+				}
+				part["blobId"] = blob
 				files = append(files, part)
 				continue
 			}
@@ -211,6 +217,58 @@ var (
 	messageID = regexp.MustCompile(`^[!-;=?-~]{1,250}$`)
 	mediaType = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,63}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$`)
 )
+
+// toldToAll is the message in blob, of size bytes, as anyone may read it: a
+// message its owner sent is kept with those it went to as blind copies, and
+// passed on as it is it would name them. One that names none is the blob itself.
+func (m *mailbox) toldToAll(ctx context.Context, blob string, size int64) (string, error) {
+	body, err := m.download(ctx, blob)
+	if err != nil {
+		return "", err
+	}
+	defer body.Close()
+	r := bufio.NewReaderSize(body, 32<<10)
+	head, out, err := headToldToAll(r)
+	if err != nil || out == 0 {
+		return blob, err
+	}
+	return m.Upload(ctx, io.MultiReader(bytes.NewReader(head), r), size-int64(out))
+}
+
+// maxHead is how large the headers of a message passed on whole may be.
+const maxHead = 1 << 20
+
+// headToldToAll reads a message's headers from r, to the empty line that ends
+// them, and answers them without the blind copies, and how many bytes that took
+// out. It goes by lines and by no parser of addresses: one that does not read
+// is left out like any other.
+func headToldToAll(r *bufio.Reader) (head []byte, out int, err error) {
+	begins, drop, read := true, false, 0
+	for {
+		part, err := r.ReadSlice('\n') // a long line comes in several
+		if err != nil && !errors.Is(err, bufio.ErrBufferFull) && !errors.Is(err, io.EOF) {
+			return nil, 0, err
+		}
+		if read += len(part); read > maxHead {
+			return nil, 0, provider.ErrTooLarge
+		}
+		ends := begins && len(bytes.TrimRight(part, "\r\n")) == 0
+		if begins && !ends && part[0] != ' ' && part[0] != '\t' { // else it goes on with the field before
+			name, _, _ := bytes.Cut(part, []byte(":"))
+			name = bytes.TrimSpace(name)
+			drop = bytes.EqualFold(name, []byte("Bcc")) || bytes.EqualFold(name, []byte("Resent-Bcc"))
+		}
+		if drop && !ends {
+			out += len(part)
+		} else {
+			head = append(head, part...)
+		}
+		if ends || errors.Is(err, io.EOF) {
+			return head, out, nil
+		}
+		begins = part[len(part)-1] == '\n'
+	}
+}
 
 // messageIDs are those of ids that are one: a stranger wrote them.
 func messageIDs(ids []string) []string {
