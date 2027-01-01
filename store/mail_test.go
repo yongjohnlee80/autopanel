@@ -326,3 +326,26 @@ func TestAMailDomainGoesWithItsDKIMRows(t *testing.T) {
 		})
 	}
 }
+
+// TestTheRecordOfAMoveGoesWithItsMail: a mail set up after the first was
+// removed has a server of its own, which was not moved.
+func TestTheRecordOfAMoveGoesWithItsMail(t *testing.T) {
+	for engine, s := range engines(t) {
+		t.Run(engine, func(t *testing.T) {
+			ctx := context.Background()
+			ms := s.Mail()
+			if err := ms.SetUpdating(ctx, `{"step":"moving"}`); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := ms.Updating(ctx); err != nil || got != `{"step":"moving"}` {
+				t.Fatalf("the record = %q, %v", got, err)
+			}
+			if err := ms.Drop(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := ms.Updating(ctx); err != nil || got != "" {
+				t.Errorf("the record after mail was removed = %q, %v", got, err)
+			}
+		})
+	}
+}

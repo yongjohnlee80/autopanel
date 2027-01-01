@@ -154,12 +154,19 @@ func TestAnOpeningThatFailsLeavesTheApplyToFinish(t *testing.T) {
 type ownedBy struct {
 	name   string
 	sealed []string
+	held   *error
 }
 
 func (g ownedBy) Owns(name string) bool                          { return name == g.name }
 func (ownedBy) Review(context.Context, string, []byte) []Finding { return nil }
 func (ownedBy) Reserved() []Claim                                { return nil }
-func (ownedBy) Mask(_ string, lines []string) []string           { return lines }
+func (g ownedBy) Held(context.Context, string) error {
+	if g.held == nil {
+		return nil
+	}
+	return *g.held
+}
+func (ownedBy) Mask(_ string, lines []string) []string { return lines }
 func (g ownedBy) Sealed(name string) []string {
 	if name == g.name {
 		return g.sealed

@@ -79,6 +79,11 @@ func (ms mailStore) Drop(ctx context.Context) error {
 				return err
 			}
 		}
+		// The record of its server's move is that mail's: another one set up
+		// later is not to be taken for moved, or moved on.
+		if _, err := tx.ExecContext(ctx, ms.s.q("DELETE FROM setting WHERE key = ?"), updatingSetting); err != nil {
+			return err
+		}
 		return ms.audit(ctx, tx, "mail.remove", "mail")
 	})
 }

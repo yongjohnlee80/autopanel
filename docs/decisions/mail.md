@@ -973,20 +973,32 @@ does not come up would leave data that the one before was never made to read.
 - **The trial has no way out.** It is the stack's own units under another name, on a network Podman
   calls internal: no route leaves it, by name or by address. A message that waits in the queue would
   otherwise go out from the trial, and once more from the server before when the trial fails.
-- **And no way in:** the gate forwards nothing from before the copy to the end. What a stranger's
+- **And no way in:** the trial publishes the management port and none of mail's, so nothing that the
+  gate or this host still sends there reaches it. The gate forwards nothing from before the copy to
+  the end: its ports are set from the store, under the lock a move closes them under. What a stranger's
   server cannot deliver it keeps and tries again, so nothing is taken in by a server that is then
   thrown away. AutoPanel refuses changes to mail meanwhile (`mail.updating`), and no pass runs.
 - **It has to have everything:** AutoPanel's key signs in, and every domain, account, alias and DKIM
   key of the server before is there. Its messages are not read one by one.
+- **Nobody else touches the stack.** From before the copy to the end, `services.start`, `stop`,
+  `restart`, `pull`, `apply` and the rest refuse it (`services.held`), and so does a repair. The store
+  says so, and not the process: it holds across a restart of AutoPanel, and a store that cannot be
+  read holds it too.
 - **Each step is in the store before it is taken.** The stack is stopped as a person stops one, so a
   boot does not start it, and the core's next start takes the move up. From `moving` it only goes
   forward; what fails there is tried again every 20 seconds and said by a host check.
+- **A decision whose answer was lost is read from the store.** The commit may have landed before the
+  connection ended. Until the store says which it was, mail stays stopped.
+- **It ends with what was accepted.** The record holds the image and the SHA-256 of the definition. An
+  AutoPanel of another version that takes the move up writes that definition, and not its own; if it
+  would write it differently it changes nothing and says so.
 - **After the decision there is no way back,** and the review says so. The folder as it was before is
   kept as `stack.before` in the mail user's home until the next move, for an administrator who
   needs something of it. It takes as much room as mail did.
 - **Only a move that was tried** is offered (`moves` in `sdk/stalwart/product.go`): two versions that a
   server with stored mail was taken between. The same major version is a label and no proof.
-- **A repair stays on the version the host runs.** It is not a way to a newer one.
+- **A repair stays on the version the host runs.** It is not a way to a newer one. A definition that
+  cannot be read, or names an image AutoPanel never wrote, ends the repair before it writes anything.
 - **The disk must have room** for mail's data once more, and some: refused before anything is stopped.
   On a file system that shares blocks (XFS, Btrfs) the copy takes neither time nor room.
 

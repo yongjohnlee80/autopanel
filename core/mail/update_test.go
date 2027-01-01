@@ -42,6 +42,10 @@ type moveWorld struct {
 
 	broken  string // what the new image does: "ends", "quits", "never starts", "silent", "forgets"
 	failing map[string]int
+	lost    string // the step whose record is written and whose answer is lost
+	unread  int    // how often the store cannot be read after that
+	onRead  func() // called when the record was read, before it is answered
+	pin     string // the image a later AutoPanel pins, "" for this one's
 	wrong   []string
 }
 
@@ -174,6 +178,11 @@ func (s moveStacks) TrialStart(_ context.Context, _ string, compose []byte, dir 
 		if s.w.runs != "" || !s.w.pulled || s.w.folders[dir] == nil {
 			return fmt.Errorf("a trial with %q running, pulled %v, its data %v", s.w.runs, s.w.pulled, s.w.folders[dir])
 		}
+		for _, p := range Ports {
+			if strings.Contains(string(compose), fmt.Sprint(p.Loopback)) {
+				return fmt.Errorf("the trial is reached at mail's port %d", p.Loopback)
+			}
+		}
 		s.w.trial = imageOf(compose)
 		s.w.open(dir, s.w.trial)
 		return nil
@@ -261,7 +270,29 @@ type moveStore struct {
 }
 
 func (s moveStore) SetUpdating(ctx context.Context, record string) error {
-	return s.w.step("SetUpdating", func() error { return s.fakeStore.SetUpdating(ctx, record) })
+	err := s.w.step("SetUpdating", func() error { return s.fakeStore.SetUpdating(ctx, record) })
+	s.w.mu.Lock()
+	defer s.w.mu.Unlock()
+	if s.w.lost != "" && strings.Contains(record, `"step":"`+s.w.lost+`"`) {
+		s.w.lost = ""
+		return errors.New("the connection was lost before the answer")
+	}
+	return err
+}
+
+func (s moveStore) Updating(ctx context.Context) (string, error) {
+	record, err := s.fakeStore.Updating(ctx)
+	s.w.mu.Lock()
+	hook := s.w.onRead
+	if s.w.lost == "" && s.w.unread > 0 {
+		s.w.unread--
+		err = errors.New("the store does not answer")
+	}
+	s.w.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return record, err
 }
 
 // moveServer answers for whichever server runs.
@@ -305,6 +336,26 @@ type moveProduct struct {
 
 func (p moveProduct) Client(base string, key func(context.Context) (string, error)) provider.Server {
 	return moveServer{p.Product.Client(base, key), p.w}
+}
+
+func (p moveProduct) Image() string {
+	if p.w.pin != "" {
+		return p.w.pin
+	}
+	return p.Product.Image()
+}
+func (p moveProduct) Moves() map[string]string {
+	out := p.Product.Moves()
+	if p.w.pin != "" {
+		out[memory.Image] = "v2"
+	}
+	return out
+}
+func (p moveProduct) Compose(st provider.Stack) []byte {
+	if st.Image == "" {
+		st.Image = p.Image()
+	}
+	return p.Product.Compose(st)
 }
 
 // core starts a core on the world, as the host's next start of it.
@@ -578,4 +629,160 @@ func TestAMoveAndAPassDoNotMeet(t *testing.T) {
 	w.mu.Unlock()
 	m.host.(moveHost).fakeHost.onIP = nil
 	close(out)
+}
+
+// TestADecisionWhoseAnswerIsLostStands: the store took the decision and the
+// connection ended before it said so. The move goes forward, at once or when
+// the store can be read again; mail stays shut until then.
+func TestADecisionWhoseAnswerIsLostStands(t *testing.T) {
+	quickMoves(t)
+	for _, unread := range []int{0, 1} {
+		w, st := newMoveWorld(t), setUpStore()
+		w.lost, w.unread = stepMove, unread
+		m := w.core(st)
+		if _, err := w.move(m); err != nil {
+			t.Fatal(err)
+		}
+		if unread > 0 {
+			if w.runs != "" || w.doors || w.folders["stack.next"] == nil || !strings.Contains(st.updating, `"step":"moving"`) {
+				t.Errorf("not known yet: %q runs, doors %v, folders %v, %s", w.runs, w.doors, w.folders, st.updating)
+			}
+			if !m.settleUpdate(context.Background()) {
+				t.Errorf("the store answers again: %s", st.updating)
+			}
+		}
+		w.mustBe(memory.Image, fmt.Sprintf("the answer lost, the store unread %d times", unread))
+	}
+}
+
+// TestAMoveEndsWithWhatWasAccepted: another AutoPanel takes up a move that was
+// decided. It ends it with the version that was accepted and tried, not with
+// its own; and not at all when it would write another definition.
+func TestAMoveEndsWithWhatWasAccepted(t *testing.T) {
+	quickMoves(t)
+	for _, other := range []bool{false, true} {
+		w, st := newMoveWorld(t), setUpStore()
+		w.failing["SwapData"] = 1
+		if got, err := w.move(w.core(st)); err != nil || got.Step != stepMove {
+			t.Fatalf("%+v, %v", got, err)
+		}
+		w.pin = "registry.invalid/mail@sha256:0000000000000000000000000000000000000000000000000000000000000002"
+		if other {
+			st.updating = strings.Replace(st.updating, `"def":"`, `"def":"0`, 1)
+		}
+		n := w.n
+		m := w.core(st)
+		if done := m.settleUpdate(context.Background()); done == other {
+			t.Errorf("another definition %v: ended %v: %s", other, done, st.updating)
+		}
+		if !other {
+			w.mustBe(memory.Image, "ended by a later AutoPanel")
+			continue
+		}
+		if w.n != n+1 || w.folders["stack.next"] == nil || w.def != memory.Old { // why, in the store
+			t.Errorf("%d steps were taken with another definition; folders %v, defined %q", w.n-n, w.folders, w.def)
+		}
+		if f := m.updateFindings(context.Background()); len(f) != 1 || !strings.Contains(f[0].Detail, "another than the one") {
+			t.Errorf("the host check says %+v", f)
+		}
+	}
+}
+
+// TestTheDoorsFollowTheStoreAndNothingOlder: the loop read that no move holds
+// mail, and a move begins before it acts on that. The ports end closed.
+func TestTheDoorsFollowTheStoreAndNothingOlder(t *testing.T) {
+	ctx := context.Background()
+	w := newMoveWorld(t)
+	m := w.core(setUpStore())
+	read, on, shut := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	w.onRead = func() { read <- struct{}{}; <-on }
+	set := make(chan struct{})
+	go func() { m.setDoors(ctx); close(set) }()
+	<-read
+	go func() {
+		if err := m.shut(ctx, &Update{Was: memory.Old, To: memory.Image}); err != nil {
+			t.Error(err)
+		}
+		close(shut)
+	}()
+	select {
+	case <-shut:
+	case <-time.After(30 * time.Millisecond):
+	}
+	close(on)
+	<-set
+	<-shut
+	if w.doors {
+		t.Error("the loop opened the ports that a move had closed")
+	}
+	// A core that has only started, and cannot read whether one runs: closed.
+	w.onRead, w.doors, w.unread = nil, false, 2
+	next := w.core(&fakeStore{state: setUpStore().state})
+	if next.settleUpdate(ctx) {
+		t.Error("mail is to be used though nobody can tell")
+	}
+	if next.setDoors(ctx); w.doors {
+		t.Error("the ports were opened though nobody can tell")
+	}
+	if next.setDoors(ctx); !w.doors {
+		t.Error("the ports stay closed once the store answers that no move runs")
+	}
+}
+
+// TestNobodyElseStartsTheServerInAMove: through the services module's own
+// verbs, as a person's call reaches them, in each step; and a store that
+// cannot be read holds the stack too. The move's own calls are let through.
+func TestNobodyElseStartsTheServerInAMove(t *testing.T) {
+	m, svcs, st, _, _, mach := wired(t)
+	ctx := context.Background()
+	out, err := m.setup(ctx, SetupAsk{Host: "mail.example.net", Domain: "example.net"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.apply(ctx, Accept{Accept: out.SHA256}); err != nil {
+		t.Fatal(err)
+	}
+	call := func(verb string) error {
+		param := map[string]any{"name": Stack}
+		if slices.Contains([]string{"services.apply", "services.prepare", "services.add"}, verb) {
+			param["accept"] = "x"
+		}
+		for _, v := range svcs.Verbs() {
+			if v.Verb == verb {
+				_, err := v.Call(ctx, []any{param})
+				return err
+			}
+		}
+		t.Fatalf("no verb %s", verb)
+		return nil
+	}
+	verbs := []string{"services.start", "services.stop", "services.restart", "services.pull", "services.apply", "services.prepare", "services.add"}
+	for _, step := range []string{stepCopy, stepTry, stepMove, stepBack} {
+		st.updating = `{"step":"` + step + `"}`
+		starts := mach.starts
+		for _, verb := range verbs {
+			if err := call(verb); !errors.Is(err, services.ErrHeld) {
+				t.Errorf("%s while the move is %s: %v", verb, step, err)
+			}
+		}
+		if mach.starts != starts {
+			t.Errorf("the server was started while the move is %s", step)
+		}
+		if err := svcs.Stop(ctx, Stack); err != nil {
+			t.Errorf("the move's own stop: %v", err)
+		}
+		if err := svcs.Start(ctx, Stack); err != nil {
+			t.Errorf("the move's own start: %v", err)
+		}
+	}
+	st.updating = "{"
+	if err := call("services.start"); err == nil {
+		t.Error("it was started though nobody can tell whether a move runs")
+	}
+	for _, step := range []string{stepPull, stepEnded} {
+		st.updating = `{"step":"` + step + `"}`
+		if err := call("services.start"); err != nil {
+			t.Errorf("a start while the move is %q: %v", step, err)
+		}
+	}
 }

@@ -205,10 +205,10 @@ func (m *Module) diagnose(ctx context.Context) (Diagnosis, error) {
 }
 
 // composeRecovery is the mail stack's definition with the recovery
-// administrator, by reference, on the image the stack runs: a repair moves no
-// mail server to another version.
-func (m *Module) composeRecovery(ctx context.Context) []byte {
-	return m.composeOf(m.runsImage(ctx), "${sealed:"+sealedRecovery+"}")
+// administrator, by reference, on image: the one the stack runs (runsImage),
+// as a repair moves no mail server to another version.
+func (m *Module) composeRecovery(image string) []byte {
+	return m.composeOf(image, "${sealed:"+sealedRecovery+"}")
 }
 
 // recoveryReview is the review of the definition with the recovery
@@ -216,7 +216,11 @@ func (m *Module) composeRecovery(ctx context.Context) []byte {
 func (m *Module) recoveryReview(ctx context.Context) (services.Review, error) {
 	m.repairOpen.Store(true)
 	defer m.repairOpen.Store(false)
-	return m.stacks.CheckDraft(ctx, Stack, m.composeRecovery(ctx))
+	image, err := m.runsImage(ctx)
+	if err != nil {
+		return services.Review{}, err
+	}
+	return m.stacks.CheckDraft(ctx, Stack, m.composeRecovery(image))
 }
 
 func (m *Module) step(ctx context.Context, what string) {
@@ -225,9 +229,22 @@ func (m *Module) step(ctx context.Context, what string) {
 	}
 }
 
+// notMoving refuses a repair while a move holds mail: one that waits to be
+// tried again has given the locks back.
+func (m *Module) notMoving(ctx context.Context) error {
+	u, err := m.lastUpdate(ctx)
+	if err == nil && u.holds() {
+		err = ErrUpdating
+	}
+	return err
+}
+
 func (m *Module) repairCheck(ctx context.Context, _ struct{}) (Diagnosis, error) {
 	m.setupMu.Lock()
 	defer m.setupMu.Unlock()
+	if err := m.notMoving(ctx); err != nil {
+		return Diagnosis{}, err
+	}
 	return m.diagnose(ctx)
 }
 
@@ -237,6 +254,9 @@ func (m *Module) repairCheck(ctx context.Context, _ struct{}) (Diagnosis, error)
 func (m *Module) repair(ctx context.Context, p RepairAsk) (Repaired, error) {
 	m.setupMu.Lock()
 	defer m.setupMu.Unlock()
+	if err := m.notMoving(ctx); err != nil {
+		return Repaired{}, err
+	}
 	m.repairs.running.Store(true)
 	defer m.repairs.running.Store(false)
 	rep, err := m.repairer()
@@ -275,7 +295,11 @@ func (m *Module) repair(ctx context.Context, p RepairAsk) (Repaired, error) {
 			return out, nil
 		case CaseLeftover:
 			m.step(ctx, "recovery_leftover: removing the recovery administrator")
-			if err := m.endRecovery(ctx); err != nil {
+			image, err := m.runsImage(ctx)
+			if err != nil {
+				return out, err
+			}
+			if err := m.endRecovery(ctx, image); err != nil {
 				return out, with(ErrRepairFails, err.Error())
 			}
 			out.Done = append(out.Done, "the recovery administrator a stopped repair left was removed")
@@ -328,6 +352,10 @@ func (m *Module) newKey(ctx context.Context, rep provider.Repairer) (provider.Ke
 // the recovery administrator is given to the stack, it is taken away again
 // before this returns.
 func (m *Module) recover(ctx context.Context, rep provider.Repairer, accept string) (kr provider.KeyRepair, err error) {
+	image, err := m.runsImage(ctx) // one answer for the whole repair
+	if err != nil {
+		return kr, err
+	}
 	value, err := rep.RecoveryCredential()
 	if err != nil {
 		return kr, err
@@ -340,13 +368,13 @@ func (m *Module) recover(ctx context.Context, rep provider.Repairer, accept stri
 	m.step(ctx, "admin_lost: the definition with the recovery administrator, applied")
 	m.repairOpen.Store(true)
 	defer m.repairOpen.Store(false)
-	if err := m.host.WriteDefinition(ctx, m.composeRecovery(ctx)); err != nil {
-		return kr, errors.Join(err, m.endRecovery(context.WithoutCancel(ctx)))
+	if err := m.host.WriteDefinition(ctx, m.composeRecovery(image)); err != nil {
+		return kr, errors.Join(err, m.endRecovery(context.WithoutCancel(ctx), image))
 	}
 	// From here the recovery administrator may be running: the end runs
 	// whatever happens.
 	defer func() {
-		if eerr := m.endRecovery(context.WithoutCancel(ctx)); eerr != nil {
+		if eerr := m.endRecovery(context.WithoutCancel(ctx), image); eerr != nil {
 			err = errors.Join(err, fmt.Errorf("removing the recovery administrator: %w", eerr))
 		}
 	}()
@@ -377,9 +405,9 @@ func (m *Module) recover(ctx context.Context, rep provider.Repairer, accept stri
 // it, reviewed and applied (a restart), then a check that it no longer signs
 // in, and only then its value deleted from the vault. Run with the vault's
 // value deleted first, a failed apply would leave a stack that cannot start.
-func (m *Module) endRecovery(ctx context.Context) error {
+func (m *Module) endRecovery(ctx context.Context, image string) error {
 	m.step(ctx, "recovery: the definition without the recovery administrator, applied")
-	if err := m.host.WriteDefinition(ctx, m.composeOf(m.runsImage(ctx), "")); err != nil {
+	if err := m.host.WriteDefinition(ctx, m.composeOf(image, "")); err != nil {
 		return err
 	}
 	r, err := m.stacks.Check(ctx, Stack)

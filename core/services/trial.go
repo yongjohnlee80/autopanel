@@ -123,13 +123,13 @@ func containersOf(us []UnitFile) []string {
 // Stop is services.stop of a whole stack, for its owner: it stays stopped
 // across a boot, until Start.
 func (m *Module) Stop(ctx context.Context, name string) error {
-	_, err := m.stop(ctx, Ref{Name: name})
+	_, err := m.stop(asOwner(ctx), Ref{Name: name})
 	return err
 }
 
 // Start is services.start of a whole stack, for its owner.
 func (m *Module) Start(ctx context.Context, name string) error {
-	_, err := m.start(ctx, Ref{Name: name})
+	_, err := m.start(asOwner(ctx), Ref{Name: name})
 	return err
 }
 

@@ -124,7 +124,7 @@ func TestTheDiagnosis(t *testing.T) {
 		t.Fatalf("a recovery value left in the vault: %+v", d)
 	}
 	delete(f.v.m, sealedRecovery)
-	f.h.definition = f.m.composeRecovery(context.Background())
+	f.h.definition = f.m.composeRecovery("")
 	if d := f.check(t); d.Case != CaseLeftover {
 		t.Fatalf("a definition left with the reference: %+v", d)
 	}
@@ -258,7 +258,7 @@ func failAt(step string) func(string) error {
 func TestALeftoverIsFinishedFirst(t *testing.T) {
 	f := newRepair(t)
 	f.v.m[sealedRecovery] = []byte("recovery:left")
-	f.h.definition = f.m.composeRecovery(context.Background())
+	f.h.definition = f.m.composeRecovery("")
 	f.p.Start([]byte("recovery:left"))
 	f.revoke()
 	r, err := f.m.repair(context.Background(), RepairAsk{})
@@ -347,7 +347,41 @@ func TestTheGuardKnowsTheRecovery(t *testing.T) {
 	if got := f.m.Sealed(Stack); len(got) != 1 || got[0] != "recovery" || f.m.Sealed("blog") != nil {
 		t.Fatalf("sealed keys: %v", got)
 	}
-	if fs := f.m.Review(context.Background(), Stack, f.m.composeRecovery(context.Background())); len(fs) != 1 || fs[0].ID != "mail-recovery" || fs[0].Severity != services.Warning {
+	if fs := f.m.Review(context.Background(), Stack, f.m.composeRecovery("")); len(fs) != 1 || fs[0].ID != "mail-recovery" || fs[0].Severity != services.Warning {
 		t.Fatalf("the recovery definition's review: %+v", fs)
+	}
+}
+
+// TestARepairMovesNoServer: the image the stack runs is read and kept through
+// the whole repair. One that cannot be read, or is none of AutoPanel's, ends
+// the repair before anything is written; so does a move that holds mail.
+func TestARepairMovesNoServer(t *testing.T) {
+	ctx := context.Background()
+	left := func(image string) *repairFixture {
+		f := newRepair(t)
+		f.v.m[sealedRecovery] = []byte("recovery:left")
+		f.h.definition = f.m.composeRecovery(image)
+		f.p.Start([]byte("recovery:left"))
+		f.revoke()
+		return f
+	}
+	f := left(memory.Old)
+	if _, err := f.m.repair(ctx, RepairAsk{}); err != nil || string(f.h.definition) != string(f.m.composeOf(memory.Old, "")) {
+		t.Errorf("the older server's repair: %v, its definition now\n%s", err, f.h.definition)
+	}
+	for name, spoil := range map[string]func(f *repairFixture){
+		"unreadable":  func(f *repairFixture) { f.h.definitionErr = errors.New("no such device") },
+		"another's":   func(f *repairFixture) { f.h.definition = f.m.composeOf("registry.invalid/other@sha256:1", "") },
+		"a move runs": func(f *repairFixture) { f.st.updating = `{"step":"moving"}` },
+	} {
+		f := left(memory.Old)
+		spoil(f)
+		was := string(f.h.definition)
+		if r, err := f.m.repair(ctx, RepairAsk{}); err == nil {
+			t.Errorf("%s: repaired: %+v", name, r)
+		}
+		if string(f.h.definition) != was || len(f.stacks.applies) != 0 {
+			t.Errorf("%s: the definition was written or applied", name)
+		}
 	}
 }

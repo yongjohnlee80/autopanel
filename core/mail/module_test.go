@@ -473,28 +473,29 @@ func (s *fakeStacks) TrialRuns(context.Context, string, []byte, string) (bool, b
 func (s *fakeStacks) TrialStop(context.Context, string, []byte, string) error { return nil }
 
 type fakeHost struct {
-	onIP       func()   // when set, called as the host's address is asked for, before it is answered
-	ipErr      error    // what PublicIPv4 answers, when set
-	noIP       bool     // PublicIPv4 answers no address and no error: none, or several
-	journal    []string // what the stack printed
-	definition []byte
-	loopback   int // InstallLoopback calls
-	ensured    atomic.Int32
-	reload     bool
-	mu         sync.Mutex
-	txt        map[string][]string        // what public resolvers answer
-	resolve    func(name string) []string // when set, what they answer in place of txt
-	reverse    []string                   // what the host's address resolves back to
-	reverseErr error
-	smtpErr    error // what a connection out to port 25 meets
-	smtpTries  int
+	definitionErr error    // what Definition answers, when set
+	onIP          func()   // when set, called as the host's address is asked for, before it is answered
+	ipErr         error    // what PublicIPv4 answers, when set
+	noIP          bool     // PublicIPv4 answers no address and no error: none, or several
+	journal       []string // what the stack printed
+	definition    []byte
+	loopback      int // InstallLoopback calls
+	ensured       atomic.Int32
+	reload        bool
+	mu            sync.Mutex
+	txt           map[string][]string        // what public resolvers answer
+	resolve       func(name string) []string // when set, what they answer in place of txt
+	reverse       []string                   // what the host's address resolves back to
+	reverseErr    error
+	smtpErr       error // what a connection out to port 25 meets
+	smtpTries     int
 }
 
 func (h *fakeHost) CPU() (string, map[string]bool, error) {
 	return "amd64", map[string]bool{"sse4_2": true}, nil
 }
 func (h *fakeHost) WriteDefinition(_ context.Context, b []byte) error { h.definition = b; return nil }
-func (h *fakeHost) Definition(context.Context) ([]byte, error)        { return h.definition, nil }
+func (h *fakeHost) Definition(context.Context) ([]byte, error)        { return h.definition, h.definitionErr }
 func (h *fakeHost) DataSize(context.Context) (int64, int64, error)    { return 0, 0, nil }
 func (h *fakeHost) CopyData(context.Context) error                    { return nil }
 func (h *fakeHost) DropCopy(context.Context) error                    { return nil }

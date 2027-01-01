@@ -2,6 +2,8 @@ package mail
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/audit"
+	"github.com/yongjohnlee80/autopanel/core/mail/provider"
 )
 
 // MOVING THE MAIL SERVER — to the image this AutoPanel pins, when an
@@ -81,7 +84,13 @@ type Update struct {
 	To      string `json:"to"`
 	At      int64  `json:"at"` // when Step or Outcome was written, Unix seconds
 	Why     string `json:"why,omitempty"`
+	// Def is the SHA-256 of the definition that was accepted and tried: the
+	// move ends with it and no other, whatever AutoPanel takes it up.
+	Def string `json:"def"`
 }
+
+// holds reports whether the move has mail stopped, or is about to.
+func (u Update) holds() bool { return u.Step != stepEnded && u.Step != stepPull }
 
 // UpdateState is mail.update.check's answer.
 type UpdateState struct {
@@ -127,19 +136,66 @@ func (m *Module) runsOlder(compose []byte) (image string, older bool) {
 	return "", false
 }
 
-// runsImage is the image of the stack's written definition, when it is one of
-// AutoPanel's; "" (the product's own) otherwise.
-func (m *Module) runsImage(ctx context.Context) string {
+// runsImage is the image of the stack's written definition. One that cannot be
+// read, or names an image AutoPanel never wrote, is an error and no guess: a
+// definition written in its place would move the server's own data to another
+// version, untried and unasked.
+func (m *Module) runsImage(ctx context.Context) (string, error) {
 	def, err := m.host.Definition(ctx)
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("reading the mail stack's definition: %w", err)
 	}
-	for image := range m.product.Moves() {
+	for _, image := range m.images() {
 		if strings.Contains(string(def), " "+image+"\n") {
-			return image
+			return image, nil
 		}
 	}
-	return ""
+	return "", with(ErrNotOurs, "it names an image that is none of AutoPanel's")
+}
+
+func sumOf(def []byte) string {
+	s := sha256.Sum256(def)
+	return hex.EncodeToString(s[:])
+}
+
+// accepted is the definition u was accepted with. An AutoPanel that writes it
+// differently, or does not know its image, does not end the move.
+func (m *Module) accepted(u *Update) ([]byte, error) {
+	def := m.composeOf(u.To, "")
+	if !slices.Contains(m.images(), u.To) || sumOf(def) != u.Def {
+		return nil, errors.New("this AutoPanel is another than the one the move was begun with, and does not write the definition that was accepted: install that one again, and it ends the move")
+	}
+	return def, nil
+}
+
+// trialOf is the definition image is tried with: without mail's ports. What
+// the gate still holds, or a program of this host, then reaches nothing of a
+// server whose data may be thrown away.
+func (m *Module) trialOf(image string) []byte {
+	return m.product.Compose(provider.Stack{Name: Stack, Manage: ManagePort, Image: image})
+}
+
+// setDoors has the gate's mail ports as the store says: open unless a move
+// holds mail. A store that cannot say changes nothing, and they start closed.
+// The record is read and followed under the lock a move closes them under, so
+// what was read before the move began is never followed after.
+func (m *Module) setDoors(ctx context.Context) {
+	m.doorMu.Lock()
+	defer m.doorMu.Unlock()
+	if u, err := m.lastUpdate(ctx); err != nil {
+		m.log.Error("mail: reading the mail server's move; mail's ports stay as they are", "err", err)
+	} else {
+		m.streams(!u.holds())
+	}
+}
+
+// shut writes that the move holds mail, and closes its ports.
+func (m *Module) shut(ctx context.Context, u *Update) error {
+	m.doorMu.Lock()
+	defer m.doorMu.Unlock()
+	err := m.putUpdate(ctx, u, stepCopy, "", nil)
+	m.streams(false)
+	return err
 }
 
 func (m *Module) lastUpdate(ctx context.Context) (u Update, err error) {
@@ -268,7 +324,7 @@ func (m *Module) update(ctx context.Context, p UpdateAsk) (Moving, error) {
 		return Moving{}, err
 	}
 	was, _ := m.runsOlder(def)
-	u := Update{Was: was, To: m.product.Image()}
+	u := Update{Was: was, To: m.product.Image(), Def: sumOf(m.compose())}
 	if err := m.putUpdate(ctx, &u, stepPull, "", nil); err != nil {
 		return Moving{}, err
 	}
@@ -313,9 +369,21 @@ func (m *Module) move(ctx context.Context, u Update, had []string) {
 	m.updating.Store(true)
 	why := m.try(ctx, &u, had)
 	if why == nil {
-		why = m.putUpdate(ctx, &u, stepMove, "", nil)
+		if why = m.putUpdate(ctx, &u, stepMove, "", nil); why != nil {
+			// The answer was lost, and the decision perhaps was not. The store
+			// says which, and until it does mail stays as it is: the loop asks
+			// it again.
+			asked, done := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			now, err := m.lastUpdate(asked)
+			done()
+			if err != nil {
+				m.log.Error("mail: whether the mail server's move was decided is not known yet", "err", errors.Join(why, err))
+				return
+			}
+			u = now
+		}
 	}
-	if u.Step == stepMove { // also when the write's own answer was lost
+	if u.Step == stepMove {
 		m.forward(ctx, &u)
 		return
 	}
@@ -325,10 +393,9 @@ func (m *Module) move(ctx context.Context, u Update, had []string) {
 
 // try stops mail, copies its data, and has the new server answer on the copy.
 func (m *Module) try(ctx context.Context, u *Update, had []string) error {
-	if err := m.putUpdate(ctx, u, stepCopy, "", nil); err != nil {
+	if err := m.shut(ctx, u); err != nil {
 		return err
 	}
-	m.streams(false)
 	if err := m.stacks.Stop(ctx, Stack); err != nil {
 		return fmt.Errorf("stopping mail: %w", err)
 	}
@@ -338,17 +405,17 @@ func (m *Module) try(ctx context.Context, u *Update, had []string) error {
 	if err := m.putUpdate(ctx, u, stepTry, "", nil); err != nil {
 		return err
 	}
-	if err := m.stacks.TrialStart(ctx, Stack, m.compose(), TrialDir); err != nil {
+	if err := m.stacks.TrialStart(ctx, Stack, m.trialOf(u.To), TrialDir); err != nil {
 		return fmt.Errorf("starting the new version: %w", err)
 	}
-	has, err := m.trialHolds(ctx)
+	has, err := m.trialHolds(ctx, m.trialOf(u.To))
 	if err != nil {
 		return err
 	}
 	if missing := lacking(had, has); len(missing) > 0 {
 		return fmt.Errorf("the new version lacks %s", strings.Join(missing[:min(3, len(missing))], ", "))
 	}
-	if err := m.stacks.TrialStop(ctx, Stack, m.compose(), TrialDir); err != nil {
+	if err := m.stacks.TrialStop(ctx, Stack, m.trialOf(u.To), TrialDir); err != nil {
 		return fmt.Errorf("stopping the trial: %w", err)
 	}
 	return nil
@@ -356,13 +423,13 @@ func (m *Module) try(ctx context.Context, u *Update, had []string) error {
 
 // trialHolds waits until the trial answers, and answers what it holds. A
 // trial that has ended is not waited for.
-func (m *Module) trialHolds(ctx context.Context) ([]string, error) {
+func (m *Module) trialHolds(ctx context.Context, trial []byte) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, trialTime)
 	defer cancel()
 	var last error
 	began, ran := time.Now(), false
 	for {
-		up, failed, err := m.stacks.TrialRuns(ctx, Stack, m.compose(), TrialDir)
+		up, failed, err := m.stacks.TrialRuns(ctx, Stack, trial, TrialDir)
 		switch {
 		case err != nil:
 			last = err
@@ -435,7 +502,11 @@ func lacking(had, has []string) (missing []string) {
 // however often this is run; what fails is tried again by the loop.
 func (m *Module) forward(ctx context.Context, u *Update) {
 	err := func() error {
-		if err := m.stacks.TrialStop(ctx, Stack, m.compose(), TrialDir); err != nil {
+		def, err := m.accepted(u) // before anything is touched
+		if err != nil {
+			return err
+		}
+		if err := m.stacks.TrialStop(ctx, Stack, m.trialOf(u.To), TrialDir); err != nil {
 			return err
 		}
 		if err := m.stacks.Stop(ctx, Stack); err != nil {
@@ -444,7 +515,7 @@ func (m *Module) forward(ctx context.Context, u *Update) {
 		if err := m.host.SwapData(ctx); err != nil {
 			return fmt.Errorf("putting the copy in its place: %w", err)
 		}
-		if err := m.host.WriteDefinition(ctx, m.compose()); err != nil {
+		if err := m.host.WriteDefinition(ctx, def); err != nil {
 			return err
 		}
 		r, err := m.stacks.Check(ctx, Stack)
@@ -475,7 +546,7 @@ func (m *Module) goBack(ctx context.Context, u *Update, why error) {
 		return
 	}
 	err := func() error {
-		if err := m.stacks.TrialStop(ctx, Stack, m.compose(), TrialDir); err != nil {
+		if err := m.stacks.TrialStop(ctx, Stack, m.trialOf(u.To), TrialDir); err != nil {
 			return err
 		}
 		if err := m.host.DropCopy(ctx); err != nil {
@@ -537,7 +608,7 @@ func (m *Module) settleUpdate(ctx context.Context) bool {
 	u, err := m.lastUpdate(ctx)
 	if err != nil {
 		m.log.Error("mail: reading the mail server's move", "err", err)
-		return !m.updating.Load()
+		return false
 	}
 	if u.Step == stepEnded {
 		m.updating.Store(false)

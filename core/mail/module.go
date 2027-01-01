@@ -351,6 +351,7 @@ type Module struct {
 	// minutes, and by a move of the server from before it is stopped to its
 	// end: what a pass changed during the copy would be lost.
 	passMu   sync.Mutex
+	doorMu   sync.Mutex                      // the gate's mail ports are set as the store says under it, and a move closes them under it
 	ending   atomic.Pointer[context.Context] // ends with Run: what a move lives by; nil before it
 	updating atomic.Bool                     // the mail server is being moved to another image (update.go)
 	audit    Auditor                         // nil: the steps of a repair are not audited
@@ -583,6 +584,21 @@ func (m *Module) Sealed(name string) []string {
 		return nil
 	}
 	return []string{recoveryKey}
+}
+
+// Held: while the mail server is being moved, from before it is stopped until
+// it runs for use again, nobody but the move starts or changes the stack. A
+// record that cannot be read holds it.
+func (m *Module) Held(ctx context.Context, name string) error {
+	if name != Stack {
+		return nil
+	}
+	if u, err := m.lastUpdate(ctx); err != nil {
+		return err
+	} else if u.holds() {
+		return services.ErrHeld
+	}
+	return nil
 }
 
 // Reserved: the loopback ports the mail stack publishes are its alone.
@@ -1037,10 +1053,10 @@ func (m *Module) Run(ctx context.Context) error {
 				m.streams(false)
 				m.tryBootstrap(ctx, st)
 			} else if !m.settleUpdate(ctx) {
-				m.streams(false) // a move that is not at its end: nothing comes in
+				m.setDoors(ctx) // a move that is not at its end, or none can tell
 			} else {
 				m.note("ready", m.progressError("ready"))
-				m.streams(true)
+				m.setDoors(ctx)
 				if now != passedFor {
 					// Mail was removed since the last pass began: that pass was
 					// another mail's. Mail set up again in this run of the core
@@ -1191,8 +1207,13 @@ func (m *Module) ready(ctx context.Context) (provider.Server, error) {
 		return nil, ErrNotSetUp
 	case st.Bootstrapped == 0:
 		return nil, ErrNotReady
-	case m.updating.Load():
-		return nil, ErrUpdating // a change would be lost if the move is taken back
+	}
+	// A change would be lost if the move is taken back. The store says it also
+	// when this core has not looked yet.
+	if u, err := m.lastUpdate(ctx); err != nil {
+		return nil, err
+	} else if u.holds() || m.updating.Load() {
+		return nil, ErrUpdating
 	}
 	return m.client(), nil
 }
