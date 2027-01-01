@@ -79,6 +79,13 @@ func (p *pipe) Input(j site.Job, name string, data []byte) error {
 	return os.WriteFile(f, data, 0o644)
 }
 
+func (p *pipe) Theme(_ site.Job, name string, data []byte) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.inputs["theme/"+name] = string(data)
+	return nil
+}
+
 func (p *pipe) Run(_ context.Context, j site.Job) (string, error) {
 	p.mu.Lock()
 	p.runs++

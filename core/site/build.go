@@ -27,6 +27,9 @@ type Pipeline interface {
 	Prepare(host string) (Job, error)
 	// Input writes one of the build's inputs, a path under its input.
 	Input(job Job, name string, data []byte) error
+	// Theme writes one file of the owner's theme into the job. A job that was
+	// given none is built with the kit's layouts: nothing else decides it.
+	Theme(job Job, name string, data []byte) error
 	// Run runs the builder and waits; it answers the build's last lines.
 	Run(ctx context.Context, job Job) (log string, err error)
 	// TakeAway closes the output to the builder once it has exited, and
@@ -184,6 +187,13 @@ func (b *Builds) Ask(ctx context.Context, site int64) (int64, error) {
 	}
 	b.schedule(site, b.debounce)
 	return n, nil
+}
+
+// Wake has the builds owed to sites, asked for already, run now.
+func (b *Builds) Wake(sites []int64) {
+	for _, s := range sites {
+		b.schedule(s, 0)
+	}
 }
 
 // Lowered is called when something public was withdrawn from site: a level
@@ -381,7 +391,8 @@ func (b *Builds) publicFingerprint(snap Snapshot) string {
 		Gen                       int64
 		Folders                   []folder
 		Docs                      []fpDoc
-	}{Config: snap.Site.Config, ContentHost: snap.Site.ContentHost, Host: snap.Site.Host, Kit: b.kit, Gen: snap.Site.SecurityGen}
+		Theme                     string `json:",omitempty"`
+	}{Theme: snap.ThemeSHA, Config: snap.Site.Config, ContentHost: snap.Site.ContentHost, Host: snap.Site.Host, Kit: b.kit, Gen: snap.Site.SecurityGen}
 	for _, f := range snap.Folders {
 		in.Folders = append(in.Folders, folder{f.Path, f.Meta, f.Doc.Order})
 	}
@@ -509,6 +520,9 @@ func (b *Builds) buildPublic(ctx context.Context, snap Snapshot, config Config) 
 	if err := b.writeIndex(job, in, config); err != nil {
 		return err
 	}
+	if err := b.writeTheme(ctx, job, snap); err != nil {
+		return err
+	}
 	out, err := b.run(ctx, job)
 	if err != nil {
 		return err
@@ -536,6 +550,28 @@ func (b *Builds) buildPublic(ctx context.Context, snap Snapshot, config Config) 
 	hashes, scripts := b.kitManifest()
 	return b.pipe.Publish(job, Manifest{Build: snap.Build, SecurityGen: s.SecurityGen, Mermaid: mermaid,
 		ScriptHashes: hashes, Scripts: scripts, Host: s.Host, ContentHost: s.ContentHost})
+}
+
+// writeTheme gives the job the theme of the owner's that the site names, if it
+// names one. Only a build of the public pages is ever given one: a theme is
+// code, and can copy what it is given into what it writes.
+func (b *Builds) writeTheme(ctx context.Context, job Job, snap Snapshot) error {
+	if snap.Theme == "" {
+		return nil
+	}
+	sha, files, err := b.store.ThemeFiles(ctx, snap.Theme)
+	if err != nil && !errors.Is(err, ErrNoTheme) {
+		return err
+	}
+	if sha != snap.ThemeSHA { // put again, or given up and removed, since: a build is owed for it
+		return ErrSuperseded
+	}
+	for _, f := range files {
+		if err := b.pipe.Theme(job, f.Path, f.Data); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (b *Builds) writeIndex(job Job, in BuildInput, config Config) error {

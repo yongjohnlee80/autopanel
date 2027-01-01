@@ -4,11 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -474,6 +477,7 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	checkDrive(t, ctx, db)
 	checkMailBox(t, ctx, db)
 	checkDevices(t, ctx, db)
+	checkThemes(t, ctx, db)
 	checkDeployTokens(t, ctx, db)
 	checkStackIDs(t, ctx, db)
 	if name, err := deployments.Runner().Revert(ctx, db, 15); err != nil {
@@ -632,6 +636,71 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	}
 }
 
+// checkThemes checks 000018, and reverts it: a theme that a site names is not
+// removed, a site's row goes with the site, and the revert leaves the site with
+// a theme that an earlier core knows, and the rest of its configuration.
+func checkThemes(t *testing.T, ctx context.Context, db dao.DataConn) {
+	t.Helper()
+	exec := func(q string) error { _, err := db.ExecContext(ctx, q); return err }
+	must := func(q string) {
+		t.Helper()
+		if err := exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	count := func(rows string, want int64) {
+		t.Helper()
+		if n, err := countRows(ctx, db, rows); err != nil || n != want {
+			t.Fatalf("%d rows of %s, want %d: %v", n, rows, want, err)
+		}
+	}
+	config := func(theme string) string {
+		return `{"title":"It is a \"title\"","theme":"` + theme + `","look":{"accent":"#aa3300"}}`
+	}
+	must("INSERT INTO site_theme(name, sha256, at) VALUES ('mine', 'a', 1)")
+	must("INSERT INTO site_theme_file(theme, path, data) VALUES ('mine', 'layouts/Home.astro', '')")
+	for _, host := range []string{"one", "two", "gone"} {
+		must("INSERT INTO site(host, content_host, config, created_at) VALUES ('" + host + ".example.com', '', '" + config(map[string]string{"one": "mine", "two": "docs", "gone": "mine"}[host]) + "', 0)")
+	}
+	use := "INSERT INTO site_theme_use(site_id, theme) SELECT id, 'mine' FROM site WHERE host = '%s.example.com'"
+	must(fmt.Sprintf(use, "one"))
+	must(fmt.Sprintf(use, "gone"))
+	for what, q := range map[string]string{
+		"a site with two themes":            fmt.Sprintf(use, "one"),
+		"a theme that is not there":         "INSERT INTO site_theme_use(site_id, theme) SELECT id, 'other' FROM site WHERE host = 'two.example.com'",
+		"a file of a theme not there":       "INSERT INTO site_theme_file(theme, path, data) VALUES ('other', 'layouts/Home.astro', '')",
+		"a removal of a theme that is used": "DELETE FROM site_theme WHERE name = 'mine'",
+	} {
+		if err := exec(q); err == nil {
+			t.Fatalf("%s was taken", what)
+		}
+	}
+	must("DELETE FROM site WHERE host = 'gone.example.com'")
+	count("site_theme_use", 1)
+	if name, err := deployments.Runner().Revert(ctx, db, 18); err != nil {
+		t.Fatalf("reverting 000018 = %q, %v", name, err)
+	}
+	if err := exec("SELECT name FROM site_theme"); err == nil {
+		t.Fatal("site_theme outlived its revert")
+	}
+	for host, want := range map[string]string{"one": "journal", "two": "docs"} {
+		rows, err := db.QueryContext(ctx, "SELECT config FROM site WHERE host = '"+host+".example.com'")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var raw string
+		rows.Next()
+		if err := errors.Join(rows.Scan(&raw), rows.Close()); err != nil {
+			t.Fatal(err)
+		}
+		var got, whole map[string]any
+		if err := errors.Join(json.Unmarshal([]byte(raw), &got), json.Unmarshal([]byte(config(want)), &whole)); err != nil || !reflect.DeepEqual(got, whole) {
+			t.Fatalf("%s after the revert: %s, %v", host, raw, err)
+		}
+	}
+	must("DELETE FROM site WHERE host IN ('one.example.com', 'two.example.com')")
+}
+
 // checkDeployTokens checks 000017, and reverts it: a token of the role deployer
 // has a stack and no other has one, it goes with its stack, the ids a table
 // gave are not given again, and the revert leaves the other tokens.
@@ -733,6 +802,9 @@ func checkStackIDs(t *testing.T, ctx context.Context, db dao.DataConn) {
 		t.Fatalf("%d rows that refer to a stack outlived it: %v", n, err)
 	}
 	must("DROP TABLE refers")
+	if name, err := deployments.Runner().Revert(ctx, db, 18); err != nil { // applied again above
+		t.Fatalf("reverting 000018 = %q, %v", name, err)
+	}
 	if name, err := deployments.Runner().Revert(ctx, db, 17); err != nil { // applied again above
 		t.Fatalf("reverting 000017 = %q, %v", name, err)
 	}

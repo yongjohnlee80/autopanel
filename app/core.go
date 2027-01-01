@@ -405,6 +405,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	if builds != nil {
 		siteMod.SetBuilds(builds)
 	}
+	siteMod.SetThemeReader(readTheme)
 	siteMod.SetHosts(func(ctx context.Context) error {
 		if err := reload(ctx); err != nil {
 			return err

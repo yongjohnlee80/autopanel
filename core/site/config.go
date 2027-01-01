@@ -155,8 +155,10 @@ func (c *Config) Validate() error {
 	if c.Theme == "" {
 		c.Theme = "journal"
 	}
-	if !contains(Themes, c.Theme) {
-		return badConfig("theme is one of %s", strings.Join(Themes, ", "))
+	// Whether this host has such a theme is asked when the configuration is
+	// set, and nowhere else: one that is stored is read without asking.
+	if !contains(Themes, c.Theme) && !ownTheme(c.Theme) {
+		return badConfig("theme is %s, or the name of a theme of this host", strings.Join(Themes, ", "))
 	}
 	if c.Home == "" {
 		c.Home = "latest"

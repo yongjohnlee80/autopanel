@@ -53,6 +53,9 @@ type Snapshot struct {
 	// HeldBuilt, what is built of each held node.
 	PublicBuilt string
 	HeldBuilt   map[int64]HeldBuild
+	// Theme is the theme of the owner's that the site names, and ThemeSHA its
+	// digest; "" for one of the kit's.
+	Theme, ThemeSHA string
 }
 
 // Grant is a reader who gave a protected node's passphrase: the core's
@@ -108,8 +111,9 @@ type Store interface {
 	SiteByHost(ctx context.Context, host string) (Site, error) // ErrNoSite
 	RemoveSite(ctx context.Context, id int64) error            // with every document; ErrNoSite
 	// SetSite replaces the site's configuration and its content host, with
-	// its audit entry. ErrNoSite.
-	SetSite(ctx context.Context, id int64, config, contentHost string) (Site, error)
+	// its audit entry. theme is the theme of the owner's that config names,
+	// "" for one of the kit's. ErrNoSite, ErrNoTheme.
+	SetSite(ctx context.Context, id int64, config, contentHost, theme string) (Site, error)
 	SiteByID(ctx context.Context, id int64) (Site, error) // ErrNoSite
 
 	// AskBuild records that the site needs a build, and answers its number.
@@ -190,6 +194,15 @@ type Store interface {
 	// ErrTooDeep, ErrPathTooLong, ErrTooManyNodes, ErrDuplicate). lowered: it
 	// was public in effect and is no longer; the site's SecurityGen rose.
 	Move(ctx context.Context, id, parent int64) (d Doc, lowered bool, err error)
+
+	// PutTheme keeps files as the theme t.Name, in the place of the files it
+	// had, and in the same transaction asks for a build of every site that
+	// names it: those, and the theme as it is listed.
+	PutTheme(ctx context.Context, t Theme, files []ThemeFile) (Theme, []int64, error)
+	Themes(ctx context.Context) ([]Theme, error)                                            // by name
+	ThemeFiles(ctx context.Context, name string) (sha string, files []ThemeFile, err error) // by path; ErrNoTheme
+	// RemoveTheme: ErrNoTheme; ErrThemeUsed while a site names it.
+	RemoveTheme(ctx context.Context, name string) error
 
 	// PutResource stores one of a document's files, replacing the one of
 	// exactly that name. A name that differs from an existing one only by

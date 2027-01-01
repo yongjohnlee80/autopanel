@@ -91,7 +91,16 @@ func (p *sitePipeline) Input(j coresite.Job, name string, data []byte) error {
 }
 
 func (p *sitePipeline) Run(ctx context.Context, j coresite.Job) (string, error) {
-	return p.builder.Build(ctx, j.Ref.(hostsite.Work), "")
+	w := j.Ref.(hostsite.Work)
+	theme, err := w.Theme()
+	if err != nil {
+		return "", err
+	}
+	return p.builder.Build(ctx, w, theme)
+}
+
+func (p *sitePipeline) Theme(j coresite.Job, name string, data []byte) error {
+	return p.files.WriteTheme(j.Ref.(hostsite.Work), name, data)
 }
 
 func (p *sitePipeline) TakeAway(j coresite.Job) (string, error) {
@@ -123,6 +132,9 @@ func (p *sitePipeline) SweepHeld(host string, keep map[int64]int64) error {
 
 func (p *sitePipeline) TakeDown(host string) error { return p.files.TakeDown(host) }
 func (p *sitePipeline) Remove(host string) error   { return p.files.Remove(host) }
+
+// readTheme reads a theme's folder on this host.
+var readTheme = hostsite.ReadTheme
 
 // siteBuilds is the site's builds, or nil when this core builds nothing: it
 // does not run as root, or no kit image is named. A release names its own kit
