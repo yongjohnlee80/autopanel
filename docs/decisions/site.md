@@ -227,6 +227,9 @@ of its own. It is kept in the store, whole, and any site of the host may name it
 - **The kit's container is what holds a theme,** and not a rule on what it may import. A theme can read
   the files of its build's container, by `node:fs` too. There is the public input, and nothing else of the
   host's sites.
+- **One starts from the kit's own layouts:** `autopanel --site-theme-new` writes them, unchanged, from the
+  tree that the release's image is built from. They import by the kit's names (`kit:input`, `kit:Base`,
+  `kit:Head`), which a theme has too.
 - **In the panel** (Sites › Themes) a theme is taken from a folder in the file browser that a stack is
   taken from, and a site's theme is set by itself: `site.set` takes `theme`, and the rest of the
   configuration stays.

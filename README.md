@@ -1043,6 +1043,9 @@ A page without a layout of yours is the kit's. The layouts are [Astro](https://d
 components; they import `kit:input` (the documents and the configuration), `kit:Head` (a page's head)
 and `kit:Base` (the kit's whole frame).
 
+`autopanel --site-theme-new mine` writes such a folder with AutoPanel's own layouts to start from, and a
+`README.md` that says what they can use.
+
 ```sh
 sudo autopanel --call site.theme.put '{"name": "mine", "from": "/home/ana/mine"}'
 sudo autopanel --call site.set '{"host": "blog.example.com", "theme": "mine"}'

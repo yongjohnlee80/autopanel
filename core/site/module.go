@@ -381,7 +381,9 @@ type SiteConfigView struct {
 // are one after the other: the second is worked out again, over the first.
 func (m *Module) set(ctx context.Context, p SiteSet) (v SiteConfigView, err error) {
 	for range 5 {
-		if v, err = m.setOver(ctx, p); !errors.Is(err, ErrSiteChanged) {
+		v, err = m.setOver(ctx, p)
+		// A theme that is only kept, and is gone by now, is a change too: whoever gave it up set another first.
+		if kept := p.Theme == nil && p.Config == nil; !errors.Is(err, ErrSiteChanged) && !(kept && errors.Is(err, ErrNoTheme)) {
 			break
 		}
 	}
