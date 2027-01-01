@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -265,6 +267,72 @@ func TestOffNothingLeavesTheHost(t *testing.T) {
 	<-done
 	if len(b.st.audited) != 2 {
 		t.Errorf("audited %v; want the two changes of the setting", b.st.audited)
+	}
+}
+
+// slowFirst holds the first request until it is let go or given up, and
+// counts every one.
+type slowFirst struct {
+	http.RoundTripper
+	n           atomic.Int32
+	out         atomic.Int32 // requests that have not come back
+	asked, free chan struct{}
+}
+
+func (s *slowFirst) RoundTrip(r *http.Request) (*http.Response, error) {
+	s.out.Add(1)
+	defer s.out.Add(-1)
+	if s.n.Add(1) == 1 {
+		close(s.asked)
+		select {
+		case <-s.free:
+		case <-r.Context().Done():
+			time.Sleep(20 * time.Millisecond) // it takes a moment to be given up
+			return nil, r.Context().Err()
+		}
+	}
+	return s.RoundTripper.RoundTrip(r)
+}
+
+// TestTurnedOffUnderAFetch: a fetch that began while the check was on asks for
+// nothing more once turning it off has answered, and says nothing of the
+// notice.
+func TestTurnedOffUnderAFetch(t *testing.T) {
+	b := newUpdateBench(t, "v0.2.20")
+	ctx := context.Background()
+	b.publish(t, "v0.2.21", 100)
+	slow := &slowFirst{RoundTripper: http.DefaultTransport, asked: make(chan struct{}), free: make(chan struct{})}
+	b.client = &http.Client{Transport: slow}
+	ended := make(chan error, 1)
+	go func() { _, err := b.check(ctx, struct{}{}); ended <- err }()
+	<-slow.asked
+	off := make(chan error, 1)
+	go func() {
+		got, err := b.set(ctx, UpdateSet{Check: false})
+		if n := slow.out.Load(); err == nil && n != 0 {
+			err = fmt.Errorf("it answered with %d requests on their way", n)
+		}
+		if err == nil && (got.Check || got.Error != "" || got.CheckedAt != 0) {
+			err = fmt.Errorf("it answered %+v", got)
+		}
+		off <- err
+	}()
+	select {
+	case err := <-off:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("turning it off waits for an answer that does not come")
+	}
+	n := slow.n.Load()
+	close(slow.free)
+	if err := <-ended; !errors.Is(err, errUpdateOff) {
+		t.Errorf("the check that ran: %v; want it refused as off", err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if n != 1 || slow.n.Load() != 1 {
+		t.Errorf("%d requests when it was off, %d at the end; want the one that had begun", n, slow.n.Load())
 	}
 }
 

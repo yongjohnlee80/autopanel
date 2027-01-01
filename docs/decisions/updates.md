@@ -42,6 +42,7 @@ answered, it tries again an hour later.
   start does not wait for it.
 - **Off means off:** with `sys.update.set {check: false}` nothing leaves the host, at a start, after
   a day or when asked; `sys.update.check` is then refused.
+  A fetch that runs is ended and waited for before turning it off answers.
 - **The last notice believed is kept,** as it was fetched, and verified again at each start: a
   store edited by hand cannot put one there. A notice takes its place only when it is later, by its
   date and then by its version. What failed since is said beside it (`error`).

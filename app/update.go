@@ -116,6 +116,7 @@ type updates struct {
 	has     bool
 	checked int64
 	failed  string
+	stop    context.CancelCauseFunc // ends the fetch that runs; nil when none does
 }
 
 // newUpdates reads what an earlier run kept. A kept notice no key signed is
@@ -149,9 +150,10 @@ func loadUpdates(ctx context.Context, u *updates) (*updates, error) {
 	return u, nil
 }
 
-// noticeClient follows a redirect only over HTTPS and only to hosts.
+// noticeClient follows a redirect only over HTTPS and only to hosts. Its
+// connections are its own: closing them after a fetch closes no other's.
 func noticeClient(hosts []string) *http.Client {
-	return &http.Client{CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	return &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone(), CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) > 5 {
 			return errors.New("too many redirects")
 		}
@@ -203,6 +205,16 @@ func (u *updates) set(ctx context.Context, p UpdateSet) (Update, error) {
 		case u.wake <- struct{}{}:
 		default:
 		}
+	} else {
+		// A fetch that read the setting before it was off is ended and waited
+		// for: once this answers, nothing more leaves the host.
+		u.mu.Lock()
+		if u.stop != nil {
+			u.stop(errUpdateOff)
+		}
+		u.mu.Unlock()
+		u.fetching.Lock()
+		u.fetching.Unlock() //nolint:staticcheck // its turn is all that is asked
 	}
 	return u.get(ctx, struct{}{})
 }
@@ -252,6 +264,17 @@ func (u *updates) due() bool {
 func (u *updates) fetch(ctx context.Context) error {
 	u.fetching.Lock()
 	defer u.fetching.Unlock()
+	// Before the setting is read: turned off after that, it finds this to end.
+	asking, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	u.mu.Lock()
+	u.stop = stop
+	u.mu.Unlock()
+	defer func() {
+		u.mu.Lock()
+		u.stop = nil
+		u.mu.Unlock()
+	}()
 	switch on, err := u.on(ctx); { // read with the turn taken: off means nothing leaves the host
 	case err != nil:
 		return err
@@ -264,9 +287,9 @@ func (u *updates) fetch(ctx context.Context) error {
 		u.mu.Unlock()
 		return nil
 	}
-	h, n, why, err := u.read(ctx)
-	if ctx.Err() != nil {
-		return ctx.Err() // the caller left, or the core stops: it says nothing of the notice
+	h, n, why, err := u.read(asking)
+	if asking.Err() != nil {
+		return context.Cause(asking) // the caller left, the core stops, or it was turned off: it says nothing of the notice
 	}
 	if why != "" {
 		u.log.Warn("updates: the newest release's notice was not read", "why", why, "err", err)
