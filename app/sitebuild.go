@@ -99,6 +99,15 @@ func (p *sitePipeline) Run(ctx context.Context, j coresite.Job) (string, error) 
 	return p.builder.Build(ctx, w, theme)
 }
 
+// Index runs the kit's other program, in the same container and with no theme.
+func (p *sitePipeline) Index(ctx context.Context, j coresite.Job) (string, error) {
+	return p.builder.Index(ctx, j.Ref.(hostsite.Work))
+}
+
+func (p *sitePipeline) Place(j coresite.Job, name string, data []byte) error {
+	return p.files.Place(j.Ref.(hostsite.Work), name, data)
+}
+
 func (p *sitePipeline) Theme(j coresite.Job, name string, data []byte) error {
 	return p.files.WriteTheme(j.Ref.(hostsite.Work), name, data)
 }

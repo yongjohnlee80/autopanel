@@ -187,12 +187,7 @@ func renderFragments(p kitPaths) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", d.Path, err)
 		}
-		var embeds string
-		if d.Dir != "" {
-			if info, err := root.Stat(d.Dir); err == nil && info.IsDir() {
-				embeds = filepath.Join(p.Content, filepath.FromSlash(d.Dir))
-			}
-		}
+		embeds := embedsOf(p, root, d)
 		var body string
 		switch {
 		case d.Format == coresite.HTML && d.Active:
@@ -217,6 +212,17 @@ func renderFragments(p kitPaths) error {
 		}
 	}
 	return nil
+}
+
+// embedsOf is the folder of a document's own files, "" when it has none.
+func embedsOf(p kitPaths, root *os.Root, d coresite.InputDoc) string {
+	if d.Dir == "" {
+		return ""
+	}
+	if info, err := root.Stat(d.Dir); err != nil || !info.IsDir() {
+		return ""
+	}
+	return filepath.Join(p.Content, filepath.FromSlash(d.Dir))
 }
 
 // copyImages puts each public document's images beside its page, at the
@@ -437,6 +443,17 @@ func renderBody(format string, src []byte, embeds string) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// renderWords is renderBody for the document's words alone: no chart is drawn.
+func renderWords(format string, src []byte, embeds string) (string, error) {
+	switch format {
+	case coresite.Markdown, coresite.XMD:
+	default:
+		return renderInterim(src), nil
+	}
+	b, _, err := export.Fragment(src, export.FragmentOptions{Theme: renderTheme, Embeds: embeds, Link: siteLink, MaxDiagrams: maxDiagrams, MaxDiagramSource: maxDiagramSource})
+	return string(b), err
 }
 
 // chartSVG draws a Vega-Lite spec as inline SVG with golib's chart/vegalite,

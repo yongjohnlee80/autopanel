@@ -38,9 +38,12 @@ type pipe struct {
 	jobs      []map[string]string             // every job's inputs, in order
 	published []site.Manifest
 	downs     []string
-	held      map[int64]heldFiles // what PublishHeld was last given, by node
-	kept      map[int64]int64     // what SweepHeld was last told to keep
-	noTheme   error               // what Theme answers, if anything
+	held      map[int64]heldFiles    // what PublishHeld was last given, by node
+	kept      map[int64]int64        // what SweepHeld was last told to keep
+	noTheme   error                  // what Theme answers, if anything
+	indexed   []map[string]string    // the inputs of each job that made an index
+	index     func(out string) error // the index's job's work; nil: the kit's
+	placed    map[string]string      // what the core put into the last output
 }
 
 type heldFiles struct {
@@ -85,6 +88,35 @@ func (p *pipe) Theme(_ site.Job, name string, data []byte) error {
 	defer p.mu.Unlock()
 	p.inputs["theme/"+name] = string(data)
 	return p.noTheme
+}
+
+// Index is the kit's other program: a document's words are its source here.
+func (p *pipe) Index(_ context.Context, j site.Job) (string, error) {
+	p.mu.Lock()
+	p.indexed, p.jobs = append(p.indexed, p.inputs), p.jobs[:len(p.jobs)-1] // jobs are the pages'
+	inputs := p.inputs
+	p.mu.Unlock()
+	out := filepath.Join(j.Ref.(string), "out")
+	if p.index != nil {
+		return "the index ran", p.index(out)
+	}
+	var in site.BuildInput
+	if err := json.Unmarshal([]byte(inputs["build.json"]), &in); err != nil {
+		return "", err
+	}
+	var idx site.SearchIndex
+	for _, d := range in.Docs {
+		idx.Docs = append(idx.Docs, site.SearchDoc{Path: d.Path, Title: d.Slug, Text: inputs[d.Source]})
+	}
+	raw, err := idx.JSON()
+	return "indexed", errors.Join(err, os.WriteFile(filepath.Join(out, site.SearchIndexFile), raw, 0o644))
+}
+
+func (p *pipe) Place(j site.Job, name string, data []byte) error {
+	p.mu.Lock()
+	p.placed = map[string]string{name: string(data)}
+	p.mu.Unlock()
+	return nil
 }
 
 func (p *pipe) Run(_ context.Context, j site.Job) (string, error) {

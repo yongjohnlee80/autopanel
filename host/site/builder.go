@@ -82,6 +82,16 @@ func (b Builder) Prepare(ctx context.Context) error {
 // printed is answered where it does not, cut to its last lines, for the site's
 // status.
 func (b Builder) Build(ctx context.Context, w Work, theme string) (string, error) {
+	return b.run(ctx, w, theme, "--site-build")
+}
+
+// Index runs the job that writes a site's words for a search: the same container,
+// the kit's other program, and never a theme.
+func (b Builder) Index(ctx context.Context, w Work) (string, error) {
+	return b.run(ctx, w, "", "--site-index")
+}
+
+func (b Builder) run(ctx context.Context, w Work, theme, program string) (string, error) {
 	if !imageRE.MatchString(b.Image) {
 		return "", ErrImage
 	}
@@ -89,7 +99,7 @@ func (b Builder) Build(ctx context.Context, w Work, theme string) (string, error
 	defer cancel()
 	began := time.Now()
 	out, err := b.Host.Transient(ctx, BuilderStack, budget.Build.Props(),
-		podmanRun(w, theme, b.Image, b.Command)...)
+		podmanRun(w, theme, b.Image, program, b.Command)...)
 	if reason := why(err, time.Since(began)); reason != "" {
 		return "", errors.New(reason)
 	}
@@ -162,7 +172,7 @@ func shown(lines []string) string {
 // no capability, no new privilege, bounded memory, processes, time, file size
 // and scratch; the input and the theme read-only, the output the one place it
 // writes. It never pulls: the image was prepared by digest.
-func podmanRun(w Work, theme, image string, command []string) []string {
+func podmanRun(w Work, theme, image, program string, command []string) []string {
 	mount := func(src, dst, mode string) string {
 		return "--volume=" + src + ":" + dst + ":" + mode + ",nosuid,nodev,noexec"
 	}
@@ -183,6 +193,9 @@ func podmanRun(w Work, theme, image string, command []string) []string {
 	}
 	if theme != "" {
 		args = append(args, mount(theme, "/site/src/theme", "ro"))
+	}
+	if program != "--site-build" { // which is the image's own
+		args = append(args, "--entrypoint=[\"/usr/local/bin/autopanel\",\""+program+"\"]")
 	}
 	return append(append(args, image), command...)
 }

@@ -241,6 +241,10 @@ func (s Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// integrity; no other script is served
 		ctype, ok = "text/javascript; charset=utf-8", true
 	}
+	if name == coresite.SearchIndexPath {
+		// the core's own file: a build that writes there is refused
+		ctype, ok = "application/json; charset=utf-8", true
+	}
 	if !ok {
 		s.miss(w, r, host)
 		return
