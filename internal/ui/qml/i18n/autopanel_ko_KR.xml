@@ -15,6 +15,14 @@
         <source>&amp;Up</source>
         <translation>위로(&amp;u)</translation>
     </message>
+    <message id="autopanel.button.confirm.forget">
+        <source>&amp;Forget it</source>
+        <translation>잊기(&amp;f)</translation>
+    </message>
+    <message id="autopanel.button.confirm.keepUnits">
+        <source>&amp;Keep as installed</source>
+        <translation>설치된 대로 유지(&amp;k)</translation>
+    </message>
     <message id="autopanel.button.confirm.no">
         <source>&amp;No</source>
         <translation>아니요(&amp;n)</translation>
@@ -216,8 +224,12 @@
         <translation>로그(&amp;o)</translation>
     </message>
     <message id="autopanel.button.stacks.pull">
-        <source>P&amp;ull images</source>
-        <translation>이미지 가져오기(&amp;u)</translation>
+        <source>P&amp;ull and deploy</source>
+        <translation>가져와서 배포(&amp;u)</translation>
+    </message>
+    <message id="autopanel.button.stacks.registry">
+        <source>Reg&amp;istry…</source>
+        <translation>레지스트리(&amp;i)…</translation>
     </message>
     <message id="autopanel.button.stacks.remove">
         <source>&amp;Remove…</source>
@@ -628,8 +640,12 @@
         <translation>저널 읽기</translation>
     </message>
     <message id="autopanel.key.stacks.pull">
-        <source>pull its images again</source>
-        <translation>이미지 다시 가져오기</translation>
+        <source>pull its images and deploy what moved</source>
+        <translation>이미지를 가져와 바뀐 것을 배포</translation>
+    </message>
+    <message id="autopanel.key.stacks.registry">
+        <source>the user and the secret of a private registry</source>
+        <translation>비공개 레지스트리의 사용자와 비밀값</translation>
     </message>
     <message id="autopanel.key.stacks.remove">
         <source>remove the stack, after asking</source>
@@ -1243,6 +1259,18 @@
         <source>Your passphrase now</source>
         <translation>현재 암호 문구</translation>
     </message>
+    <message id="autopanel.label.prompt.registry">
+        <source>The registry, as the image names it:</source>
+        <translation>이미지 이름에 있는 레지스트리:</translation>
+    </message>
+    <message id="autopanel.label.prompt.registrySecret">
+        <source>The secret of %1 at %2: a token that may only read, when the registry has them:</source>
+        <translation>%2에서 %1의 비밀값(있다면 읽기 전용 토큰):</translation>
+    </message>
+    <message id="autopanel.label.prompt.registryUser">
+        <source>The user it is pulled as:</source>
+        <translation>가져올 때 쓰는 사용자:</translation>
+    </message>
     <message id="autopanel.label.prompt.stackName">
         <source>The stack's name: a lower-case letter, then letters, digits and hyphens.</source>
         <translation>스택 이름: 소문자로 시작하고, 문자·숫자·하이픈을 씁니다.</translation>
@@ -1254,6 +1282,14 @@
     <message id="autopanel.label.prompt.tokenName">
         <source>A name for the token (what will use it)</source>
         <translation>토큰 이름 (무엇이 쓸지)</translation>
+    </message>
+    <message id="autopanel.label.prompt.tokenRole">
+        <source>Role: admin, operator, mail or viewer; or deployer, to deploy one stack and nothing else</source>
+        <translation>역할: admin, operator, mail, viewer. 스택 하나의 배포만이면 deployer</translation>
+    </message>
+    <message id="autopanel.label.prompt.tokenStack">
+        <source>The one stack the token may deploy:</source>
+        <translation>토큰이 배포할 수 있는 단 하나의 스택:</translation>
     </message>
     <message id="autopanel.label.prompt.totpOff">
         <source>A code from the app, to turn two-factor off</source>
@@ -1367,6 +1403,10 @@
         <source>Definition</source>
         <translation>정의</translation>
     </message>
+    <message id="autopanel.label.stack.deploy">
+        <source>Last deploy</source>
+        <translation>마지막 배포</translation>
+    </message>
     <message id="autopanel.label.stack.digest">
         <source>Digest</source>
         <translation>다이제스트</translation>
@@ -1394,6 +1434,10 @@
     <message id="autopanel.label.stack.ports">
         <source>Ports</source>
         <translation>포트</translation>
+    </message>
+    <message id="autopanel.label.stack.registries">
+        <source>Registries</source>
+        <translation>레지스트리</translation>
     </message>
     <message id="autopanel.label.stack.restarts">
         <source>Restarts</source>
@@ -1759,6 +1803,14 @@
         <source>a role is admin, operator, mail, viewer or member</source>
         <translation>역할은 admin, operator, mail, viewer, member 중 하나입니다</translation>
     </message>
+    <message id="autopanel.notice.account.badTokenRole">
+        <source>a token's role is admin, operator, mail, viewer or deployer</source>
+        <translation>토큰의 역할은 admin, operator, mail, viewer, deployer 중 하나입니다</translation>
+    </message>
+    <message id="autopanel.notice.account.badTokenStack">
+        <source>enter the name of a stack</source>
+        <translation>스택의 이름을 입력하십시오</translation>
+    </message>
     <message id="autopanel.notice.account.disabled">
         <source>%1 disabled</source>
         <translation>%1 사용 중지됨</translation>
@@ -1990,6 +2042,14 @@
     <message id="autopanel.notice.check.sshPassword">
         <source>Use keys: set PasswordAuthentication no in sshd's configuration and reload sshd.</source>
         <translation>키를 쓰세요. sshd 설정에서 PasswordAuthentication no로 하고 sshd를 다시 읽으세요.</translation>
+    </message>
+    <message id="autopanel.notice.check.stackDeployFailed">
+        <source>Services → Stacks shows why. Correct the image and deploy again: this goes when a deploy stays.</source>
+        <translation>이유는 서비스 → 스택에서 볼 수 있습니다. 이미지를 고쳐 다시 배포하십시오. 배포가 유지되면 사라집니다.</translation>
+    </message>
+    <message id="autopanel.notice.check.stackDeployNotPutBack">
+        <source>The stack takes no other change until this is ended. In Services → Stacks, Pull and deploy asks how: the way back again, or keep what is installed.</source>
+        <translation>끝낼 때까지 스택은 다른 변경을 받지 않습니다. 서비스 → 스택의 가져와서 배포에서 다시 되돌릴지, 설치된 대로 둘지 고릅니다.</translation>
     </message>
     <message id="autopanel.notice.check.stackPortBlocked">
         <source>Apply the stack again with its ports ticked, or allow them in System → Firewall.</source>
@@ -2343,6 +2403,46 @@
         <source>%1 is applied</source>
         <translation>%1을(를) 적용했습니다</translation>
     </message>
+    <message id="autopanel.notice.stacks.badRegistry">
+        <source>a registry is a host, with its port when it has one, such as ghcr.io</source>
+        <translation>레지스트리는 호스트이며 필요하면 포트를 붙입니다. 예: ghcr.io</translation>
+    </message>
+    <message id="autopanel.notice.stacks.badRegistrySecret">
+        <source>enter the secret, 8192 characters at most</source>
+        <translation>비밀값을 입력하십시오. 8192자까지입니다</translation>
+    </message>
+    <message id="autopanel.notice.stacks.badRegistryUser">
+        <source>enter the user's name; it has no colon</source>
+        <translation>사용자 이름을 입력하십시오. 콜론은 쓸 수 없습니다</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployBack">
+        <source>%1 was taken back, and the images before run again: %2</source>
+        <translation>%1을(를) 되돌려 이전 이미지가 다시 실행 중입니다: %2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployFailed">
+        <source>%1 is as it was, and was not deployed: %2</source>
+        <translation>%1은(는) 그대로이며 배포되지 않았습니다: %2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployKept">
+        <source>%1: the units installed before the deploy are kept</source>
+        <translation>%1: 배포 전의 유닛을 유지합니다</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployNotBack">
+        <source>%1 was not put back: %2. Pull and deploy ends it</source>
+        <translation>%1을(를) 되돌리지 못했습니다: %2. 가져와서 배포로 끝낼 수 있습니다</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployStayed">
+        <source>%1 is deployed: the new images run</source>
+        <translation>%1 배포됨: 새 이미지가 실행 중입니다</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployUnchanged">
+        <source>%1 is as it was: no image changed</source>
+        <translation>%1은(는) 그대로입니다: 바뀐 이미지가 없습니다</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deploying">
+        <source>deploying %1: its images are pulled, and what changed is brought up and watched</source>
+        <translation>%1 배포 중: 이미지를 가져와 바뀐 것을 올리고 지켜봅니다</translation>
+    </message>
     <message id="autopanel.notice.stacks.legacy">
         <source>%1 was deployed from a template by an older AutoPanel. Remove it, then add it again as a stack.</source>
         <translation>%1은(는) 이전 AutoPanel이 템플릿으로 배포했습니다. 제거한 뒤 스택으로 다시 추가하세요.</translation>
@@ -2359,13 +2459,17 @@
         <source>%1 is prepared and not started. Put its data in place, then apply it to start it.</source>
         <translation>%1을(를) 준비했고 시작하지 않았습니다. 데이터를 넣은 뒤 적용하여 시작하세요.</translation>
     </message>
-    <message id="autopanel.notice.stacks.pullDone">
-        <source>the images of %1 are pulled; a container whose image changed was restarted</source>
-        <translation>%1의 이미지를 가져왔습니다. 이미지가 바뀐 컨테이너는 재시작되었습니다</translation>
-    </message>
     <message id="autopanel.notice.stacks.purgeDone">
         <source>%1 removed, with its directory</source>
         <translation>%1을(를) 디렉터리까지 제거했습니다</translation>
+    </message>
+    <message id="autopanel.notice.stacks.registryGone">
+        <source>the credential for %1 is forgotten</source>
+        <translation>%1의 자격 증명을 잊었습니다</translation>
+    </message>
+    <message id="autopanel.notice.stacks.registrySet">
+        <source>the credential for %1 is kept, sealed, for %2</source>
+        <translation>%1의 자격 증명을 %2용으로 봉인해 보관했습니다</translation>
     </message>
     <message id="autopanel.notice.stacks.reimported">
         <source>%1: its source is read again. Nothing is copied yet. Review it to apply it.</source>
@@ -2503,9 +2607,21 @@
         <source>Remove route %1?</source>
         <translation>라우트 %1을(를) 제거할까요?</translation>
     </message>
+    <message id="autopanel.question.stacks.registry">
+        <source>%1 has a credential for %2. Yes sets another in its place. Forget it takes it away: images there are then pulled as nobody.</source>
+        <translation>%1에는 %2의 자격 증명이 있습니다. 예는 다른 것으로 바꿉니다. 잊기는 없애며, 그 뒤로는 익명으로 이미지를 가져옵니다.</translation>
+    </message>
     <message id="autopanel.question.stacks.remove">
         <source>Remove %1? Its containers stop, and its units and its user %2 are deleted. Remove keeps its directory, with its data, owned by root; Remove with its directory deletes that too. The folder it was imported from is not touched.</source>
         <translation>%1을(를) 제거할까요? 컨테이너가 중지되고, 유닛과 사용자 %2이(가) 삭제됩니다. 제거는 데이터가 든 디렉터리를 root 소유로 남기고, 디렉터리까지 제거는 그것도 삭제합니다. 가져온 원본 폴더는 건드리지 않습니다.</translation>
+    </message>
+    <message id="autopanel.question.stacks.removeTokens">
+        <source>API tokens that deploy only this stack, and go with it: %1.</source>
+        <translation>이 스택만 배포하는 API 토큰도 함께 제거됩니다: %1개.</translation>
+    </message>
+    <message id="autopanel.question.stacks.resolveDeploy">
+        <source>The last deploy of %1 was not put back: %2. Yes tries the way back to the images before it again. Keep as installed records the units on the host as they are now.</source>
+        <translation>%1의 마지막 배포를 되돌리지 못했습니다: %2. 예는 이전 이미지로 되돌리기를 다시 시도합니다. 설치된 대로 유지는 호스트의 유닛을 지금 그대로 기록합니다.</translation>
     </message>
     <message id="autopanel.question.stacks.stopService">
         <source>Stop %2 of %1, and every service that depends on it? They stay stopped across a boot, until they are started.</source>
@@ -2764,8 +2880,12 @@
         <translation>선택한 컨테이너 또는 스택의 저널을 읽습니다</translation>
     </message>
     <message id="autopanel.tip.stacks.pull">
-        <source>Pull the images again</source>
-        <translation>이미지를 다시 가져옵니다</translation>
+        <source>Pull the images again and bring up what changed; what does not come up is taken back</source>
+        <translation>이미지를 다시 가져와 바뀐 것을 올리고, 올라오지 않으면 이전 이미지로 되돌립니다</translation>
+    </message>
+    <message id="autopanel.tip.stacks.registry">
+        <source>Set or forget the user and the secret its images are pulled from a private registry with</source>
+        <translation>비공개 레지스트리에서 이미지를 가져올 사용자와 비밀값을 정하거나 잊습니다</translation>
     </message>
     <message id="autopanel.tip.stacks.remove">
         <source>Remove the selected stack</source>
@@ -2906,6 +3026,10 @@
     <message id="autopanel.title.confirm.removeTunnel">
         <source>Remove agent</source>
         <translation>에이전트 제거</translation>
+    </message>
+    <message id="autopanel.title.confirm.resolveDeploy">
+        <source>End the last deploy</source>
+        <translation>마지막 배포 끝내기</translation>
     </message>
     <message id="autopanel.title.confirm.stop">
         <source>Stop</source>
@@ -3207,6 +3331,10 @@
         <source>Change your passphrase</source>
         <translation>암호 문구 바꾸기</translation>
     </message>
+    <message id="autopanel.title.prompt.registry">
+        <source>Private registry</source>
+        <translation>비공개 레지스트리</translation>
+    </message>
     <message id="autopanel.title.prompt.tokenDays">
         <source>Token lifetime</source>
         <translation>토큰 유효 기간</translation>
@@ -3214,6 +3342,10 @@
     <message id="autopanel.title.prompt.tokenName">
         <source>New API token</source>
         <translation>새 API 토큰</translation>
+    </message>
+    <message id="autopanel.title.prompt.tokenStack">
+        <source>Stack</source>
+        <translation>스택</translation>
     </message>
     <message id="autopanel.title.prompt.totpOff">
         <source>Turn off two-factor</source>
@@ -3282,6 +3414,10 @@
     <message id="autopanel.value.about.what">
         <source>A lightweight control plane for self-hosted web services.</source>
         <translation>셀프 호스팅 웹 서비스를 위한 가벼운 컨트롤 플레인입니다.</translation>
+    </message>
+    <message id="autopanel.value.account.deploys">
+        <source>deployer: only the deploys of %1</source>
+        <translation>deployer: %1의 배포만</translation>
     </message>
     <message id="autopanel.value.account.disabled">
         <source>disabled</source>
@@ -3474,6 +3610,14 @@
     <message id="autopanel.value.check.sshPassword">
         <source>SSH takes passwords</source>
         <translation>SSH가 비밀번호를 받습니다</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployFailed">
+        <source>A stack's new image did not come up, and the one before runs again: %1</source>
+        <translation>스택의 새 이미지가 올라오지 않아 이전 이미지가 다시 실행 중입니다: %1</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployNotPutBack">
+        <source>Neither a stack's new image came up nor the one before: %1</source>
+        <translation>스택의 새 이미지도 이전 이미지도 올라오지 않았습니다: %1</translation>
     </message>
     <message id="autopanel.value.check.stackPortBlocked">
         <source>The firewall blocks ports a stack opened: %1</source>
@@ -3751,6 +3895,34 @@
         <source>%1 · changed since it was applied</source>
         <translation>%1 · 적용 후 변경됨</translation>
     </message>
+    <message id="autopanel.value.stacks.deployBack">
+        <source>taken back</source>
+        <translation>되돌림</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployFailed">
+        <source>not deployed</source>
+        <translation>배포 안 됨</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployKept">
+        <source>kept</source>
+        <translation>유지함</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployNotBack">
+        <source>not put back</source>
+        <translation>못 되돌림</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployRunning">
+        <source>deploying</source>
+        <translation>배포 중</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployStayed">
+        <source>stayed</source>
+        <translation>유지됨</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployUnchanged">
+        <source>unchanged</source>
+        <translation>변경 없음</translation>
+    </message>
     <message id="autopanel.value.stacks.deployed">
         <source>deployed</source>
         <translation>배포됨</translation>
@@ -3959,6 +4131,10 @@
         <source>The mail server's update is not at its end, and mail is stopped</source>
         <translation>메일 서버 업데이트가 끝나지 않아 메일이 중단되어 있습니다</translation>
     </message>
+    <message id="autopanel.value.check.memoryKilled">
+        <source>Ended by the system for using too much memory in the last day: %1</source>
+        <translation>지난 하루 동안 메모리를 너무 많이 써서 시스템이 종료했습니다: %1</translation>
+    </message>
     <message id="autopanel.notice.check.mailRecoveryActive">
         <source>A repair stopped half way and left it. Mail › Server › Repair access takes it away first.</source>
         <translation>복구가 중간에 멈춰 이것이 남았습니다. 메일 › 서버 › 접근 복구가 먼저 이를 제거합니다.</translation>
@@ -3970,6 +4146,10 @@
     <message id="autopanel.notice.check.mailUpdateStuck">
         <source>AutoPanel tries again every 20 seconds. The detail says what stops it; mail's data is whole, in the folder it is used from or in the one beside it.</source>
         <translation>AutoPanel이 20초마다 다시 시도합니다. 원인은 자세한 내용에 있습니다. 메일 데이터는 사용하는 폴더나 그 옆 폴더에 온전히 있습니다.</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryKilled">
+        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, take in less mail at once.</source>
+        <translation>스스로 다시 시작하지만 하던 작업은 사라집니다. 계속 반복되면 서비스가 대부분 멈춰 있는 것입니다. 직접 만든 스택이면 mem_limit을 올리거나 서버 메모리를 늘리세요. 메일 서버의 한도는 AutoPanel이 정합니다. 메일 서버라면 한 번에 들여오는 메일을 줄이세요.</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
@@ -4590,6 +4770,18 @@
     <message id="autopanel.menu.view.news">
         <source>Ne&amp;wsletter</source>
         <translation>뉴스레터(&amp;W)</translation>
+    </message>
+    <message id="autopanel.note.news.failed">
+        <source>The news could not be read.</source>
+        <translation>소식을 읽지 못했습니다.</translation>
+    </message>
+    <message id="autopanel.note.news.held">
+        <source>From the newest release's notice.</source>
+        <translation>최신 릴리스의 알림에서 가져왔습니다.</translation>
+    </message>
+    <message id="autopanel.note.news.none">
+        <source>The newest release's notice has no news.</source>
+        <translation>최신 릴리스의 알림에 소식이 없습니다.</translation>
     </message>
     <message id="autopanel.note.news.samples">
         <source>Samples: no news is read yet.</source>

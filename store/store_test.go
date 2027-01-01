@@ -412,6 +412,31 @@ func TestSettingsAreKeptWithTheirAuditEntry(t *testing.T) {
 	}
 }
 
+// TestWhatAutoPanelNotesDownHasNoAuditEntry: Keep writes a setting as
+// PutSetting does, several at once, and the log, which is for what somebody
+// did, does not hear of it.
+func TestWhatAutoPanelNotesDownHasNoAuditEntry(t *testing.T) {
+	for engine, s := range engines(t) {
+		t.Run(engine, func(t *testing.T) {
+			ctx := context.Background()
+			before := count(t, s, "audit")
+			for _, want := range []string{"1", "2"} {
+				if err := s.Keep(ctx, [2]string{"a", want}, [2]string{"b", want}); err != nil {
+					t.Fatal(err)
+				}
+				for _, k := range []string{"a", "b"} {
+					if v, ok, err := s.Setting(ctx, k); err != nil || !ok || v != want {
+						t.Fatalf("Setting(%s) = %q, %v, %v; want %q", k, v, ok, err, want)
+					}
+				}
+			}
+			if n := count(t, s, "audit") - before; n != 0 {
+				t.Fatalf("it made %d audit entries; want none", n)
+			}
+		})
+	}
+}
+
 // TestAuditLogReadsNewestFirst: the log comes back newest first, bounded by
 // the limit, and narrowed to one action when asked.
 func TestAuditLogReadsNewestFirst(t *testing.T) {

@@ -188,7 +188,7 @@ type Client interface {
 	TOTPConfirm(ctx context.Context, code string) (auth.Recovery, error)
 	TOTPDisable(ctx context.Context, passphrase, code string) error
 	Tokens(ctx context.Context) ([]auth.TokenView, error)
-	TokenCreate(ctx context.Context, name, role string, days int, passphrase string) (auth.NewToken, error)
+	TokenCreate(ctx context.Context, name, role, stack string, days int, passphrase string) (auth.NewToken, error)
 	TokenRevoke(ctx context.Context, id int64) error
 
 	Routes(ctx context.Context) ([]gate.RouteView, error)
@@ -278,8 +278,17 @@ type Client interface {
 	// o is the review's own: a definition read from a folder is written into
 	// the stacks' directory here, and not before.
 	ApplyStack(ctx context.Context, verb, name, accept string, open []corefw.Want, o services.Origin) error
-	// PullStack pulls the images of a stack again, or of one service of it.
-	PullStack(ctx context.Context, name, service string) error
+	// DeployStack pulls the images of a stack again, or of one service of it,
+	// and answers the deploy that brings up what moved. StackDeploy is a deploy
+	// as it stands. ResolveDeploy ends one that was not put back: by the way
+	// back once more, or with keep by keeping the units that are installed.
+	DeployStack(ctx context.Context, name, service string) (services.DeployView, error)
+	StackDeploy(ctx context.Context, name, id string) (services.DeployView, error)
+	ResolveDeploy(ctx context.Context, name string, keep bool) (services.DeployView, error)
+	// SetRegistry keeps the user and the secret a stack's images are pulled
+	// from a private registry with; RemoveRegistry forgets them.
+	SetRegistry(ctx context.Context, stack, registry, user, secret string) error
+	RemoveRegistry(ctx context.Context, stack, registry string) error
 	// StackUnit starts, stops or restarts a stack, or one service of it:
 	// action is "start", "stop" or "restart", and service is "" for all.
 	StackUnit(ctx context.Context, action, name, service string) error
@@ -372,6 +381,9 @@ type Client interface {
 	// The panel's preferences, kept by the daemon.
 	Prefs(ctx context.Context) (Prefs, error)
 	SetPrefs(ctx context.Context, p Prefs) error
+	// News is what the newest release's notice says, newest first; held is
+	// false when the daemon never had one.
+	News(ctx context.Context) (held bool, items []NewsItem, err error)
 }
 
 // Run shows the TUI until the user quits or ctx ends. version is the panel's

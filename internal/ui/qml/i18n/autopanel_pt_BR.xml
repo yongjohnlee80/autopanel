@@ -15,6 +15,14 @@
         <source>&amp;Up</source>
         <translation>S&amp;ubir</translation>
     </message>
+    <message id="autopanel.button.confirm.forget">
+        <source>&amp;Forget it</source>
+        <translation>Esquecer (&amp;f)</translation>
+    </message>
+    <message id="autopanel.button.confirm.keepUnits">
+        <source>&amp;Keep as installed</source>
+        <translation>Manter como instalado (&amp;k)</translation>
+    </message>
     <message id="autopanel.button.confirm.no">
         <source>&amp;No</source>
         <translation>&amp;Não</translation>
@@ -216,8 +224,12 @@
         <translation>Ver l&amp;ogs</translation>
     </message>
     <message id="autopanel.button.stacks.pull">
-        <source>P&amp;ull images</source>
-        <translation>Baixar imagens (&amp;u)</translation>
+        <source>P&amp;ull and deploy</source>
+        <translation>Baixar e implantar (&amp;u)</translation>
+    </message>
+    <message id="autopanel.button.stacks.registry">
+        <source>Reg&amp;istry…</source>
+        <translation>Reg&amp;istro…</translation>
     </message>
     <message id="autopanel.button.stacks.remove">
         <source>&amp;Remove…</source>
@@ -628,8 +640,12 @@
         <translation>ler o log dele</translation>
     </message>
     <message id="autopanel.key.stacks.pull">
-        <source>pull its images again</source>
-        <translation>baixar as imagens dele de novo</translation>
+        <source>pull its images and deploy what moved</source>
+        <translation>baixar as imagens dele e implantar o que mudou</translation>
+    </message>
+    <message id="autopanel.key.stacks.registry">
+        <source>the user and the secret of a private registry</source>
+        <translation>o usuário e o segredo de um registro privado</translation>
     </message>
     <message id="autopanel.key.stacks.remove">
         <source>remove the stack, after asking</source>
@@ -1243,6 +1259,18 @@
         <source>Your passphrase now</source>
         <translation>Sua frase atual</translation>
     </message>
+    <message id="autopanel.label.prompt.registry">
+        <source>The registry, as the image names it:</source>
+        <translation>O registro, como a imagem o nomeia:</translation>
+    </message>
+    <message id="autopanel.label.prompt.registrySecret">
+        <source>The secret of %1 at %2: a token that may only read, when the registry has them:</source>
+        <translation>O segredo de %1 em %2: um token que só possa ler, se o registro os tiver:</translation>
+    </message>
+    <message id="autopanel.label.prompt.registryUser">
+        <source>The user it is pulled as:</source>
+        <translation>O usuário com que se baixa:</translation>
+    </message>
     <message id="autopanel.label.prompt.stackName">
         <source>The stack's name: a lower-case letter, then letters, digits and hyphens.</source>
         <translation>O nome do stack: uma letra minúscula, depois letras, dígitos e hífens.</translation>
@@ -1254,6 +1282,14 @@
     <message id="autopanel.label.prompt.tokenName">
         <source>A name for the token (what will use it)</source>
         <translation>Um nome para o token (o que vai usá-lo)</translation>
+    </message>
+    <message id="autopanel.label.prompt.tokenRole">
+        <source>Role: admin, operator, mail or viewer; or deployer, to deploy one stack and nothing else</source>
+        <translation>Papel: admin, operator, mail ou viewer; ou deployer, para implantar um só stack e nada mais</translation>
+    </message>
+    <message id="autopanel.label.prompt.tokenStack">
+        <source>The one stack the token may deploy:</source>
+        <translation>O único stack que o token pode implantar:</translation>
     </message>
     <message id="autopanel.label.prompt.totpOff">
         <source>A code from the app, to turn two-factor off</source>
@@ -1367,6 +1403,10 @@
         <source>Definition</source>
         <translation>Definição</translation>
     </message>
+    <message id="autopanel.label.stack.deploy">
+        <source>Last deploy</source>
+        <translation>Última implantação</translation>
+    </message>
     <message id="autopanel.label.stack.digest">
         <source>Digest</source>
         <translation>Digest</translation>
@@ -1394,6 +1434,10 @@
     <message id="autopanel.label.stack.ports">
         <source>Ports</source>
         <translation>Portas</translation>
+    </message>
+    <message id="autopanel.label.stack.registries">
+        <source>Registries</source>
+        <translation>Registros</translation>
     </message>
     <message id="autopanel.label.stack.restarts">
         <source>Restarts</source>
@@ -1759,6 +1803,14 @@
         <source>a role is admin, operator, mail, viewer or member</source>
         <translation>um papel é admin, operator, mail, viewer ou member</translation>
     </message>
+    <message id="autopanel.notice.account.badTokenRole">
+        <source>a token's role is admin, operator, mail, viewer or deployer</source>
+        <translation>o papel de um token é admin, operator, mail, viewer ou deployer</translation>
+    </message>
+    <message id="autopanel.notice.account.badTokenStack">
+        <source>enter the name of a stack</source>
+        <translation>digite o nome de um stack</translation>
+    </message>
     <message id="autopanel.notice.account.disabled">
         <source>%1 disabled</source>
         <translation>%1 desativado</translation>
@@ -1990,6 +2042,14 @@
     <message id="autopanel.notice.check.sshPassword">
         <source>Use keys: set PasswordAuthentication no in sshd's configuration and reload sshd.</source>
         <translation>Use chaves: defina PasswordAuthentication no na configuração do sshd e recarregue o sshd.</translation>
+    </message>
+    <message id="autopanel.notice.check.stackDeployFailed">
+        <source>Services → Stacks shows why. Correct the image and deploy again: this goes when a deploy stays.</source>
+        <translation>Serviços → Stacks mostra por quê. Corrija a imagem e implante de novo: isto some quando uma implantação fica.</translation>
+    </message>
+    <message id="autopanel.notice.check.stackDeployNotPutBack">
+        <source>The stack takes no other change until this is ended. In Services → Stacks, Pull and deploy asks how: the way back again, or keep what is installed.</source>
+        <translation>O stack não aceita outra mudança até isto ser encerrado. Em Serviços → Stacks, Baixar e implantar pergunta como: voltar de novo, ou manter o que está instalado.</translation>
     </message>
     <message id="autopanel.notice.check.stackPortBlocked">
         <source>Apply the stack again with its ports ticked, or allow them in System → Firewall.</source>
@@ -2343,6 +2403,46 @@
         <source>%1 is applied</source>
         <translation>%1 foi aplicado</translation>
     </message>
+    <message id="autopanel.notice.stacks.badRegistry">
+        <source>a registry is a host, with its port when it has one, such as ghcr.io</source>
+        <translation>um registro é um host, com a porta quando tem uma, como ghcr.io</translation>
+    </message>
+    <message id="autopanel.notice.stacks.badRegistrySecret">
+        <source>enter the secret, 8192 characters at most</source>
+        <translation>digite o segredo, 8192 caracteres no máximo</translation>
+    </message>
+    <message id="autopanel.notice.stacks.badRegistryUser">
+        <source>enter the user's name; it has no colon</source>
+        <translation>digite o nome do usuário; ele não tem dois-pontos</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployBack">
+        <source>%1 was taken back, and the images before run again: %2</source>
+        <translation>%1 foi revertido, e as imagens anteriores voltaram a rodar: %2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployFailed">
+        <source>%1 is as it was, and was not deployed: %2</source>
+        <translation>%1 está como estava e não foi implantado: %2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployKept">
+        <source>%1: the units installed before the deploy are kept</source>
+        <translation>%1: as unidades de antes da implantação foram mantidas</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployNotBack">
+        <source>%1 was not put back: %2. Pull and deploy ends it</source>
+        <translation>%1 não pôde ser revertido: %2. Baixar e implantar encerra isso</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployStayed">
+        <source>%1 is deployed: the new images run</source>
+        <translation>%1 está implantado: as imagens novas estão rodando</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployUnchanged">
+        <source>%1 is as it was: no image changed</source>
+        <translation>%1 está como estava: nenhuma imagem mudou</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deploying">
+        <source>deploying %1: its images are pulled, and what changed is brought up and watched</source>
+        <translation>implantando %1: as imagens são baixadas, e o que mudou sobe e é observado</translation>
+    </message>
     <message id="autopanel.notice.stacks.legacy">
         <source>%1 was deployed from a template by an older AutoPanel. Remove it, then add it again as a stack.</source>
         <translation>Um AutoPanel mais antigo implantou %1 a partir de um modelo. Remova-o e adicione-o de novo como stack.</translation>
@@ -2359,13 +2459,17 @@
         <source>%1 is prepared and not started. Put its data in place, then apply it to start it.</source>
         <translation>%1 está preparado e não iniciado. Coloque os dados e aplique-o para iniciá-lo.</translation>
     </message>
-    <message id="autopanel.notice.stacks.pullDone">
-        <source>the images of %1 are pulled; a container whose image changed was restarted</source>
-        <translation>as imagens de %1 foram baixadas; os contêineres cuja imagem mudou foram reiniciados</translation>
-    </message>
     <message id="autopanel.notice.stacks.purgeDone">
         <source>%1 removed, with its directory</source>
         <translation>%1 removido, com o diretório</translation>
+    </message>
+    <message id="autopanel.notice.stacks.registryGone">
+        <source>the credential for %1 is forgotten</source>
+        <translation>a credencial para %1 foi esquecida</translation>
+    </message>
+    <message id="autopanel.notice.stacks.registrySet">
+        <source>the credential for %1 is kept, sealed, for %2</source>
+        <translation>a credencial para %1 está guardada, selada, para %2</translation>
     </message>
     <message id="autopanel.notice.stacks.reimported">
         <source>%1: its source is read again. Nothing is copied yet. Review it to apply it.</source>
@@ -2503,9 +2607,21 @@
         <source>Remove route %1?</source>
         <translation>Remover a rota %1?</translation>
     </message>
+    <message id="autopanel.question.stacks.registry">
+        <source>%1 has a credential for %2. Yes sets another in its place. Forget it takes it away: images there are then pulled as nobody.</source>
+        <translation>%1 tem uma credencial para %2. Sim põe outra no lugar. Esquecer a remove: as imagens de lá passam a ser baixadas sem usuário.</translation>
+    </message>
     <message id="autopanel.question.stacks.remove">
         <source>Remove %1? Its containers stop, and its units and its user %2 are deleted. Remove keeps its directory, with its data, owned by root; Remove with its directory deletes that too. The folder it was imported from is not touched.</source>
         <translation>Remover %1? Os contêineres param, e as unidades e o usuário %2 são excluídos. Remover mantém o diretório, com os dados, pertencendo a root; Remover com o diretório também o exclui. A pasta de onde foi importado não é alterada.</translation>
+    </message>
+    <message id="autopanel.question.stacks.removeTokens">
+        <source>API tokens that deploy only this stack, and go with it: %1.</source>
+        <translation>Tokens de API que só implantam este stack e vão com ele: %1.</translation>
+    </message>
+    <message id="autopanel.question.stacks.resolveDeploy">
+        <source>The last deploy of %1 was not put back: %2. Yes tries the way back to the images before it again. Keep as installed records the units on the host as they are now.</source>
+        <translation>A última implantação de %1 não pôde ser revertida: %2. Sim tenta de novo voltar às imagens anteriores. Manter como instalado registra as unidades do host como estão agora.</translation>
     </message>
     <message id="autopanel.question.stacks.stopService">
         <source>Stop %2 of %1, and every service that depends on it? They stay stopped across a boot, until they are started.</source>
@@ -2764,8 +2880,12 @@
         <translation>Ler o log do contêiner selecionado, ou do stack</translation>
     </message>
     <message id="autopanel.tip.stacks.pull">
-        <source>Pull the images again</source>
-        <translation>Baixar as imagens de novo</translation>
+        <source>Pull the images again and bring up what changed; what does not come up is taken back</source>
+        <translation>Baixar as imagens de novo e subir o que mudou; o que não sobe volta à imagem anterior</translation>
+    </message>
+    <message id="autopanel.tip.stacks.registry">
+        <source>Set or forget the user and the secret its images are pulled from a private registry with</source>
+        <translation>Definir ou esquecer o usuário e o segredo com que suas imagens são baixadas de um registro privado</translation>
     </message>
     <message id="autopanel.tip.stacks.remove">
         <source>Remove the selected stack</source>
@@ -2906,6 +3026,10 @@
     <message id="autopanel.title.confirm.removeTunnel">
         <source>Remove agent</source>
         <translation>Remover agente</translation>
+    </message>
+    <message id="autopanel.title.confirm.resolveDeploy">
+        <source>End the last deploy</source>
+        <translation>Encerrar a última implantação</translation>
     </message>
     <message id="autopanel.title.confirm.stop">
         <source>Stop</source>
@@ -3207,6 +3331,10 @@
         <source>Change your passphrase</source>
         <translation>Trocar sua frase</translation>
     </message>
+    <message id="autopanel.title.prompt.registry">
+        <source>Private registry</source>
+        <translation>Registro privado</translation>
+    </message>
     <message id="autopanel.title.prompt.tokenDays">
         <source>Token lifetime</source>
         <translation>Validade do token</translation>
@@ -3214,6 +3342,10 @@
     <message id="autopanel.title.prompt.tokenName">
         <source>New API token</source>
         <translation>Novo token de API</translation>
+    </message>
+    <message id="autopanel.title.prompt.tokenStack">
+        <source>Stack</source>
+        <translation>Stack</translation>
     </message>
     <message id="autopanel.title.prompt.totpOff">
         <source>Turn off two-factor</source>
@@ -3282,6 +3414,10 @@
     <message id="autopanel.value.about.what">
         <source>A lightweight control plane for self-hosted web services.</source>
         <translation>Um plano de controle leve para serviços web auto-hospedados.</translation>
+    </message>
+    <message id="autopanel.value.account.deploys">
+        <source>deployer: only the deploys of %1</source>
+        <translation>deployer: só as implantações de %1</translation>
     </message>
     <message id="autopanel.value.account.disabled">
         <source>disabled</source>
@@ -3474,6 +3610,14 @@
     <message id="autopanel.value.check.sshPassword">
         <source>SSH takes passwords</source>
         <translation>O SSH aceita senhas</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployFailed">
+        <source>A stack's new image did not come up, and the one before runs again: %1</source>
+        <translation>A imagem nova de um stack não subiu, e a anterior voltou a rodar: %1</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployNotPutBack">
+        <source>Neither a stack's new image came up nor the one before: %1</source>
+        <translation>Nem a imagem nova de um stack subiu nem a anterior: %1</translation>
     </message>
     <message id="autopanel.value.check.stackPortBlocked">
         <source>The firewall blocks ports a stack opened: %1</source>
@@ -3751,6 +3895,34 @@
         <source>%1 · changed since it was applied</source>
         <translation>%1 · alterado desde que foi aplicado</translation>
     </message>
+    <message id="autopanel.value.stacks.deployBack">
+        <source>taken back</source>
+        <translation>revertida</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployFailed">
+        <source>not deployed</source>
+        <translation>não feita</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployKept">
+        <source>kept</source>
+        <translation>mantida</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployNotBack">
+        <source>not put back</source>
+        <translation>não revertida</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployRunning">
+        <source>deploying</source>
+        <translation>implantando</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployStayed">
+        <source>stayed</source>
+        <translation>ficou</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployUnchanged">
+        <source>unchanged</source>
+        <translation>sem mudança</translation>
+    </message>
     <message id="autopanel.value.stacks.deployed">
         <source>deployed</source>
         <translation>implantado</translation>
@@ -3959,6 +4131,10 @@
         <source>The mail server's update is not at its end, and mail is stopped</source>
         <translation>A atualização do servidor de e-mail não terminou, e o e-mail está parado</translation>
     </message>
+    <message id="autopanel.value.check.memoryKilled">
+        <source>Ended by the system for using too much memory in the last day: %1</source>
+        <translation>Encerrados pelo sistema por usar memória demais no último dia: %1</translation>
+    </message>
     <message id="autopanel.notice.check.mailRecoveryActive">
         <source>A repair stopped half way and left it. Mail › Server › Repair access takes it away first.</source>
         <translation>Um reparo parou no meio e o deixou. E-mail › Servidor › Reparar acesso o remove primeiro.</translation>
@@ -3970,6 +4146,10 @@
     <message id="autopanel.notice.check.mailUpdateStuck">
         <source>AutoPanel tries again every 20 seconds. The detail says what stops it; mail's data is whole, in the folder it is used from or in the one beside it.</source>
         <translation>O AutoPanel tenta de novo a cada 20 segundos. O detalhe diz o que o impede; os dados do e-mail estão inteiros, na pasta em uso ou na que está ao lado.</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryKilled">
+        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, take in less mail at once.</source>
+        <translation>Ele reinicia sozinho, e o que estava fazendo se perde. Se isso se repete, o serviço fica fora do ar a maior parte do tempo: dê à sua stack um mem_limit maior, ou mais memória ao servidor. O limite do servidor de e-mail é do AutoPanel: se for ele, receba menos e-mail de uma vez.</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
@@ -4590,6 +4770,18 @@
     <message id="autopanel.menu.view.news">
         <source>Ne&amp;wsletter</source>
         <translation>Boletim (&amp;W)</translation>
+    </message>
+    <message id="autopanel.note.news.failed">
+        <source>The news could not be read.</source>
+        <translation>Não foi possível ler as notícias.</translation>
+    </message>
+    <message id="autopanel.note.news.held">
+        <source>From the newest release's notice.</source>
+        <translation>Do aviso da versão mais recente.</translation>
+    </message>
+    <message id="autopanel.note.news.none">
+        <source>The newest release's notice has no news.</source>
+        <translation>O aviso da versão mais recente não traz notícias.</translation>
     </message>
     <message id="autopanel.note.news.samples">
         <source>Samples: no news is read yet.</source>

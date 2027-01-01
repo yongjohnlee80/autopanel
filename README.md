@@ -245,12 +245,29 @@ row: a container's row on that service, a stack's row on the whole stack.
 | Stop | `x` | stop it, after asking; it stays stopped across a reboot |
 | Restart | `e` | restart it |
 | Logs | `o` | its newest log lines |
-| Pull images | `u` | pull its images again, and restart what changed |
+| Pull and deploy | `u` | pull its images again, bring up what changed, and take it back if it does not come up |
+| Registry | `i` | set or forget the user and the secret its images are pulled from a private registry with |
 | Update from source | `s` | review its folder as it is now; confirmed, it is copied over the definition and applied |
 | Remove… | `r` | remove the stack, after asking: keep its directory and data, as root's, or delete them |
 
 A stack whose definition changed is marked `*`; one whose source folder changed says so, and
 **Update from source** brings the change in.
+
+**A private image** needs its registry's user and secret first: **Registry…**, or, as soon as the
+definition is in the stacks' directory, from the command line. The secret comes on stdin, so that it
+is on no command line:
+
+```sh
+sudo install -m 0600 /dev/null /root/param.json   # then write {"name":"shop","registry":"ghcr.io","user":"bot","secret":"…"} into it
+sudo sh -c 'autopanel --call services.registry.set - < /root/param.json'; sudo rm /root/param.json
+sudo autopanel --call services.registry.list '{"name":"shop"}'
+```
+
+- **Use a token that may only read,** where the registry has them. The stack's own user reads the
+  secret while an image is pulled, so whoever takes a stack over can have it too.
+- It is given to that stack's pulls alone, and goes when the stack is removed. **For a stack you
+  never add, remove it yourself** (`services.registry.remove`): a stack added later under that name
+  would have it.
 
 The same from the command line:
 
@@ -334,7 +351,7 @@ server can read it (use `environment` for a secret: it reaches the container thr
   server publishes, another stack's published ports included.
 - No way for a container to gain a privilege.
 - Each image runs by the digest its pull resolved. A restart or a reboot cannot change the image;
-  only `services.pull` (`u`) asks the registry again.
+  only a deploy (`u`, `services.deploy`) asks the registry again.
 - A service you stop stays stopped across a reboot, with the services that depend on it, until
   you start it.
 
@@ -763,6 +780,9 @@ or the environment. A token never manages users, tokens or passphrases, follows 
 demoted owner's tokens are demoted, a removed owner's stop), and is named on the audit log as
 `token <name> of <user>`. **Revoke** ends one at once.
 
+A token of the role `deployer` names one stack. It may deploy that stack and read how the deploy
+ended, and nothing else. It is for a build server, and it goes when the stack is removed.
+
 **Sessions.** The panel asks for the login again after 30 minutes without a key, and the daemon
 ends any login after 12 hours. An upgrade starts the daemon again and ends every login: an open
 panel says so, waits for the daemon and asks for the login again.
@@ -899,14 +919,47 @@ curl -s https://api.example.com/v1/contracts -H "Authorization: Bearer $TOKEN"  
 
 - A call is `POST /v1/call/<verb>` with the verb's parameter as a JSON body: the same verbs,
   results and errors as `autopanel --call`.
-- Only verbs marked public are served. Today those are reads: the status, the host checks, routes,
-  domains, certificates, stacks, and (with an admin's token) the firewall.
-- A token made with the viewer role reaches all of those but the firewall.
+- Only verbs marked public are served. Today those are reads (the status, the host checks, routes,
+  domains, certificates, stacks, and with an admin's token the firewall) and one that changes
+  something: the deploy of a stack.
+- A token made with the viewer role reaches all of the reads but the firewall and the deploys.
 - Limits: 60 requests a minute from one address, 8 calls at once, a 64 KiB body.
 - A refused call is on **System → Audit log**, with the token, its owner and the address. A read
   that succeeds is not: a monitor that polls leaves the log alone.
 
 Why it is built this way: [docs/decisions/api.md](docs/decisions/api.md).
+
+#### Deploy a stack from a build
+
+Make a token of the role `deployer` for the stack (**Users → API tokens…**) and keep it as a secret
+of the build server. A build's last step, once it has pushed the image:
+
+```sh
+api=https://api.example.com/v1/call
+ask() {
+  curl -fsS -X POST "$api/$1" -H "Authorization: Bearer $DEPLOY_TOKEN" \
+    -H "Content-Type: application/json" -d "$2"
+}
+
+started=$(ask services.deploy '{"name":"shop"}') || exit 1     # refused: nothing was deployed
+id=$(printf %s "$started" | jq -er .id) || exit 1
+outcome=running
+for _ in $(seq 120); do                      # ten minutes at most
+  sleep 5
+  last=$(ask services.deploy.get "{\"name\":\"shop\",\"id\":\"$id\"}") || continue
+  outcome=$(printf %s "$last" | jq -r .outcome)
+  [ "$outcome" = running ] || break
+done
+printf '%s\n' "$last" | jq .
+[ "$outcome" = stayed ]                      # or unchanged with no why: the tag had not moved
+```
+
+- **The image's tag stays the same:** the stack's definition names `shop:live`, say, and the build
+  moves that tag. A deploy never changes the definition.
+- **An image that does not come up is taken back,** and `why` says what was seen. Up means running
+  for 15 seconds without a restart, and healthy when the image or the definition has a health check.
+- **`unchanged` with a `why`** is a deploy that could not begin, such as an image that could not be
+  pulled.
 
 ### Publish a site
 

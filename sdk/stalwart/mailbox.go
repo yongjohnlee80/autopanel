@@ -49,10 +49,28 @@ func (m *mailbox) Address() string { return m.address }
 // mailbox's secret to wherever it points.
 var mailboxHTTP = &http.Client{
 	Transport: &http.Transport{
-		DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		DialContext:           dialMailbox,
 		ResponseHeaderTimeout: callTimeout, MaxIdleConnsPerHost: 4, IdleConnTimeout: 30 * time.Second,
 	},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// mailboxBuffer is what the kernel may keep of a connection to the mail server
+// each way. It is the process's own memory to the kernel, and left alone it
+// grows to some megabytes a connection while one end is slower than the other:
+// a file going up to a mail server that is busy, or a download a browser takes
+// slowly. The server is on this host, where a small one costs no speed.
+const mailboxBuffer = 128 << 10
+
+func dialMailbox(ctx context.Context, network, addr string) (net.Conn, error) {
+	c, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, addr)
+	if t, ok := c.(*net.TCPConn); err == nil && ok {
+		if err := errors.Join(t.SetWriteBuffer(mailboxBuffer), t.SetReadBuffer(mailboxBuffer)); err != nil {
+			_ = c.Close()
+			return nil, err
+		}
+	}
+	return c, err
 }
 
 func (m *mailbox) do(ctx context.Context, method, path string, body []byte) (*http.Response, error) {

@@ -7,17 +7,17 @@ import (
 )
 
 // THE NEWSLETTER — what the project has to say about AutoPanel: a release, a
-// security notice, the changelog. Nothing is fetched yet. The widget shows the
-// items compiled into the panel, each marked as a sample, so the screen and
-// the shape a later source must fill are settled before there is one.
+// security notice, the changelog. The core reads it from the newest release's
+// signed notice, and the widget asks the core. Until a notice was ever held it
+// shows the items compiled into the panel, each marked as a sample.
 //
 // An item is text. Nothing in it is run, followed or read as markup, and what
-// a terminal would take for an order is not passed on: a later source's words
-// are a stranger's, and the panel is often run as root.
+// a terminal would take for an order is not passed on: the panel is often run
+// as root.
 //
-// Decision: docs/decisions/ui.md#the-newsletter-shows-samples-until-there-is-a-source
+// Decision: docs/decisions/ui.md#the-newsletter-reads-the-newest-releases-notice
 
-// NewsItem is one item of the newsletter: the shape a later fetch must fill.
+// NewsItem is one item of the newsletter.
 type NewsItem struct {
 	Kind  string   // "release", "security" or "changelog"
 	Title string   // one line
@@ -41,7 +41,10 @@ const (
 	newsLineRunes = 200
 )
 
-// mockNews is what the panel shows until a source exists: one sample of each
+// newsEvery is how often a shown newsletter is read again.
+const newsEvery = 10 * time.Minute
+
+// mockNews is what the panel shows until a notice was held: one sample of each
 // kind, with no date, for nothing was published.
 var mockNews = []NewsItem{
 	{Kind: newsRelease, Title: "AutoPanel vX.Y.Z is out (sample)", Body: []string{
@@ -127,11 +130,20 @@ func newsText(w wording, items []NewsItem) string {
 	return b.String()
 }
 
-// renderNews puts the newsletter on screen, in the UI's language now. It
-// reads nothing: its items are the panel's own.
+// renderNews puts the newsletter on screen, in the UI's language now: what the
+// daemon's notice says, or the samples while it never had one. A read that
+// failed keeps what was read before, and says so.
 func (h *host) renderNews() {
-	_ = h.p.SetMany(map[string]any{
-		"App.newsNote": h.tr("autopanel.note.news.samples"),
-		"App.newsText": newsText(h, mockNews),
-	})
+	items, note := h.wid.news, "autopanel.note.news.held"
+	switch {
+	case !h.wid.newsHeld:
+		items, note = mockNews, "autopanel.note.news.samples"
+	case len(items) == 0:
+		note = "autopanel.note.news.none"
+	}
+	line := h.tr(note)
+	if h.wid.newsErr != nil {
+		line = h.tr("autopanel.note.news.failed")
+	}
+	_ = h.p.SetMany(map[string]any{"App.newsNote": line, "App.newsText": newsText(h, items)})
 }

@@ -25,8 +25,9 @@ import (
 
 // memStacks is the services module's store, in memory.
 type memStacks struct {
-	mu sync.Mutex
-	m  map[string]services.Service
+	services.Store // a deploy's record: no test here has one
+	mu             sync.Mutex
+	m              map[string]services.Service
 }
 
 func (s *memStacks) All(context.Context) ([]services.Service, error) {
@@ -162,8 +163,9 @@ func (h *machine) EnsureUser(_ context.Context, name string) error {
 	h.users[name] = true
 	return nil
 }
-func (h *machine) HasImage(context.Context, string, string) (bool, error) { return false, nil }
-func (h *machine) Pull(context.Context, string, string) (string, error) {
+func (h *machine) HasImage(context.Context, string, string) (bool, error)       { return false, nil }
+func (h *machine) Keep(context.Context, string, []string, services.Creds) error { return nil }
+func (h *machine) Pull(context.Context, string, string, *services.Credential) (string, error) {
 	return "sha256:" + hex.EncodeToString(make([]byte, 32)), nil
 }
 func (h *machine) Commit(context.Context, string, services.Commit) error { return nil }

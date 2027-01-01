@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -95,7 +96,7 @@ type stacks struct {
 
 func newStacks() stacks {
 	return stacks{
-		model:  tuidecl.NewListModel("key", "name", "state", "health"),
+		model:  tuidecl.NewListModel("key", "name", "state", "health", "deploy"),
 		logs:   tuidecl.NewListModel("key", "line"),
 		review: tuidecl.NewListModel("key", "kind", "name", "text"),
 	}
@@ -249,11 +250,11 @@ func stackRows(w wording, views []services.View) (rows []tuidecl.Row, names []st
 		if src := sourceState(w, v); src != "" {
 			state += " · " + src
 		}
-		rows = append(rows, tuidecl.Row{"key": v.Name + "/", "name": stackName(v), "state": state, "health": ""})
+		rows = append(rows, tuidecl.Row{"key": v.Name + "/", "name": stackName(v), "state": state, "health": "", "deploy": lastDeploy(w, v)})
 		names = append(names, stackRow{stack: i})
 		for _, c := range v.Containers {
 			rows = append(rows, tuidecl.Row{"key": v.Name + "/" + c.Service, "name": "  " + c.Service,
-				"state": containerState(w, v, c), "health": orDash(c.Health)})
+				"state": containerState(w, v, c), "health": orDash(c.Health), "deploy": ""})
 			names = append(names, stackRow{stack: i, service: c.Service})
 		}
 	}
@@ -303,7 +304,15 @@ func stackDetail(w wording, v services.View, service string) string {
 			{"autopanel.label.stack.definition", def},
 			{"autopanel.label.stack.containers", strconv.Itoa(len(v.Containers))},
 		}
-		return facts(w, append(lines, sourceLines(w, v)...)...)
+		deploy := lastDeploy(w, v)
+		if v.Deploy != nil && v.Deploy.Why != "" {
+			deploy += ": " + v.Deploy.Why
+		}
+		if len(v.Registries) > 0 {
+			lines = append(lines, [2]string{"autopanel.label.stack.registries", strings.Join(v.Registries, ", ")})
+		}
+		lines = append(lines, sourceLines(w, v)...)
+		return facts(w, append(lines, [2]string{"autopanel.label.stack.deploy", deploy})...)
 	}
 	for _, c := range v.Containers {
 		if c.Service != service {
@@ -952,8 +961,9 @@ func (h *host) stackUnit(action string, row int) error {
 	return nil
 }
 
-// pullStack pulls the images of what is at row again: the row's service, or
-// the whole stack on its own row.
+// pullStack deploys what is at row: the row's service, or the whole stack on
+// its own row. A stack whose last deploy was not put back is asked about first:
+// it takes no other until that one has ended.
 func (h *host) pullStack(row int) error {
 	v, service, ok := h.stackAt(row)
 	if !ok {
@@ -964,11 +974,170 @@ func (h *host) pullStack(row int) error {
 		return nil
 	}
 	name := v.Name
-	h.say(h.trf("autopanel.notice.stacks.working", unitName(name, service)))
-	h.stackChange("autopanel.notice.stacks.pullDone", unitName(name, service), func(ctx context.Context) error {
-		return h.client.PullStack(ctx, name, service)
+	if d := v.Deploy; d != nil && d.Outcome == services.DeployNotBack {
+		resolve := func(keep bool) func() error {
+			return func() error {
+				h.deployStack(name, func(ctx context.Context) (services.DeployView, error) {
+					return h.client.ResolveDeploy(ctx, name, keep)
+				})
+				return nil
+			}
+		}
+		return h.askOr("autopanel.title.confirm.resolveDeploy", h.trf("autopanel.question.stacks.resolveDeploy", name, orDash(d.Why)),
+			"autopanel.button.confirm.keepUnits", resolve(true), resolve(false))
+	}
+	h.deployStack(unitName(name, service), func(ctx context.Context) (services.DeployView, error) {
+		return h.client.DeployStack(ctx, name, service)
 	})
 	return nil
+}
+
+// deployLook is the time between two looks at a deploy under way.
+var deployLook = time.Second
+
+// deployFails are the reads in a row that may fail before the panel stops
+// watching a deploy.
+const deployFails = 30
+
+// deployStack begins a deploy and says how it ended. The panel is held only
+// until it is admitted: from there it is the core's, and the list says how it
+// stands.
+func (h *host) deployStack(what string, begin func(ctx context.Context) (services.DeployView, error)) {
+	if h.busy {
+		h.say(h.tr("autopanel.notice.app.busy"))
+		return
+	}
+	h.busy = true
+	h.say(h.trf("autopanel.notice.stacks.deploying", what))
+	var d services.DeployView
+	h.background(func(ctx context.Context) (err error) {
+		d, err = begin(ctx)
+		return err
+	}, func(err error) {
+		h.busy = false
+		h.loadStacks()
+		if err != nil {
+			h.failed(err)
+			return
+		}
+		h.background(func(ctx context.Context) (err error) {
+			failed := 0
+			tick := time.NewTicker(deployLook)
+			defer tick.Stop()
+			for d.Outcome == services.DeployRunning {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-tick.C:
+				}
+				// The deploy goes on without the panel: a read that fails, as
+				// while the core starts again, is tried again for a while.
+				now, err := h.client.StackDeploy(ctx, d.Name, d.ID)
+				if err == nil {
+					d, failed = now, 0
+				} else if failed++; failed >= deployFails {
+					return err
+				}
+			}
+			return nil
+		}, func(err error) {
+			h.loadStacks()
+			if err != nil {
+				h.failed(err)
+				return
+			}
+			h.say(h.trf("autopanel.notice.stacks."+deployKey(d), what, d.Why))
+		})
+	})
+}
+
+// deployKey is the last part of the ids that say a deploy's outcome.
+func deployKey(d services.DeployView) string {
+	switch d.Outcome {
+	case services.DeployRunning:
+		return "deployRunning"
+	case services.DeployStayed:
+		return "deployStayed"
+	case services.DeployUnchanged:
+		if d.Why != "" {
+			return "deployFailed"
+		}
+		return "deployUnchanged"
+	case services.DeployBack:
+		return "deployBack"
+	case services.DeployKept:
+		return "deployKept"
+	}
+	return "deployNotBack"
+}
+
+// lastDeploy is how a stack's last deploy stands, in a word or two; "-" for a
+// stack that had none.
+func lastDeploy(w wording, v services.View) string {
+	if v.Deploy == nil {
+		return "-"
+	}
+	return w.tr("autopanel.value.stacks." + deployKey(*v.Deploy))
+}
+
+// registryOf asks for the credential the images of the stack at row are pulled
+// from a private registry with: the registry, the user, and the secret in the
+// dialog that shows none of it. One it has already can be taken away instead.
+func (h *host) registryOf(row int) error {
+	v, _, ok := h.stackAt(row)
+	if !ok {
+		return nil
+	}
+	name, first := v.Name, ""
+	for _, c := range v.Containers {
+		if r, _, found := strings.Cut(c.Image, "/"); found && (first == "" || first == "docker.io") {
+			first = r
+		}
+	}
+	if len(v.Registries) > 0 {
+		first = v.Registries[0]
+	}
+	return h.prompt("autopanel.title.prompt.registry", "autopanel.label.prompt.registry", first, func(text string) error {
+		registry := strings.ToLower(strings.TrimSpace(text))
+		if !services.ValidRegistry(registry) {
+			h.promptRefused(h.tr("autopanel.notice.stacks.badRegistry"))
+			return nil
+		}
+		h.promptDone()
+		if !slices.Contains(v.Registries, registry) {
+			return h.registryUser(name, registry)
+		}
+		return h.askOr("autopanel.title.prompt.registry", h.trf("autopanel.question.stacks.registry", name, registry), "autopanel.button.confirm.forget",
+			func() error {
+				h.stackChange("autopanel.notice.stacks.registryGone", registry, func(ctx context.Context) error {
+					return h.client.RemoveRegistry(ctx, name, registry)
+				})
+				return nil
+			}, func() error { return h.registryUser(name, registry) })
+	})
+}
+
+func (h *host) registryUser(name, registry string) error {
+	return h.prompt("autopanel.title.prompt.registry", "autopanel.label.prompt.registryUser", "", func(text string) error {
+		user := strings.TrimSpace(text)
+		if user == "" || strings.Contains(user, ":") {
+			h.promptRefused(h.tr("autopanel.notice.stacks.badRegistryUser"))
+			return nil
+		}
+		h.promptDone()
+		err := h.askSecret(h.tr("autopanel.title.prompt.registry"), h.trf("autopanel.label.prompt.registrySecret", user, registry), func(secret string) {
+			h.background(func(ctx context.Context) error { return h.client.SetRegistry(ctx, name, registry, user, secret) }, func(err error) {
+				h.busy = false
+				h.secretAnswered(err, func() {
+					h.say(h.trf("autopanel.notice.stacks.registrySet", registry, name))
+					h.loadStacks()
+				})
+			})
+		})
+		// It is the registry's to say what its secrets are like.
+		h.secretShort, h.secretMin, h.secretMax = "autopanel.notice.stacks.badRegistrySecret", 1, 8192
+		return err
+	})
 }
 
 // removeStack asks before removing the stack at row: No, Remove, or Remove
@@ -989,7 +1158,11 @@ func (h *host) removeStack(row int) error {
 			return nil
 		}
 	}
-	return h.askOr("autopanel.title.confirm.removeStack", h.trf("autopanel.question.stacks.remove", name, orDash(v.User)),
+	question := h.trf("autopanel.question.stacks.remove", name, orDash(v.User))
+	if v.Tokens > 0 {
+		question += " " + h.trf("autopanel.question.stacks.removeTokens", v.Tokens)
+	}
+	return h.askOr("autopanel.title.confirm.removeStack", question,
 		"autopanel.button.confirm.purge", remove(true), remove(false))
 }
 

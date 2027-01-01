@@ -120,9 +120,9 @@ func (u uiClient) Tokens(ctx context.Context) ([]auth.TokenView, error) {
 	return ts, u.call(ctx, "auth.token.list", nil, &ts)
 }
 
-func (u uiClient) TokenCreate(ctx context.Context, name, role string, days int, passphrase string) (auth.NewToken, error) {
+func (u uiClient) TokenCreate(ctx context.Context, name, role, stack string, days int, passphrase string) (auth.NewToken, error) {
 	var t auth.NewToken
-	return t, u.call(ctx, "auth.token.create", auth.TokenAsk{Name: name, Role: auth.Role(role), Days: days, Passphrase: passphrase}, &t)
+	return t, u.call(ctx, "auth.token.create", auth.TokenAsk{Name: name, Role: auth.Role(role), Stack: stack, Days: days, Passphrase: passphrase}, &t)
 }
 
 func (u uiClient) TokenRevoke(ctx context.Context, id int64) error {
@@ -362,8 +362,27 @@ func (u uiClient) ApplyStack(ctx context.Context, verb, name, accept string, ope
 	return u.call(ctx, "services."+verb, services.Accept{Name: name, Accept: accept, Open: open, Origin: o}, nil)
 }
 
-func (u uiClient) PullStack(ctx context.Context, name, service string) error {
-	return u.call(ctx, "services.pull", services.Ref{Name: name, Service: service}, nil)
+func (u uiClient) DeployStack(ctx context.Context, name, service string) (services.DeployView, error) {
+	var d services.DeployView
+	return d, u.call(ctx, "services.deploy", services.DeployAsk{Ref: services.Ref{Name: name, Service: service}}, &d)
+}
+
+func (u uiClient) StackDeploy(ctx context.Context, name, id string) (services.DeployView, error) {
+	var d services.DeployView
+	return d, u.call(ctx, "services.deploy.get", services.DeployOf{Name: name, ID: id}, &d)
+}
+
+func (u uiClient) SetRegistry(ctx context.Context, stack, registry, user, secret string) error {
+	return u.call(ctx, "services.registry.set", services.RegistryAsk{Name: stack, Registry: registry, User: user, Secret: secret}, nil)
+}
+
+func (u uiClient) RemoveRegistry(ctx context.Context, stack, registry string) error {
+	return u.call(ctx, "services.registry.remove", services.RegistryAsk{Name: stack, Registry: registry}, nil)
+}
+
+func (u uiClient) ResolveDeploy(ctx context.Context, name string, keep bool) (services.DeployView, error) {
+	var d services.DeployView
+	return d, u.call(ctx, "services.deploy.resolve", services.ResolveAsk{Name: name, Keep: keep}, &d)
 }
 
 func (u uiClient) StackUnit(ctx context.Context, action, name, service string) error {
@@ -386,6 +405,17 @@ func (u uiClient) StackLogs(ctx context.Context, name, service string) ([]string
 func (u uiClient) Prefs(ctx context.Context) (ui.Prefs, error) {
 	var p ui.Prefs
 	return p, u.call(ctx, "sys.prefs.get", nil, &p)
+}
+
+func (u uiClient) News(ctx context.Context) (held bool, items []ui.NewsItem, err error) {
+	var n News
+	if err := u.call(ctx, "sys.news", nil, &n); err != nil {
+		return false, nil, err
+	}
+	for _, it := range n.Items {
+		items = append(items, ui.NewsItem(it))
+	}
+	return n.Held, items, nil
 }
 
 func (u uiClient) SetPrefs(ctx context.Context, p ui.Prefs) error {

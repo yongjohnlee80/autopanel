@@ -2,8 +2,11 @@ package services
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	goruntime "runtime"
@@ -15,6 +18,7 @@ import (
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/services"
+	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
 )
 
 func TestParsing(t *testing.T) {
@@ -582,5 +586,187 @@ func TestTheNamespacesFileIsReadAsAStrangers(t *testing.T) {
 	must(os.WriteFile(filepath.Join(dir, "libpod", "tmp", "pause.pid"), []byte("4242"+strings.Repeat("\n", pidFileMax-4)), 0o644))
 	if !namespaceUp(dir, proc, me) {
 		t.Errorf("a file of %d bytes with the number: namespaceUp = false", pidFileMax)
+	}
+}
+
+// TestATransientUnitsErrorIsItsCommands: what systemd-run prints around a
+// command's own words is left out, and an end for memory is said as one,
+// however much the command wrote before it.
+func TestATransientUnitsErrorIsItsCommands(t *testing.T) {
+	story := "Running as unit: run-u393.service; invocation ID: 42a994c7\n"
+	end := "Main processes terminated with: code=killed/status=KILL\nService runtime: 3.964s\nCPU time consumed: 3.576s\nMemory peak: 40.4M\nMemory swap peak: 0B"
+	exit := exec.Command("/bin/sh", "-c", "exit 125").Run()
+	fails := func(said string) error { return &hostcmd.Failure{Tool: "/usr/sbin/runuser", Err: exit, Said: said} }
+	for name, first := range map[string]string{"silent": "", "after many words": strings.Repeat("Copying blob sha256:0123456789\n", 40)} {
+		killed := transientError(fails(story+first+"Finished with result: oom-kill\n"+end), []string{"MemoryMax=256M", "MemorySwapMax=0"})
+		if !errors.Is(killed, ErrMemory) || !strings.Contains(killed.Error(), "256M") || strings.Contains(killed.Error(), "run-u393") {
+			t.Errorf("%s, ended for memory: %v", name, killed)
+		}
+	}
+	failed := transientError(fails(story+"Error: initializing source: manifest unknown\nFinished with result: exit-code\n"+end), nil)
+	if code, ok := hostcmd.ExitCode(failed); !ok || code != 125 || errors.Is(failed, ErrMemory) || failed.Error() != "/usr/sbin/runuser: exit status 125: Error: initializing source: manifest unknown" {
+		t.Errorf("a command's own error: %q, exit %d %v", failed, code, ok)
+	}
+	long := transientError(fails(story+"Trying to pull\n"+strings.Repeat("Copying blob\n", 60)+"Error: no space left on device\nFinished with result: exit-code\n"+end), nil)
+	if s := long.Error(); !strings.Contains(s, "Trying to pull") || !strings.HasSuffix(s, "Error: no space left on device") || len(s) > 400 {
+		t.Errorf("a long error lost its cause: %q", s)
+	}
+	if err := transientError(fails(""), nil); err.Error() != "/usr/sbin/runuser: exit status 125" {
+		t.Errorf("one with no words: %q", err)
+	}
+	if other := errors.New("no such tool"); transientError(other, nil) != other || transientError(nil, nil) != nil {
+		t.Error("an error that is no command's is changed")
+	}
+}
+
+func TestParseSeen(t *testing.T) {
+	images := map[string]string{"shop-web": "example.com/web@sha256:b", "shop-db": "example.com/db@sha256:a", "shop-gone": "example.com/x@sha256:c"}
+	ids := map[string]string{"example.com/web@sha256:b": "id-b", "example.com/db@sha256:a": "id-a", "example.com/x@sha256:c": "id-c"}
+	got := parseSeen("shop-web\tid-b\tCMD-SHELL curl -f http://127.0.0.1/ \tstarting\nshop-db\tid-old\tNONE \t\nstranger\tid-a\t\t\nError: no such container\n", images, ids)
+	want := map[string]services.Seen{"shop-web": {Asked: true, Check: true, Health: "starting"}, "shop-db": {}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("parseSeen = %+v; want %+v", got, want)
+	}
+}
+
+func TestKeptName(t *testing.T) {
+	hex := strings.Repeat("0123456789abcdef", 4)
+	got, ok := keptName("localhost:5055/app@sha256:" + hex)
+	if want := "localhost:5055/app:autopanel-kept-" + hex[:32]; !ok || got != want || !isKept(got) {
+		t.Errorf("keptName = %q, %v; want %q", got, ok, want)
+	}
+	for _, ref := range []string{"", "app:1", "@sha256:" + hex, "app@sha256:ab"} {
+		if got, ok := keptName(ref); ok {
+			t.Errorf("keptName(%q) = %q", ref, got)
+		}
+	}
+	for _, ref := range []string{"localhost:5055/app:live", "<none>:<none>", "autopanel-kept-x/app:1"} {
+		if isKept(ref) {
+			t.Errorf("%q is taken for a name of ours", ref)
+		}
+	}
+}
+
+func TestAUnitWithAStartQueued(t *testing.T) {
+	got := parseShow("Id=a.service\nActiveState=failed\nInvocationID=0f\nJob=812\n\nId=b.service\nActiveState=active\nInvocationID=1f\nJob=\n\nId=c.service\nJob=0\n")
+	if a := got["a.service"]; !a.Queued || a.Invocation != "0f" || got["b.service"].Queued || got["c.service"].Queued {
+		t.Errorf("parseShow = %+v", got)
+	}
+}
+
+// TestInstalledTakesPlainFilesOnly: the home is the stack user's, and a FIFO or
+// a link in a unit's place is neither read nor waited for.
+func TestInstalledTakesPlainFilesOnly(t *testing.T) {
+	h := &Host{root: t.TempDir()}
+	dir := filepath.Join(h.home("shop"), "units")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, put := range map[string]func(string) error{
+		"plain": func(p string) error { return os.WriteFile(p, []byte("[Unit]\n"), 0o600) },
+		"fifo":  func(p string) error { return syscall.Mkfifo(p, 0o600) },
+		"link":  func(p string) error { return os.Symlink("/etc/hostname", p) },
+		"large": func(p string) error { return os.WriteFile(p, make([]byte, unitMax+1), 0o600) },
+	} {
+		if err := put(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := h.Installed(context.Background(), "shop", []string{"units/plain", "units/fifo", "units/link", "units/large", "units/none"})
+	if err != nil || !reflect.DeepEqual(got, map[string]string{"units/plain": "[Unit]\n"}) {
+		t.Errorf("Installed = %v, %v; want the plain file alone", got, err)
+	}
+}
+
+func TestAuthJSON(t *testing.T) {
+	b, err := authJSON("localhost:5000", services.Credential{User: "bob", Secret: `s"3:c`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Auths map[string]struct{ Auth string }
+	}
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.StdEncoding.DecodeString(got.Auths["localhost:5000"].Auth)
+	if err != nil || string(raw) != `bob:s"3:c` || len(got.Auths) != 1 {
+		t.Errorf("the file = %q, %v", raw, err)
+	}
+}
+
+func TestDropAuthFiles(t *testing.T) {
+	dir := t.TempDir()
+	for n, age := range map[string]time.Duration{authPrefix + "left.json": pullTime + time.Minute, authPrefix + "used.json": time.Minute, "other.json": 24 * time.Hour} {
+		p := filepath.Join(dir, n)
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, time.Time{}, time.Now().Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dropAuthFiles(dir)
+	left, err := os.ReadDir(dir)
+	if err != nil || len(left) != 2 || left[0].Name() != authPrefix+"used.json" || left[1].Name() != "other.json" {
+		t.Errorf("left = %v, %v; want the one in use and the other file", left, err)
+	}
+}
+
+// TestTheCredentialsFileIsTheStacksAlone: nobody else reads it, each pull has
+// one of its own, one that was left is taken away, and a directory that is not
+// there is an error.
+func TestTheCredentialsFileIsTheStacksAlone(t *testing.T) {
+	dir := t.TempDir()
+	left := filepath.Join(dir, authPrefix+"left.json")
+	if err := os.WriteFile(left, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-pullTime - time.Minute)
+	if err := os.Chtimes(left, old, old); err != nil {
+		t.Fatal(err)
+	}
+	c := services.Credential{User: "bob", Secret: "s3cret"}
+	one, err := writeAuthFile(dir, os.Getuid(), os.Getgid(), "ghcr.io", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := writeAuthFile(dir, os.Getuid(), os.Getgid(), "ghcr.io", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one == two {
+		t.Errorf("two pulls share %s", one)
+	}
+	for _, f := range []string{one, two} {
+		fi, err := os.Lstat(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode() != 0o600 || filepath.Dir(f) != dir {
+			t.Errorf("%s has mode %v; want a plain file in %s that its owner alone reads", f, fi.Mode(), dir)
+		}
+		want, err := authJSON("ghcr.io", c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := read(t, f); got != string(want) {
+			t.Errorf("%s does not hold the registry's credential", f)
+		}
+	}
+	if _, err := os.Lstat(left); !os.IsNotExist(err) {
+		t.Errorf("the file that was left: %v; want it gone", err)
+	}
+	if f, err := writeAuthFile(filepath.Join(dir, "none"), os.Getuid(), os.Getgid(), "ghcr.io", c); err == nil || f != "" {
+		t.Errorf("with no directory = %q, %v; want an error and no file", f, err)
+	}
+}
+
+// TestACredentialForNoStackIsNotWritten: a stack with no user of its own gets
+// no file, and nothing is pulled.
+func TestACredentialForNoStackIsNotWritten(t *testing.T) {
+	err := (&Host{}).pull(context.Background(), "no-such-stack-here", "ghcr.io/a/b:1", &services.Credential{User: "bob", Secret: "s3cret"})
+	if err == nil || !strings.Contains(err.Error(), "the credential of ghcr.io/a/b:1") || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("err = %v; want which credential, and not its secret", err)
 	}
 }

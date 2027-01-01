@@ -483,7 +483,7 @@ Window {
                 }
 
                 // the newsletter: what the project says about AutoPanel. Samples
-                // compiled into the panel until there is a source; it reads nothing.
+                // compiled into the panel until the core has read a release's notice.
                 TilePanel {
                     id: newsWidget
                     heading: qsTrId("autopanel.title.widget.news")
@@ -542,13 +542,14 @@ Window {
         Shortcut { sequence: "o"; onActivated: App.logsOf(stacksTable.currentIndex) }
         Shortcut { sequence: "u"; onActivated: App.pullStack(stacksTable.currentIndex) }
         Shortcut { sequence: "s"; onActivated: App.updateFromSource(stacksTable.currentIndex) }
+        Shortcut { sequence: "i"; onActivated: App.registryOf(stacksTable.currentIndex) }
         Shortcut { sequence: "r"; onActivated: App.removeStack(stacksTable.currentIndex) }
         Flex {
             direction: Tui.Vertical
             Split {
                 Layout.fillHeight: true
                 orientation: Tui.Horizontal
-                ratio: 0.5
+                ratio: 0.6
                 Frame {
                     title: App.stacksTitle
                     TableView {
@@ -562,6 +563,7 @@ Window {
                         TableViewColumn { role: "name"; title: "STACK"; width: 14 }
                         TableViewColumn { role: "state"; title: "STATE"; width: 0 }
                         TableViewColumn { role: "health"; title: "HEALTH"; width: 8 }
+                        TableViewColumn { role: "deploy"; title: "LAST DEPLOY"; width: 12 }
                     }
                 }
                 Frame {
@@ -580,6 +582,7 @@ Window {
                 Button { text: qsTrId("autopanel.button.stacks.logs"); toolTipText: App.tipStacksLogs; onClicked: App.logsOf(stacksTable.currentIndex) }
                 Button { text: qsTrId("autopanel.button.stacks.pull"); toolTipText: App.tipStacksPull; onClicked: App.pullStack(stacksTable.currentIndex) }
                 Button { text: qsTrId("autopanel.button.stacks.update"); toolTipText: App.tipStacksUpdate; enabled: App.stackCanUpdate; onClicked: App.updateFromSource(stacksTable.currentIndex) }
+                Button { text: qsTrId("autopanel.button.stacks.registry"); toolTipText: App.tipStacksRegistry; onClicked: App.registryOf(stacksTable.currentIndex) }
                 Button { text: qsTrId("autopanel.button.stacks.remove"); toolTipText: App.tipStacksRemove; onClicked: App.removeStack(stacksTable.currentIndex) }
                 Button { text: qsTrId("autopanel.button.panel.close"); toolTipText: App.tipPanelClose; onClicked: App.closePanel("stacks") }
             }

@@ -9,6 +9,7 @@ import (
 	"github.com/yongjohnlee80/golib/dao"
 
 	"github.com/yongjohnlee80/autopanel/core/audit"
+	"github.com/yongjohnlee80/autopanel/core/services"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
 	"github.com/yongjohnlee80/autopanel/internal/keyslot"
 )
@@ -416,10 +417,10 @@ func (us userStore) SpendRecovery(ctx context.Context, id int64, hash []byte) (b
 	return n == 1, err
 }
 
-const tokenColumns = "t.id, t.user_id, u.name, t.name, t.hash, t.role, t.created_at, t.expires_at, t.last_used_at, t.revoked_at"
+const tokenColumns = "t.id, t.user_id, u.name, t.name, t.hash, t.role, t.created_at, t.expires_at, t.last_used_at, t.revoked_at, COALESCE(t.stack_id, ''), COALESCE(s.name, '')"
 
 func (us userStore) tokens(ctx context.Context, where string, args ...any) ([]auth.Token, error) {
-	rows, err := us.s.conn.QueryContext(ctx, us.s.q("SELECT "+tokenColumns+" FROM api_token t JOIN app_user u ON u.id = t.user_id "+where+" ORDER BY t.id"), args...)
+	rows, err := us.s.conn.QueryContext(ctx, us.s.q("SELECT "+tokenColumns+" FROM api_token t JOIN app_user u ON u.id = t.user_id LEFT JOIN service s ON s.id = t.stack_id "+where+" ORDER BY t.id"), args...)
 	if err != nil {
 		return nil, err
 	}
@@ -428,7 +429,7 @@ func (us userStore) tokens(ctx context.Context, where string, args ...any) ([]au
 	for rows.Next() {
 		var t auth.Token
 		var role string
-		if err := rows.Scan(&t.ID, &t.UserID, &t.Owner, &t.Name, &t.Hash, &role, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt, &t.RevokedAt); err != nil {
+		if err := rows.Scan(&t.ID, &t.UserID, &t.Owner, &t.Name, &t.Hash, &role, &t.CreatedAt, &t.ExpiresAt, &t.LastUsedAt, &t.RevokedAt, &t.StackID, &t.Stack); err != nil {
 			return nil, err
 		}
 		t.Role = auth.Role(role)
@@ -440,8 +441,18 @@ func (us userStore) tokens(ctx context.Context, where string, args ...any) ([]au
 func (us userStore) AddToken(ctx context.Context, t auth.Token) (int64, error) {
 	var id int64
 	err := us.s.tx(ctx, func(tx dao.TxConn) error {
-		rows, err := tx.QueryContext(ctx, us.s.q("INSERT INTO api_token(user_id, name, hash, role, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id"),
-			t.UserID, t.Name, t.Hash, string(t.Role), t.CreatedAt, t.ExpiresAt)
+		// The stack's id is read as the token is written: a stack that is being
+		// removed gets no token, and one that is removed takes it along.
+		var stack any
+		if t.Stack != "" {
+			id, err := us.stackID(ctx, tx, t.Stack)
+			if err != nil {
+				return err
+			}
+			stack = id
+		}
+		rows, err := tx.QueryContext(ctx, us.s.q("INSERT INTO api_token(user_id, name, hash, role, created_at, expires_at, stack_id) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id"),
+			t.UserID, t.Name, t.Hash, string(t.Role), t.CreatedAt, t.ExpiresAt, stack)
 		if err != nil {
 			return err
 		}
@@ -451,9 +462,33 @@ func (us userStore) AddToken(ctx context.Context, t auth.Token) (int64, error) {
 		if err != nil {
 			return err
 		}
-		return us.audit(ctx, tx, "auth.token.create", "token "+t.Name+" #"+strconv.FormatInt(id, 10)+" role "+string(t.Role))
+		return us.audit(ctx, tx, "auth.token.create", "token "+t.Name+" #"+strconv.FormatInt(id, 10)+" role "+string(t.Role)+ofStack(t.Stack))
 	})
 	return id, err
+}
+
+func ofStack(name string) string {
+	if name == "" {
+		return ""
+	}
+	return " stack " + name
+}
+
+// stackID is the id of the stack called name, for a token of it.
+func (us userStore) stackID(ctx context.Context, tx dao.TxConn, name string) (string, error) {
+	rows, err := tx.QueryContext(ctx, us.s.q("SELECT id FROM service WHERE name = ? AND id IS NOT NULL AND state <> ?"), name, string(services.Removing))
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return "", err
+		}
+		return "", auth.ErrNoStack
+	}
+	var id string
+	return id, rows.Scan(&id)
 }
 
 func (us userStore) Token(ctx context.Context, id int64) (auth.Token, error) {

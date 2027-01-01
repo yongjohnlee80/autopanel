@@ -84,6 +84,7 @@ type Applied struct {
 	// whether or not a rule had to be made for them: what Host checks finds
 	// blocked when the firewall changes since.
 	Open []corefw.Want `json:"open,omitempty"`
+	Last *LastDeploy   `json:"last_deploy,omitempty"`
 }
 
 // managed is every path of the stack's folder that an apply put there: each

@@ -120,18 +120,27 @@ func (notRoot) Commit(context.Context, string, services.Commit) error           
 func (notRoot) Install(context.Context, services.Unit) error                       { return errNotRoot }
 func (notRoot) DeleteUnits(context.Context, string, []string) error                { return errNotRoot }
 func (notRoot) HasImage(context.Context, string, string) (bool, error)             { return false, errNotRoot }
-func (notRoot) Pull(context.Context, string, string) (string, error)               { return "", errNotRoot }
-func (notRoot) Start(context.Context, string, []string) error                      { return errNotRoot }
-func (notRoot) Stop(context.Context, string, []string) error                       { return errNotRoot }
-func (notRoot) Restart(context.Context, string, []string) error                    { return errNotRoot }
-func (notRoot) Uninstall(context.Context, string, bool) error                      { return errNotRoot }
-func (notRoot) Logs(context.Context, string, string, int) ([]string, error)        { return nil, errNotRoot }
-func (notRoot) Health(context.Context, string) (map[string]string, error)          { return nil, nil }
-func (notRoot) Listening(context.Context, string) ([]services.PortUse, error)      { return nil, nil }
+func (notRoot) Pull(context.Context, string, string, *services.Credential) (string, error) {
+	return "", errNotRoot
+}
+func (notRoot) Start(context.Context, string, []string) error                 { return errNotRoot }
+func (notRoot) Stop(context.Context, string, []string) error                  { return errNotRoot }
+func (notRoot) Restart(context.Context, string, []string) error               { return errNotRoot }
+func (notRoot) Uninstall(context.Context, string, bool) error                 { return errNotRoot }
+func (notRoot) Logs(context.Context, string, string, int) ([]string, error)   { return nil, errNotRoot }
+func (notRoot) Health(context.Context, string) (map[string]string, error)     { return nil, nil }
+func (notRoot) Listening(context.Context, string) ([]services.PortUse, error) { return nil, nil }
 func (notRoot) Browse(context.Context, string) (services.Listing, error) {
 	return services.Listing{}, errNotRoot
 }
-func (notRoot) Preview(context.Context, string) ([]byte, bool, error) { return nil, false, errNotRoot }
+func (notRoot) Seen(context.Context, string, map[string]string) (map[string]services.Seen, error) {
+	return nil, errNotRoot
+}
+func (notRoot) Installed(context.Context, string, []string) (map[string]string, error) {
+	return nil, errNotRoot
+}
+func (notRoot) Keep(context.Context, string, []string, services.Creds) error { return errNotRoot }
+func (notRoot) Preview(context.Context, string) ([]byte, bool, error)        { return nil, false, errNotRoot }
 func (notRoot) ReadSource(context.Context, string) ([]byte, []byte, error) {
 	return nil, nil, errNotRoot
 }
@@ -289,6 +298,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	counts := &counters{}
 	gm := gate.NewModule(st.Routes(), st.Domains(), reload)
 	svcs := services.NewModule(st.Services(), serviceHost(cfg))
+	svcs.SetAudit(st)
 	// What an import left when the core stopped in it is settled before any
 	// stack is added or applied.
 	if err := svcs.Settle(ctx); err != nil {
@@ -311,6 +321,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 		}
 		return mailVault{st: st, vault: vault}.Get(ctx, name)
 	})
+	svcs.SetRegistries(stackRegistries{st: st, vault: vault})
 	// The HTTPS API: off until sys.api.set names its host. The gate serves it;
 	// its calls come back over the link.
 	// The API's hosts, the applications' and the sites' are AutoPanel's own:
@@ -358,6 +369,9 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	sys := &sysModule{cfg: cfg, sampler: sysinfo.NewSampler(), table: table, engine: st.Engine(), started: time.Now(), challenge: sw.Challenge, ca: sw.CA,
 		st: st, log: log, counts: counts, listeners: readListeners, sshLogins: readSSHLogins, firewall: fwm.Read, gate: gc, serviceUsers: svcs.Users,
 		moreChecks: ownerChecks(mailOn, st.Services(), st.Forwards(), st), certRows: sw.rows, mailFindings: mailMod.Findings}
+	if sys.updates, err = newUpdates(ctx, st, log); err != nil {
+		return err
+	}
 	am, err := auth.New(st.Users(), st, st, vault, func(ctx context.Context) {
 		if err := sw.rebuild(ctx); err != nil {
 			log.Error("certificates after unlock", "err", err)
@@ -369,6 +383,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	// The control socket: this user's processes only, so root's under the unit.
 	// A privileged verb's entry goes to the store's audit log before it runs.
 	apiMod.auth = am
+	svcs.SetLimits(am) // a token of one stack, and the stack a deploy names
 	// The browser sessions: the applications' hosts make them, and the users'
 	// module ends them when a user changes.
 	apiMod.logins = am
@@ -393,6 +408,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	// Tunnel agents: the gate is told when a key appears or goes.
 	agentsRev := newRevision(time.Now().Unix())
 	tm := coretunnel.NewModule(st.Tunnels(), func(context.Context) error { agentsRev.bump(); return nil }, counts.tunnelStatus)
+	sys.deployChecks = deployChecks(st.Services())
 	sys.tunnelChecks = tunnelChecks(st.Routes(), st.Forwards(), counts.tunnelStatus)
 	sys.busyChecks = busyChecks(counts)
 	// The site: public documents are built when a kit is named; held ones are
@@ -494,6 +510,17 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 			}
 		}()
 	}
+	// The deploys are the core's, not a call's: they end with it, and what one
+	// that stopped left under way is brought to an end now.
+	svcs.SetLife(ctx)
+	if err := svcs.SettleDeploys(ctx); err != nil { // before a verb is served
+		log.Error("services: settling the deploys the last core left", "err", err)
+	}
+	run("deploys", func(ctx context.Context) error {
+		<-ctx.Done()
+		svcs.DeploysEnd() // before the store closes
+		return nil
+	})
 	run("control", ctl.Run)
 	run("link", lnk.Run)
 	run("lease", func(ctx context.Context) error { return renewLease(ctx, st, holder) })
@@ -503,6 +530,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	run("drive pass", func(ctx context.Context) error {
 		return tidyDrives(ctx, tidied{drives, driveKeeper.turned}, driveTidyEvery, log)
 	})
+	run("updates", func(ctx context.Context) error { sys.updates.Run(ctx); return nil })
 	if os.Getuid() == 0 { // mail runs a stack and loads a kernel rule: root's work
 		run("mail", mailMod.Run)
 	}

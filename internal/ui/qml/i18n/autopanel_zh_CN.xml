@@ -15,6 +15,14 @@
         <source>&amp;Up</source>
         <translation>上级(&amp;u)</translation>
     </message>
+    <message id="autopanel.button.confirm.forget">
+        <source>&amp;Forget it</source>
+        <translation>删除凭据(&amp;f)</translation>
+    </message>
+    <message id="autopanel.button.confirm.keepUnits">
+        <source>&amp;Keep as installed</source>
+        <translation>保留已安装的(&amp;k)</translation>
+    </message>
     <message id="autopanel.button.confirm.no">
         <source>&amp;No</source>
         <translation>否(&amp;n)</translation>
@@ -216,8 +224,12 @@
         <translation>日志(&amp;o)</translation>
     </message>
     <message id="autopanel.button.stacks.pull">
-        <source>P&amp;ull images</source>
-        <translation>拉取镜像(&amp;u)</translation>
+        <source>P&amp;ull and deploy</source>
+        <translation>拉取并部署(&amp;u)</translation>
+    </message>
+    <message id="autopanel.button.stacks.registry">
+        <source>Reg&amp;istry…</source>
+        <translation>镜像仓库(&amp;i)…</translation>
     </message>
     <message id="autopanel.button.stacks.remove">
         <source>&amp;Remove…</source>
@@ -628,8 +640,12 @@
         <translation>读取其日志</translation>
     </message>
     <message id="autopanel.key.stacks.pull">
-        <source>pull its images again</source>
-        <translation>重新拉取其镜像</translation>
+        <source>pull its images and deploy what moved</source>
+        <translation>拉取其镜像并部署有变化的</translation>
+    </message>
+    <message id="autopanel.key.stacks.registry">
+        <source>the user and the secret of a private registry</source>
+        <translation>私有镜像仓库的用户和密钥</translation>
     </message>
     <message id="autopanel.key.stacks.remove">
         <source>remove the stack, after asking</source>
@@ -1243,6 +1259,18 @@
         <source>Your passphrase now</source>
         <translation>当前口令</translation>
     </message>
+    <message id="autopanel.label.prompt.registry">
+        <source>The registry, as the image names it:</source>
+        <translation>镜像名称中的仓库地址：</translation>
+    </message>
+    <message id="autopanel.label.prompt.registrySecret">
+        <source>The secret of %1 at %2: a token that may only read, when the registry has them:</source>
+        <translation>%1 在 %2 的密钥（如仓库支持，请用只读令牌）：</translation>
+    </message>
+    <message id="autopanel.label.prompt.registryUser">
+        <source>The user it is pulled as:</source>
+        <translation>拉取所用的用户：</translation>
+    </message>
     <message id="autopanel.label.prompt.stackName">
         <source>The stack's name: a lower-case letter, then letters, digits and hyphens.</source>
         <translation>堆栈名称：以小写字母开头，后接字母、数字和连字符。</translation>
@@ -1254,6 +1282,14 @@
     <message id="autopanel.label.prompt.tokenName">
         <source>A name for the token (what will use it)</source>
         <translation>令牌名称（由什么使用）</translation>
+    </message>
+    <message id="autopanel.label.prompt.tokenRole">
+        <source>Role: admin, operator, mail or viewer; or deployer, to deploy one stack and nothing else</source>
+        <translation>角色：admin、operator、mail 或 viewer；只部署一个堆栈则用 deployer</translation>
+    </message>
+    <message id="autopanel.label.prompt.tokenStack">
+        <source>The one stack the token may deploy:</source>
+        <translation>该令牌唯一可以部署的堆栈：</translation>
     </message>
     <message id="autopanel.label.prompt.totpOff">
         <source>A code from the app, to turn two-factor off</source>
@@ -1367,6 +1403,10 @@
         <source>Definition</source>
         <translation>定义</translation>
     </message>
+    <message id="autopanel.label.stack.deploy">
+        <source>Last deploy</source>
+        <translation>上次部署</translation>
+    </message>
     <message id="autopanel.label.stack.digest">
         <source>Digest</source>
         <translation>摘要</translation>
@@ -1394,6 +1434,10 @@
     <message id="autopanel.label.stack.ports">
         <source>Ports</source>
         <translation>端口</translation>
+    </message>
+    <message id="autopanel.label.stack.registries">
+        <source>Registries</source>
+        <translation>镜像仓库</translation>
     </message>
     <message id="autopanel.label.stack.restarts">
         <source>Restarts</source>
@@ -1759,6 +1803,14 @@
         <source>a role is admin, operator, mail, viewer or member</source>
         <translation>角色为 admin、operator、mail、viewer 或 member</translation>
     </message>
+    <message id="autopanel.notice.account.badTokenRole">
+        <source>a token's role is admin, operator, mail, viewer or deployer</source>
+        <translation>令牌的角色是 admin、operator、mail、viewer 或 deployer</translation>
+    </message>
+    <message id="autopanel.notice.account.badTokenStack">
+        <source>enter the name of a stack</source>
+        <translation>请输入堆栈的名称</translation>
+    </message>
     <message id="autopanel.notice.account.disabled">
         <source>%1 disabled</source>
         <translation>已停用 %1</translation>
@@ -1990,6 +2042,14 @@
     <message id="autopanel.notice.check.sshPassword">
         <source>Use keys: set PasswordAuthentication no in sshd's configuration and reload sshd.</source>
         <translation>请使用密钥：在 sshd 配置中设置 PasswordAuthentication no 并重新加载 sshd。</translation>
+    </message>
+    <message id="autopanel.notice.check.stackDeployFailed">
+        <source>Services → Stacks shows why. Correct the image and deploy again: this goes when a deploy stays.</source>
+        <translation>服务 → 堆栈显示原因。请修正镜像后重新部署：部署保留后此项消失。</translation>
+    </message>
+    <message id="autopanel.notice.check.stackDeployNotPutBack">
+        <source>The stack takes no other change until this is ended. In Services → Stacks, Pull and deploy asks how: the way back again, or keep what is installed.</source>
+        <translation>结束之前，堆栈不接受其他更改。在服务 → 堆栈中，“拉取并部署”会询问如何处理：再次恢复，或保留已安装的。</translation>
     </message>
     <message id="autopanel.notice.check.stackPortBlocked">
         <source>Apply the stack again with its ports ticked, or allow them in System → Firewall.</source>
@@ -2343,6 +2403,46 @@
         <source>%1 is applied</source>
         <translation>%1 已应用</translation>
     </message>
+    <message id="autopanel.notice.stacks.badRegistry">
+        <source>a registry is a host, with its port when it has one, such as ghcr.io</source>
+        <translation>仓库是主机名，必要时带端口，例如 ghcr.io</translation>
+    </message>
+    <message id="autopanel.notice.stacks.badRegistrySecret">
+        <source>enter the secret, 8192 characters at most</source>
+        <translation>请输入密钥，最多 8192 个字符</translation>
+    </message>
+    <message id="autopanel.notice.stacks.badRegistryUser">
+        <source>enter the user's name; it has no colon</source>
+        <translation>请输入用户名，不能包含冒号</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployBack">
+        <source>%1 was taken back, and the images before run again: %2</source>
+        <translation>%1 已恢复，之前的镜像重新运行：%2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployFailed">
+        <source>%1 is as it was, and was not deployed: %2</source>
+        <translation>%1 保持不变，未部署：%2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployKept">
+        <source>%1: the units installed before the deploy are kept</source>
+        <translation>%1：保留了部署之前的单元</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployNotBack">
+        <source>%1 was not put back: %2. Pull and deploy ends it</source>
+        <translation>%1 未能恢复：%2。用“拉取并部署”结束它</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployStayed">
+        <source>%1 is deployed: the new images run</source>
+        <translation>%1 已部署：新镜像正在运行</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployUnchanged">
+        <source>%1 is as it was: no image changed</source>
+        <translation>%1 保持不变：没有镜像变化</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deploying">
+        <source>deploying %1: its images are pulled, and what changed is brought up and watched</source>
+        <translation>正在部署 %1：拉取镜像，启动有变化的并观察</translation>
+    </message>
     <message id="autopanel.notice.stacks.legacy">
         <source>%1 was deployed from a template by an older AutoPanel. Remove it, then add it again as a stack.</source>
         <translation>%1 由旧版 AutoPanel 从模板部署。请移除它,再作为堆栈重新添加。</translation>
@@ -2359,13 +2459,17 @@
         <source>%1 is prepared and not started. Put its data in place, then apply it to start it.</source>
         <translation>%1 已准备，尚未启动。放好数据后，应用它以启动。</translation>
     </message>
-    <message id="autopanel.notice.stacks.pullDone">
-        <source>the images of %1 are pulled; a container whose image changed was restarted</source>
-        <translation>已拉取 %1 的镜像;镜像有变化的容器已重启</translation>
-    </message>
     <message id="autopanel.notice.stacks.purgeDone">
         <source>%1 removed, with its directory</source>
         <translation>%1 已连同目录移除</translation>
+    </message>
+    <message id="autopanel.notice.stacks.registryGone">
+        <source>the credential for %1 is forgotten</source>
+        <translation>%1 的凭据已删除</translation>
+    </message>
+    <message id="autopanel.notice.stacks.registrySet">
+        <source>the credential for %1 is kept, sealed, for %2</source>
+        <translation>%1 的凭据已为 %2 加密保存</translation>
     </message>
     <message id="autopanel.notice.stacks.reimported">
         <source>%1: its source is read again. Nothing is copied yet. Review it to apply it.</source>
@@ -2503,9 +2607,21 @@
         <source>Remove route %1?</source>
         <translation>删除路由 %1 吗?</translation>
     </message>
+    <message id="autopanel.question.stacks.registry">
+        <source>%1 has a credential for %2. Yes sets another in its place. Forget it takes it away: images there are then pulled as nobody.</source>
+        <translation>%1 已有 %2 的凭据。“是”会换成另一个。“删除凭据”会将其移除，之后以匿名方式拉取镜像。</translation>
+    </message>
     <message id="autopanel.question.stacks.remove">
         <source>Remove %1? Its containers stop, and its units and its user %2 are deleted. Remove keeps its directory, with its data, owned by root; Remove with its directory deletes that too. The folder it was imported from is not touched.</source>
         <translation>移除 %1？其容器将停止，其单元和用户 %2 将被删除。“移除”会保留其目录及数据，归 root 所有；“连同目录移除”会一并删除目录。导入时的源文件夹不受影响。</translation>
+    </message>
+    <message id="autopanel.question.stacks.removeTokens">
+        <source>API tokens that deploy only this stack, and go with it: %1.</source>
+        <translation>仅部署此堆栈的 API 令牌会一并移除：%1 个。</translation>
+    </message>
+    <message id="autopanel.question.stacks.resolveDeploy">
+        <source>The last deploy of %1 was not put back: %2. Yes tries the way back to the images before it again. Keep as installed records the units on the host as they are now.</source>
+        <translation>%1 的上次部署未能恢复：%2。“是”会再次尝试恢复到之前的镜像。“保留已安装的”会按主机上单元的现状记录。</translation>
     </message>
     <message id="autopanel.question.stacks.stopService">
         <source>Stop %2 of %1, and every service that depends on it? They stay stopped across a boot, until they are started.</source>
@@ -2764,8 +2880,12 @@
         <translation>读取所选容器或堆栈的日志</translation>
     </message>
     <message id="autopanel.tip.stacks.pull">
-        <source>Pull the images again</source>
-        <translation>重新拉取镜像</translation>
+        <source>Pull the images again and bring up what changed; what does not come up is taken back</source>
+        <translation>重新拉取镜像并启动有变化的；启动不成功则恢复之前的镜像</translation>
+    </message>
+    <message id="autopanel.tip.stacks.registry">
+        <source>Set or forget the user and the secret its images are pulled from a private registry with</source>
+        <translation>设置或删除从私有镜像仓库拉取镜像所用的用户和密钥</translation>
     </message>
     <message id="autopanel.tip.stacks.remove">
         <source>Remove the selected stack</source>
@@ -2906,6 +3026,10 @@
     <message id="autopanel.title.confirm.removeTunnel">
         <source>Remove agent</source>
         <translation>移除代理</translation>
+    </message>
+    <message id="autopanel.title.confirm.resolveDeploy">
+        <source>End the last deploy</source>
+        <translation>结束上次部署</translation>
     </message>
     <message id="autopanel.title.confirm.stop">
         <source>Stop</source>
@@ -3207,6 +3331,10 @@
         <source>Change your passphrase</source>
         <translation>更改口令</translation>
     </message>
+    <message id="autopanel.title.prompt.registry">
+        <source>Private registry</source>
+        <translation>私有镜像仓库</translation>
+    </message>
     <message id="autopanel.title.prompt.tokenDays">
         <source>Token lifetime</source>
         <translation>令牌有效期</translation>
@@ -3214,6 +3342,10 @@
     <message id="autopanel.title.prompt.tokenName">
         <source>New API token</source>
         <translation>新 API 令牌</translation>
+    </message>
+    <message id="autopanel.title.prompt.tokenStack">
+        <source>Stack</source>
+        <translation>堆栈</translation>
     </message>
     <message id="autopanel.title.prompt.totpOff">
         <source>Turn off two-factor</source>
@@ -3282,6 +3414,10 @@
     <message id="autopanel.value.about.what">
         <source>A lightweight control plane for self-hosted web services.</source>
         <translation>面向自托管 Web 服务的轻量级控制平面。</translation>
+    </message>
+    <message id="autopanel.value.account.deploys">
+        <source>deployer: only the deploys of %1</source>
+        <translation>deployer：仅 %1 的部署</translation>
     </message>
     <message id="autopanel.value.account.disabled">
         <source>disabled</source>
@@ -3474,6 +3610,14 @@
     <message id="autopanel.value.check.sshPassword">
         <source>SSH takes passwords</source>
         <translation>SSH 接受密码登录</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployFailed">
+        <source>A stack's new image did not come up, and the one before runs again: %1</source>
+        <translation>堆栈的新镜像未能启动，之前的镜像重新运行：%1</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployNotPutBack">
+        <source>Neither a stack's new image came up nor the one before: %1</source>
+        <translation>堆栈的新镜像和之前的镜像都未能启动：%1</translation>
     </message>
     <message id="autopanel.value.check.stackPortBlocked">
         <source>The firewall blocks ports a stack opened: %1</source>
@@ -3751,6 +3895,34 @@
         <source>%1 · changed since it was applied</source>
         <translation>%1 · 应用后已更改</translation>
     </message>
+    <message id="autopanel.value.stacks.deployBack">
+        <source>taken back</source>
+        <translation>已恢复</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployFailed">
+        <source>not deployed</source>
+        <translation>未部署</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployKept">
+        <source>kept</source>
+        <translation>已保留原样</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployNotBack">
+        <source>not put back</source>
+        <translation>未能恢复</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployRunning">
+        <source>deploying</source>
+        <translation>部署中</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployStayed">
+        <source>stayed</source>
+        <translation>已保留</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployUnchanged">
+        <source>unchanged</source>
+        <translation>无变化</translation>
+    </message>
     <message id="autopanel.value.stacks.deployed">
         <source>deployed</source>
         <translation>已部署</translation>
@@ -3959,6 +4131,10 @@
         <source>The mail server's update is not at its end, and mail is stopped</source>
         <translation>邮件服务器的更新尚未完成，邮件已停止</translation>
     </message>
+    <message id="autopanel.value.check.memoryKilled">
+        <source>Ended by the system for using too much memory in the last day: %1</source>
+        <translation>过去一天内因占用过多内存而被系统终止：%1</translation>
+    </message>
     <message id="autopanel.notice.check.mailRecoveryActive">
         <source>A repair stopped half way and left it. Mail › Server › Repair access takes it away first.</source>
         <translation>一次修复中途停止，留下了它。邮件 › 服务器 › 修复访问 会先将其移除。</translation>
@@ -3970,6 +4146,10 @@
     <message id="autopanel.notice.check.mailUpdateStuck">
         <source>AutoPanel tries again every 20 seconds. The detail says what stops it; mail's data is whole, in the folder it is used from or in the one beside it.</source>
         <translation>AutoPanel 每 20 秒重试一次。详细信息说明了原因；邮件数据完整，位于正在使用的文件夹或其旁边的文件夹中。</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryKilled">
+        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, take in less mail at once.</source>
+        <translation>它会自动重新启动，但正在进行的工作会丢失。如果反复发生，服务大部分时间都处于停止状态：请为您的 stack 设置更高的 mem_limit，或为服务器增加内存。邮件服务器的限制由 AutoPanel 设定：如果是它，请减少一次导入的邮件量。</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
@@ -4590,6 +4770,18 @@
     <message id="autopanel.menu.view.news">
         <source>Ne&amp;wsletter</source>
         <translation>通讯(&amp;W)</translation>
+    </message>
+    <message id="autopanel.note.news.failed">
+        <source>The news could not be read.</source>
+        <translation>无法读取消息。</translation>
+    </message>
+    <message id="autopanel.note.news.held">
+        <source>From the newest release's notice.</source>
+        <translation>来自最新版本的通知。</translation>
+    </message>
+    <message id="autopanel.note.news.none">
+        <source>The newest release's notice has no news.</source>
+        <translation>最新版本的通知中没有消息。</translation>
     </message>
     <message id="autopanel.note.news.samples">
         <source>Samples: no news is read yet.</source>

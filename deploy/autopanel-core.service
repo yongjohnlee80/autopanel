@@ -40,6 +40,10 @@ UMask=0077
 MemoryMax=128M
 MemorySwapMax=0
 Environment=GOMEMLIMIT=50MiB
+# A command of its own (podman, journalctl, useradd) that meets the limit is
+# ended alone, and the core says that it failed. By default systemd would stop
+# the core for it, with every session in it.
+OOMPolicy=continue
 
 # Root, so no capability or user restriction: its protection is that it
 # listens on no network and offers a fixed set of verbs. What it can still

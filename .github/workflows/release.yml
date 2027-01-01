@@ -146,13 +146,22 @@ jobs:
           [ -x "$RUNNER_TEMP/autopanel-agent-$TAG-linux-amd64/install-agent.sh" ] \
             && [ -f "$RUNNER_TEMP/autopanel-agent-$TAG-linux-amd64/autopanel-agent.service" ] \
             || { echo "::error::the agent's tarball lacks its installer or its unit"; exit 1; }
+      # What the hosts learn of this release (docs/decisions/updates.md). A
+      # pre-release has none. The key is in this step's environment alone.
+      - name: the signed notice
+        if: ${{ !contains(github.ref_name, '-') }}
+        env:
+          AUTOPANEL_NOTICE_KEY: ${{ secrets.AUTOPANEL_NOTICE_KEY }}
+        run: go run ./cmd/autopanel-notice -version "$TAG" -news release/news.json -out bin
       - name: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set --
+          [ ! -f bin/notice.json ] || set -- bin/notice.json bin/notice.json.sig
           pre=""
           case "$TAG" in *-*) pre="--prerelease" ;; esac
           gh release create "$TAG" --verify-tag --generate-notes $pre \
             --notes "The site kit's image of this release: \`$SITE_KIT\`" \
             bin/autopanel-"$TAG"-linux-*.tar.gz bin/autopanel-"$TAG"-linux-*.tar.gz.sha256 \
-            bin/autopanel-agent-"$TAG"-linux-*.tar.gz bin/autopanel-agent-"$TAG"-linux-*.tar.gz.sha256
+            bin/autopanel-agent-"$TAG"-linux-*.tar.gz bin/autopanel-agent-"$TAG"-linux-*.tar.gz.sha256 "$@"

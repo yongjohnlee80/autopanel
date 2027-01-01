@@ -133,6 +133,22 @@ func (m *Module) Start(ctx context.Context, name string) error {
 	return err
 }
 
+// Reserve runs hold under the stack's lock, and only when no deploy of it is
+// under way: hold writes down that the owner holds the stack. A deploy is then
+// either admitted before, and hold is not run, or asks Held and is refused. So
+// an owner that has reserved a stack meets no deploy in it.
+func (m *Module) Reserve(ctx context.Context, name string, hold func() error) error {
+	defer m.lock(name)()
+	svc, err := m.known(ctx, name)
+	if err != nil {
+		return err
+	}
+	if err := m.free(svc); err != nil {
+		return err
+	}
+	return hold()
+}
+
 // PullImage has the stack's user hold ref, which names its image by digest.
 func (m *Module) PullImage(ctx context.Context, name, ref string) error {
 	repo, pick := ImageRef(ref)
@@ -142,6 +158,6 @@ func (m *Module) PullImage(ctx context.Context, name, ref string) error {
 	if has, err := m.host.HasImage(ctx, name, repo+pick); err != nil || has {
 		return err
 	}
-	_, err := m.host.Pull(ctx, name, ref)
+	_, err := m.pullImage(ctx, name, ref)
 	return err
 }

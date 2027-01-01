@@ -141,6 +141,7 @@ func (m *Module) review(ctx context.Context, name string, svc Service, draft []b
 		findings = append(findings, m.guard.Review(ctx, name, compose)...)
 	}
 	findings = append(findings, m.sealedFindings(name, st)...)
+	findings = append(findings, m.credentialFindings(ctx, name, st)...)
 	findings = append(findings, check(st, facts)...)
 	sort.SliceStable(findings, func(i, j int) bool { return findings[i].Severity < findings[j].Severity })
 	return reviewed{stack: st, manifest: NewManifest(files), findings: findings}, nil
@@ -370,7 +371,7 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 		return View{}, err
 	}
 	defer m.lock(p.Name)()
-	if err := m.free(ctx, p.Name); err != nil {
+	if err := m.held(ctx, p.Name); err != nil {
 		return View{}, err
 	}
 	// What an adoption left when the core stopped in it, before anything
@@ -390,6 +391,9 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 		return View{}, ErrLegacy
 	case first && len(svc.Applied.Units) > 0:
 		return View{}, ErrDuplicate
+	}
+	if err := m.free(svc); err != nil {
+		return View{}, err
 	}
 	isNew := errors.Is(err, ErrNotFound)
 	from, err := m.origin(ctx, p.Name, !isNew, p.Origin)
@@ -476,6 +480,11 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 		return fail("user", err)
 	}
 
+	// The images that run are kept before one is pulled: a new service of the
+	// same repository and tag moves the tag, and the digest that runs would then
+	// be found under no name (deploy.go). An apply goes on without it: it needs
+	// no registry for what it has, and keeping an image that is gone would.
+	m.keepRunning(ctx, p.Name, append(slices.Clone(svc.Applied.Units), before.Units...))
 	// Only an image whose reference is new or changed is pulled. One that is
 	// as it was runs the digest already recorded: an apply does not move a
 	// tag, and needs no registry for what it has.
@@ -498,7 +507,7 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 				continue
 			}
 		}
-		d, err := m.host.Pull(ctx, p.Name, s.Image)
+		d, err := m.pullImage(ctx, p.Name, s.Image)
 		if err != nil {
 			return fail("pull", err)
 		}
@@ -622,10 +631,18 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 		}
 	}
 	applied := plan
+	applied.Last = svc.Applied.Last
+	if applied.Last != nil && applied.Last.TakenBack && otherImages(svc.Applied.Units, next) {
+		// A person chose another image than the one that did not come up.
+		last := *applied.Last
+		last.TakenBack = false
+		applied.Last = &last
+	}
 	if err := m.store.SetApplied(ctx, p.Name, applied); err != nil {
 		return fail("record", err)
 	}
 	svc.Applied, svc.Pending, svc.State = applied, nil, Deployed
+	m.keepRunning(ctx, p.Name, next)
 	m.working(p.Name, false)
 	return m.view(ctx, svc), nil
 }
@@ -686,59 +703,31 @@ func sameInputs(old, now UnitFile, was, is Manifest) bool {
 	return true
 }
 
-// pull asks the registry what each image's reference points to now. It is
-// the one verb that moves a tag.
-func (m *Module) pull(ctx context.Context, r Ref) (View, error) {
-	defer m.lock(r.Name)()
-	if err := m.free(ctx, r.Name); err != nil {
-		return View{}, err
+// keepRunning keeps the images units name by a digest: a plan's whose images
+// were not pulled has none. One that can't be is said in the log.
+func (m *Module) keepRunning(ctx context.Context, name string, units []UnitFile) {
+	if len(units) == 0 {
+		return
 	}
-	svc, err := m.applied(ctx, r)
-	if err != nil {
-		return View{}, err
+	if err := m.keep(ctx, name, units); err != nil {
+		m.log.Warn("services: the images a stack keeps are not those it runs", "stack", name, "err", err)
 	}
-	if svc.Pending != nil {
-		// Its units are not all as the record says: an apply finishes it first.
-		return View{}, with(ErrNotApplied, "an apply did not finish")
-	}
-	stopped := map[string]bool{}
-	for _, s := range svc.Stopped {
-		stopped[s] = true
-	}
-	var changed []string
-	units := append([]UnitFile{}, svc.Applied.Units...)
-	for i, u := range units {
-		if u.Kind != KindContainer || (r.Service != "" && r.Service != u.Service) {
-			continue
-		}
-		d, err := m.host.Pull(ctx, svc.Name, u.Image)
-		if err != nil {
-			return View{}, fmt.Errorf("services: pulling for %s: %w", svc.Name, err)
-		}
-		if d == u.Digest {
-			continue
-		}
-		units[i].Body = strings.Replace(u.Body, "@"+u.Digest+"\n", "@"+d+"\n", 1)
-		units[i].Digest = d
-		if !stopped[u.Service] {
-			changed = append(changed, u.Service)
+}
+
+// otherImages reports whether next names another image than was for a service.
+func otherImages(was, next []UnitFile) bool {
+	for _, u := range next {
+		old, ok := Applied{Units: was}.unit(u.Service)
+		if u.Kind == KindContainer && ok && old.Image != u.Image {
+			return true
 		}
 	}
-	svc.Applied.Units = units
-	// The units first, then the record: a failure between the two leaves the
-	// record naming the old digest, and the next apply writes the old units back.
-	if err := m.host.Install(ctx, Unit{Name: svc.Name, Files: unitFiles(units, svc.Stopped)}); err != nil {
-		return View{}, fmt.Errorf("services: writing the units of %s: %w", svc.Name, err)
-	}
-	if err := m.store.SetApplied(ctx, svc.Name, svc.Applied); err != nil {
-		return View{}, err
-	}
-	if len(changed) > 0 {
-		if err := m.host.Restart(ctx, svc.Name, systemdNames(units, changed)); err != nil {
-			return View{}, fmt.Errorf("services: restarting %s: %w", svc.Name, err)
-		}
-	}
-	return m.view(ctx, svc), nil
+	return false
+}
+
+// pull is a deploy by its older name.
+func (m *Module) pull(ctx context.Context, r Ref) (DeployView, error) {
+	return m.deploy(ctx, DeployAsk{Ref: r})
 }
 
 // sealedFindings checks each sealed reference of name's definition: it must

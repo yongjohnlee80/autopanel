@@ -15,6 +15,14 @@
         <source>&amp;Up</source>
         <translation>上へ(&amp;u)</translation>
     </message>
+    <message id="autopanel.button.confirm.forget">
+        <source>&amp;Forget it</source>
+        <translation>破棄(&amp;f)</translation>
+    </message>
+    <message id="autopanel.button.confirm.keepUnits">
+        <source>&amp;Keep as installed</source>
+        <translation>現状のまま保持(&amp;k)</translation>
+    </message>
     <message id="autopanel.button.confirm.no">
         <source>&amp;No</source>
         <translation>いいえ(&amp;n)</translation>
@@ -216,8 +224,12 @@
         <translation>ログ(&amp;o)</translation>
     </message>
     <message id="autopanel.button.stacks.pull">
-        <source>P&amp;ull images</source>
-        <translation>イメージを取得(&amp;u)</translation>
+        <source>P&amp;ull and deploy</source>
+        <translation>取得してデプロイ(&amp;u)</translation>
+    </message>
+    <message id="autopanel.button.stacks.registry">
+        <source>Reg&amp;istry…</source>
+        <translation>レジストリ(&amp;i)…</translation>
     </message>
     <message id="autopanel.button.stacks.remove">
         <source>&amp;Remove…</source>
@@ -628,8 +640,12 @@
         <translation>ジャーナルを読む</translation>
     </message>
     <message id="autopanel.key.stacks.pull">
-        <source>pull its images again</source>
-        <translation>イメージを再取得</translation>
+        <source>pull its images and deploy what moved</source>
+        <translation>イメージを取得し、変わったものをデプロイ</translation>
+    </message>
+    <message id="autopanel.key.stacks.registry">
+        <source>the user and the secret of a private registry</source>
+        <translation>プライベートレジストリのユーザーとシークレット</translation>
     </message>
     <message id="autopanel.key.stacks.remove">
         <source>remove the stack, after asking</source>
@@ -1243,6 +1259,18 @@
         <source>Your passphrase now</source>
         <translation>現在のパスフレーズ</translation>
     </message>
+    <message id="autopanel.label.prompt.registry">
+        <source>The registry, as the image names it:</source>
+        <translation>イメージの名前にあるレジストリ:</translation>
+    </message>
+    <message id="autopanel.label.prompt.registrySecret">
+        <source>The secret of %1 at %2: a token that may only read, when the registry has them:</source>
+        <translation>%2 の %1 のシークレット（あれば読み取り専用のトークン）:</translation>
+    </message>
+    <message id="autopanel.label.prompt.registryUser">
+        <source>The user it is pulled as:</source>
+        <translation>取得に使うユーザー:</translation>
+    </message>
     <message id="autopanel.label.prompt.stackName">
         <source>The stack's name: a lower-case letter, then letters, digits and hyphens.</source>
         <translation>スタック名: 小文字の英字で始め、英字、数字、ハイフンを使います。</translation>
@@ -1254,6 +1282,14 @@
     <message id="autopanel.label.prompt.tokenName">
         <source>A name for the token (what will use it)</source>
         <translation>トークンの名前 (何が使うか)</translation>
+    </message>
+    <message id="autopanel.label.prompt.tokenRole">
+        <source>Role: admin, operator, mail or viewer; or deployer, to deploy one stack and nothing else</source>
+        <translation>ロール: admin、operator、mail、viewer。スタック 1 つのデプロイだけなら deployer</translation>
+    </message>
+    <message id="autopanel.label.prompt.tokenStack">
+        <source>The one stack the token may deploy:</source>
+        <translation>トークンがデプロイできる唯一のスタック:</translation>
     </message>
     <message id="autopanel.label.prompt.totpOff">
         <source>A code from the app, to turn two-factor off</source>
@@ -1367,6 +1403,10 @@
         <source>Definition</source>
         <translation>定義</translation>
     </message>
+    <message id="autopanel.label.stack.deploy">
+        <source>Last deploy</source>
+        <translation>直近のデプロイ</translation>
+    </message>
     <message id="autopanel.label.stack.digest">
         <source>Digest</source>
         <translation>ダイジェスト</translation>
@@ -1394,6 +1434,10 @@
     <message id="autopanel.label.stack.ports">
         <source>Ports</source>
         <translation>ポート</translation>
+    </message>
+    <message id="autopanel.label.stack.registries">
+        <source>Registries</source>
+        <translation>レジストリ</translation>
     </message>
     <message id="autopanel.label.stack.restarts">
         <source>Restarts</source>
@@ -1759,6 +1803,14 @@
         <source>a role is admin, operator, mail, viewer or member</source>
         <translation>ロールは admin、operator、mail、viewer、member のいずれかです</translation>
     </message>
+    <message id="autopanel.notice.account.badTokenRole">
+        <source>a token's role is admin, operator, mail, viewer or deployer</source>
+        <translation>トークンのロールは admin、operator、mail、viewer、deployer のいずれかです</translation>
+    </message>
+    <message id="autopanel.notice.account.badTokenStack">
+        <source>enter the name of a stack</source>
+        <translation>スタックの名前を入力してください</translation>
+    </message>
     <message id="autopanel.notice.account.disabled">
         <source>%1 disabled</source>
         <translation>%1 を無効にしました</translation>
@@ -1990,6 +2042,14 @@
     <message id="autopanel.notice.check.sshPassword">
         <source>Use keys: set PasswordAuthentication no in sshd's configuration and reload sshd.</source>
         <translation>鍵を使ってください。sshd の設定で PasswordAuthentication no にして sshd を再読み込みします。</translation>
+    </message>
+    <message id="autopanel.notice.check.stackDeployFailed">
+        <source>Services → Stacks shows why. Correct the image and deploy again: this goes when a deploy stays.</source>
+        <translation>理由は サービス → スタック に表示されます。イメージを直してもう一度デプロイしてください。デプロイが定着すると消えます。</translation>
+    </message>
+    <message id="autopanel.notice.check.stackDeployNotPutBack">
+        <source>The stack takes no other change until this is ended. In Services → Stacks, Pull and deploy asks how: the way back again, or keep what is installed.</source>
+        <translation>終えるまで、スタックは他の変更を受け付けません。サービス → スタック の「取得してデプロイ」で、もう一度戻すか、現状のまま保持するかを選べます。</translation>
     </message>
     <message id="autopanel.notice.check.stackPortBlocked">
         <source>Apply the stack again with its ports ticked, or allow them in System → Firewall.</source>
@@ -2343,6 +2403,46 @@
         <source>%1 is applied</source>
         <translation>%1 を適用しました</translation>
     </message>
+    <message id="autopanel.notice.stacks.badRegistry">
+        <source>a registry is a host, with its port when it has one, such as ghcr.io</source>
+        <translation>レジストリはホスト名です。必要ならポートを付けます。例: ghcr.io</translation>
+    </message>
+    <message id="autopanel.notice.stacks.badRegistrySecret">
+        <source>enter the secret, 8192 characters at most</source>
+        <translation>シークレットを入力してください（8192 文字まで）</translation>
+    </message>
+    <message id="autopanel.notice.stacks.badRegistryUser">
+        <source>enter the user's name; it has no colon</source>
+        <translation>ユーザー名を入力してください。コロンは使えません</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployBack">
+        <source>%1 was taken back, and the images before run again: %2</source>
+        <translation>%1 を元に戻し、前のイメージが再び動いています: %2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployFailed">
+        <source>%1 is as it was, and was not deployed: %2</source>
+        <translation>%1 はそのままで、デプロイされませんでした: %2</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployKept">
+        <source>%1: the units installed before the deploy are kept</source>
+        <translation>%1: デプロイ前のユニットを保持しました</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployNotBack">
+        <source>%1 was not put back: %2. Pull and deploy ends it</source>
+        <translation>%1 を元に戻せませんでした: %2。「取得してデプロイ」で終えられます</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployStayed">
+        <source>%1 is deployed: the new images run</source>
+        <translation>%1 をデプロイしました: 新しいイメージが動いています</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deployUnchanged">
+        <source>%1 is as it was: no image changed</source>
+        <translation>%1 はそのままです: 変わったイメージはありません</translation>
+    </message>
+    <message id="autopanel.notice.stacks.deploying">
+        <source>deploying %1: its images are pulled, and what changed is brought up and watched</source>
+        <translation>%1 をデプロイ中: イメージを取得し、変わったものを起動して見守ります</translation>
+    </message>
     <message id="autopanel.notice.stacks.legacy">
         <source>%1 was deployed from a template by an older AutoPanel. Remove it, then add it again as a stack.</source>
         <translation>%1 は以前の AutoPanel がテンプレートからデプロイしました。削除してから、スタックとして追加し直してください。</translation>
@@ -2359,13 +2459,17 @@
         <source>%1 is prepared and not started. Put its data in place, then apply it to start it.</source>
         <translation>%1 を準備しました(未開始)。データを配置してから、適用して開始してください。</translation>
     </message>
-    <message id="autopanel.notice.stacks.pullDone">
-        <source>the images of %1 are pulled; a container whose image changed was restarted</source>
-        <translation>%1 のイメージを取得しました。イメージが変わったコンテナは再起動されました</translation>
-    </message>
     <message id="autopanel.notice.stacks.purgeDone">
         <source>%1 removed, with its directory</source>
         <translation>%1 をディレクトリごと削除しました</translation>
+    </message>
+    <message id="autopanel.notice.stacks.registryGone">
+        <source>the credential for %1 is forgotten</source>
+        <translation>%1 の認証情報を破棄しました</translation>
+    </message>
+    <message id="autopanel.notice.stacks.registrySet">
+        <source>the credential for %1 is kept, sealed, for %2</source>
+        <translation>%1 の認証情報を %2 用に封印して保存しました</translation>
     </message>
     <message id="autopanel.notice.stacks.reimported">
         <source>%1: its source is read again. Nothing is copied yet. Review it to apply it.</source>
@@ -2503,9 +2607,21 @@
         <source>Remove route %1?</source>
         <translation>ルート %1 を削除しますか?</translation>
     </message>
+    <message id="autopanel.question.stacks.registry">
+        <source>%1 has a credential for %2. Yes sets another in its place. Forget it takes it away: images there are then pulled as nobody.</source>
+        <translation>%1 には %2 の認証情報があります。「はい」は別のものに置き換えます。「破棄」は取り除き、以後イメージは匿名で取得されます。</translation>
+    </message>
     <message id="autopanel.question.stacks.remove">
         <source>Remove %1? Its containers stop, and its units and its user %2 are deleted. Remove keeps its directory, with its data, owned by root; Remove with its directory deletes that too. The folder it was imported from is not touched.</source>
         <translation>%1 を削除しますか? コンテナは停止し、ユニットとユーザー %2 は削除されます。「削除」ではデータを含むディレクトリが root 所有で残り、「ディレクトリごと削除」ではそれも削除されます。インポート元のフォルダーには触れません。</translation>
+    </message>
+    <message id="autopanel.question.stacks.removeTokens">
+        <source>API tokens that deploy only this stack, and go with it: %1.</source>
+        <translation>このスタックだけをデプロイする API トークンも削除されます: %1 件。</translation>
+    </message>
+    <message id="autopanel.question.stacks.resolveDeploy">
+        <source>The last deploy of %1 was not put back: %2. Yes tries the way back to the images before it again. Keep as installed records the units on the host as they are now.</source>
+        <translation>%1 の直近のデプロイは元に戻せませんでした: %2。「はい」は前のイメージに戻すことをもう一度試みます。「現状のまま保持」はホスト上のユニットを今のまま記録します。</translation>
     </message>
     <message id="autopanel.question.stacks.stopService">
         <source>Stop %2 of %1, and every service that depends on it? They stay stopped across a boot, until they are started.</source>
@@ -2764,8 +2880,12 @@
         <translation>選択したコンテナ、またはスタックのジャーナルを読む</translation>
     </message>
     <message id="autopanel.tip.stacks.pull">
-        <source>Pull the images again</source>
-        <translation>イメージを再取得</translation>
+        <source>Pull the images again and bring up what changed; what does not come up is taken back</source>
+        <translation>イメージを再取得し、変わったものを起動します。起動しなければ前のイメージに戻します</translation>
+    </message>
+    <message id="autopanel.tip.stacks.registry">
+        <source>Set or forget the user and the secret its images are pulled from a private registry with</source>
+        <translation>プライベートレジストリからイメージを取得するユーザーとシークレットを設定または破棄</translation>
     </message>
     <message id="autopanel.tip.stacks.remove">
         <source>Remove the selected stack</source>
@@ -2906,6 +3026,10 @@
     <message id="autopanel.title.confirm.removeTunnel">
         <source>Remove agent</source>
         <translation>エージェントを削除</translation>
+    </message>
+    <message id="autopanel.title.confirm.resolveDeploy">
+        <source>End the last deploy</source>
+        <translation>直近のデプロイを終える</translation>
     </message>
     <message id="autopanel.title.confirm.stop">
         <source>Stop</source>
@@ -3207,6 +3331,10 @@
         <source>Change your passphrase</source>
         <translation>パスフレーズの変更</translation>
     </message>
+    <message id="autopanel.title.prompt.registry">
+        <source>Private registry</source>
+        <translation>プライベートレジストリ</translation>
+    </message>
     <message id="autopanel.title.prompt.tokenDays">
         <source>Token lifetime</source>
         <translation>トークンの有効期間</translation>
@@ -3214,6 +3342,10 @@
     <message id="autopanel.title.prompt.tokenName">
         <source>New API token</source>
         <translation>新しい API トークン</translation>
+    </message>
+    <message id="autopanel.title.prompt.tokenStack">
+        <source>Stack</source>
+        <translation>スタック</translation>
     </message>
     <message id="autopanel.title.prompt.totpOff">
         <source>Turn off two-factor</source>
@@ -3282,6 +3414,10 @@
     <message id="autopanel.value.about.what">
         <source>A lightweight control plane for self-hosted web services.</source>
         <translation>セルフホストの Web サービスのための軽量なコントロールプレーンです。</translation>
+    </message>
+    <message id="autopanel.value.account.deploys">
+        <source>deployer: only the deploys of %1</source>
+        <translation>deployer: %1 のデプロイのみ</translation>
     </message>
     <message id="autopanel.value.account.disabled">
         <source>disabled</source>
@@ -3474,6 +3610,14 @@
     <message id="autopanel.value.check.sshPassword">
         <source>SSH takes passwords</source>
         <translation>SSH がパスワードを受け付けます</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployFailed">
+        <source>A stack's new image did not come up, and the one before runs again: %1</source>
+        <translation>スタックの新しいイメージが起動せず、前のイメージが再び動いています: %1</translation>
+    </message>
+    <message id="autopanel.value.check.stackDeployNotPutBack">
+        <source>Neither a stack's new image came up nor the one before: %1</source>
+        <translation>スタックの新しいイメージも前のイメージも起動しませんでした: %1</translation>
     </message>
     <message id="autopanel.value.check.stackPortBlocked">
         <source>The firewall blocks ports a stack opened: %1</source>
@@ -3751,6 +3895,34 @@
         <source>%1 · changed since it was applied</source>
         <translation>%1 · 適用後に変更あり</translation>
     </message>
+    <message id="autopanel.value.stacks.deployBack">
+        <source>taken back</source>
+        <translation>差し戻し</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployFailed">
+        <source>not deployed</source>
+        <translation>未デプロイ</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployKept">
+        <source>kept</source>
+        <translation>保持</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployNotBack">
+        <source>not put back</source>
+        <translation>戻せず</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployRunning">
+        <source>deploying</source>
+        <translation>デプロイ中</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployStayed">
+        <source>stayed</source>
+        <translation>継続</translation>
+    </message>
+    <message id="autopanel.value.stacks.deployUnchanged">
+        <source>unchanged</source>
+        <translation>変更なし</translation>
+    </message>
     <message id="autopanel.value.stacks.deployed">
         <source>deployed</source>
         <translation>デプロイ済み</translation>
@@ -3959,6 +4131,10 @@
         <source>The mail server's update is not at its end, and mail is stopped</source>
         <translation>メールサーバーの更新が完了しておらず、メールは停止しています</translation>
     </message>
+    <message id="autopanel.value.check.memoryKilled">
+        <source>Ended by the system for using too much memory in the last day: %1</source>
+        <translation>過去 24 時間にメモリ不足でシステムに終了されました: %1</translation>
+    </message>
     <message id="autopanel.notice.check.mailRecoveryActive">
         <source>A repair stopped half way and left it. Mail › Server › Repair access takes it away first.</source>
         <translation>修復が途中で止まり、これが残りました。メール › サーバー › アクセスを修復 で最初に取り除きます。</translation>
@@ -3970,6 +4146,10 @@
     <message id="autopanel.notice.check.mailUpdateStuck">
         <source>AutoPanel tries again every 20 seconds. The detail says what stops it; mail's data is whole, in the folder it is used from or in the one beside it.</source>
         <translation>AutoPanel は 20 秒ごとに再試行します。原因は詳細に表示されます。メールのデータは、使用中のフォルダーかその隣のフォルダーに完全な形で残っています。</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryKilled">
+        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, take in less mail at once.</source>
+        <translation>自動で再起動しますが、処理中の内容は失われます。何度も起きる場合、サービスはほとんど停止しています。ご自身のスタックなら mem_limit を上げるか、サーバーのメモリを増やしてください。メールサーバーの上限は AutoPanel が決めています。メールサーバーの場合は、一度に取り込むメールを減らしてください。</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
@@ -4590,6 +4770,18 @@
     <message id="autopanel.menu.view.news">
         <source>Ne&amp;wsletter</source>
         <translation>ニュースレター(&amp;W)</translation>
+    </message>
+    <message id="autopanel.note.news.failed">
+        <source>The news could not be read.</source>
+        <translation>ニュースを読み取れませんでした。</translation>
+    </message>
+    <message id="autopanel.note.news.held">
+        <source>From the newest release's notice.</source>
+        <translation>最新リリースのお知らせより。</translation>
+    </message>
+    <message id="autopanel.note.news.none">
+        <source>The newest release's notice has no news.</source>
+        <translation>最新リリースのお知らせにニュースはありません。</translation>
     </message>
     <message id="autopanel.note.news.samples">
         <source>Samples: no news is read yet.</source>

@@ -571,7 +571,7 @@ func (h *machine) DeleteUnits(_ context.Context, name string, paths []string) er
 
 func (h *machine) HasImage(context.Context, string, string) (bool, error) { return true, nil }
 
-func (h *machine) Pull(_ context.Context, _ string, ref string) (string, error) {
+func (h *machine) Pull(_ context.Context, _ string, ref string, _ *services.Credential) (string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.pulled = append(h.pulled, ref)

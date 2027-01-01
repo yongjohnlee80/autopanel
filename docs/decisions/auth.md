@@ -17,6 +17,7 @@ whether its answer is **sensitive**.
 | gate (routes, domains) | all | all | read | read | none |
 | certs | all | read | none | read | none |
 | services (stacks) | all | all | none | read | none |
+| services.deploy (the deploy of a stack, and how it ended) | all | all | none | none | none |
 | mail (domains, accounts, records) | all | all | all | read | none |
 | mail.admin (setting mail up, repairing it, saying whose a mailbox is) | all | all | none | none | none |
 | auth (users, tokens) | all | own account | own account | own account | own account |
@@ -41,6 +42,18 @@ reaches no mailbox or drive yet, and one of a demoted owner's falls to a member'
 nothing. A member's own mailbox and drive come with the browser applications, and are checked by
 owner, not by area. Composed permissions were set
 aside until a job fits none of these.
+
+**A sixth role is a token's and no user's: `deployer`.** Such a token names one stack. It may call
+`services.deploy` and `services.deploy.get` for that stack and no other verb, those every signed-in
+caller has among them.
+- **The limit is decided before the table of roles,** after what ends a token and after a disabled
+  owner. When its owner's role could no longer make it, the token is refused whole: it does not
+  become a reader, as a demoted owner's other tokens do.
+- **Which stack is checked where the name is resolved,** on the row the verb then acts on, with the
+  caller read again from the store (`OnStack`). Another stack, a name no stack has and a caller that
+  cannot be read are one answer, `auth.forbidden`.
+- **The token holds the stack's own id, not its name,** and goes with the stack in the same
+  statement. Another stack added later under the name is not it.
 
 **How it is checked:** the control socket asks the auth module on every call. The session holds
 only who logged in (`user:7`, `token:12`), never a role: the role, whether the user is disabled,
