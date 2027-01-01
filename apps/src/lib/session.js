@@ -119,10 +119,16 @@ export class Session {
   }
 
   /** One call of a verb. A session that has ended is told of once, and thrown. */
-  async call(verb, param = {}) {
+  call(verb, param = {}) {
+    return this.post(`/v1/call/${verb}`, param);
+  }
+
+  /** The same for a path of this host's API that is not a verb's. */
+  async post(path, param = {}) {
+    if (!path.startsWith('/v1/')) throw new TypeError('post: a path of the API');
     const token = this.#csrf;
     try {
-      return await this.#ask('POST', `/v1/call/${verb}`, param);
+      return await this.#ask('POST', path, param);
     } catch (e) {
       this.#over(e, token);
       throw e;
@@ -131,8 +137,9 @@ export class Session {
 
   /** Sends body (a File) to a path of this host's API, telling onProgress(sent,
    *  total) as it goes. done is its answer, or throws CallError; stop() ends it,
-   *  and done throws "app.stopped". The token goes with it and is not shown. */
-  put(path, body, onProgress = () => {}) {
+   *  and done throws "app.stopped". The token goes with it and is not shown.
+   *  method is the path's own. */
+  put(path, body, onProgress = () => {}, method = 'PUT') {
     if (!path.startsWith('/v1/')) throw new TypeError('put: a path of the API');
     const token = this.#csrf;
     const r = this.#newRequest();
@@ -157,7 +164,7 @@ export class Session {
         reject(e);
       };
     });
-    r.open('PUT', path);
+    r.open(method, path);
     r.setRequestHeader('X-AP-CSRF', token);
     r.setRequestHeader('Content-Type', 'application/octet-stream');
     r.send(body);

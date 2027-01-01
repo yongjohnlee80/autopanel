@@ -22,6 +22,7 @@ export default {
   signed_in: '你已登录',
   none_yet: '这里还没有可用的应用。',
   drive: '云盘',
+  applications: '应用',
   mail: '邮件',
   'error.auth.bad_login': '名称、口令或验证码不正确,或者距离上次尝试太近。请稍等片刻再试。',
   'error.app.not_allowed': '此地址不能使用本页面。',

@@ -22,6 +22,7 @@ export default {
   signed_in: 'Você entrou',
   none_yet: 'Ainda não há nenhum aplicativo aqui.',
   drive: 'Arquivos',
+  applications: 'Aplicativos',
   mail: 'E-mail',
   'error.auth.bad_login': 'O nome, a frase secreta ou o código não está certo, ou a última tentativa foi há muito pouco tempo. Espere um pouco e tente de novo.',
   'error.app.not_allowed': 'Este endereço não pode usar esta página.',

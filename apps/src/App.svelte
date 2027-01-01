@@ -7,6 +7,7 @@
   import NewPassphrase from './NewPassphrase.svelte';
   import Home from './Home.svelte';
   import Drive from './drive/Drive.svelte';
+  import Mail from './mail/Mail.svelte';
 
   const session = new Session();
   const router = new Router();
@@ -22,9 +23,12 @@
   let left = null; // what had the focus when the session ended
 
   router.onChange(async (p) => {
+    const before = document.activeElement;
     path = p;
     await tick();
-    toHeading();
+    // A page that puts a person somewhere itself, as in a form's first field, knows better.
+    const now = document.activeElement;
+    if (now === before || now === document.body) toHeading();
   });
 
   // The application an address belongs to, when this person has it; the first
@@ -122,6 +126,7 @@
           <NewPassphrase {session} {speech} {user} done={() => (user = { ...user, must_change: false })} {signOut} />
         {:else}
           <Home {user} {speech} {router} {path} {signOut} {app} />
+          {#if app === 'mail'}<Mail {session} {speech} {router} {path} />{/if}
           {#if app === 'drive'}<Drive {session} {speech} {router} {path} />{/if}
         {/if}
       </div>

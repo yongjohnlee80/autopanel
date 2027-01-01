@@ -22,6 +22,7 @@ export default {
   signed_in: '로그인되었습니다',
   none_yet: '아직 사용할 수 있는 앱이 없습니다.',
   drive: '드라이브',
+  applications: '애플리케이션',
   mail: '메일',
   'error.auth.bad_login': '이름, 암호 문구 또는 코드가 올바르지 않거나, 방금 전에 시도했습니다. 잠시 기다린 뒤 다시 시도하세요.',
   'error.app.not_allowed': '이 주소에서는 이 페이지를 사용할 수 없습니다.',

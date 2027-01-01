@@ -22,6 +22,7 @@ export default {
   signed_in: 'You are signed in',
   none_yet: 'There is no application here yet.',
   drive: 'Drive',
+  applications: 'Applications',
   mail: 'Mail',
   'error.auth.bad_login': 'That name, passphrase or code is not right, or the last try was too recent. Wait a little, then try again.',
   'error.app.not_allowed': 'This address may not use this page.',

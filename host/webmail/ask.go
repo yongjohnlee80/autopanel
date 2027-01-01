@@ -49,6 +49,7 @@ type Answer = coremail.BoxAnswer
 const (
 	Unauthorised = "unauthorised" // no live session
 	Forbidden    = "forbidden"    // not this host's own page
+	CrossOrigin  = "cross-origin" // not with this session's token, or not from this host's own page
 	MustChange   = "must-change"  // a passphrase to change first
 	Busy         = "busy"         // too many questions at once
 )

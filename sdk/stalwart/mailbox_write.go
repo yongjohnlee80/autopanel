@@ -37,6 +37,10 @@ func (c changed) refused(method string) error {
 				return provider.ErrNoMessage
 			case "blobNotFound":
 				return provider.ErrGone
+			case "overQuota":
+				return provider.ErrFull
+			case "forbiddenFrom", "forbiddenMailFrom", "forbiddenToSend":
+				return fmt.Errorf("%w: %s", provider.ErrMayNotSend, e.Type)
 			}
 			e.Method = method
 			return refused(e)
@@ -384,6 +388,16 @@ func (m *mailbox) Delete(ctx context.Context, ids []string) error {
 	if len(args) == 0 {
 		return nil
 	}
-	_, err = m.set(ctx, "Email/set", args)
-	return err
+	var a changed
+	if err := m.call(ctx, "Email/set", args, &a); err != nil {
+		return err
+	}
+	for _, es := range []map[string]*SetError{a.NotUpdated, a.NotDestroyed} {
+		for id, e := range es { // gone since it was read: as was asked too
+			if e.Type == "notFound" {
+				delete(es, id)
+			}
+		}
+	}
+	return a.refused("Email/set")
 }

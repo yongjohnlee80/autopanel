@@ -218,7 +218,7 @@ func TestWhatTheCoreRefusesIsRefused(t *testing.T) {
 		code int
 		name string
 	}{
-		Unauthorised: {401, "app.unauthorized"}, Forbidden: {403, "app.forbidden"}, MustChange: {403, "app.must_change"}, Busy: {503, "mail.busy"},
+		Unauthorised: {401, "app.unauthorized"}, Forbidden: {403, "app.forbidden"}, CrossOrigin: {403, "app.cross_origin"}, MustChange: {403, "app.must_change"}, Busy: {503, "mail.busy"},
 		coremail.WayNoMailbox: {404, "mail.no_mailbox"}, coremail.WayBroken: {404, "mail.broken"}, coremail.WayDisabled: {403, "mail.disabled"},
 		coremail.WayUnavailable: {503, "mail.unavailable"}, "": {503, "mail.unavailable"}, "a new one": {503, "mail.unavailable"},
 	} {

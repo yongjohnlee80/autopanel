@@ -151,7 +151,7 @@ func (s *Server) send(ctx context.Context, box provider.Mailbox, body []byte) (a
 
 // refusedToSend reports an error that says nothing was sent.
 func refusedToSend(err error) bool {
-	for _, e := range []error{provider.ErrNoMessage, provider.ErrNotADraft, provider.ErrNotOwnDraft, provider.ErrNoRecipient, provider.ErrTooMany, provider.ErrTooBig, provider.ErrUnauthorized} {
+	for _, e := range []error{provider.ErrNoMessage, provider.ErrNotADraft, provider.ErrNotOwnDraft, provider.ErrNoRecipient, provider.ErrTooMany, provider.ErrTooBig, provider.ErrFull, provider.ErrMayNotSend, provider.ErrUnauthorized} {
 		if errors.Is(err, e) {
 			return true
 		}

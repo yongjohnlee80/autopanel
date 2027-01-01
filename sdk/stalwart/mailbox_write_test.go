@@ -627,3 +627,27 @@ func TestWhatTheServerAnswersToAWrite(t *testing.T) {
 		t.Error("the message is marked, and every call failed")
 	}
 }
+
+// TestAFullMailboxAndOneThatMayNotSendAreSaidAsSuch, and a message that goes
+// while it is being deleted is deleted.
+func TestAFullMailboxAndOneThatMayNotSendAreSaidAsSuch(t *testing.T) {
+	for kind, want := range map[string]error{"overQuota": provider.ErrFull, "forbiddenFrom": provider.ErrMayNotSend, "forbiddenMailFrom": provider.ErrMayNotSend, "forbiddenToSend": provider.ErrMayNotSend, "blobNotFound": provider.ErrGone} {
+		c := changed{NotCreated: map[string]*SetError{"d": {Type: kind}}}
+		if err := c.refused("Email/set"); !errors.Is(err, want) {
+			t.Errorf("%s: %v", kind, err)
+		}
+	}
+	m, _ := fakeMailbox(t, func(method string, args map[string]any) any {
+		switch method {
+		case "Mailbox/get":
+			return map[string]any{"list": []any{map[string]any{"id": "t", "name": "Trash", "role": "trash"}}}
+		case "Email/get":
+			return map[string]any{"list": []any{map[string]any{"id": "a", "mailboxIds": map[string]bool{"in": true}}, map[string]any{"id": "b", "mailboxIds": map[string]bool{"t": true}}}}
+		}
+		gone := map[string]any{"type": "notFound"}
+		return map[string]any{"notUpdated": map[string]any{"a": gone}, "notDestroyed": map[string]any{"b": gone}}
+	})
+	if err := m.Delete(context.Background(), []string{"a", "b"}); err != nil {
+		t.Errorf("gone between the look and the change: %v", err)
+	}
+}

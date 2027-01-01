@@ -176,6 +176,11 @@ var (
 	// ErrNotOwnDraft is a draft that says it is from someone else, or asks for
 	// answers to go elsewhere: another program wrote it.
 	ErrNotOwnDraft = errors.New("the draft is not from this mailbox's own address")
+	// ErrFull is a mailbox that holds as much as it may.
+	ErrFull = errors.New("the mailbox is full")
+	// ErrMayNotSend is a message the server does not let the mailbox send. It
+	// was not sent.
+	ErrMayNotSend = errors.New("the mailbox may not send")
 	// ErrGone is a file to attach that the server no longer keeps.
 	ErrGone = errors.New("a file to attach is not kept any more")
 	// ErrNoRecipient is a draft to be sent to nobody.

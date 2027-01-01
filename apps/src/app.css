@@ -71,3 +71,65 @@ label select { width: 100%; }
 .begin button { min-height: 2.25rem; padding: .25rem .7rem; font-weight: 400; }
 [aria-pressed="true"] { font-weight: 600; border-color: var(--act); }
 dialog ol:not(.way) { margin: .75rem 0 1rem; padding-inline-start: 1.4rem; }
+
+/* Between the applications, for who has more than one. */
+header nav { display: flex; flex-wrap: wrap; gap: .25rem 1rem; }
+header nav a { padding: .35rem 0; text-decoration: none; }
+header nav a[aria-current] { font-weight: 600; color: var(--ink); border-bottom: 3px solid var(--act); }
+
+/* Mail: the folders, the list, and beside it what is open. Each scrolls by itself on a wide screen. */
+.mail { display: grid; grid-template-columns: 12rem minmax(16rem, 23rem) minmax(0, 1fr); height: calc(100dvh - 4.1rem); }
+.mail > * { min-width: 0; overflow-y: auto; }
+.mail ul { margin: 0; padding: 0; list-style: none; }
+.folds { padding: 1rem .75rem; }
+.folds > button { width: 100%; margin-bottom: .75rem; }
+.folds .which { display: none; }
+.folds a { display: flex; justify-content: space-between; gap: .5rem; padding: .45rem .7rem; color: var(--ink); text-decoration: none; border: 1px solid transparent; border-radius: .4rem; overflow-wrap: anywhere; }
+.folds a[aria-current] { font-weight: 600; background: var(--paper); border-color: var(--line); }
+.list, .read { background: var(--paper); border-inline-start: 1px solid var(--line); }
+.list form { display: flex; gap: .5rem; padding: .6rem .75rem; border-bottom: 1px solid var(--line); }
+.list form input { min-width: 0; }
+.of { margin: 0; padding: .6rem .9rem; font-size: 1rem; line-height: 1.25; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
+.list > p { padding: 0 .9rem; }
+.m { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 .75rem; padding: .6rem .9rem; color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line); border-inline-start: 3px solid transparent; }
+.m[aria-current] { background: var(--ground); border-inline-start-color: var(--act); }
+.m .whom, .m .subject, .m .preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m .subject, .m .preview { grid-column: 1 / -1; }
+.m.new .whom, .m.new .subject { font-weight: 700; }
+.m:focus-visible { outline-offset: -3px; }
+.empty { padding: 2rem 1rem; text-align: center; color: var(--soft); }
+.note { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .5rem 1rem; background: var(--paper); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.note button, .read .acts button, .read .acts select { min-height: 2.25rem; padding: .25rem .7rem; }
+.read .acts .quiet, .read .acts select { font-weight: 400; }
+.read { padding: 1.1rem 1.25rem; }
+.read h1 { margin-bottom: .6rem; overflow-wrap: anywhere; }
+.read h2 { margin-top: 1.5rem; }
+.read .acts { justify-content: flex-start; margin: 0 0 1rem; }
+.read .back { display: none; margin: 0 0 .75rem; }
+.from { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .1rem .75rem; margin: 0 0 1rem; font-size: .925rem; }
+.from dt { color: var(--soft); }
+.from dd { margin: 0; overflow-wrap: anywhere; }
+.text { margin: 0 0 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.quoted { padding-inline-start: .8rem; color: var(--soft); border-inline-start: 3px solid var(--line); }
+/* A sender's own layout is made for a white page. */
+iframe { display: block; width: 100%; height: 70vh; background: #fff; border: 1px solid var(--line); border-radius: .4rem; color-scheme: light; }
+.files li { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; padding: .35rem 0; overflow-wrap: anywhere; }
+.files button { min-height: 2rem; padding: .1rem .6rem; font-weight: 400; }
+.files progress { width: 8rem; accent-color: var(--act); }
+.write { gap: .7rem; }
+.write label { grid-template-columns: 5.5rem minmax(0, 1fr); align-items: center; gap: .5rem; overflow-wrap: anywhere; }
+.write label input { min-height: 2.5rem; font-weight: 400; }
+textarea { width: 100%; min-height: 16rem; padding: .7rem; font: inherit; color: inherit; background: var(--ground); border: 1px solid var(--line); border-radius: .4rem; resize: vertical; }
+textarea:focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
+@media (max-width: 56rem) {
+  .mail { display: block; height: auto; }
+  .mail > * { overflow: visible; }
+  .folds { display: grid; grid-template-columns: 1fr 1fr; gap: 0 .5rem; padding: .6rem .75rem; }
+  .folds > button { margin: 0; }
+  .folds .which { display: block; }
+  .folds ul { display: none; grid-column: 1 / -1; padding-top: .5rem; }
+  .folds.all ul { display: block; }
+  .list, .read { border-inline-start: 0; border-top: 1px solid var(--line); }
+  .mail:not(.reading) .read, .mail.reading .list, .mail.reading .folds { display: none; }
+  .read .back { display: block; }
+}

@@ -22,6 +22,7 @@ export default {
   signed_in: 'サインインしました',
   none_yet: '使えるアプリはまだありません。',
   drive: 'ドライブ',
+  applications: 'アプリケーション',
   mail: 'メール',
   'error.auth.bad_login': '名前、パスフレーズ、コードのいずれかが正しくないか、前回の試行から間もないようです。少し待ってから、もう一度お試しください。',
   'error.app.not_allowed': 'このアドレスからは、このページを利用できません。',

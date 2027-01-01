@@ -170,3 +170,18 @@ func TestAnUploadIsATransfer(t *testing.T) {
 		t.Errorf("no place: %d %s", resp.StatusCode, body)
 	}
 }
+
+// TestWhyNothingWasKeptOrSent: a full mailbox and one that may not send are
+// errors of their own, and a send that was refused is not counted.
+func TestWhyNothingWasKeptOrSent(t *testing.T) {
+	b := newBench(t, DefaultLimits())
+	for err, want := range map[error][2]any{provider.ErrFull: {507, "mail.full"}, provider.ErrMayNotSend: {403, "mail.may_not_send"}} {
+		b.box.err = err
+		if resp, body := b.do("POST", "send", "ana", `{"id":"d1"}`); resp.StatusCode != want[0] || errorName(body) != want[1] {
+			t.Errorf("%v: %d %s", err, resp.StatusCode, body)
+		}
+	}
+	if n := len(b.srv.sent["ana@example.net"]); n != 0 {
+		t.Errorf("%d were counted as sent", n)
+	}
+}
