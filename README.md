@@ -41,7 +41,16 @@ A first install asks three things on the terminal:
 The installer downloads the latest release for the machine and checks its SHA-256. When there is
 no release to download, it builds from source on the server, which needs git and Go 1.26 or later.
 It then creates the `autopanel` system user, installs the binary and two systemd units, and starts
-them. Running it again upgrades the binary and keeps the configuration, the store and the keys.
+them. Running it again upgrades AutoPanel and keeps the configuration, the store and the keys.
+
+**An upgrade is tried before it is used.** The installer stops AutoPanel, keeps what is installed and
+the store, and starts the new version alone to see that it answers. If it does not, everything is put
+back and the version before runs again. If the installer is cut off (the power, say), AutoPanel stays
+stopped until you run it again, and that run finishes the upgrade or puts it back. Your sites are down
+for these seconds, and mail from outside waits; stacks keep running. After an installer that was cut
+off, both stay that way until you run it again. A PostgreSQL store needs `pg_dump`, `pg_restore` and
+`psql` on the host (the package `postgresql-client`), of the server's version or later; the installer
+checks that before it changes anything.
 
 **Upgrading from v0.1.4 or earlier** moves the one `autopanel` service to the two described in
 [How it runs](#how-it-runs). The sites are down for the few seconds between the old service
@@ -61,6 +70,7 @@ sudo sh install.sh --email admin@example.com --ca production --passphrase-file /
 | --- | --- |
 | `--email <address>` | the Let's Encrypt contact, instead of being asked |
 | `--passphrase-file <path>` | read the master passphrase from a 0600 file |
+| `--without-store-checkpoint` | upgrade though a PostgreSQL store cannot be kept; an upgrade that then fails may leave AutoPanel stopped |
 | `--version <tag>` | install that release (for example `v0.1.0`) instead of the latest |
 | `--source` | build from source on the server instead of downloading |
 | `--binary <path>` | install a binary you built yourself |
@@ -1122,7 +1132,7 @@ A deployed service is stopped by `--apply`, and its user and directory are delet
 | Firewall | the server's own firewall through `ufw`: its rules and who made each, every open port's verdict, a guard against locking yourself out of SSH, an enable that undoes itself unless a new login confirms it, ports opened for mail and for stacks and closed with them |
 | Monitoring | metrics, the audit log, login attempts, open ports and who holds them, and host checks: the server's posture as findings |
 | Panel | a terminal UI over SSH: menus, movable panels, a dashboard, shells in tabs, themes, six languages |
-| Install | one line, from a release with its checksum verified; upgrade and uninstall scripts |
+| Install | one line, from a release with its checksum verified; an upgrade that does not start is put back; an uninstall script |
 
 **In progress:**
 

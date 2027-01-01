@@ -10,7 +10,7 @@ import (
 )
 
 // TestTheInstallerSwapsTheApplicationsFilesInOneStep runs install.sh's own
-// place_apps, stopped at each command in turn: the applications' directory is
+// place_apps and tidy_apps, stopped at each command in turn: the applications' directory is
 // always a whole release's, the old one's or the new one's, and the next run
 // puts the new one in and leaves nothing else beside it.
 func TestTheInstallerSwapsTheApplicationsFilesInOneStep(t *testing.T) {
@@ -18,18 +18,14 @@ func TestTheInstallerSwapsTheApplicationsFilesInOneStep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, rest, found := strings.Cut(string(script), "\nplace_apps() {\n")
-	body, _, ended := strings.Cut(rest, "\n}\n")
-	if !found || !ended {
-		t.Fatal("install.sh has no place_apps")
-	}
+	functions := shellFunction(t, string(script), "place_apps") + shellFunction(t, string(script), "tidy_apps")
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("no bash to stop the script with")
 	}
 	// The commands are counted by a trap before each one; the script is killed
 	// before number STOP, as a power cut would.
-	program := "set -eu\nchown() { :; }\nn=0\nset -T\ntrap 'n=$((n+1)); [ \"$n\" != \"$STOP\" ] || kill -KILL $$' DEBUG\nplace_apps() {\n" + body + "\n}\nplace_apps\n"
+	program := "set -eu\nchown() { :; }\nn=0\nset -T\ntrap 'n=$((n+1)); [ \"$n\" != \"$STOP\" ] || kill -KILL $$' DEBUG\n" + functions + "place_apps\ntidy_apps\n"
 
 	dir := t.TempDir()
 	share, files := filepath.Join(dir, "share"), filepath.Join(dir, "files")
@@ -109,4 +105,15 @@ func TestTheInstallerSwapsTheApplicationsFilesInOneStep(t *testing.T) {
 	if stops < 8 || !swapped {
 		t.Errorf("stopped at %d places, the new files served after one: %v", stops, swapped)
 	}
+}
+
+// shellFunction is a function of the script, as it is written there.
+func shellFunction(t *testing.T, script, name string) string {
+	t.Helper()
+	_, rest, found := strings.Cut(script, "\n"+name+"() {\n")
+	body, _, ended := strings.Cut(rest, "\n}\n")
+	if !found || !ended {
+		t.Fatalf("the script has no %s", name)
+	}
+	return name + "() {\n" + body + "\n}\n"
 }

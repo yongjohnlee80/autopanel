@@ -227,7 +227,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	if err := os.MkdirAll(cfg.StateDir, 0o700); err != nil {
 		return err
 	}
-	st, err := store.Open(ctx, store.Config{Engine: cfg.Engine, Path: filepath.Join(cfg.StateDir, "autopanel.db"), DSN: cfg.DSN})
+	st, err := store.Open(ctx, storeConfig(cfg))
 	if err != nil {
 		return err
 	}
@@ -238,10 +238,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	if hostcontrol.InUse(cfg.Socket) {
 		return fmt.Errorf("an AutoPanel is already running on %s", cfg.Socket)
 	}
-	holder, _ := os.Hostname()
-	if holder == "" {
-		holder = "autopanel"
-	}
+	holder := leaseHolder()
 	if err := st.Lease(ctx, holder); err != nil {
 		return err
 	}
@@ -258,20 +255,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	rev := newRevision(time.Now().Unix())
 	streams := newStreamTable(time.Now().Unix())
 	reload := func(ctx context.Context) error {
-		rs, err := st.Routes().All(ctx)
-		if err != nil {
-			return err
-		}
-		// Each of AutoPanel's sites is a route the core makes, never stored:
-		// it cannot be edited in the Routes panel, nor outlive its site.
-		sites, err := st.Sites().Sites(ctx)
-		if err != nil {
-			return err
-		}
-		for _, s := range sites {
-			rs = append(rs, gate.SiteRoutes(s.ID, s.Host, s.ContentHost)...)
-		}
-		snap, err := hostgate.Build(rs, cfg.Trusted, nil) // the core's copy says which names are held; it carries nothing
+		snap, err := coreRoutes(ctx, cfg, st)
 		if err != nil {
 			return err
 		}

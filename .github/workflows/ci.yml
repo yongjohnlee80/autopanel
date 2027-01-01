@@ -36,6 +36,12 @@ jobs:
         run: go vet ./...
       - name: shellcheck
         run: shellcheck -s sh install.sh uninstall.sh install-agent.sh
+      # As new as the server: pg_dump refuses one newer than itself.
+      - name: PostgreSQL 17's client tools
+        run: |
+          sudo apt-get install -y -q postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -q postgresql-client-17 >/dev/null
       - name: schema for the PostgreSQL tests
         run: |
           PGPASSWORD=ci-only-not-a-secret psql -h localhost -U postgres -d autopanel_test -c 'CREATE SCHEMA autopanel'
@@ -89,6 +95,12 @@ jobs:
           left=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
           echo "main is $BASE_SHA; the branch left it at $left"
           echo "COVER_BASE=$left" >> "$GITHUB_ENV"
+      # As new as the server: pg_dump refuses one newer than itself.
+      - name: PostgreSQL 17's client tools
+        run: |
+          sudo apt-get install -y -q postgresql-common >/dev/null
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
+          sudo apt-get install -y -q postgresql-client-17 >/dev/null
       - name: schema for the PostgreSQL tests
         run: |
           PGPASSWORD=ci-only-not-a-secret psql -h localhost -U postgres -d autopanel_test -c 'CREATE SCHEMA autopanel'

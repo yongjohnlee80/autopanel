@@ -102,7 +102,7 @@ func (m *sysModule) Errors() []module.PublicError {
 }
 
 func (m *sysModule) Verbs() []module.Verb {
-	return append([]module.Verb{module.Handle(module.Contract{Verb: "sys.status", Public: true, Discloses: module.Plain, Since: 1,
+	return append([]module.Verb{aliveVerb(false), module.Handle(module.Contract{Verb: "sys.status", Public: true, Discloses: module.Plain, Since: 1,
 		Result: "{version, https, http, store, ca, challenge, routes, uptime}",
 		Doc:    "The running AutoPanel: its listeners, store, certificate issuer and route count."}, m.status)}, append(append(m.monitorVerbs(), m.checkVerbs()...), m.updateVerbs()...)...)
 }

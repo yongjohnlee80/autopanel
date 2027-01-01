@@ -44,6 +44,12 @@ var (
 	Sshd               = Tool{"/usr/sbin/sshd"}
 	SystemdRun         = Tool{"/usr/bin/systemd-run"}
 
+	// PostgreSQL's own, which install.sh keeps such a store with, and puts it
+	// back, in an upgrade. The core runs none of them.
+	PgDump    = Tool{"/usr/bin/pg_dump"}
+	PgRestore = Tool{"/usr/bin/pg_restore"}
+	Psql      = Tool{"/usr/bin/psql"}
+
 	// Node is the site kit's, inside its container: autopanel --site-build
 	// runs Astro with it, and nowhere else.
 	Node = Tool{"/usr/local/bin/node"}
