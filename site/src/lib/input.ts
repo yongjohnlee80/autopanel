@@ -89,6 +89,21 @@ export function fragment(d: InputDoc): string {
   return existsSync(f) ? readFileSync(f, 'utf8') : '';
 }
 
+// What a document links to and what links to it, among this build's documents
+// (the renderer's app/sitelinks.go). The rest of a long list is counted, and
+// picture is the same drawn, as SVG. A document with neither has none.
+export interface Links { to: Entry[]; toMore: number; from: Entry[]; fromMore: number; picture: string }
+interface DocLinks { links?: string[]; linksMore?: number; backlinks?: string[]; backlinksMore?: number; picture?: string }
+const linksFile = join(fragmentsDir, '_links.json');
+const linked: Record<string, DocLinks> = existsSync(linksFile) ? JSON.parse(readFileSync(linksFile, 'utf8')) : {};
+const byPath = new Map(input.docs.map((d) => [d.path, d]));
+const entries = (paths: string[] = []): Entry[] => paths.flatMap((p) => byPath.get(p) ?? []).map(entryOfDoc);
+
+export function links(d: InputDoc): Links | undefined {
+  const l = Object.hasOwn(linked, d.path) ? linked[d.path] : undefined;
+  return l && { to: entries(l.links), toMore: l.linksMore ?? 0, from: entries(l.backlinks), fromMore: l.backlinksMore ?? 0, picture: l.picture ?? '' };
+}
+
 // held: the build is one held document's, alone. Its page is the output's
 // root, everything it loads is under base, and a link to the site goes to
 // the site's own host by its full address: the page may be read on another.
@@ -122,19 +137,25 @@ export const searchPath: string = input.search ?? '';
 export const searchIndex: string = kit.index ?? '';
 
 // The few words the kit says itself, in the configuration's language.
-export interface Words { search: string; searchFor: string; searchNone: string; searchFound: string; searchFailed: string; searchNoScript: string }
+export interface Words { search: string; searchFor: string; searchNone: string; searchFound: string; searchFailed: string; searchNoScript: string; linksTo: string; linkedFrom: string; linksMore: string }
 const spoken: Record<string, Words> = {
   en: { search: 'Search', searchFor: 'Words to look for', searchNone: 'No document holds all of these words.', searchFound: 'Shown: %1 of %2',
-    searchFailed: 'The search could not be loaded. Try again in a moment.', searchNoScript: 'Searching needs JavaScript, which is turned off in this browser.' },
+    searchFailed: 'The search could not be loaded. Try again in a moment.', searchNoScript: 'Searching needs JavaScript, which is turned off in this browser.',
+    linksTo: 'Links to', linkedFrom: 'Linked from', linksMore: 'and %1 more' },
   ko: { search: '검색', searchFor: '찾을 단어', searchNone: '이 단어가 모두 들어 있는 문서가 없습니다.', searchFound: '%2건 중 %1건 표시',
-    searchFailed: '검색을 불러오지 못했습니다. 잠시 후 다시 시도하세요.', searchNoScript: '검색에는 JavaScript가 필요하지만 이 브라우저에서는 꺼져 있습니다.' },
+    searchFailed: '검색을 불러오지 못했습니다. 잠시 후 다시 시도하세요.', searchNoScript: '검색에는 JavaScript가 필요하지만 이 브라우저에서는 꺼져 있습니다.',
+    linksTo: '이 문서가 링크하는 문서', linkedFrom: '이 문서를 링크하는 문서', linksMore: '외 %1건' },
   es: { search: 'Buscar', searchFor: 'Palabras que buscar', searchNone: 'Ningún documento contiene todas estas palabras.', searchFound: 'Se muestran %1 de %2',
-    searchFailed: 'No se pudo cargar la búsqueda. Inténtelo de nuevo en un momento.', searchNoScript: 'La búsqueda necesita JavaScript, que está desactivado en este navegador.' },
+    searchFailed: 'No se pudo cargar la búsqueda. Inténtelo de nuevo en un momento.', searchNoScript: 'La búsqueda necesita JavaScript, que está desactivado en este navegador.',
+    linksTo: 'Enlaza a', linkedFrom: 'Enlazado desde', linksMore: 'y %1 más' },
   zh: { search: '搜索', searchFor: '要查找的词', searchNone: '没有文档包含所有这些词。', searchFound: '显示 %1 / %2',
-    searchFailed: '无法加载搜索。请稍后再试。', searchNoScript: '搜索需要 JavaScript，而此浏览器已将其关闭。' },
+    searchFailed: '无法加载搜索。请稍后再试。', searchNoScript: '搜索需要 JavaScript，而此浏览器已将其关闭。',
+    linksTo: '链接到', linkedFrom: '被以下文档链接', linksMore: '另有 %1 篇' },
   ja: { search: '検索', searchFor: '探す言葉', searchNone: 'これらの言葉をすべて含む文書はありません。', searchFound: '%2 件中 %1 件を表示',
-    searchFailed: '検索を読み込めませんでした。しばらくしてからもう一度お試しください。', searchNoScript: '検索には JavaScript が必要ですが、このブラウザーでは無効になっています。' },
+    searchFailed: '検索を読み込めませんでした。しばらくしてからもう一度お試しください。', searchNoScript: '検索には JavaScript が必要ですが、このブラウザーでは無効になっています。',
+    linksTo: 'リンク先', linkedFrom: 'リンク元', linksMore: 'ほか %1 件' },
   pt: { search: 'Buscar', searchFor: 'Palavras a procurar', searchNone: 'Nenhum documento contém todas estas palavras.', searchFound: 'Mostrando %1 de %2',
-    searchFailed: 'Não foi possível carregar a busca. Tente de novo em instantes.', searchNoScript: 'A busca precisa de JavaScript, que está desativado neste navegador.' },
+    searchFailed: 'Não foi possível carregar a busca. Tente de novo em instantes.', searchNoScript: 'A busca precisa de JavaScript, que está desativado neste navegador.',
+    linksTo: 'Links para', linkedFrom: 'Referenciado por', linksMore: 'e mais %1' },
 };
 export const words: Words = spoken[(config.language ?? 'en').toLowerCase().split(/[-_]/)[0]] ?? spoken.en;

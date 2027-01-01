@@ -167,7 +167,8 @@ func pageDir(d coresite.InputDoc) string { return path.Dir(d.Page) }
 // through siteLink, its embeds read from its own files alone. An HTML
 // document's body is a frame: of its inert copy, allowing nothing
 // (renderInert), or, when it is active, of the document itself on the
-// content host, allowing scripts and nothing else (renderActive).
+// content host, allowing scripts and nothing else (renderActive): such a frame's
+// links are none of the page's. The documents' links go beside the bodies.
 func renderFragments(p kitPaths) error {
 	raw, err := os.ReadFile(filepath.Join(p.Content, "build.json"))
 	if err != nil {
@@ -182,7 +183,8 @@ func renderFragments(p kitPaths) error {
 		return err
 	}
 	defer root.Close()
-	for _, d := range in.Docs {
+	links := newLinkNotes(in)
+	for i, d := range in.Docs {
 		parts, err := coresite.SplitPath(d.Path)
 		if err != nil || len(parts) == 0 {
 			return fmt.Errorf("a document's path %q: %v", d.Path, err)
@@ -200,6 +202,7 @@ func renderFragments(p kitPaths) error {
 			body, err = renderInert(p, d, src)
 		default:
 			body, err = renderBody(d.Format, src, embeds)
+			links.note(i, body)
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", d.Path, err)
@@ -215,7 +218,7 @@ func renderFragments(p kitPaths) error {
 			return err
 		}
 	}
-	return nil
+	return links.write(p)
 }
 
 // embedsOf is the folder of a document's own files, "" when it has none.

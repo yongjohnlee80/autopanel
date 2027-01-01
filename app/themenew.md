@@ -20,7 +20,7 @@ They are [Astro](https://docs.astro.build) components. Each is given what its pa
 
 | | |
 |---|---|
-| `kit:input` | the site's documents, folders and configuration, and what reads them: `fragment(doc)` is a document's text as HTML, `children(path)` what a folder holds, `latest(20)` the newest documents, `href(path)` a page's address |
+| `kit:input` | the site's documents, folders and configuration, and what reads them: `fragment(doc)` is a document's text as HTML, `children(path)` what a folder holds, `latest(20)` the newest documents, `links(doc)` what a document links to and what links to it, `href(path)` a page's address |
 | `kit:Base` | AutoPanel's whole frame: head, menu, footer. `<Base look="docs" …>` gives it the look of Docs |
 | `kit:Head` | a page's head alone, for a frame of your own; the search page's takes `search` |
 | `../styles/mine.css`, `../components/Card.astro` | your own files |

@@ -270,6 +270,26 @@ The server answers two files more and is asked nothing.
 **In the code:** `core/site/search.go`, `app/siteindex.go`, `app/sitekit_search.js`,
 `site/src/layouts/Search.astro`, `searchPolicy` in `host/site/serve.go`.
 
+## A document's links are worked out while its build renders it
+
+**Decided:** under a public document are the documents it links to, those that link to it, and a still picture of
+both. The renderer finds them in the bodies it has just made, each address resolved against its page's own.
+
+- **Only documents of this build are named.** The build is told of no other, so a list or a picture can't
+  name one. A link that an author wrote to a document that isn't public stays on the page as written, its
+  words and its address: what an author writes in a public document is public.
+- **What counts:** a link to another document's page on the site's own host, once, wherever in that page it
+  points. An image's address, a folder's page, another host and the page itself don't.
+- **An `.html` document's own links are not read:** its body is a frame, and the links in it lead nowhere. It can be
+  linked to.
+- **Bounds:** 100 in each list and 12 on each side of the picture. Without the first, a site whose documents
+  all link to each other would grow with the square of their number, past what a site may hold.
+- **The picture is lines, circles and text,** drawn by the binary. A graph to drag would put a script on every
+  page. It is hidden from a screen reader, which has the lists.
+- **A held document has none:** it is built alone.
+
+**In the code:** `app/sitelinks.go`, `links` in `site/src/lib/input.ts`, `site/src/layouts/Article.astro`.
+
 ## What a build wrote is checked before it is served
 
 **Decided:** a build's output is untrusted, because a theme is code and the builder ran it. The

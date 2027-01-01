@@ -1039,6 +1039,10 @@ documents in the reader's browser: the words typed are sent to nobody, and nothi
 internal or private document is in what it reads. A site's largest index is 4 MiB; past that the newest
 documents are searched.
 
+**Links.** Under a public document are the documents it links to and those that link to it, with a small picture of
+both. Only public documents are listed or drawn. A link that you write in a public document to one that is not
+public stays on the page as you wrote it.
+
 **A theme of your own** is a folder on the host, with one or more of the four layouts:
 
 ```text
