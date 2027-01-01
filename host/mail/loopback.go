@@ -53,6 +53,7 @@ type Loopback struct {
 	StackUID  int    // the mail stack user's id: its user@.service is ordered after the rule
 	Forwarded []int  // the loopback ports only the gate may open: 10025, 10465, 10587, 10993
 	Manage    int    // the management port only root, and the mail page's process, may open: 18480
+	Trial     int    // the management port of a server that is being tried, root's alone: 18481
 	PageUser  string // the mail page's process's user, by name; "" on a host that has none
 	PageUID   int    // and its id, for the check
 }
@@ -73,10 +74,10 @@ func (l Loopback) valid() error {
 		return errors.New("mail: the mail page's user is not an ordinary user")
 	case l.PageUID != 0 && (l.PageUID == l.GateUID || l.PageUID == l.StackUID):
 		return errors.New("mail: the mail page's user is another of AutoPanel's")
-	case len(l.Forwarded) == 0 || l.Manage <= 0:
+	case len(l.Forwarded) == 0 || l.Manage <= 0 || l.Trial <= 0:
 		return errors.New("mail: the loopback rule needs its ports")
 	}
-	for _, p := range append(slices.Clone(l.Forwarded), l.Manage) {
+	for _, p := range append(slices.Clone(l.Forwarded), l.Manage, l.Trial) {
 		if p < 1024 || p > 65535 {
 			return fmt.Errorf("mail: %d is no loopback port of the mail stack's", p)
 		}
@@ -117,6 +118,7 @@ func (l Loopback) Rules() string {
 		"\t\ttype filter hook output priority 0; policy accept;\n" +
 		"\t\toifname \"lo\" tcp dport { " + l.ports() + " } meta skuid != \"" + l.GateUser + "\" drop\n" +
 		"\t\toifname \"lo\" tcp dport " + strconv.Itoa(l.Manage) + " meta skuid != " + managers + " drop\n" +
+		"\t\toifname \"lo\" tcp dport " + strconv.Itoa(l.Trial) + " meta skuid != 0 drop\n" +
 		"\t}\n" +
 		"}\n"
 }
@@ -266,7 +268,7 @@ func (l Loopback) Ensure(ctx context.Context) (found State, reloaded bool, err e
 
 // compare reads `nft -j list table` and reports whether it is the rule: one
 // chain on the output hook at priority 0, policy accept, holding exactly the
-// two rules, in order.
+// three rules, in order.
 func (l Loopback) compare(listing []byte) (State, error) {
 	var doc struct {
 		Nftables []map[string]json.RawMessage `json:"nftables"`
@@ -305,6 +307,7 @@ func (l Loopback) compare(listing []byte) (State, error) {
 	want := []string{
 		"oifname==lo dport=={" + strings.ReplaceAll(l.ports(), " ", "") + "} skuid!=" + strconv.Itoa(l.GateUID) + " drop",
 		"oifname==lo dport==" + strconv.Itoa(l.Manage) + " skuid!=" + managers + " drop",
+		"oifname==lo dport==" + strconv.Itoa(l.Trial) + " skuid!=0 drop",
 	}
 	if !slices.Equal(rules, want) {
 		return StateDifferent, nil

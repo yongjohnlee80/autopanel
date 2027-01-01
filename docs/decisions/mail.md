@@ -69,6 +69,9 @@ publishes another loopback port between them is not caught by it.
 core handed it for a request (the mail page's process, below). It holds no key of the server's, and
 opens none of the forwarded ports. A host that lacks the user has a rule that names root alone.
 
+**A third port** is a mail server's that is being tried ([below](#the-mail-server-moves-by-a-reviewed-step)):
+root's alone.
+
 **In the code:** `host/mail/loopback.go` (`Rules`, `managers`, `Unit`, `DropIn`, `Install`, `Check`,
 `Ensure`, `Remove`), `internal/hostcmd` (`Nft`).
 
@@ -476,7 +479,8 @@ pass destroys expired ones, which otherwise count toward the account's limit.
 - **The audit log** names the address, the device and the app password's id; the secret is in no
   parameter.
 
-**What Stalwart does that the code relies on** (tested against the pinned v1.1.0):
+**What Stalwart does that the code relies on** (tested against v1.1.0, and by the conformance suite
+against the pinned v1.4.0):
 
 - The secret is `app_` and 36 of `[a-z0-9]`. AutoPanel refuses one under 128 bits or with fewer
   than 12 different characters, and revokes it: a weakened generator stops the feature. The bits
@@ -962,6 +966,69 @@ few seconds each; senders queue and retry.
 **In the code:** `core/mail/repair.go`, `core/mail/provider/provider.go` (`Repairer`),
 `sdk/stalwart/repair.go`, `sdk/stalwart/jmap.go` (`APIKeys`, `DestroyAPIKey`, `SetSecret`),
 `core/services/apply.go` (`Apply`, the sealed reference).
+
+## The mail server moves by a reviewed step
+
+**Decided:** AutoPanel pins one version of Stalwart. A new AutoPanel that pins a newer one sets up new
+mail with it, and **leaves a host that has mail as it is** until an administrator says **Mail › Server ›
+Update…** (`mail.update`). Until then a host check says that the mail server is older.
+
+**Why not by itself:** mail stops for it, at a time nobody would have chosen. **Why not by changing the
+image alone:** from v1.2.4 on Stalwart changes its own settings at its first start, and a server that
+does not come up would leave data that the one before was never made to read.
+
+| Step, in the store | What happens | If it ends here |
+| --- | --- | --- |
+| `pulling` | the image is pulled, and a DNS pass that runs is waited for; mail runs | nothing was changed |
+| `copying` | the gate closes mail's ports, the server stops, its folder is copied beside it | the server before starts |
+| `trying` | the new server runs on the copy, and has to answer | the copy goes, the server before starts |
+| `moving` | decided: the copy takes the folder's place, and the new server starts for use | it goes on from here |
+| `going back` | the copy goes, and the server before starts on its own data | it goes on from here |
+
+- **The data of the server before is not touched until the move is decided.** So the way back is a
+  start, and the old server never opens what the new one has written: there is no moment at which it
+  could.
+- **The trial has no way out.** It is the stack's own units under another name, on a network Podman
+  calls internal: no route leaves it, by name or by address. A message that waits in the queue would
+  otherwise go out from the trial, and once more from the server before when the trial fails.
+- **And no way in:** the trial publishes none of mail's ports, and its management API at a port of
+  its own (18481, root's alone), so neither what the gate still sends nor a change that was admitted
+  before the move reaches it. The gate forwards nothing from before the copy to
+  the end: its ports are set from the store, under the lock a move closes them under. What a stranger's
+  server cannot deliver it keeps and tries again, so nothing is taken in by a server that is then
+  thrown away. AutoPanel refuses changes to mail meanwhile (`mail.updating`), and no pass runs.
+- **It has to have everything:** AutoPanel's key signs in, and every domain, account, alias and DKIM
+  key of the server before is there. Its messages are not read one by one.
+- **Nobody else touches the stack.** From before the copy to the end, `services.start`, `stop`,
+  `restart`, `pull`, `apply` and the rest refuse it (`services.held`), and so do a repair and mail's
+  removal. The store
+  says so, and not the process: it holds across a restart of AutoPanel, and a store that cannot be
+  read holds it too.
+- **Each step is in the store before it is taken.** The stack is stopped as a person stops one, so a
+  boot does not start it, and the core's next start takes the move up. From `moving` it only goes
+  forward; what fails there is tried again every 20 seconds and said by a host check.
+- **A cut of power changes nothing of that.** What a step did is on the disks before the next is
+  written, and the record is on its disk before the step is taken: SQLite is opened with
+  `synchronous(FULL)`, as in WAL mode with `NORMAL` the last commits can be gone afterwards. On a
+  PostgreSQL with `synchronous_commit` off each transaction asks for `local`; one with `fsync` off
+  can promise nothing, and no move is begun or decided on it.
+- **A decision whose answer was lost is read from the store.** The commit may have landed before the
+  connection ended. Until the store says which it was, mail stays stopped.
+- **It ends with what was accepted.** The record holds the image and the SHA-256 of the definition. An
+  AutoPanel of another version that takes the move up writes that definition, and not its own; if it
+  would write it differently it changes nothing and says so.
+- **After the decision there is no way back,** and the review says so. The folder as it was before is
+  kept as `stack.before` in the mail user's home until the next move, for an administrator who
+  needs something of it. It takes as much room as mail did.
+- **Only a move that was tried** is offered (`moves` in `sdk/stalwart/product.go`): two versions that a
+  server with stored mail was taken between. The same major version is a label and no proof.
+- **A repair stays on the version the host runs.** It is not a way to a newer one. A definition that
+  cannot be read, or names an image AutoPanel never wrote, ends the repair before it writes anything.
+- **The disk must have room** for mail's data once more, and some: refused before anything is stopped.
+  On a file system that shares blocks (XFS, Btrfs) the copy takes neither time nor room.
+
+**In the code:** `core/mail/update.go`, `core/services/trial.go`, `host/mail/data.go`;
+`TestACoreThatStopsInAMoveTakesItUp` stops AutoPanel at each step there is.
 
 ## Mail's rules name no mail server
 

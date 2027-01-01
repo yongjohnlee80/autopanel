@@ -28,7 +28,8 @@ type fakeMail struct {
 	asks      []string                          // "add-domain x", "takeover d TXT n", "sync"
 	apps      map[string][]mail.AppPasswordView // by address
 	appSeq    int
-	diagnosis mail.Diagnosis // what mail.repair.check answers
+	diagnosis mail.Diagnosis   // what mail.repair.check answers
+	update    mail.UpdateState // what mail.update.check answers
 	// The queue mail.queue answers; an error instead; or that the role may
 	// not read it.
 	queue       mail.QueueView
@@ -865,6 +866,71 @@ func TestAJoinIsItsAccountsOnlyByItsId(t *testing.T) {
 	for _, ask := range f.mailAsked() {
 		if strings.HasPrefix(ask, "unjoin") {
 			t.Errorf("a join was ended from a row that does not name it: %s", ask)
+		}
+	}
+}
+
+func (f *fakeClient) MailUpdateCheck(context.Context) (mail.UpdateState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.mail.update, nil
+}
+
+func (f *fakeClient) MailUpdate(_ context.Context, accept string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mail.asks = append(f.mail.asks, "update "+accept)
+	return nil
+}
+
+// TestUpdateTheMailServer: Mail › Server › Update… says what is known, asks
+// with the plan and the sizes, and asks nothing where there is nothing to do.
+func TestUpdateTheMailServer(t *testing.T) {
+	f := newFakeClient()
+	h, s := startHost(t, f)
+	s.WaitForText(t, "CA LE staging")
+	put := func(u mail.UpdateState) {
+		f.mu.Lock()
+		f.mail.update = u
+		f.mu.Unlock()
+		run(t, h, h.mailUpdate)
+	}
+	ready := mail.UpdateState{Runs: "v1.1.0", Pinned: "v1.4.0", Available: true, Enough: true, Size: 3 << 30, Free: 40 << 30, Accept: "the-review", Plan: []string{"mail stops", "the data is copied"}}
+	for want, u := range map[string]mail.UpdateState{
+		"is this AutoPanel's version already: v1.4.0": {Runs: "v1.4.0", Pinned: "v1.4.0"},
+		"does not know the mail server":               {Pinned: "v1.4.0"},
+		"is being moved already: copying":             {Runs: "v1.1.0", Pinned: "v1.4.0", Step: "copying"},
+		"has no room for a copy":                      {Runs: "v1.1.0", Pinned: "v1.4.0", Available: true, Size: 3 << 30, Free: 1 << 30},
+	} {
+		put(u)
+		s.WaitForText(t, want)
+	}
+	put(ready)
+	for _, part := range []string{"The mail server of this host is v1.1.0", "has v1.4.0", "3.0 GiB", "40.0 GiB", "1. mail stops", "2. the data is copied"} {
+		s.WaitForText(t, part)
+	}
+	if got := f.mailAsked(); slices.ContainsFunc(got, func(a string) bool { return strings.HasPrefix(a, "update") }) {
+		t.Errorf("moved before it was answered: %v", got)
+	}
+	s.Keys(t, decltest.Rune('y'))
+	s.WaitForText(t, "The mail server is being moved.")
+	if got := f.mailAsked(); !slices.Contains(got, "update the-review") {
+		t.Errorf("the daemon was asked %v", got)
+	}
+
+	// Mail › Server says how far a move is, and how the last one ended.
+	for want, u := range map[string]*mail.Update{"copying": {Step: "copying", To: "x"}, "moving · no systemd": {Step: "moving", Why: "no systemd", To: "x"},
+		"is kept in stack.before": {Outcome: "updated", At: 1, To: "x"}, "taken back on": {Outcome: "taken back", Why: "it ended", At: 1, To: "x"}} {
+		rows := onLoop(h, func() string {
+			h.mail.status = mail.Status{SetUp: true, Update: u}
+			out := ""
+			for _, r := range h.mailServerRows() {
+				out += fmt.Sprintln(r["label"], r["value"])
+			}
+			return out
+		})
+		if !strings.Contains(rows, want) {
+			t.Errorf("the server's rows lack %q:\n%s", want, rows)
 		}
 	}
 }

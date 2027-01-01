@@ -226,7 +226,7 @@ func (m *Module) CheckDraft(ctx context.Context, name string, compose []byte) (R
 
 // Add is services.add for another module: it registers and applies name.
 func (m *Module) Add(ctx context.Context, name, accept string) error {
-	_, err := m.add(ctx, Accept{Name: name, Accept: accept})
+	_, err := m.add(asOwner(ctx), Accept{Name: name, Accept: accept})
 	return err
 }
 
@@ -238,7 +238,7 @@ func (m *Module) Apply(ctx context.Context, name, accept string) error {
 	if err != nil {
 		return err
 	}
-	_, err = m.applyVerb(ctx, Accept{Name: name, Accept: accept, Open: svc.Applied.Open})
+	_, err = m.applyVerb(asOwner(ctx), Accept{Name: name, Accept: accept, Open: svc.Applied.Open})
 	return err
 }
 
@@ -370,6 +370,9 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 		return View{}, err
 	}
 	defer m.lock(p.Name)()
+	if err := m.free(ctx, p.Name); err != nil {
+		return View{}, err
+	}
 	// What an adoption left when the core stopped in it, before anything
 	// reads the definition or begins another.
 	if err := m.settle(ctx, p.Name); err != nil {
@@ -484,6 +487,14 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 				return fail("pull", err)
 			} else if has {
 				digests[s.Name] = d
+				continue
+			}
+		}
+		// Nor does an image named by its digest that the stack's user has: it
+		// was pulled ahead (PullImage), and the registry has no say in it.
+		if repo, pick := ImageRef(s.Image); strings.HasPrefix(pick, "@") {
+			if has, err := m.host.HasImage(ctx, p.Name, repo+pick); err == nil && has {
+				digests[s.Name] = pick[1:]
 				continue
 			}
 		}
@@ -679,6 +690,9 @@ func sameInputs(old, now UnitFile, was, is Manifest) bool {
 // the one verb that moves a tag.
 func (m *Module) pull(ctx context.Context, r Ref) (View, error) {
 	defer m.lock(r.Name)()
+	if err := m.free(ctx, r.Name); err != nil {
+		return View{}, err
+	}
 	svc, err := m.applied(ctx, r)
 	if err != nil {
 		return View{}, err

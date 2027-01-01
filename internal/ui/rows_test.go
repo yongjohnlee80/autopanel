@@ -368,18 +368,21 @@ func TestTabGoesThroughTheWidgets(t *testing.T) {
 		}
 		return ""
 	}
-	first := slices.Index(ids, focused())
-	if first < 0 {
-		t.Fatalf("no widget has the keyboard:\n%s", s)
+	// The frame is drawn a little after the keyboard has moved.
+	reaches := func(want string) {
+		t.Helper()
+		got := focused()
+		for end := time.Now().Add(10 * time.Second); got != want && time.Now().Before(end); got = focused() {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got != want {
+			t.Fatalf("the keyboard is at %q; want %q:\n%s", got, want, s)
+		}
 	}
-	if first != 0 {
-		t.Fatalf("the keyboard starts at %q; want the first list, Stacks", ids[first])
-	}
+	reaches(ids[0]) // the first list
 	for _, want := range ids[1:] {
 		s.Keys(t, tui.KeyEvent{Kind: tui.KeyPress, Code: tui.KeyTab})
-		if got := focused(); got != want {
-			t.Fatalf("Tab went to %q; want %q", got, want)
-		}
+		reaches(want)
 	}
 }
 

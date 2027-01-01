@@ -135,6 +135,10 @@
         <source>&amp;Take over…</source>
         <translation>넘겨받기(&amp;t)…</translation>
     </message>
+    <message id="autopanel.button.mail.update">
+        <source>&amp;Update…</source>
+        <translation>업데이트(&amp;u)…</translation>
+    </message>
     <message id="autopanel.button.panel.close">
         <source>Close (&amp;q)</source>
         <translation>닫기(&amp;q)</translation>
@@ -1042,6 +1046,10 @@
     <message id="autopanel.label.mail.loopback">
         <source>Loopback rule</source>
         <translation>루프백 규칙</translation>
+    </message>
+    <message id="autopanel.label.mail.move">
+        <source>Update</source>
+        <translation>업데이트</translation>
     </message>
     <message id="autopanel.label.mail.port">
         <source>Port</source>
@@ -2487,6 +2495,10 @@
         <source>Replace %1 %2, which AutoPanel did not write? Now: %3 · Wanted: %4 · An SPF record is merged (AutoPanel adds itself to it); any other is deleted and AutoPanel's published.</source>
         <translation>AutoPanel이 쓰지 않은 %1 %2을(를) 교체할까요? 현재: %3 · 필요: %4 · SPF 레코드는 병합되고(AutoPanel이 자신을 추가), 그 밖의 레코드는 삭제된 뒤 AutoPanel의 것이 게시됩니다.</translation>
     </message>
+    <message id="autopanel.question.mail.update">
+        <source>The mail server of this host is %1, and this AutoPanel has %2. Mail's data is %3, and %4 are free.</source>
+        <translation>이 호스트의 메일 서버는 %1이고 이 AutoPanel에는 %2가 있습니다. 메일 데이터는 %3이고 %4가 비어 있습니다.</translation>
+    </message>
     <message id="autopanel.question.routes.remove">
         <source>Remove route %1?</source>
         <translation>라우트 %1을(를) 제거할까요?</translation>
@@ -2683,6 +2695,10 @@
         <source>Replace the record another wrote that holds the selected record's place</source>
         <translation>선택한 레코드 자리에 있는 다른 이의 레코드를 교체합니다</translation>
     </message>
+    <message id="autopanel.tip.mail.update">
+        <source>Move the mail server to this AutoPanel's version: its data is copied first, and the new version is tried on the copy</source>
+        <translation>메일 서버를 이 AutoPanel의 버전으로 옮깁니다. 먼저 데이터를 복사하고 새 버전을 그 사본에서 시험합니다</translation>
+    </message>
     <message id="autopanel.tip.panel.close">
         <source>Close the panel</source>
         <translation>패널을 닫습니다</translation>
@@ -2866,6 +2882,10 @@
     <message id="autopanel.title.confirm.mailTakeover">
         <source>Take a record over</source>
         <translation>레코드 넘겨받기</translation>
+    </message>
+    <message id="autopanel.title.confirm.mailUpdate">
+        <source>Update the mail server</source>
+        <translation>메일 서버 업데이트</translation>
     </message>
     <message id="autopanel.title.confirm.removeDomain">
         <source>Remove domain</source>
@@ -3879,6 +3899,26 @@
         <source>The mail server does not answer, and a repair would not help: %1</source>
         <translation>메일 서버가 응답하지 않으며, 복구로는 해결되지 않습니다: %1</translation>
     </message>
+    <message id="autopanel.notice.mail.updateNoRoom">
+        <source>The disk has no room for a copy of mail's data: it is %1, and %2 are free. Nothing was changed.</source>
+        <translation>메일 데이터를 복사할 공간이 디스크에 없습니다. 데이터는 %1, 여유 공간은 %2입니다. 아무것도 바꾸지 않았습니다.</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateNone">
+        <source>The mail server is this AutoPanel's version already: %1</source>
+        <translation>메일 서버는 이미 이 AutoPanel의 버전입니다: %1</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateRuns">
+        <source>The mail server is being moved already: %1</source>
+        <translation>메일 서버를 이미 옮기고 있습니다: %1</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateStarted">
+        <source>The mail server is being moved. Mail → Server says how far it is.</source>
+        <translation>메일 서버를 옮기고 있습니다. 진행 상황은 메일 → 서버에 표시됩니다.</translation>
+    </message>
+    <message id="autopanel.notice.mail.updateUnknown">
+        <source>AutoPanel does not know the mail server this host runs, and has no way to move it.</source>
+        <translation>AutoPanel은 이 호스트의 메일 서버를 알지 못해 옮길 수 없습니다.</translation>
+    </message>
     <message id="autopanel.notice.mail.repairChanged">
         <source>The mail server changed since it was checked: repair access again</source>
         <translation>확인한 뒤 메일 서버가 바뀌었습니다. 접근 복구를 다시 하십시오</translation>
@@ -3890,6 +3930,14 @@
     <message id="autopanel.value.mail.keys">
         <source>%1 older key(s) of AutoPanel's destroyed; kept: %2</source>
         <translation>AutoPanel의 이전 키 %1개 폐기, 남긴 키: %2</translation>
+    </message>
+    <message id="autopanel.value.mail.moveBack">
+        <source>taken back on %1, the version before runs on its own data: %2</source>
+        <translation>%1에 되돌렸습니다. 이전 버전이 자신의 데이터로 실행 중입니다: %2</translation>
+    </message>
+    <message id="autopanel.value.mail.moveUpdated">
+        <source>moved on %1. The data before is kept in %2 of the mail user's home until the next move</source>
+        <translation>%1에 옮겼습니다. 이전 데이터는 다음에 옮길 때까지 메일 사용자 홈의 %2에 보관됩니다</translation>
     </message>
     <message id="autopanel.value.check.mailAccess">
         <source>AutoPanel's API key no longer signs in to the mail server</source>
@@ -3903,9 +3951,25 @@
         <source>The mail server's recovery administrator is still in place: %1</source>
         <translation>메일 서버의 복구 관리자가 아직 남아 있습니다: %1</translation>
     </message>
+    <message id="autopanel.value.check.mailUpdate">
+        <source>The mail server is older than this AutoPanel's</source>
+        <translation>메일 서버가 이 AutoPanel의 버전보다 오래되었습니다</translation>
+    </message>
+    <message id="autopanel.value.check.mailUpdateStuck">
+        <source>The mail server's update is not at its end, and mail is stopped</source>
+        <translation>메일 서버 업데이트가 끝나지 않아 메일이 중단되어 있습니다</translation>
+    </message>
     <message id="autopanel.notice.check.mailRecoveryActive">
         <source>A repair stopped half way and left it. Mail › Server › Repair access takes it away first.</source>
         <translation>복구가 중간에 멈춰 이것이 남았습니다. 메일 › 서버 › 접근 복구가 먼저 이를 제거합니다.</translation>
+    </message>
+    <message id="autopanel.notice.check.mailUpdate">
+        <source>A newer version may mend security faults. Mail → Server, Update… moves it, after saying what it does and how much is copied. Mail is down meanwhile.</source>
+        <translation>더 새로운 버전에서는 보안 문제가 고쳐졌을 수 있습니다. 메일 → 서버의 업데이트…에서 할 일과 복사할 양을 확인한 뒤 옮깁니다. 그동안 메일이 중단됩니다.</translation>
+    </message>
+    <message id="autopanel.notice.check.mailUpdateStuck">
+        <source>AutoPanel tries again every 20 seconds. The detail says what stops it; mail's data is whole, in the folder it is used from or in the one beside it.</source>
+        <translation>AutoPanel이 20초마다 다시 시도합니다. 원인은 자세한 내용에 있습니다. 메일 데이터는 사용하는 폴더나 그 옆 폴더에 온전히 있습니다.</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>

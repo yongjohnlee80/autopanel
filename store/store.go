@@ -43,7 +43,11 @@ func Open(ctx context.Context, cfg Config) (*Store, error) {
 		if cfg.Path == "" {
 			return nil, errors.New("store: no SQLite path")
 		}
-		dsn := "file:" + cfg.Path + "?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate"
+		// synchronous(FULL): a commit is on the disk when it answers. A step is
+		// written here before it is taken on the host (an apply, an adoption, a
+		// move of the mail server), and a cut of power must not leave the step
+		// taken and its record gone. With NORMAL the last commits can go.
+		dsn := "file:" + cfg.Path + "?_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_txlock=immediate"
 		conn, err = sqlite.OpenNamed(ctx, "autopanel-store", dsn, sqlite.MaxOpenConns(1))
 	case dao.DialectPostgres:
 		conn, err = postgres.OpenNamed(ctx, "autopanel-store", cfg.DSN)
@@ -107,7 +111,23 @@ func (s *Store) tx(ctx context.Context, fn func(tx dao.TxConn) error) (err error
 	if err = fn(tx); err != nil {
 		return err
 	}
+	if err = s.durable(ctx, tx); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// durable has tx's commit on the store's disk when it answers, as SQLite's is
+// (Open): on a PostgreSQL where that is turned off it is asked for, of the
+// server itself and not of a standby. Any other setting is as the administrator
+// wants it, for each waits for the disk. It is a query, so it comes after all
+// of tx's own.
+func (s *Store) durable(ctx context.Context, tx dao.TxConn) error {
+	if s.Engine() != dao.DialectPostgres {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, "SELECT set_config('synchronous_commit', 'local', true) WHERE current_setting('synchronous_commit') = 'off'")
+	return err
 }
 
 // readCommitted has tx see, at each of its statements, what had committed

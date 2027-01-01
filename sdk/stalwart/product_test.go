@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -45,6 +46,45 @@ func TestTheDefinitionMapsMailsPortsToStalwarts(t *testing.T) {
 	for _, p := range []string{"127.0.0.1:10025:2525", "127.0.0.1:10465:4465", "127.0.0.1:10587:5587", "127.0.0.1:10993:9993", "127.0.0.1:18480:8080"} {
 		if !strings.Contains(def, p) {
 			t.Errorf("no %s in %s", p, def)
+		}
+	}
+}
+
+// TestTheVersionAndTheMoves: what an administrator reads is the version of the pinned image, which its
+// line names; a move begins at an image that is pinned too and is not the one it ends at; and a caller
+// can't add one.
+func TestTheVersionAndTheMoves(t *testing.T) {
+	p := Product{}
+	src, err := os.ReadFile("product.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line := `const Image = "` + p.Image() + `" // ` + p.Version() + "\n"; !strings.Contains(string(src), line) {
+		t.Errorf("the version is %s, and the line of the pinned image names another", p.Version())
+	}
+	moves := p.Moves()
+	if len(moves) == 0 || moves[p.Image()] != "" {
+		t.Errorf("the moves are %v; want some, and none from the pinned image itself", moves)
+	}
+	for image, version := range moves {
+		if !strings.Contains(image, "@sha256:") || !strings.HasPrefix(version, "v") || version == p.Version() {
+			t.Errorf("a move from %s, %s", image, version)
+		}
+	}
+	moves["another"] = "v0"
+	if p.Moves()["another"] != "" {
+		t.Error("a caller added a move")
+	}
+}
+
+// TestTheDefinitionKeepsTheImageItIsGiven: a repair writes the version the host runs, and a definition
+// with none given has the pinned one.
+func TestTheDefinitionKeepsTheImageItIsGiven(t *testing.T) {
+	older := "docker.io/stalwartlabs/stalwart@sha256:" + strings.Repeat("0", 64)
+	for given, want := range map[string]string{"": Image, older: older} {
+		def := string(Product{}.Compose(provider.Stack{Name: "mail", Ports: mailPorts, Manage: 18480, Image: given}))
+		if strings.Count(def, "image: ") != 1 || !strings.Contains(def, "image: "+want+"\n") {
+			t.Errorf("given %q, the definition is\n%s", given, def)
 		}
 	}
 }
