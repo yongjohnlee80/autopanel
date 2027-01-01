@@ -240,6 +240,36 @@ of its own. It is kept in the store, whole, and any site of the host may name it
 **In the code:** `core/site/theme.go`, `store/themes.go`, `host/site/theme.go` (the folder, read);
 `TestAThemeFromItsFolderToAPage`, `TestASettingMeetsAThemesChange`.
 
+## A search reads a file that no theme had a hand in
+
+**Decided:** a site's search runs in its reader's browser, over one file of the public documents' words.
+The server answers two files more and is asked nothing.
+
+- **The index is made by a job of its own** (`--site-index`), in the builder's container, with the public
+  documents and no theme. It starts no Astro. The core checks the file (`CheckIndex`: one file, its
+  shape, its bounds, each document a public one of this build) and puts it into the pages' output itself.
+  A theme runs in the pages' build and could write a file of the right shape: so that path is in no plan,
+  and a build that writes there is refused.
+- **Words, not markup:** what a page shows its reader, a line a block. No diagram's source, no script, and
+  of a document that runs its scripts the title alone. The file holds every `<`, `>` and `&` as an escape,
+  and the script puts each string on the page as text.
+- **Bounds:** 64 KiB of one document, 4 MiB of the file. The newest are kept when they do not all fit.
+  At that size an answer takes under 10 ms in Chromium, Firefox and WebKit, and 32 at worst in a Chromium
+  slowed six times; the job adds a few seconds to a build.
+- **The search page is at `/_search/`,** where no folder and no document can be: a slug begins with a letter
+  or a digit. It is a page of the plan, for a site that has a public document.
+- **It alone may load the search's script,** by its path and its integrity, deferred, once. Its policy
+  lets the script ask for one address, the index's. All three browsers hold a path in `connect-src`: the
+  home page, a held document's address and another host are refused. Each other page's policy is as it was.
+- **It has no input in its markup,** which the check refuses on every page: the script makes it.
+- **The words are in the address after `#`,** which a browser sends to nobody. So a search can be shared,
+  and is in no log of the server's.
+- **What is not public is not in it:** the job was given no other document. An author's own link to one is
+  in that page's text, as it was before.
+
+**In the code:** `core/site/search.go`, `app/siteindex.go`, `app/sitekit_search.js`,
+`site/src/layouts/Search.astro`, `searchPolicy` in `host/site/serve.go`.
+
 ## What a build wrote is checked before it is served
 
 **Decided:** a build's output is untrusted, because a theme is code and the builder ran it. The

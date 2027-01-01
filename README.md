@@ -1034,6 +1034,11 @@ sudo autopanel --call site.node.list '{"site": "blog.example.com"}'
   1.4 MiB. `autopanel --call` takes a document as one argument, which the system holds to
   128 KiB.
 
+**Search.** A site with a public document has a search page, linked in its header. It looks through the public
+documents in the reader's browser: the words typed are sent to nobody, and nothing of a protected,
+internal or private document is in what it reads. A site's largest index is 4 MiB; past that the newest
+documents are searched.
+
 **A theme of your own** is a folder on the host, with one or more of the four layouts:
 
 ```text
