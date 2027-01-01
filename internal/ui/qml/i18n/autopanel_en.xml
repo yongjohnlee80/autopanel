@@ -2608,8 +2608,8 @@
         <translation>The mail server of this host may hold %1 of memory. This AutoPanel gives it %2, and has it index new mail in smaller steps. Its version stays %3.</translation>
     </message>
     <message id="autopanel.question.mail.memoryPartly">
-        <source>The mail server has more memory, and not all of its settings: it did not answer long enough to take them. It may still be ended for using too much, and no mail is lost by that. This sets them again.</source>
-        <translation>The mail server has more memory, and not all of its settings: it did not answer long enough to take them. It may still be ended for using too much, and no mail is lost by that. This sets them again.</translation>
+        <source>The mail server may hold as much memory as this AutoPanel gives it, and lacks some of its settings for that: it did not take them, or they were changed in the mail server itself. It may be ended for using too much, and no mail is lost by that. This sets them again.</source>
+        <translation>The mail server may hold as much memory as this AutoPanel gives it, and lacks some of its settings for that: it did not take them, or they were changed in the mail server itself. It may be ended for using too much, and no mail is lost by that. This sets them again.</translation>
     </message>
     <message id="autopanel.question.mail.memorySmall">
         <source>This host has %1 of memory. The mail server and AutoPanel may need more than that together when much mail comes in, and the system then ends some program of this host, not always the mail server. 2 GiB are advised.</source>

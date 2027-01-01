@@ -338,7 +338,7 @@ type moveStore struct {
 
 func (s moveStore) SetUpdating(ctx context.Context, record string) error {
 	err := s.w.step("SetUpdating", func() error {
-		if done := strings.Contains(record, `"step":""`) || strings.Contains(record, `"step":"moving"`) && !strings.Contains(record, `"why"`); done && s.w.loose != "" {
+		if done := strings.Contains(record, `"step":""`) || strings.Contains(record, `"step":"setting"`) || strings.Contains(record, `"step":"moving"`) && !strings.Contains(record, `"why"`); done && s.w.loose != "" {
 			s.w.wrong = append(s.w.wrong, s.w.loose+" may be on no disk, and the store says it is done")
 		}
 		return s.fakeStore.SetUpdating(ctx, record)

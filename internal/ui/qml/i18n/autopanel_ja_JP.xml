@@ -2608,8 +2608,8 @@
         <translation>このホストのメールサーバーが使えるメモリは %1 です。この AutoPanel は %2 に増やし、新着メールの索引付けをより小さな単位で行わせます。バージョンは %3 のままです。</translation>
     </message>
     <message id="autopanel.question.mail.memoryPartly">
-        <source>The mail server has more memory, and not all of its settings: it did not answer long enough to take them. It may still be ended for using too much, and no mail is lost by that. This sets them again.</source>
-        <translation>メールサーバーのメモリは増えましたが、設定がすべては反映されていません。受け取るのに十分な時間、応答しなかったためです。メモリの使いすぎで終了させられることがまだありますが、メールは失われません。設定をもう一度行います。</translation>
+        <source>The mail server may hold as much memory as this AutoPanel gives it, and lacks some of its settings for that: it did not take them, or they were changed in the mail server itself. It may be ended for using too much, and no mail is lost by that. This sets them again.</source>
+        <translation>メールサーバーが使えるメモリは、この AutoPanel の割り当てどおりですが、そのための設定が一部そろっていません。反映されなかったか、メールサーバー側で変更されています。メモリの使いすぎで終了させられることがありますが、メールは失われません。設定をもう一度行います。</translation>
     </message>
     <message id="autopanel.question.mail.memorySmall">
         <source>This host has %1 of memory. The mail server and AutoPanel may need more than that together when much mail comes in, and the system then ends some program of this host, not always the mail server. 2 GiB are advised.</source>

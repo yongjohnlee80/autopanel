@@ -2608,8 +2608,8 @@
         <translation>이 호스트의 메일 서버는 메모리를 %1까지 쓸 수 있습니다. 이 AutoPanel은 %2를 주고, 새 메일을 더 작은 단위로 색인하게 합니다. 버전은 %3 그대로입니다.</translation>
     </message>
     <message id="autopanel.question.mail.memoryPartly">
-        <source>The mail server has more memory, and not all of its settings: it did not answer long enough to take them. It may still be ended for using too much, and no mail is lost by that. This sets them again.</source>
-        <translation>메일 서버의 메모리는 늘었지만 설정이 모두 적용되지는 않았습니다. 설정을 받을 만큼 오래 응답하지 않았습니다. 메모리를 너무 많이 써서 종료되는 일이 아직 있을 수 있지만 메일은 사라지지 않습니다. 설정을 다시 적용합니다.</translation>
+        <source>The mail server may hold as much memory as this AutoPanel gives it, and lacks some of its settings for that: it did not take them, or they were changed in the mail server itself. It may be ended for using too much, and no mail is lost by that. This sets them again.</source>
+        <translation>메일 서버는 이 AutoPanel이 주는 만큼 메모리를 쓸 수 있지만, 그에 맞는 설정이 일부 빠져 있습니다. 적용되지 않았거나 메일 서버에서 직접 바뀌었습니다. 메모리를 너무 많이 써서 종료될 수 있지만 메일은 사라지지 않습니다. 설정을 다시 적용합니다.</translation>
     </message>
     <message id="autopanel.question.mail.memorySmall">
         <source>This host has %1 of memory. The mail server and AutoPanel may need more than that together when much mail comes in, and the system then ends some program of this host, not always the mail server. 2 GiB are advised.</source>

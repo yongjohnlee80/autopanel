@@ -2608,8 +2608,8 @@
         <translation>O servidor de e-mail deste host pode usar %1 de memória. Este AutoPanel lhe dá %2 e faz com que indexe o e-mail novo em passos menores. A versão continua %3.</translation>
     </message>
     <message id="autopanel.question.mail.memoryPartly">
-        <source>The mail server has more memory, and not all of its settings: it did not answer long enough to take them. It may still be ended for using too much, and no mail is lost by that. This sets them again.</source>
-        <translation>O servidor de e-mail tem mais memória, mas não todos os seus ajustes: não respondeu por tempo suficiente para recebê-los. Ainda pode ser encerrado por usar demais, sem que se perca e-mail. Isto os aplica de novo.</translation>
+        <source>The mail server may hold as much memory as this AutoPanel gives it, and lacks some of its settings for that: it did not take them, or they were changed in the mail server itself. It may be ended for using too much, and no mail is lost by that. This sets them again.</source>
+        <translation>O servidor de e-mail já pode usar a memória que este AutoPanel lhe dá, mas faltam alguns dos ajustes para isso: ele não os recebeu, ou foram alterados no próprio servidor de e-mail. Pode ser encerrado por usar demais, sem que se perca e-mail. Isto os aplica de novo.</translation>
     </message>
     <message id="autopanel.question.mail.memorySmall">
         <source>This host has %1 of memory. The mail server and AutoPanel may need more than that together when much mail comes in, and the system then ends some program of this host, not always the mail server. 2 GiB are advised.</source>

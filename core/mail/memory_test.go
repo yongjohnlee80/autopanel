@@ -221,6 +221,26 @@ func TestTheStepIsRefusedBeforeMailStops(t *testing.T) {
 	w.has(memory.Image, false, "in a deploy")
 }
 
+// TestASettingThatWasChangedInTheServerIsOfferedAgain: it has the limit, and
+// what the question says is that its settings differ.
+func TestASettingThatWasChangedInTheServerIsOfferedAgain(t *testing.T) {
+	quickMoves(t)
+	w := lowWorld(t)
+	m := w.core(setUpStore())
+	if _, err := w.move(m); err != nil {
+		t.Fatal(err)
+	}
+	w.folders["stack"].tuned = false
+	c, err := m.updateCheck(context.Background(), struct{}{})
+	if err != nil || !c.Available || c.Kind != kindMemory || !c.Partly || c.Memory != c.MemoryTo {
+		t.Errorf("%+v, %v", c, err)
+	}
+	if got, err := w.move(m); err != nil || got.Outcome != endRoom || got.Available {
+		t.Errorf("once more: %+v, %v", got, err)
+	}
+	w.has(memory.Image, true, "once more")
+}
+
 // TestAFileOfSettingsThatIsAnothersIsLeft: the limit and the API's settings
 // are given, and the file stays.
 func TestAFileOfSettingsThatIsAnothersIsLeft(t *testing.T) {

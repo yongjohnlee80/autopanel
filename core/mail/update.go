@@ -111,7 +111,7 @@ type UpdateState struct {
 	// Kind is "memory" when what is available gives the server more memory and
 	// leaves its version: from Memory to MemoryTo bytes, on a host that has
 	// HostMemory. Small says that this is little for it, and Partly that only
-	// the settings are missing.
+	// settings differ: not taken, or changed in the server since.
 	Kind       string `json:"kind,omitempty"`
 	Memory     int64  `json:"memory,omitempty"`
 	MemoryTo   int64  `json:"memory_to,omitempty"`

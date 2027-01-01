@@ -928,7 +928,7 @@ func TestUpdateTheMailServer(t *testing.T) {
 	if got := f.mailAsked(); !slices.Contains(got, "update more") {
 		t.Errorf("the daemon was asked %v", got)
 	}
-	if q := onLoop(h, func() string { return h.mailMemoryQuestion(mail.UpdateState{Partly: true}) }); !strings.Contains(q, "not all of its settings") || strings.Contains(q, "This host has") {
+	if q := onLoop(h, func() string { return h.mailMemoryQuestion(mail.UpdateState{Partly: true}) }); !strings.Contains(q, "lacks some of its settings") || strings.Contains(q, "This host has") {
 		t.Errorf("the question when settings are missing: %s", q)
 	}
 

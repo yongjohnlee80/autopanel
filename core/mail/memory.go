@@ -125,7 +125,7 @@ func (m *Module) offerMemory(ctx context.Context, out *UpdateState, f form, last
 	if f.earlier {
 		out.Memory = earlier
 	}
-	out.Partly = last.Outcome == endPartly && !f.earlier
+	out.Partly = !f.earlier
 	if out.HostMemory, err = m.host.Memory(ctx); err != nil {
 		return err
 	}
@@ -174,6 +174,11 @@ func (m *Module) settleMemory(ctx context.Context, u *Update) {
 		err := m.moreMemory(ctx, u)
 		if ctx.Err() != nil {
 			return // this core ends, and its next start goes on
+		}
+		if err == nil {
+			// The record of it may not outlive what it is of: the file of
+			// settings is looked at by no later step.
+			err = m.host.Settled(ctx)
 		}
 		if err == nil {
 			err = m.putUpdate(ctx, u, stepTune, "", nil)

@@ -2608,8 +2608,8 @@
         <translation>此主机的邮件服务器最多可使用 %1 内存。此 AutoPanel 会给它 %2，并让它以更小的批次为新邮件建立索引。其版本仍为 %3。</translation>
     </message>
     <message id="autopanel.question.mail.memoryPartly">
-        <source>The mail server has more memory, and not all of its settings: it did not answer long enough to take them. It may still be ended for using too much, and no mail is lost by that. This sets them again.</source>
-        <translation>邮件服务器已有更多内存，但设置未全部生效：它没有保持足够长的响应时间来接收设置。它仍可能因占用过多内存而被终止，但不会因此丢失邮件。此操作会重新应用设置。</translation>
+        <source>The mail server may hold as much memory as this AutoPanel gives it, and lacks some of its settings for that: it did not take them, or they were changed in the mail server itself. It may be ended for using too much, and no mail is lost by that. This sets them again.</source>
+        <translation>邮件服务器已可使用此 AutoPanel 分配的内存，但缺少部分相应设置：未能接收，或已在邮件服务器中被更改。它可能因占用过多内存而被终止，但不会因此丢失邮件。此操作会重新应用设置。</translation>
     </message>
     <message id="autopanel.question.mail.memorySmall">
         <source>This host has %1 of memory. The mail server and AutoPanel may need more than that together when much mail comes in, and the system then ends some program of this host, not always the mail server. 2 GiB are advised.</source>
