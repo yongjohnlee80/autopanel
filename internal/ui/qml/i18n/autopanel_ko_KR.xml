@@ -4071,6 +4071,10 @@
         <source>The mail server's update is not at its end, and mail is stopped</source>
         <translation>메일 서버 업데이트가 끝나지 않아 메일이 중단되어 있습니다</translation>
     </message>
+    <message id="autopanel.value.check.memoryKilled">
+        <source>Ended by the system for using too much memory in the last day: %1</source>
+        <translation>지난 하루 동안 메모리를 너무 많이 써서 시스템이 종료했습니다: %1</translation>
+    </message>
     <message id="autopanel.notice.check.mailRecoveryActive">
         <source>A repair stopped half way and left it. Mail › Server › Repair access takes it away first.</source>
         <translation>복구가 중간에 멈춰 이것이 남았습니다. 메일 › 서버 › 접근 복구가 먼저 이를 제거합니다.</translation>
@@ -4082,6 +4086,10 @@
     <message id="autopanel.notice.check.mailUpdateStuck">
         <source>AutoPanel tries again every 20 seconds. The detail says what stops it; mail's data is whole, in the folder it is used from or in the one beside it.</source>
         <translation>AutoPanel이 20초마다 다시 시도합니다. 원인은 자세한 내용에 있습니다. 메일 데이터는 사용하는 폴더나 그 옆 폴더에 온전히 있습니다.</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryKilled">
+        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, take in less mail at once.</source>
+        <translation>스스로 다시 시작하지만 하던 작업은 사라집니다. 계속 반복되면 서비스가 대부분 멈춰 있는 것입니다. 직접 만든 스택이면 mem_limit을 올리거나 서버 메모리를 늘리세요. 메일 서버의 한도는 AutoPanel이 정합니다. 메일 서버라면 한 번에 들여오는 메일을 줄이세요.</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>

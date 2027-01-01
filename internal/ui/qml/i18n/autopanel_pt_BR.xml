@@ -4071,6 +4071,10 @@
         <source>The mail server's update is not at its end, and mail is stopped</source>
         <translation>A atualização do servidor de e-mail não terminou, e o e-mail está parado</translation>
     </message>
+    <message id="autopanel.value.check.memoryKilled">
+        <source>Ended by the system for using too much memory in the last day: %1</source>
+        <translation>Encerrados pelo sistema por usar memória demais no último dia: %1</translation>
+    </message>
     <message id="autopanel.notice.check.mailRecoveryActive">
         <source>A repair stopped half way and left it. Mail › Server › Repair access takes it away first.</source>
         <translation>Um reparo parou no meio e o deixou. E-mail › Servidor › Reparar acesso o remove primeiro.</translation>
@@ -4082,6 +4086,10 @@
     <message id="autopanel.notice.check.mailUpdateStuck">
         <source>AutoPanel tries again every 20 seconds. The detail says what stops it; mail's data is whole, in the folder it is used from or in the one beside it.</source>
         <translation>O AutoPanel tenta de novo a cada 20 segundos. O detalhe diz o que o impede; os dados do e-mail estão inteiros, na pasta em uso ou na que está ao lado.</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryKilled">
+        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, take in less mail at once.</source>
+        <translation>Ele reinicia sozinho, e o que estava fazendo se perde. Se isso se repete, o serviço fica fora do ar a maior parte do tempo: dê à sua stack um mem_limit maior, ou mais memória ao servidor. O limite do servidor de e-mail é do AutoPanel: se for ele, receba menos e-mail de uma vez.</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>

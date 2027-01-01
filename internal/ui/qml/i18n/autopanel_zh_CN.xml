@@ -4071,6 +4071,10 @@
         <source>The mail server's update is not at its end, and mail is stopped</source>
         <translation>邮件服务器的更新尚未完成，邮件已停止</translation>
     </message>
+    <message id="autopanel.value.check.memoryKilled">
+        <source>Ended by the system for using too much memory in the last day: %1</source>
+        <translation>过去一天内因占用过多内存而被系统终止：%1</translation>
+    </message>
     <message id="autopanel.notice.check.mailRecoveryActive">
         <source>A repair stopped half way and left it. Mail › Server › Repair access takes it away first.</source>
         <translation>一次修复中途停止，留下了它。邮件 › 服务器 › 修复访问 会先将其移除。</translation>
@@ -4082,6 +4086,10 @@
     <message id="autopanel.notice.check.mailUpdateStuck">
         <source>AutoPanel tries again every 20 seconds. The detail says what stops it; mail's data is whole, in the folder it is used from or in the one beside it.</source>
         <translation>AutoPanel 每 20 秒重试一次。详细信息说明了原因；邮件数据完整，位于正在使用的文件夹或其旁边的文件夹中。</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryKilled">
+        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, take in less mail at once.</source>
+        <translation>它会自动重新启动，但正在进行的工作会丢失。如果反复发生，服务大部分时间都处于停止状态：请为您的 stack 设置更高的 mem_limit，或为服务器增加内存。邮件服务器的限制由 AutoPanel 设定：如果是它，请减少一次导入的邮件量。</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
