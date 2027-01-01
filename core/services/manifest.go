@@ -122,7 +122,35 @@ type Pending struct {
 	// whose units are not: prepare ends there.
 	Prepared bool     `json:"prepared,omitempty"`
 	Managed  []string `json:"managed"` // every managed path, before or after: files, and the folders that hold them
+	// MayRun are the services that applies before this one, none of which
+	// finished, may have started from something else than what was applied.
+	// This plan has taken the place of theirs, and a start leaves what runs.
+	MayRun []string `json:"may_run,omitempty"`
 	Applied
+}
+
+// mayRun is MayRun for the plan that takes the place of svc's: the services
+// its own MayRun names, and those its images were pulled for with units that
+// are not the applied ones. A stack that was only prepared started nothing.
+func mayRun(svc Service) []string {
+	p := svc.Pending
+	if p == nil {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, s := range p.MayRun {
+		set[s] = true
+	}
+	for _, u := range p.Units {
+		if u.Kind != KindContainer || u.Digest == "" || p.Prepared {
+			continue
+		}
+		was, ok := svc.Applied.unit(u.Service)
+		if !ok || !sameUnit(was, u, svc.Applied.Manifest, p.Manifest) {
+			set[u.Service] = true
+		}
+	}
+	return keys(set)
 }
 
 // union is a with b's units, data and managed paths added: a unit b has under

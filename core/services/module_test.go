@@ -548,7 +548,7 @@ type rows struct {
 	all     map[string]Service
 	sources map[string]Source
 	fail    map[string]error // a method's name → the error its next call answers
-	die     string           // "Accept:before" or "Accept:after": the core stops there
+	die     string           // "Accept:before", "Accept:after" or "SetApplied": the core stops there
 	ids     int
 	down    map[string]int     // a method's name → how many of its next calls fail
 	replace map[string]*Deploy // a method's name → the deploy found in the row at its call
@@ -648,8 +648,13 @@ func (r *rows) SetPending(_ context.Context, name string, p Pending) error {
 
 func (r *rows) SetApplied(_ context.Context, name string, a Applied) error {
 	r.mu.Lock()
+	dies := r.die == "SetApplied"
 	err := r.failing("SetApplied")
 	r.mu.Unlock()
+	if dies {
+		r.die = ""
+		panic(died{"SetApplied"})
+	}
 	if err != nil {
 		return err
 	}
@@ -1507,6 +1512,100 @@ func TestGoingBackAfterAFailedApply(t *testing.T) {
 				t.Errorf("restarted %v; want %v", got, c.restarts)
 			}
 		})
+	}
+}
+
+// TestGoingBackAfterAStartThatALaterPlanReplaced: another image was started by
+// an apply that did not finish, and the one after it ended at a pull, so its plan
+// says nothing of what runs. Going back restarts the service onto its own image,
+// however many such plans came between, and then no more.
+func TestGoingBackAfterAStartThatALaterPlanReplaced(t *testing.T) {
+	for what, end := range map[string]func(f fixture){
+		"its record failed": func(f fixture) { f.s.fail = map[string]error{"SetApplied": errors.New("the store does not answer")} },
+		"the core stopped":  func(f fixture) { f.s.die = "SetApplied" },
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := setup(t)
+			f.add("shop")
+			f.h.registry["example.com/web:2"] = digestB
+			f.h.defs["shop"]["compose.yaml"] = strings.Replace(site, "example.com/web:1", "example.com/web:2", 1)
+			end(f)
+			var err error
+			if at := stopped(func() { _, err = f.apply("shop") }); at == "" && err == nil {
+				t.Fatal("the apply came to its end")
+			}
+			f.h.defs["shop"]["compose.yaml"] = strings.Replace(site, "example.com/web:1", "example.com/web:3", 1)
+			for range 2 {
+				if _, err := f.apply("shop"); err == nil {
+					t.Fatal("an apply of an image that is not there succeeded")
+				}
+			}
+			f.h.calls("")
+			f.h.defs["shop"]["compose.yaml"] = site
+			if _, err := f.apply("shop"); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.h.calls("restart"); !reflect.DeepEqual(got, []string{"restart shop shop-web.service"}) {
+				t.Errorf("restarted %v; want the one service that may run another image", got)
+			}
+			f.h.calls("")
+			if _, err := f.apply("shop"); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.h.calls("restart"); len(got) != 0 {
+				t.Errorf("and once more, with nothing changed: %v", got)
+			}
+		})
+	}
+}
+
+// TestWhatWasNeverStartedIsNotRestarted: a stack that was prepared, and whose
+// first add failed late, is started by the next one and no more; and a service a
+// person stopped stays stopped, whatever was tried meanwhile.
+func TestWhatWasNeverStartedIsNotRestarted(t *testing.T) {
+	ctx, late := context.Background(), errors.New("the store does not answer")
+	f := setup(t)
+	if _, err := f.m.prepare(ctx, Accept{Name: "shop", Accept: f.accept("shop")}); err != nil {
+		t.Fatal(err)
+	}
+	f.s.fail = map[string]error{"SetApplied": late}
+	if _, err := f.m.add(ctx, Accept{Name: "shop", Accept: f.accept("shop")}); err == nil {
+		t.Fatal("the add did not fail")
+	}
+	f.h.calls("")
+	if _, err := f.m.add(ctx, Accept{Name: "shop", Accept: f.accept("shop")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.h.calls("restart"); len(got) != 0 {
+		t.Errorf("a prepared stack, added again: %v", got)
+	}
+	if svc, err := f.s.Get(ctx, "shop"); err != nil || svc.State != Deployed {
+		t.Fatalf("%+v, %v", svc.State, err)
+	}
+
+	f = setup(t)
+	f.add("shop")
+	if _, err := f.m.stop(ctx, Ref{Name: "shop", Service: "web"}); err != nil {
+		t.Fatal(err)
+	}
+	f.h.registry["example.com/web:2"] = digestB
+	f.h.defs["shop"]["compose.yaml"] = strings.Replace(site, "example.com/web:1", "example.com/web:2", 1)
+	f.s.fail = map[string]error{"SetApplied": late}
+	for range 2 { // late, then at a pull
+		if _, err := f.apply("shop"); err == nil {
+			t.Fatal("the apply did not fail")
+		}
+		f.h.defs["shop"]["compose.yaml"] = strings.Replace(site, "example.com/web:1", "example.com/web:3", 1)
+	}
+	f.h.calls("")
+	f.h.defs["shop"]["compose.yaml"] = site
+	if _, err := f.apply("shop"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.h.calls("") {
+		if (strings.HasPrefix(c, "start") || strings.HasPrefix(c, "restart")) && strings.Contains(c, "shop-web") {
+			t.Errorf("a service that was stopped: %s", c)
+		}
 	}
 }
 
