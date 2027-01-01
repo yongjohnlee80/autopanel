@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/yongjohnlee80/autopanel/core/mail"
 	"io"
 	"io/fs"
@@ -10,8 +11,10 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/gate"
 	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
@@ -155,5 +158,57 @@ func TestMailsFindingsAreHostChecks(t *testing.T) {
 		if !reflect.DeepEqual(ids(got), want) || got[0].Severity != alert || got[1].Severity != notice {
 			t.Errorf("with the firewall read failing %v: %+v, want %q", fwErr != nil, got, want)
 		}
+	}
+}
+
+// TestAServiceKilledForMemoryIsSaid: the kernel's kills of a day are an alert,
+// for AutoPanel's own units and for the stacks' containers, whose units end
+// with the result "exit-code" and never say it otherwise. The entries are as
+// systemd 255 writes them.
+func TestAServiceKilledForMemoryIsSaid(t *testing.T) {
+	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
+	call := "/usr/bin/journalctl MESSAGE_ID=fe6faa94e7774663a0da52717891d8ef --since @" + strconv.FormatInt(now.Add(-24*time.Hour).Unix(), 10) +
+		" --reverse -n 2000 -o json --output-fields=UNIT,USER_UNIT,_UID --no-pager"
+	old := lookupUser
+	t.Cleanup(func() { lookupUser = old })
+	lookupUser = func(uid string) string {
+		return map[string]string{"994": "ap-mail", "995": "ap-shop", "1000": "someone"}[uid]
+	}
+	entry := func(unit, uid string, ago time.Duration) string {
+		field := "USER_UNIT"
+		if uid == "0" {
+			field = "UNIT"
+		}
+		return fmt.Sprintf(`{"%s":%q,"_UID":%q,"__REALTIME_TIMESTAMP":"%d","_BOOT_ID":"x"}`, field, unit, uid, now.Add(-ago).UnixMicro())
+	}
+	for name, tc := range map[string]struct {
+		entries []string
+		want    string
+	}{
+		"none": {nil, ""},
+		"a container, and its slices with it": {[]string{
+			entry("app.slice", "994", time.Hour), entry("-.slice", "994", time.Hour), entry("mail-stalwart.service", "994", time.Hour),
+			entry("user@994.service", "0", time.Hour), entry("mail-stalwart.service", "994", 2*time.Hour)},
+			"mail-stalwart ×2 (2027-01-01 11:00 UTC)"},
+		"AutoPanel's own": {[]string{entry("autopanel-core.service", "0", time.Minute)}, "autopanel-core ×1 (2027-01-01 11:59 UTC)"},
+		"not AutoPanel's": {[]string{entry("nginx.service", "0", time.Minute), entry("mail-stalwart.service", "1000", time.Minute)}, ""},
+		"more than three": {[]string{entry("a-1.service", "995", 1*time.Minute), entry("a-2.service", "995", 2*time.Minute),
+			entry("a-3.service", "995", 3*time.Minute), entry("a-4.service", "995", 4*time.Minute), entry("a-5.service", "995", 5*time.Minute)},
+			"a-1 ×1 (2027-01-01 11:59 UTC), a-2 ×1 (2027-01-01 11:58 UTC), a-3 ×1 (2027-01-01 11:57 UTC), +2"},
+		"a name that is none, and half a line": {[]string{entry("a\u202eb.service", "995", time.Minute), `{"USER_UNIT":"mail-st`}, ""},
+	} {
+		fakeHostReads(t, nil, map[string]string{call: strings.Join(tc.entries, "\n") + "\n"})
+		if got := memoryKilled(context.Background(), now); got != tc.want {
+			t.Errorf("%s: %q, and it is to be %q", name, got, tc.want)
+		}
+	}
+	many := strings.Repeat(entry("mail-stalwart.service", "994", time.Hour)+"\n", killedMost)
+	fakeHostReads(t, nil, map[string]string{call: many})
+	if got := memoryKilled(context.Background(), now); got != "mail-stalwart ×2000+ (2027-01-01 11:00 UTC)" {
+		t.Errorf("as many as are read: %q", got)
+	}
+	fakeHostReads(t, nil, nil) // a journal that can't be read
+	if got := memoryKilled(context.Background(), now); got != "" {
+		t.Errorf("with no journal: %q", got)
 	}
 }
