@@ -994,7 +994,9 @@ does not come up would leave data that the one before was never made to read.
   forward; what fails there is tried again every 20 seconds and said by a host check.
 - **A cut of power changes nothing of that.** What a step did is on the disks before the next is
   written, and the record is on its disk before the step is taken: SQLite is opened with
-  `synchronous(FULL)`, as in WAL mode with `NORMAL` the last commits can be gone afterwards.
+  `synchronous(FULL)`, as in WAL mode with `NORMAL` the last commits can be gone afterwards. On a
+  PostgreSQL with `synchronous_commit` off each transaction asks for `local`; one with `fsync` off
+  can promise nothing, and no move is begun or decided on it.
 - **A decision whose answer was lost is read from the store.** The commit may have landed before the
   connection ended. Until the store says which it was, mail stays stopped.
 - **It ends with what was accepted.** The record holds the image and the SHA-256 of the definition. An

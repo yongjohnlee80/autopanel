@@ -86,6 +86,9 @@ type Store interface {
 	// entry. It holds no secret (update.go).
 	Updating(ctx context.Context) (string, error)
 	SetUpdating(ctx context.Context, record string) error
+	// Lasting is an error when a cut of power can take back what the store
+	// has answered for: a move is not begun, or decided, on such a store.
+	Lasting(ctx context.Context) error
 	// BoxEnd deletes the row was names. False when it is no longer that one.
 	BoxEnd(ctx context.Context, was Box) (bool, error)
 }
@@ -451,6 +454,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrNoRepair, Code: -32222, Name: "mail.no_repair", Message: "this mail server cannot be repaired by AutoPanel"},
 		{Err: ErrUpdating, Code: -32295, Name: "mail.updating", Message: "the mail server is being moved to a newer version: mail.update.check says how far it is"},
 		{Err: ErrNoMove, Code: -32296, Name: "mail.no_move", Message: "this AutoPanel has no move for the mail server this host runs"},
+		{Err: ErrNotLasting, Code: -32338, Name: "mail.store_not_lasting", Message: "AutoPanel's PostgreSQL does not wait for its disk (fsync is off), so a cut of power in the move could lose mail: turn fsync on first"},
 		{Err: ErrNoRoom, Code: -32297, Name: "mail.no_room", Message: "the disk has no room for a copy of mail's data"},
 		{Err: ErrRepairFails, Code: -32223, Name: "mail.repair_failed", Message: "the repair did not finish; the recovery administrator, if one was given, was taken away again"},
 	}

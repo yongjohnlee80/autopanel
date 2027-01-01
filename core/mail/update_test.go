@@ -493,6 +493,7 @@ func TestAMoveIsRefusedBeforeAnythingIsStopped(t *testing.T) {
 		"another's definition":    {func(w *moveWorld, _ *Module, _ *fakeStore) { w.def = "registry.invalid/other@sha256:1" }, ErrNoMove},
 		"mail is not set up":      {func(_ *moveWorld, _ *Module, st *fakeStore) { st.state = nil }, ErrNotSetUp},
 		"its set-up is not ended": {func(_ *moveWorld, _ *Module, st *fakeStore) { st.state.Bootstrapped = 0 }, ErrNotReady},
+		"the store can forget":    {func(_ *moveWorld, _ *Module, st *fakeStore) { st.notLasting = errors.New("fsync is off") }, ErrNotLasting},
 		"another change runs":     {func(_ *moveWorld, m *Module, _ *fakeStore) { m.pendMu.Lock() }, ErrUpdating},
 	} {
 		w, st := newMoveWorld(t), setUpStore()
@@ -855,4 +856,17 @@ func TestMailIsNotRemovedInAMove(t *testing.T) {
 	if _, err := m.remove(ctx, RemoveAsk{LeaveRecords: true}); errors.Is(err, ErrUpdating) {
 		t.Errorf("after the move: %v", err)
 	}
+}
+
+// TestAMoveIsNotDecidedInAStoreThatCanForget: fsync was turned off while the
+// copy was tried. The old server runs again.
+func TestAMoveIsNotDecidedInAStoreThatCanForget(t *testing.T) {
+	quickMoves(t)
+	w, st := newMoveWorld(t), setUpStore()
+	w.onTrial = func() { st.mu.Lock(); st.notLasting = errors.New("fsync is off"); st.mu.Unlock() }
+	got, err := w.move(w.core(st))
+	if err != nil || got.Outcome != endBack || !strings.Contains(got.Why, "fsync is off") {
+		t.Errorf("%+v, %v", got, err)
+	}
+	w.mustBe(memory.Old, "the store can forget")
 }

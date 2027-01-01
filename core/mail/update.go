@@ -41,9 +41,10 @@ import (
 // Decision: docs/decisions/mail.md#the-mail-server-moves-by-a-reviewed-step
 
 var (
-	ErrUpdating = errors.New("mail: the mail server is being moved to a newer version")
-	ErrNoMove   = errors.New("mail: no move for the mail server this host runs")
-	ErrNoRoom   = errors.New("mail: the disk has no room for a copy of mail's data")
+	ErrUpdating   = errors.New("mail: the mail server is being moved to a newer version")
+	ErrNoMove     = errors.New("mail: no move for the mail server this host runs")
+	ErrNotLasting = errors.New("mail: the store can lose what it has answered for")
+	ErrNoRoom     = errors.New("mail: the disk has no room for a copy of mail's data")
 )
 
 // The steps of a move, as the store has them.
@@ -317,6 +318,9 @@ func (m *Module) update(ctx context.Context, p UpdateAsk) (Moving, error) {
 	} else if boot.Bootstrapped == 0 {
 		return Moving{}, ErrNotReady
 	}
+	if err := m.store.Lasting(ctx); err != nil {
+		return Moving{}, errors.Join(ErrNotLasting, err)
+	}
 	had, err := holds(ctx, m.client())
 	if err != nil {
 		return Moving{}, serverErr(err)
@@ -372,6 +376,9 @@ func (m *Module) move(ctx context.Context, u Update, had []string) {
 	why := m.try(ctx, &u, had)
 	if why == nil {
 		why = m.host.Settled(ctx)
+	}
+	if why == nil {
+		why = m.store.Lasting(ctx) // it may have been changed since
 	}
 	if why == nil {
 		if why = m.putUpdate(ctx, &u, stepMove, "", nil); why != nil {

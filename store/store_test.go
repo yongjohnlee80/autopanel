@@ -196,14 +196,19 @@ func TestACommitWaitsForPostgresDisk(t *testing.T) {
 		}
 	}
 	if err := s.tx(ctx, func(tx dao.TxConn) error {
-		if _, err := tx.ExecContext(ctx, "SET LOCAL synchronous_commit = local"); err != nil {
-			return err
+		for set, want := range map[string]string{"off": "local", "local": "local", "remote_write": "remote_write", "on": "on", "remote_apply": "remote_apply"} {
+			if _, err := tx.ExecContext(ctx, "SET LOCAL synchronous_commit = "+set); err != nil {
+				return err
+			}
+			if err := s.durable(ctx, tx); err != nil {
+				return err
+			}
+			if got := one(tx, "SHOW synchronous_commit"); got != want {
+				t.Errorf("synchronous_commit %s became %q; want %s", set, got, want)
+			}
 		}
-		if err := s.durable(ctx, tx); err != nil {
-			return err
-		}
-		if got := one(tx, "SHOW synchronous_commit"); got != "local" {
-			t.Errorf("an administrator's own setting became %q", got)
+		if err := s.Mail().Lasting(ctx); err != nil {
+			t.Errorf("a server that waits for its disk: %v", err)
 		}
 		return nil
 	}); err != nil {

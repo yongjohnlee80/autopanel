@@ -24,6 +24,7 @@ import (
 
 type fakeStore struct {
 	updating   string
+	notLasting error
 	updateErr  func(record string) error // what SetUpdating answers, when set and not nil
 	onBoxOf    func()                    // when set, called as a row is read, under the lock
 	mu         sync.Mutex
@@ -331,6 +332,12 @@ func (s *fakeStore) Updating(context.Context) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.updating, nil
+}
+
+func (s *fakeStore) Lasting(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.notLasting
 }
 
 func (s *fakeStore) SetUpdating(_ context.Context, record string) error {

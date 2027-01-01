@@ -62,6 +62,30 @@ func (ms mailStore) Create(ctx context.Context, host, firstDomain string) error 
 // updatingSetting holds the record of the last move of the mail server.
 const updatingSetting = "mail.update"
 
+// Lasting is an error for a store whose commits a cut of power can take back
+// whatever is asked of it: a PostgreSQL that never waits for its disk.
+func (ms mailStore) Lasting(ctx context.Context) error {
+	if ms.s.Engine() != dao.DialectPostgres {
+		return nil
+	}
+	rows, err := ms.s.conn.QueryContext(ctx, "SHOW fsync")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var v string
+	if !rows.Next() {
+		return errors.Join(errors.New("store: PostgreSQL did not say whether it waits for its disk"), rows.Err())
+	}
+	if err := rows.Scan(&v); err != nil {
+		return err
+	}
+	if v != "on" {
+		return errors.New("store: PostgreSQL runs with fsync off")
+	}
+	return nil
+}
+
 func (ms mailStore) Updating(ctx context.Context) (string, error) {
 	v, _, err := ms.s.Setting(ctx, updatingSetting)
 	return v, err
