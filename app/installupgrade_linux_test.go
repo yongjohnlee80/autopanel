@@ -347,8 +347,29 @@ func TestAnUpgradeOfAStoppedAutoPanelTakenBackLeavesItStopped(t *testing.T) {
 		h.systemctl("stop", "autopanel-"+u)
 	}
 	said, _ := h.run()
-	if h.running() != 0 || h.installed() != 1 || h.read("state/autopanel.db") != "1\n1\n" || !strings.Contains(said, "It was not running before") {
+	if h.running() != 0 || h.installed() != 1 || h.read("state/autopanel.db") != "1\n1\n" || !strings.Contains(said, "It was not running before, and is not started. To start it: sudo systemctl start") {
 		t.Errorf("runs %d, installed %d\n%s", h.running(), h.installed(), said)
+	}
+
+	// Nor is it said to be started where nothing was replaced: an upgrade that
+	// would go well is ended by a signal, half way or a little before.
+	stopped := func(more ...string) (*upgradeHost, string) {
+		h := newUpgradeHost(t, "")
+		for _, u := range []string{"gate", "core"} {
+			h.systemctl("stop", "autopanel-"+u)
+		}
+		said, _ := h.run(more...)
+		return h, said
+	}
+	whole, _ := stopped()
+	n, _ := strconv.Atoi(strings.TrimSpace(whole.read("n")))
+	for stop := n / 2; ; stop -= 5 {
+		if h, said = stopped("SIGNAL=TERM", "VICTIM=", "STOP="+strconv.Itoa(stop)); strings.Contains(said, "nothing was replaced") || stop < n/4 {
+			break
+		}
+	}
+	if h.running() != 0 || h.installed() != 1 || strings.Contains(said, "starting what ran") || !strings.Contains(said, "nothing was replaced. AutoPanel was not running before") {
+		t.Errorf("nothing was replaced: runs %d, installed %d\n%s", h.running(), h.installed(), said)
 	}
 }
 
