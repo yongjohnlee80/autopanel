@@ -32,9 +32,11 @@ type Reading struct {
 // Late is an increase of the counts between two readings that are not of one
 // hour: it happened between them, and no hour's row has it.
 type Late struct {
-	Component    string `json:"component"`
-	Since, Until int64  // the two readings
-	Killed, Held int
+	Component string `json:"component"`
+	Since     int64  `json:"since"` // the two readings
+	Until     int64  `json:"until"`
+	Killed    int    `json:"killed"`
+	Held      int    `json:"held"`
 }
 
 // Base is where a unit's next round counts from.
@@ -47,6 +49,8 @@ type Base struct {
 	At           int64 // when it was last read: the true time
 	Peak         int64 // memory.peak then
 	Killed, Held int   // memory.events' counts then
+	Ceiling      int64 // memory.max: where the kernel ends it; 0 for none
+	High         int64 // memory.high: where the kernel slows it; 0 for none
 }
 
 // Seen is one unit as a round read it.

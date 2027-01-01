@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"github.com/yongjohnlee80/autopanel/core/mail"
+	"github.com/yongjohnlee80/autopanel/core/memory"
 	"log/slog"
 	"net/http"
 	"time"
@@ -62,6 +63,8 @@ type sysModule struct {
 	deployChecks func(ctx context.Context) []Check
 	// driveChecks are the checks of the drive's bucket and its figures.
 	driveChecks func(ctx context.Context) []Check
+	// memoryFindings is what the memory history shows; nil when none is kept.
+	memoryFindings func(ctx context.Context) ([]memory.Finding, error)
 	// busyChecks is the check of what the gate refused at its limits.
 	busyChecks func(ctx context.Context) []Check
 	// certRows are the certificates' states, for their host checks; nil

@@ -178,6 +178,11 @@ it again.
 | Firewall | the host's firewall through ufw (a host running firewalld is shown as such, its verdicts unknown, until firewalld is supported): its rules, and whom AutoPanel made each for. Allow a port, revoke a rule, turn it on or off. Turning it on shows first what it would block, and undoes itself after 120 seconds unless you confirm from a new login in a second terminal. A change that would stop new SSH logins from your address is refused, with the commands for doing it by hand if you are sure. An admin's |
 | Host checks | the server's posture: a pending reboot, failed units, the firewall off or partial, ports the gate, mail or a stack need that the firewall blocks, Docker and its group, SSH taking passwords, and what to do about each |
 
+**Memory over time.** AutoPanel keeps what each of its parts and each stack's service held in memory,
+by the hour, for 30 days. **System → Host checks** says when one was ended for it, was slowed at its
+limit, used swap, came near its limit or grows from day to day. The figures:
+`sudo autopanel --call sys.memory.history '{"days": 7}'`.
+
 SSH logins come from the system journal, which the core reads. The gate has no access to it.
 
 ### Open a shell

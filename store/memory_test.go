@@ -18,7 +18,7 @@ func TestMemoryIsKeptByTheHour(t *testing.T) {
 			if b, last, err := m.Bases(ctx); err != nil || len(b) != 0 || last != 0 {
 				t.Fatalf("a new store: %v, %d, %v", b, last, err)
 			}
-			base := memory.Base{Component: "core", Boot: "b", Cgroup: 1<<64 - 1, Invocation: "i", Began: 7, At: 7205, Peak: 90, Killed: 1, Held: 2}
+			base := memory.Base{Component: "core", Boot: "b", Cgroup: 1<<64 - 1, Invocation: "i", Began: 7, At: 7205, Peak: 90, Killed: 1, Held: 2, Ceiling: 128, High: 100}
 			if err := m.Round(ctx, 7205, []memory.Reading{{Component: "core", Hour: 7200, Peak: 90, Working: 10, Swap: 5, Killed: 1, Held: 2}, {Component: "gate", Hour: 7200, Peak: 1}},
 				[]memory.Late{{Component: "core", Since: 3000, Until: 7205, Killed: 4}}, []memory.Base{base}); err != nil {
 				t.Fatal(err)

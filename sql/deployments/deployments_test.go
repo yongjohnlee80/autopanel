@@ -652,7 +652,7 @@ func checkMemory(t *testing.T, ctx context.Context, db dao.DataConn) {
 	rows := []string{
 		"INSERT INTO memory_hour(component, hour, peak, sampled, working, swap, killed, held) VALUES ('core', 3600, 1, 0, 1, 0, 0, 0)",
 		"INSERT INTO memory_late(component, since, until, killed, held) VALUES ('core', 1, 2, 1, 0)",
-		"INSERT INTO memory_base(component, boot, cgroup, invocation, began, at, peak, killed, held) VALUES ('core', 'b', '18446744073709551615', 'i', 1, 2, 3, 0, 0)",
+		"INSERT INTO memory_base(component, boot, cgroup, invocation, began, at, peak, killed, held, ceiling, high) VALUES ('core', 'b', '18446744073709551615', 'i', 1, 2, 3, 0, 0, 0, 0)",
 		"INSERT INTO memory_kill(entry, component, invocation, at) VALUES ('e', 'core', 'i', 1)",
 		"INSERT INTO memory_end(invocation, component, began, ended, result) VALUES ('i', 'core', 1, 2, 'oom-kill')",
 		"INSERT INTO memory_gap(since, until) VALUES (1, 2)",

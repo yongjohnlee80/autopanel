@@ -4336,8 +4336,48 @@
         <translation>它没有保持足够长的响应时间来接收设置，因此仍可能因占用过多内存而被终止。不会因此丢失邮件。邮件 → 服务器 中的“更新…”会重试。</translation>
     </message>
     <message id="autopanel.notice.check.memoryKilled">
-        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, Mail → Server, Update… gives it more where this AutoPanel has more for it.</source>
-        <translation>它会自动重新启动，但正在进行的工作会丢失。如果反复发生，服务大部分时间都处于停止状态：请为您的 stack 设置更高的 mem_limit，或为服务器增加内存。邮件服务器的限制由 AutoPanel 设定：如果是它，且此 AutoPanel 能分配更多，可在 邮件 → 服务器 中用“更新…”增加。</translation>
+        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, Mail → Server, Update… gives it more where this AutoPanel has more for it. “≥” means at least, and “?” that it may have been before the last day.</source>
+        <translation>它会自动重新启动，但正在进行的工作会丢失。如果反复发生，服务大部分时间都处于停止状态：请为您的 stack 设置更高的 mem_limit，或为服务器增加内存。邮件服务器的限制由 AutoPanel 设定：如果是它，且此 AutoPanel 能分配更多，可在 邮件 → 服务器 中用“更新…”增加。“≥”表示至少，“?”表示可能发生在一天之前。</translation>
+    </message>
+    <message id="autopanel.value.check.memorySwap">
+        <source>Using swap: %1</source>
+        <translation>正在使用交换空间：%1</translation>
+    </message>
+    <message id="autopanel.notice.check.memorySwap">
+        <source>A service that swaps is slow, and slows the others with it. AutoPanel's own processes never may. A stack's service does when its definition gives it no mem_limit: give it one, or the server more memory.</source>
+        <translation>使用交换空间的服务会变慢，并拖慢其他服务。AutoPanel 自身的进程从不使用。stack 的服务在其定义没有 mem_limit 时才会使用：请为它设置 mem_limit，或为服务器增加内存。</translation>
+    </message>
+    <message id="autopanel.value.check.memoryHeld">
+        <source>Slowed at its memory limit in the last day: %1</source>
+        <translation>过去一天内在内存限制处被减速：%1</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryHeld">
+        <source>The system takes memory back from a service there, before it would have to end it. The service goes on, more slowly. That limit is AutoPanel's own: if it happens every day, please report it to the project.</source>
+        <translation>系统会在不得不终止服务之前，在此处收回其内存。服务会继续运行，但更慢。此限制由 AutoPanel 设定：如果每天都发生，请向项目报告。</translation>
+    </message>
+    <message id="autopanel.value.check.memoryNear">
+        <source>Came near its memory limit in the last day: %1</source>
+        <translation>过去一天内接近其内存限制：%1</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryNear">
+        <source>It held more than nine tenths of it. Above the limit the system ends it. Give a stack of yours a higher mem_limit. AutoPanel looks every five minutes and can miss a short peak: no warning does not prove that there was none.</source>
+        <translation>它用到了限制的十分之九以上。超过限制，系统就会终止它。请为您的 stack 设置更高的 mem_limit。AutoPanel 每五分钟查看一次，可能错过短暂的峰值：没有警告并不证明没有发生过。</translation>
+    </message>
+    <message id="autopanel.value.check.memoryGrowing">
+        <source>Holds more memory each day: %1</source>
+        <translation>占用的内存逐日增加：%1</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryGrowing">
+        <source>Its highest hour of each of the last three days is above that of each of the three days before. That may be a leak, which ends at the memory limit. Restart the service when it suits you, and tell whoever makes it.</source>
+        <translation>最近三天中每天的最高小时都高于之前三天的每一天。这可能是内存泄漏，最终会达到内存限制。请在方便时重新启动该服务，并告知其开发者。</translation>
+    </message>
+    <message id="autopanel.value.check.memoryGap">
+        <source>What the system wrote of services was not read for some time: %1</source>
+        <translation>有一段时间未读到系统对服务的记录：%1</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryGap">
+        <source>The journal no longer had those entries when AutoPanel read it: AutoPanel was away, or the journal is kept small. A service may have been ended for memory in that time and not be counted.</source>
+        <translation>AutoPanel 读取时，日志中已没有这些条目：AutoPanel 当时未运行，或日志保留得较少。在此期间可能有服务因内存被终止而未被计入。</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>

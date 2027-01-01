@@ -47,11 +47,11 @@ func (m memories) Bases(ctx context.Context) ([]memory.Base, int64, error) {
 	last, _ := strconv.ParseInt(at, 10, 64) // unreadable: there was no round
 	bases, err := queryAll(ctx, m.s, func(r dao.Rows) (b memory.Base, err error) {
 		var cgroup string
-		if err = r.Scan(&b.Component, &b.Boot, &cgroup, &b.Invocation, &b.Began, &b.At, &b.Peak, &b.Killed, &b.Held); err == nil {
+		if err = r.Scan(&b.Component, &b.Boot, &cgroup, &b.Invocation, &b.Began, &b.At, &b.Peak, &b.Killed, &b.Held, &b.Ceiling, &b.High); err == nil {
 			b.Cgroup, err = strconv.ParseUint(cgroup, 10, 64)
 		}
 		return b, err
-	}, "SELECT component, boot, cgroup, invocation, began, at, peak, killed, held FROM memory_base")
+	}, "SELECT component, boot, cgroup, invocation, began, at, peak, killed, held, ceiling, high FROM memory_base")
 	return bases, last, err
 }
 
@@ -77,10 +77,10 @@ ON CONFLICT (component, hour) DO UPDATE SET
 			}
 		}
 		for _, b := range bases {
-			if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO memory_base(component, boot, cgroup, invocation, began, at, peak, killed, held) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+			if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO memory_base(component, boot, cgroup, invocation, began, at, peak, killed, held, ceiling, high) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (component) DO UPDATE SET boot = excluded.boot, cgroup = excluded.cgroup, invocation = excluded.invocation, began = excluded.began,
-	at = excluded.at, peak = excluded.peak, killed = excluded.killed, held = excluded.held`),
-				b.Component, b.Boot, strconv.FormatUint(b.Cgroup, 10), b.Invocation, b.Began, b.At, b.Peak, b.Killed, b.Held); err != nil {
+	at = excluded.at, peak = excluded.peak, killed = excluded.killed, held = excluded.held, ceiling = excluded.ceiling, high = excluded.high`),
+				b.Component, b.Boot, strconv.FormatUint(b.Cgroup, 10), b.Invocation, b.Began, b.At, b.Peak, b.Killed, b.Held, b.Ceiling, b.High); err != nil {
 				return err
 			}
 		}

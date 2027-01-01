@@ -62,7 +62,7 @@ const shopSlice = "user.slice/user-994.slice/user@994.service/app.slice/"
 func (b *bench) unit(dir string, current, peak, cache, killed int) {
 	b.t.Helper()
 	dir = filepath.Join(b.cgroups, dir)
-	for file, text := range map[string]string{"memory.current": fmt.Sprintln(current), "memory.peak": fmt.Sprintln(peak), "memory.swap.current": "3\n",
+	for file, text := range map[string]string{"memory.current": fmt.Sprintln(current), "memory.peak": fmt.Sprintln(peak), "memory.swap.current": "3\n", "memory.max": "128\n", "memory.high": "max\n",
 		"memory.stat": fmt.Sprintf("anon 1\ninactive_file %d\nfile 9\n", cache), "memory.events": fmt.Sprintf("low 0\nhigh 7\nmax 2\noom 1\noom_kill %d\n", killed)} {
 		b.put(filepath.Join(dir, file), text)
 	}
@@ -99,7 +99,7 @@ func TestEveryRunningUnitIsReadAndSystemdAskedOnce(t *testing.T) {
 		t.Errorf("the cgroups' numbers: %d, %d", core.Cgroup, got["service:shop/web@id1"].Cgroup)
 	}
 	core.Cgroup = 0
-	want := memory.Seen{Base: memory.Base{Component: "core", Boot: "the-boot", Invocation: "inv", Began: 1000, At: 5000, Peak: 60, Killed: 1, Held: 7}, Current: 50, Working: 30, Swap: 3}
+	want := memory.Seen{Base: memory.Base{Component: "core", Boot: "the-boot", Invocation: "inv", Began: 1000, At: 5000, Peak: 60, Killed: 1, Held: 7, Ceiling: 128}, Current: 50, Working: 30, Swap: 3}
 	if core != want {
 		t.Errorf("got %+v\nwant %+v", core, want)
 	}
@@ -146,14 +146,14 @@ func TestWhatIsNotThereIsNoFailureAndWhatCannotBeReadIs(t *testing.T) {
 	if s := b.units()["core"]; !s.NoPeak || s.Peak != 0 || s.Swap != 0 || s.Current != 50 {
 		t.Errorf("no memory.peak: %+v", s)
 	}
-	for _, file := range []string{"memory.current", "memory.stat", "memory.events", "memory.peak", "memory.swap.current"} {
+	for _, file := range []string{"memory.current", "memory.stat", "memory.events", "memory.peak", "memory.swap.current", "memory.max", "memory.high"} {
 		b.unit("system.slice/autopanel-core.service", 50, 60, 20, 0)
 		b.put(filepath.Join(dir, file), "oom_kill many\n")
 		if _, err := b.Units(ctx); err == nil {
 			t.Errorf("%s with no number was read", file)
 		}
 	}
-	for _, file := range []string{"memory.current", "memory.stat", "memory.events"} { // the unit ends while it is read
+	for _, file := range []string{"memory.current", "memory.stat", "memory.events", "memory.max", "memory.high"} { // the unit ends while it is read
 		b.unit("system.slice/autopanel-core.service", 50, 60, 20, 0)
 		if err := os.Remove(filepath.Join(dir, file)); err != nil {
 			t.Fatal(err)

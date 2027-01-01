@@ -181,6 +181,12 @@ func (h *Host) read(dir string) (s memory.Seen, err error) {
 	if s.Current, err = number(dir, "memory.current"); err != nil {
 		return s, err
 	}
+	if s.Ceiling, err = limit(dir, "memory.max"); err != nil {
+		return s, err
+	}
+	if s.High, err = limit(dir, "memory.high"); err != nil {
+		return s, err
+	}
 	stat, err := table(dir, "memory.stat")
 	if err != nil {
 		return s, err
@@ -195,6 +201,18 @@ func (h *Host) read(dir string) (s memory.Seen, err error) {
 		err = nil // a kernel that keeps no account of swap
 	}
 	return s, err
+}
+
+// limit reads a limit: 0 for "max", which is none.
+func limit(dir, file string) (int64, error) {
+	raw, err := os.ReadFile(filepath.Join(dir, file))
+	if err != nil {
+		return 0, err
+	}
+	if text := strings.TrimSpace(string(raw)); text != "max" {
+		return strconv.ParseInt(text, 10, 64)
+	}
+	return 0, nil
 }
 
 func number(dir, file string) (int64, error) {

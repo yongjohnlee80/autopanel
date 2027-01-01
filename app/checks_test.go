@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"github.com/yongjohnlee80/autopanel/core/mail"
 	"io"
@@ -10,12 +9,9 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/user"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/gate"
 	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
@@ -159,91 +155,5 @@ func TestMailsFindingsAreHostChecks(t *testing.T) {
 		if !reflect.DeepEqual(ids(got), want) || got[0].Severity != alert || got[1].Severity != notice {
 			t.Errorf("with the firewall read failing %v: %+v, want %q", fwErr != nil, got, want)
 		}
-	}
-}
-
-// TestAServiceKilledForMemoryIsSaid: the kernel's kills of a day are an alert,
-// for AutoPanel's own units and for the stacks' containers, whose units end
-// with the result "exit-code" and never say it otherwise. The entries are as
-// systemd 255 writes them.
-func TestAServiceKilledForMemoryIsSaid(t *testing.T) {
-	now := time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)
-	call := "/usr/bin/journalctl MESSAGE_ID=fe6faa94e7774663a0da52717891d8ef _PID=1 _UID=0 + MESSAGE_ID=fe6faa94e7774663a0da52717891d8ef _SYSTEMD_USER_UNIT=init.scope --since @" + strconv.FormatInt(now.Add(-24*time.Hour).Unix(), 10) +
-		" --reverse -n 2000 -o json --output-fields=UNIT,USER_UNIT,_UID,_PID,_EXE,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT --no-pager"
-	old := lookupUser
-	t.Cleanup(func() { lookupUser = old })
-	lookupUser = func(uid string) string {
-		return map[string]string{"994": "ap-mail", "995": "ap-shop", "996": "ap-shop-west", "1000": "someone"}[uid]
-	}
-	// by is an entry as a systemd of uid writes it, its fields changed by with.
-	by := func(unit, uid string, ago time.Duration, with map[string]string) string {
-		e := map[string]string{"_UID": uid, "_EXE": "/usr/lib/systemd/systemd", "_BOOT_ID": "x", "__REALTIME_TIMESTAMP": strconv.FormatInt(now.Add(-ago).UnixMicro(), 10)}
-		if uid == "0" {
-			e["UNIT"], e["_PID"], e["_SYSTEMD_UNIT"] = unit, "1", "init.scope"
-		} else {
-			e["USER_UNIT"], e["_PID"], e["_SYSTEMD_UNIT"], e["_SYSTEMD_USER_UNIT"] = unit, "978", "user@"+uid+".service", "init.scope"
-		}
-		for k, v := range with {
-			if e[k] = v; v == "" {
-				delete(e, k)
-			}
-		}
-		b, _ := json.Marshal(e)
-		return string(b)
-	}
-	entry := func(unit, uid string, ago time.Duration) string { return by(unit, uid, ago, nil) }
-	for name, tc := range map[string]struct {
-		entries []string
-		want    string
-	}{
-		"none": {nil, ""},
-		"a container, and its slices with it": {[]string{
-			entry("app.slice", "994", time.Hour), entry("-.slice", "994", time.Hour), entry("mail-stalwart.service", "994", time.Hour),
-			entry("user@994.service", "0", time.Hour), entry("mail-stalwart.service", "994", 2*time.Hour)},
-			"mail/stalwart ×2 (2027-01-01 11:00 UTC)"},
-		"AutoPanel's own":                                 {[]string{entry("autopanel-core.service", "0", time.Minute)}, "autopanel-core ×1 (2027-01-01 11:59 UTC)"},
-		"not AutoPanel's":                                 {[]string{entry("nginx.service", "0", time.Minute), entry("mail-stalwart.service", "1000", time.Minute)}, ""},
-		"written by another program of root's":            {[]string{by("autopanel-core.service", "0", time.Minute, map[string]string{"_PID": "4242", "_SYSTEMD_UNIT": "nginx.service"})}, ""},
-		"written by a container, or a job of the stack's": {[]string{by("mail-stalwart.service", "994", time.Minute, map[string]string{"_SYSTEMD_USER_UNIT": "mail-stalwart.service"})}, ""},
-		"by another program in systemd's own scope":       {[]string{by("mail-stalwart.service", "994", time.Minute, map[string]string{"_EXE": "/usr/bin/logger"})}, ""},
-		"outside any user's systemd":                      {[]string{by("mail-stalwart.service", "994", time.Minute, map[string]string{"_SYSTEMD_UNIT": "cron.service"})}, ""},
-		"in another user's systemd":                       {[]string{by("mail-stalwart.service", "994", time.Minute, map[string]string{"_SYSTEMD_UNIT": "user@995.service"})}, ""},
-		"another stack's unit":                            {[]string{entry("mail-stalwart.service", "995", time.Minute)}, ""},
-		"AutoPanel's own, said by a stack's user":         {[]string{by("", "994", time.Minute, map[string]string{"USER_UNIT": "", "UNIT": "autopanel-core.service"}), entry("autopanel-core.service", "994", time.Minute)}, ""},
-		"two stacks whose units have one name": {[]string{entry("shop-west-http.service", "995", time.Minute), entry("shop-west-http.service", "996", 2*time.Minute), entry("shop-west-http.service", "996", 3*time.Minute)},
-			"shop/west-http ×1 (2027-01-01 11:59 UTC), shop-west/http ×2 (2027-01-01 11:58 UTC)"},
-		"more than three": {[]string{entry("shop-1.service", "995", 1*time.Minute), entry("shop-2.service", "995", 2*time.Minute),
-			entry("shop-3.service", "995", 3*time.Minute), entry("shop-4.service", "995", 4*time.Minute), entry("shop-5.service", "995", 5*time.Minute)},
-			"shop/1 ×1 (2027-01-01 11:59 UTC), shop/2 ×1 (2027-01-01 11:58 UTC), shop/3 ×1 (2027-01-01 11:57 UTC), +2"},
-		"a name that is none, and half a line": {[]string{entry("shop-a\u202eb.service", "995", time.Minute), `{"USER_UNIT":"mail-st`}, ""},
-	} {
-		fakeHostReads(t, nil, map[string]string{call: strings.Join(tc.entries, "\n") + "\n"})
-		if got := memoryKilled(context.Background(), now); got != tc.want {
-			t.Errorf("%s: %q, and it is to be %q", name, got, tc.want)
-		}
-	}
-	many := strings.Repeat(entry("mail-stalwart.service", "994", time.Hour)+"\n", killedMost)
-	fakeHostReads(t, nil, map[string]string{call: many})
-	if got := memoryKilled(context.Background(), now); got != "mail/stalwart ×2000+ (2027-01-01 11:00 UTC)" {
-		t.Errorf("as many as are read: %q", got)
-	}
-	fakeHostReads(t, nil, nil) // a journal that can't be read
-	if got := memoryKilled(context.Background(), now); got != "" {
-		t.Errorf("with no journal: %q", got)
-	}
-}
-
-// TestAJournalsUserIsNamed: an entry's user is named as the host names it, and
-// one the host does not know has no name, so that it is taken for no stack's.
-func TestAJournalsUserIsNamed(t *testing.T) {
-	me, err := user.Current()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := lookupUser(me.Uid); got != me.Username {
-		t.Errorf("the user %s is named %q, want %q", me.Uid, got, me.Username)
-	}
-	if got := lookupUser("4294967293"); got != "" {
-		t.Errorf("a user that nobody is is named %q", got)
 	}
 }

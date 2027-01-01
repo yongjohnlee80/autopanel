@@ -11,7 +11,8 @@
 -- memory_late: an increase of those counts between two readings that are not of one hour.
 --
 -- memory_base: where a component's next reading counts from. boot and cgroup
--- are its identity; cgroup is a directory's inode.
+-- are its identity; cgroup is a directory's inode. ceiling and high are the
+-- limits it was last seen with, 0 for none.
 --
 -- memory_kill: systemd's word that a process of a unit was killed for memory.
 --   entry  the journal's own cursor of it, so the same one is never kept twice
@@ -50,7 +51,9 @@ CREATE TABLE memory_base (
   at         INTEGER NOT NULL,
   peak       INTEGER NOT NULL,
   killed     INTEGER NOT NULL,
-  held       INTEGER NOT NULL
+  held       INTEGER NOT NULL,
+  ceiling    INTEGER NOT NULL,
+  high       INTEGER NOT NULL
 );
 
 CREATE TABLE memory_kill (

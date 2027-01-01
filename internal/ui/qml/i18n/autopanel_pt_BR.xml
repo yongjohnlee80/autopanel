@@ -4336,8 +4336,48 @@
         <translation>Ele não respondeu por tempo suficiente para recebê-los, então ainda pode ser encerrado por usar demais. Nenhum e-mail se perde por isso. E-mail → Servidor, Atualizar… tenta de novo.</translation>
     </message>
     <message id="autopanel.notice.check.memoryKilled">
-        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, Mail → Server, Update… gives it more where this AutoPanel has more for it.</source>
-        <translation>Ele reinicia sozinho, e o que estava fazendo se perde. Se isso se repete, o serviço fica fora do ar a maior parte do tempo: dê à sua stack um mem_limit maior, ou mais memória ao servidor. O limite do servidor de e-mail é do AutoPanel: se for ele, E-mail → Servidor, Atualizar… lhe dá mais quando este AutoPanel tem mais para ele.</translation>
+        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, Mail → Server, Update… gives it more where this AutoPanel has more for it. “≥” means at least, and “?” that it may have been before the last day.</source>
+        <translation>Ele reinicia sozinho, e o que estava fazendo se perde. Se isso se repete, o serviço fica fora do ar a maior parte do tempo: dê à sua stack um mem_limit maior, ou mais memória ao servidor. O limite do servidor de e-mail é do AutoPanel: se for ele, E-mail → Servidor, Atualizar… lhe dá mais quando este AutoPanel tem mais para ele. “≥” significa pelo menos, e “?” que pode ter sido antes do último dia.</translation>
+    </message>
+    <message id="autopanel.value.check.memorySwap">
+        <source>Using swap: %1</source>
+        <translation>Usam memória de troca (swap): %1</translation>
+    </message>
+    <message id="autopanel.notice.check.memorySwap">
+        <source>A service that swaps is slow, and slows the others with it. AutoPanel's own processes never may. A stack's service does when its definition gives it no mem_limit: give it one, or the server more memory.</source>
+        <translation>Um serviço que usa swap fica lento e deixa os outros lentos. Os processos do AutoPanel nunca podem usá-la. O serviço de uma stack a usa quando sua definição não lhe dá um mem_limit: dê-lhe um, ou mais memória ao servidor.</translation>
+    </message>
+    <message id="autopanel.value.check.memoryHeld">
+        <source>Slowed at its memory limit in the last day: %1</source>
+        <translation>Retidos no seu limite de memória no último dia: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryHeld">
+        <source>The system takes memory back from a service there, before it would have to end it. The service goes on, more slowly. That limit is AutoPanel's own: if it happens every day, please report it to the project.</source>
+        <translation>O sistema retira memória do serviço nesse ponto, antes de ter de encerrá-lo. O serviço continua, mais lento. Esse limite é do AutoPanel: se acontecer todos os dias, avise o projeto.</translation>
+    </message>
+    <message id="autopanel.value.check.memoryNear">
+        <source>Came near its memory limit in the last day: %1</source>
+        <translation>Chegaram perto do seu limite de memória no último dia: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryNear">
+        <source>It held more than nine tenths of it. Above the limit the system ends it. Give a stack of yours a higher mem_limit. AutoPanel looks every five minutes and can miss a short peak: no warning does not prove that there was none.</source>
+        <translation>Usou mais de nove décimos dele. Acima do limite, o sistema o encerra. Dê à sua stack um mem_limit maior. O AutoPanel olha a cada cinco minutos e pode não ver um pico curto: a falta de aviso não prova que não houve nenhum.</translation>
+    </message>
+    <message id="autopanel.value.check.memoryGrowing">
+        <source>Holds more memory each day: %1</source>
+        <translation>Usam mais memória a cada dia: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryGrowing">
+        <source>Its highest hour of each of the last three days is above that of each of the three days before. That may be a leak, which ends at the memory limit. Restart the service when it suits you, and tell whoever makes it.</source>
+        <translation>Sua hora mais alta de cada um dos últimos três dias supera a de cada um dos três anteriores. Pode ser um vazamento, que termina no limite de memória. Reinicie o serviço quando lhe convier e avise quem o faz.</translation>
+    </message>
+    <message id="autopanel.value.check.memoryGap">
+        <source>What the system wrote of services was not read for some time: %1</source>
+        <translation>Por algum tempo não foi lido o que o sistema escreveu dos serviços: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryGap">
+        <source>The journal no longer had those entries when AutoPanel read it: AutoPanel was away, or the journal is kept small. A service may have been ended for memory in that time and not be counted.</source>
+        <translation>O journal já não tinha essas entradas quando o AutoPanel o leu: o AutoPanel estava parado, ou o journal é mantido pequeno. Nesse tempo um serviço pode ter sido encerrado por memória sem ser contado.</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>

@@ -104,6 +104,7 @@ func NewKeeper(h Host, st Store, log *slog.Logger) *Keeper {
 // ends. A round that fails is logged, and the next one is made.
 func (k *Keeper) Run(ctx context.Context) {
 	for {
+		// The round first: the first of an hour has ten seconds.
 		if err := k.round(ctx); err != nil && ctx.Err() == nil {
 			k.log.Warn("memory: a round was not kept", "err", err)
 		}
