@@ -365,6 +365,15 @@ type Client interface {
 	// SiteSetContentHost names the host a site's html documents that run
 	// their scripts are served from; "" takes it away.
 	SiteSetContentHost(ctx context.Context, host, content string) error
+	// SiteSetTheme has a site's pages laid out by one of the kit's themes or of
+	// this host's.
+	SiteSetTheme(ctx context.Context, host, theme string) error
+	// SiteThemes are the owner's themes this host keeps; SiteThemePut keeps the
+	// folder from, on the host, under name, in place of one of that name;
+	// SiteThemeRemove gives one up that no site uses.
+	SiteThemes(ctx context.Context) ([]site.Theme, error)
+	SiteThemePut(ctx context.Context, name, from string) (site.Theme, error)
+	SiteThemeRemove(ctx context.Context, name string) error
 	// SiteNodes are the folders and documents in a folder of a site ("" is
 	// its root) that the user may see listed.
 	SiteNodes(ctx context.Context, host, path string) ([]site.NodeView, error)

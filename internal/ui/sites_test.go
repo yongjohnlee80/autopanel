@@ -21,6 +21,7 @@ type fakeSites struct {
 	nodes   map[string][]site.NodeView // a folder's nodes, by "<host>|<folder's path>"
 	asks    []string                   // what was asked, never a passphrase
 	listErr error                      // what Sites answers, when set
+	themes  []site.Theme
 }
 
 func (f *fakeClient) siteAsk(format string, args ...any) {
@@ -108,6 +109,52 @@ func (f *fakeClient) SiteSetContentHost(_ context.Context, host, content string)
 		return site.ErrNoContentHost
 	}
 	f.site.sites[i].ContentHost = content
+	return nil
+}
+
+func (f *fakeClient) SiteSetTheme(_ context.Context, host, theme string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.siteAsk("theme %s %s", host, theme)
+	i := f.siteIndex(host)
+	if i < 0 {
+		return site.ErrNoSite
+	}
+	f.site.sites[i].Config.Theme = theme
+	for j := range f.site.themes {
+		if f.site.themes[j].Sites = nil; f.site.themes[j].Name == theme {
+			f.site.themes[j].Sites = []string{host}
+		}
+	}
+	return nil
+}
+
+func (f *fakeClient) SiteThemes(context.Context) ([]site.Theme, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.site.themes), nil
+}
+
+func (f *fakeClient) SiteThemePut(_ context.Context, name, from string) (site.Theme, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.siteAsk("put %s %s", name, from)
+	switch {
+	case slices.Contains(site.Themes, name):
+		return site.Theme{}, site.ErrThemeName
+	case !strings.HasSuffix(from, "/mine"):
+		return site.Theme{}, site.BadTheme("README: a theme has layouts, components, styles and assets, and no folder in them")
+	}
+	v := site.Theme{Name: name, Files: 5, Bytes: 18642, At: 1798839036}
+	f.site.themes = append(f.site.themes, v)
+	return v, nil
+}
+
+func (f *fakeClient) SiteThemeRemove(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.siteAsk("give up %s", name)
+	f.site.themes = slices.DeleteFunc(f.site.themes, func(v site.Theme) bool { return v.Name == name })
 	return nil
 }
 

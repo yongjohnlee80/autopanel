@@ -237,3 +237,30 @@ func TestAThemesFailureNamesNoFolderOfTheHost(t *testing.T) {
 		t.Fatalf("the status: %+v", s)
 	}
 }
+
+// TestASitesThemeAlone: the configuration's theme is changed, and the rest of it
+// stays as it was.
+func TestASitesThemeAlone(t *testing.T) {
+	f := buildSetup(t)
+	if err := f.configure(t, "blog.example.com", "title: Notes\ntheme: docs\nlook:\n  accent: \"#aa3300\"\n"); err != nil {
+		t.Fatal(err)
+	}
+	set := func(theme string) (site.SiteConfigView, error) {
+		return call[site.SiteConfigView](t, f.m, "user:root", "site.set", site.SiteSet{Host: "blog.example.com", Theme: &theme})
+	}
+	for _, name := range []string{"", "mine", "Not A Name"} {
+		if _, err := set(name); err == nil {
+			t.Errorf("%q was taken", name)
+		}
+	}
+	if _, err := f.theme(t, "mine", "one"); err != nil {
+		t.Fatal(err)
+	}
+	v, err := set("mine")
+	if err != nil || v.Config.Theme != "mine" || v.Config.Title != "Notes" || v.Config.Look.Accent != "#aa3300" {
+		t.Fatalf("%+v, %v", v, err)
+	}
+	if list, err := call[[]site.Theme](t, f.m, "user:root", "site.theme.list", struct{}{}); err != nil || len(list) != 1 || len(list[0].Sites) != 1 {
+		t.Fatalf("its use: %+v, %v", list, err)
+	}
+}

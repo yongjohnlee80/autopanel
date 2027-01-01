@@ -8,10 +8,11 @@
 //
 // Enter on a folder goes into it, Enter on ".." or Backspace goes up, Enter
 // in the field goes to the path typed (browse.go). Import takes the folder
-// under the cursor, or the one shown, when it holds a compose.yaml.
+// under the cursor, or the one shown, when it holds a compose.yaml. Sites ›
+// Themes › Add opens it too: there it takes any folder, for a theme (themes.go).
 
 Dialog {
-    title: qsTrId("autopanel.title.dialog.browse")
+    title: App.browseHeading
     maxWidthPercent: 92
     maxHeightPercent: 90
     Flex {

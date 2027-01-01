@@ -176,7 +176,7 @@ var sessionDialogs = []string{"routeDialog", "browseDialog", "reviewDialog", "pl
 func (h *host) cleanSlate() {
 	mon, stk, fw, wid, brw := newMonitors(), newStacks(), newFirewallView(), newWidgets(), newBrowser()
 	form, m, acct, sit := newRouteForm(), newMailPanes(), newAccountPanes(), newSitesState()
-	fwd, tun, drv := newForwardsState(), newTunnelsState(), newDrivesState()
+	fwd, tun, drv, thm := newForwardsState(), newTunnelsState(), newDrivesState(), newThemesState()
 	mon.metrics, mon.audit, mon.logins, mon.ports, mon.certs = h.mon.metrics, h.mon.audit, h.mon.logins, h.mon.ports, h.mon.certs
 	stk.model, stk.logs, stk.review = h.stk.model, h.stk.logs, h.stk.review
 	fw.rules, fw.checks, fw.planM = h.fw.rules, h.fw.checks, h.fw.planM
@@ -187,10 +187,10 @@ func (h *host) cleanSlate() {
 	form.domains, form.ports = h.form.domains, h.form.ports
 	m.domains, m.records, m.accounts, m.apps, m.server, m.dns = h.mail.domains, h.mail.records, h.mail.accounts, h.mail.apps, h.mail.server, h.mail.dns
 	acct.users, acct.tokens = h.acct.users, h.acct.tokens
-	sit.model, sit.docs = h.sit.model, h.sit.docs
+	sit.model, sit.docs, thm.model = h.sit.model, h.sit.docs, h.thm.model
 	fwd.model, tun.model = h.fwd.model, h.tun.model
 	drv.model, drv.devices, drv.seq = h.drv.model, h.drv.devices, h.drv.seq
-	h.mon, h.stk, h.fw, h.wid, h.brw, h.form, h.mail, h.acct, h.sit, h.fwd, h.tun, h.drv = mon, stk, fw, wid, brw, form, m, acct, sit, fwd, tun, drv
+	h.mon, h.stk, h.fw, h.wid, h.brw, h.form, h.mail, h.acct, h.sit, h.fwd, h.tun, h.drv, h.thm = mon, stk, fw, wid, brw, form, m, acct, sit, fwd, tun, drv, thm
 	h.routes, h.domains, h.domainsRead, h.status = nil, nil, false, nil
 	h.mailWidgetDue, h.mailAskedAt = false, time.Time{}
 

@@ -2676,8 +2676,8 @@
         <translation>로그인하지 않음</translation>
     </message>
     <message id="autopanel.tip.browse.import">
-        <source>Copy the folder's stack definition in, then review it</source>
-        <translation>폴더의 스택 정의를 복사해 온 뒤 검토합니다</translation>
+        <source>Take the chosen folder; the next step asks before anything is added</source>
+        <translation>선택한 폴더를 가져옵니다. 추가하기 전에 다음 단계에서 확인합니다</translation>
     </message>
     <message id="autopanel.tip.browse.up">
         <source>Go to the parent folder</source>
@@ -5070,6 +5070,138 @@
     <message id="autopanel.label.drives.endpoint">
         <source>At</source>
         <translation>주소</translation>
+    </message>
+    <message id="autopanel.button.sites.theme">
+        <source>&amp;Theme…</source>
+        <translation>테마(&amp;t)…</translation>
+    </message>
+    <message id="autopanel.button.themes.add">
+        <source>&amp;Add…</source>
+        <translation>추가(&amp;a)…</translation>
+    </message>
+    <message id="autopanel.button.themes.remove">
+        <source>&amp;Remove…</source>
+        <translation>제거(&amp;r)…</translation>
+    </message>
+    <message id="autopanel.label.prompt.siteTheme">
+        <source>The theme that lays out %1's pages. One of: %2</source>
+        <translation>%1 페이지의 배치를 정하는 테마입니다. 다음 중 하나: %2</translation>
+    </message>
+    <message id="autopanel.label.prompt.themeAdd">
+        <source>The theme's name: lower-case letters, digits and hyphens. A theme of that name is replaced, and the sites that use it are built again.</source>
+        <translation>테마 이름: 소문자, 숫자, 하이픈. 같은 이름의 테마는 교체되고, 그 테마를 쓰는 사이트는 다시 빌드됩니다.</translation>
+    </message>
+    <message id="autopanel.label.sites.theme">
+        <source>Theme</source>
+        <translation>테마</translation>
+    </message>
+    <message id="autopanel.label.themes.again">
+        <source>To change it, change its folder on this host and add it again under the same name.</source>
+        <translation>바꾸려면 이 호스트의 폴더를 수정한 뒤 같은 이름으로 다시 추가하세요.</translation>
+    </message>
+    <message id="autopanel.label.themes.at">
+        <source>Added</source>
+        <translation>추가됨</translation>
+    </message>
+    <message id="autopanel.label.themes.empty">
+        <source>No themes of your own yet. A theme is a folder on this host with layouts for a site's pages. Add one, then choose it for a site in Sites › Sites.</source>
+        <translation>아직 직접 만든 테마가 없습니다. 테마는 사이트 페이지의 레이아웃이 담긴 이 호스트의 폴더입니다. 하나를 추가한 뒤 사이트 › 사이트에서 선택하세요.</translation>
+    </message>
+    <message id="autopanel.label.themes.files">
+        <source>Files</source>
+        <translation>파일</translation>
+    </message>
+    <message id="autopanel.label.themes.sites">
+        <source>Used by</source>
+        <translation>사용하는 사이트</translation>
+    </message>
+    <message id="autopanel.menu.sites.themes">
+        <source>&amp;Themes…</source>
+        <translation>테마(&amp;t)…</translation>
+    </message>
+    <message id="autopanel.notice.themes.added">
+        <source>The theme %1 is in, %2 files. Sites that are built again: %3</source>
+        <translation>테마 %1이(가) 추가되었습니다(파일 %2개). 다시 빌드되는 사이트: %3</translation>
+    </message>
+    <message id="autopanel.notice.themes.bad">
+        <source>The folder is no theme: %1</source>
+        <translation>이 폴더는 테마가 아닙니다: %1</translation>
+    </message>
+    <message id="autopanel.notice.themes.badName">
+        <source>A theme's name is lower-case letters, digits and hyphens, at most 32, and not journal or docs.</source>
+        <translation>테마 이름은 소문자, 숫자, 하이픈으로 최대 32자이며 journal이나 docs는 쓸 수 없습니다.</translation>
+    </message>
+    <message id="autopanel.notice.themes.forbidden">
+        <source>Themes are an administrator's.</source>
+        <translation>테마는 관리자만 다룰 수 있습니다.</translation>
+    </message>
+    <message id="autopanel.notice.themes.noSuch">
+        <source>This host has no theme of that name.</source>
+        <translation>이 호스트에는 그 이름의 테마가 없습니다.</translation>
+    </message>
+    <message id="autopanel.notice.themes.none">
+        <source>No theme is selected.</source>
+        <translation>선택된 테마가 없습니다.</translation>
+    </message>
+    <message id="autopanel.notice.themes.removed">
+        <source>The theme %1 is removed.</source>
+        <translation>테마 %1이(가) 제거되었습니다.</translation>
+    </message>
+    <message id="autopanel.notice.themes.set">
+        <source>%1 is built with the theme %2.</source>
+        <translation>%1을(를) 테마 %2(으)로 빌드합니다.</translation>
+    </message>
+    <message id="autopanel.notice.themes.used">
+        <source>Sites use this theme; choose another for them first: %1</source>
+        <translation>이 테마를 쓰는 사이트가 있습니다. 먼저 다른 테마를 선택하세요: %1</translation>
+    </message>
+    <message id="autopanel.question.themes.remove">
+        <source>Remove the theme %1 from this host? Its folder stays as it is.</source>
+        <translation>이 호스트에서 테마 %1을(를) 제거하시겠습니까? 원래 폴더는 그대로 남습니다.</translation>
+    </message>
+    <message id="autopanel.tip.sites.theme">
+        <source>Choose the theme that lays out the site's pages</source>
+        <translation>사이트 페이지의 배치를 정하는 테마를 선택합니다</translation>
+    </message>
+    <message id="autopanel.tip.themes.add">
+        <source>Add a theme from a folder on this host, or replace one of the same name</source>
+        <translation>이 호스트의 폴더에서 테마를 추가하거나 같은 이름의 테마를 교체합니다</translation>
+    </message>
+    <message id="autopanel.tip.themes.remove">
+        <source>Remove the theme; one that a site uses stays</source>
+        <translation>테마를 제거합니다. 사이트가 쓰는 테마는 남습니다</translation>
+    </message>
+    <message id="autopanel.title.confirm.removeTheme">
+        <source>Remove a theme</source>
+        <translation>테마 제거</translation>
+    </message>
+    <message id="autopanel.title.dialog.browseTheme">
+        <source>Add a theme: choose its folder</source>
+        <translation>테마 추가: 폴더 선택</translation>
+    </message>
+    <message id="autopanel.title.list.themes">
+        <source>Themes</source>
+        <translation>테마</translation>
+    </message>
+    <message id="autopanel.title.panel.themes">
+        <source>Themes</source>
+        <translation>테마</translation>
+    </message>
+    <message id="autopanel.title.prompt.siteTheme">
+        <source>Theme</source>
+        <translation>테마</translation>
+    </message>
+    <message id="autopanel.title.prompt.themeAdd">
+        <source>Add a theme</source>
+        <translation>테마 추가</translation>
+    </message>
+    <message id="autopanel.value.themes.files">
+        <source>%1, %2</source>
+        <translation>%1개, %2</translation>
+    </message>
+    <message id="autopanel.value.themes.unused">
+        <source>no site</source>
+        <translation>없음</translation>
     </message>
 </context>
 </TS>

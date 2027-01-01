@@ -590,6 +590,24 @@ func (u uiClient) SiteSetContentHost(ctx context.Context, host, content string) 
 	return u.call(ctx, "site.set", coresite.SiteSet{Host: host, ContentHost: &content}, nil)
 }
 
+func (u uiClient) SiteSetTheme(ctx context.Context, host, theme string) error {
+	return u.call(ctx, "site.set", coresite.SiteSet{Host: host, Theme: &theme}, nil)
+}
+
+func (u uiClient) SiteThemes(ctx context.Context) ([]coresite.Theme, error) {
+	var vs []coresite.Theme
+	return vs, u.call(ctx, "site.theme.list", nil, &vs)
+}
+
+func (u uiClient) SiteThemePut(ctx context.Context, name, from string) (coresite.Theme, error) {
+	var v coresite.Theme
+	return v, u.call(ctx, "site.theme.put", coresite.ThemePut{Name: name, From: from}, &v)
+}
+
+func (u uiClient) SiteThemeRemove(ctx context.Context, name string) error {
+	return u.call(ctx, "site.theme.remove", coresite.ThemeAsk{Name: name}, nil)
+}
+
 func (u uiClient) SiteNodes(ctx context.Context, host, path string) ([]coresite.NodeView, error) {
 	var vs []coresite.NodeView
 	return vs, u.call(ctx, "site.node.list", coresite.NodeAsk{Site: host, Path: path}, &vs)

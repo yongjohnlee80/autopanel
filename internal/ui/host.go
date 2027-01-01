@@ -95,6 +95,7 @@ type host struct {
 	drv         drivesState        // Users › Drives
 	tun         tunnelsState       // Routes › Tunnels
 	sit         sitesState         // Sites › Sites and Documents (sites.go)
+	thm         themesState        // Sites › Themes (themes.go)
 	domainsRead bool
 
 	themes *tuidecl.ListModel // App.themes: System › Theme's rows
@@ -156,6 +157,7 @@ func newHost(ctx context.Context, c Client, version string) *host {
 		drv:         newDrivesState(),
 		tun:         newTunnelsState(),
 		sit:         newSitesState(),
+		thm:         newThemesState(),
 		themes:      tuidecl.NewListModel("key", "label", "checked"),
 		mon:         newMonitors(),
 		fw:          newFirewallView(),
@@ -283,7 +285,7 @@ func (h *host) sessionState() map[string]any {
 		"App.canReadAll":          false,
 	}
 	for _, part := range []map[string]any{h.mon.state(), h.stk.state(), h.fw.state(), h.wid.state(), h.brw.state(), h.form.state(),
-		h.mail.state(), h.acct.state(), h.sit.state(), h.drv.state()} {
+		h.mail.state(), h.acct.state(), h.sit.state(), h.thm.state(), h.drv.state()} {
 		for name, v := range part {
 			s[name] = v
 		}
@@ -499,11 +501,16 @@ func (h *host) confirmOther() error {
 // what the field starts with. OK runs then with the
 // field's text; an error then returns is shown in the dialog, which stays.
 func (h *host) prompt(title, label, text string, then func(string) error) error {
+	return h.promptText(title, h.tr(label), text, then)
+}
+
+// promptText is prompt with a label that is no message of its own alone.
+func (h *host) promptText(title, label, text string, then func(string) error) error {
 	h.prompted = then
 	if err := h.fill(map[string]any{"App.promptText": text}); err != nil {
 		return err
 	}
-	if err := h.p.SetMany(map[string]any{"App.promptTitle": h.tr(title), "App.promptLabel": h.tr(label),
+	if err := h.p.SetMany(map[string]any{"App.promptTitle": h.tr(title), "App.promptLabel": label,
 		"App.promptError": "", "App.promptErrorShown": false}); err != nil {
 		return err
 	}

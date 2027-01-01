@@ -42,6 +42,7 @@ var panelSpecs = []panelSpec{
 	{"forwards", "forwardsPanel", "forwardsTable", "⇉", "autopanel.title.panel.forwards"},
 	{"tunnels", "tunnelsPanel", "tunnelsTable", "⇄", "autopanel.title.panel.tunnels"},
 	{"sites", "sitesPanel", "sitesTable", "◈", "autopanel.title.panel.sites"},
+	{"siteThemes", "siteThemesPanel", "siteThemesTable", "◐", "autopanel.title.panel.themes"},
 	{"siteDocs", "siteDocsPanel", "siteDocsTable", "▤", "autopanel.title.panel.siteDocs"},
 	{"users", "usersPanel", "usersTable", "☻", "autopanel.title.panel.users"},
 	{"drives", "drivesPanel", "drivesTable", "▣", "autopanel.title.panel.drives"},

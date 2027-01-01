@@ -13,7 +13,7 @@ import (
 	"github.com/yongjohnlee80/autopanel/core/services"
 )
 
-// THE FILE BROWSER — Services › Add a stack: the host's folders, in the
+// THE FILE BROWSER — Services › Add a stack, and Sites › Themes › Add: the host's folders, in the
 // pickers' one layout. On the left a path field over the folder's entries,
 // folders first, a folder that holds a compose.yaml marked; on the right the
 // entry under the cursor: a file's text, its secrets masked, or a folder's
@@ -34,11 +34,20 @@ type browser struct {
 
 	start   string // where it opens: the home of the user who ran sudo, or /
 	listing services.Listing
-	rows    []browseRow // the list's rows: ".." first below the root, then the entries
-	at      int         // the row under the cursor
-	seq     int         // the last read asked for: an older answer is dropped
-	preview int         // the last preview asked for
+	purpose browsePurpose // what a folder is taken for
+	rows    []browseRow   // the list's rows: ".." first below the root, then the entries
+	at      int           // the row under the cursor
+	seq     int           // the last read asked for: an older answer is dropped
+	preview int           // the last preview asked for
 }
+
+// browsePurpose is what the browser takes a folder for.
+type browsePurpose int
+
+const (
+	browseStack browsePurpose = iota
+	browseTheme
+)
 
 // browseRow is a row of the list: an entry, or the parent folder.
 type browseRow struct {
@@ -67,6 +76,7 @@ func (b *browser) state() map[string]any {
 		"App.browseEntries":      b.model,
 		"App.browsePath":         "",
 		"App.browseTitle":        "",
+		"App.browseHeading":      "",
 		"App.browsePreviewTitle": "",
 		"App.browsePreview":      "",
 		"App.browseSyntax":       "",
@@ -131,8 +141,12 @@ func browseModelRows(rows []browseRow) []tuidecl.Row {
 }
 
 // importable is the folder Import takes: the one under the cursor when it
-// holds a compose.yaml, else the folder shown when it does; "" for none.
+// holds a compose.yaml, else the folder shown when it does; "" for none. For a
+// theme, themeFolder says.
 func (b *browser) importable() string {
+	if b.purpose == browseTheme {
+		return themeFolder(b.listing, b.rows, b.at)
+	}
 	if b.at >= 0 && b.at < len(b.rows) {
 		if r := b.rows[b.at]; !r.up && r.entry.Kind == "dir" && r.entry.Stack {
 			return path.Join(b.listing.Path, r.entry.Name)
@@ -146,7 +160,16 @@ func (b *browser) importable() string {
 
 // addStack is Services › Add a stack: the browser, where it was left, or at
 // its start.
-func (h *host) addStack() error {
+func (h *host) addStack() error { return h.openBrowser(browseStack) }
+
+// openBrowser opens the browser for a stack's folder or a theme's.
+func (h *host) openBrowser(p browsePurpose) error {
+	heading := "autopanel.title.dialog.browse"
+	if p == browseTheme {
+		heading = "autopanel.title.dialog.browseTheme"
+	}
+	h.brw.purpose = p
+	_ = h.p.Set("App.browseHeading", h.tr(heading))
 	at := h.brw.listing.Path
 	if at == "" {
 		at = h.brw.start
@@ -341,6 +364,9 @@ func (h *host) browseImport() error {
 	if from == "" {
 		h.browseNote(h.tr("autopanel.notice.browse.noStack"))
 		return nil
+	}
+	if h.brw.purpose == browseTheme {
+		return h.takeTheme(from)
 	}
 	return h.prompt("autopanel.title.prompt.import", "autopanel.label.prompt.stackName", path.Base(from), func(name string) error {
 		name = strings.TrimSpace(name)

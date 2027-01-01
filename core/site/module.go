@@ -181,7 +181,7 @@ func (m *Module) Verbs() []module.Verb {
 			Doc: "The sites, and how many documents each holds."}), m.list),
 		module.Handle(admin(module.Contract{Verb: "site.remove", Mutates: true, Privileged: true, Param: "{host}",
 			Doc: "Deletes a site with every document published to it."}), m.remove),
-		module.Handle(admin(module.Contract{Verb: "site.set", Mutates: true, Privileged: true, Param: "{host, config?, content_host?}", Result: "{host, content_host, config}",
+		module.Handle(admin(module.Contract{Verb: "site.set", Mutates: true, Privileged: true, Param: "{host, config?, theme?, content_host?}", Result: "{host, content_host, config}",
 			Doc: "Sets a site's configuration (YAML: title, tagline, language, theme, home, nav, footer, look) and its content host. A configuration is validated whole; a refused one changes nothing. Leaving a field out keeps it; an empty content_host clears it."}), m.set),
 		module.Handle(admin(module.Contract{Verb: "site.get", Discloses: module.Plain, Param: "{host}", Result: "{host, content_host, config, security_gen, documents}",
 			Doc: "A site's configuration, with its defaults filled in."}), m.getSite),
@@ -363,6 +363,7 @@ func (m *Module) hostFree(ctx context.Context, host string, except int64) error 
 type SiteSet struct {
 	Host        string  `json:"host"`
 	Config      *string `json:"config,omitempty"`       // YAML
+	Theme       *string `json:"theme,omitempty"`        // the configuration's theme alone; the rest stays
 	ContentHost *string `json:"content_host,omitempty"` // "" clears it
 }
 
@@ -419,6 +420,15 @@ func (m *Module) set(ctx context.Context, p SiteSet) (SiteConfigView, error) {
 	c, err := StoredConfig(next)
 	if err != nil {
 		return SiteConfigView{}, err
+	}
+	if p.Theme != nil {
+		if c.Theme = strings.TrimSpace(*p.Theme); c.Theme == "" {
+			return SiteConfigView{}, ErrNoTheme
+		}
+		if err := c.Validate(); err != nil {
+			return SiteConfigView{}, err
+		}
+		config = c.JSON()
 	}
 	theme := ""
 	if !contains(Themes, c.Theme) {
