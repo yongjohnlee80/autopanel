@@ -124,7 +124,9 @@ type InputDoc struct {
 	Page    string          `json:"page"`
 	Mermaid bool            `json:"mermaid,omitempty"`
 
-	sha string // its source's SHA-256: the core's own, never the build's
+	// The core's own, never the build's: the SHA-256 of its source and, of an
+	// .html document that is not active, of its inert copy.
+	sha, inert string
 }
 
 // PagePath is where a node's page is in the output: at its address, as
@@ -446,6 +448,15 @@ func (b *Builds) writeDoc(ctx context.Context, job Job, sd SnapDoc, page string)
 			return InputDoc{}, err
 		}
 	}
+	inert := ""
+	if d.Format == HTML && !d.Active {
+		page, _, err := CleanHTML(src.Body) // as the kit does, which the plan holds it to
+		if err != nil {
+			return InputDoc{}, fmt.Errorf("%s: %w", sd.Path, err)
+		}
+		sum := sha256.Sum256(page)
+		inert = hex.EncodeToString(sum[:])
+	}
 	var meta json.RawMessage
 	if sd.Meta != "" {
 		meta = json.RawMessage(sd.Meta)
@@ -455,7 +466,7 @@ func (b *Builds) writeDoc(ctx context.Context, job Job, sd SnapDoc, page string)
 		folder = sd.Path[:i]
 	}
 	return InputDoc{Slug: d.Slug, Path: sd.Path, Folder: folder, Format: d.Format, Order: d.Order, Active: d.Active,
-		Meta: meta, Source: source, Dir: dir, Page: page, Mermaid: hasMermaid(src.Body, sd.Resources), sha: src.SHA256}, nil
+		Meta: meta, Source: source, Dir: dir, Page: page, Mermaid: hasMermaid(src.Body, sd.Resources), sha: src.SHA256, inert: inert}, nil
 }
 
 func (b *Builds) kitManifest() (hashes, scripts []string) {
@@ -511,6 +522,7 @@ func (b *Builds) buildPublic(ctx context.Context, snap Snapshot, config Config) 
 		KitScripts:  b.kit.Scripts,
 		ContentHost: s.ContentHost,
 		Active:      active,
+		Plan:        planOf(in, snap.Docs, b.kit),
 	}); err != nil {
 		return err
 	}

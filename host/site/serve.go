@@ -525,7 +525,9 @@ func (s Server) held(w http.ResponseWriter, r *http.Request, ask coresite.ReadAs
 }
 
 // pageName is the file a request's path names under the site, or a redirect
-// to the path with its slash, or not ok. A hidden name is never a page.
+// to the path with its slash, or not ok. A hidden name is never a page, and a
+// folder is one only when it holds a page: of any other nothing is said, as of
+// a path nothing is at, and the core may have a held document there.
 func pageName(root *os.Root, urlPath string) (name, redirect string, ok bool) {
 	if !strings.HasPrefix(urlPath, "/") || strings.Contains(urlPath, "\\") || strings.ContainsRune(urlPath, 0) {
 		return "", "", false
@@ -545,6 +547,9 @@ func pageName(root *os.Root, urlPath string) (name, redirect string, ok bool) {
 		return "", "", false
 	}
 	if info.IsDir() {
+		if page, err := root.Lstat(name + "/index.html"); err != nil || !page.Mode().IsRegular() {
+			return "", "", false
+		}
 		if !strings.HasSuffix(urlPath, "/") {
 			return "", clean + "/", true
 		}

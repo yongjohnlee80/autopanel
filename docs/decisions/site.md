@@ -247,6 +247,29 @@ the whole build.
 **In the code:** `core/site/check.go` (the walk), `core/site/check_page.go` (the rules);
 `core/site/check_test.go`.
 
+## A build writes what the core said, and no more
+
+**Decided:** before a build of a site's public pages runs, the core says every file it is to write,
+from what it gives it. The output is held to that: one file or folder more, one missing, or a file
+of a document's that is not what was published, and the build fails.
+
+- **Why:** the serving process answers any file that is there, and asks the core about a held
+  document only when nothing is. A safe page a theme wrote at a protected document's address would
+  pass every rule about what a page may hold, and stand in that document's place.
+- **What is said, by name:** the home page, a page for each public folder and document, each
+  document's images, the inert copy of an `.html` document, the active documents, and the kit's own
+  files: the look, the feed, the sitemap, `robots.txt` and the two scripts. Where the core holds the
+  content (an image, an inert copy, an active document) it is compared byte for byte.
+- **Two folders are free,** each for one kind and with no folder in it: `_astro/` for the bundler's
+  stylesheets, `_theme/` for a theme's images and fonts.
+- **A folder is looked at too,** an empty one as well. And the serving process sends a reader on to
+  `/x/` only when `x` holds a page: a folder without one is a path nothing is at.
+- **A held document's build is not held to it:** of that output the core keeps the files it expects
+  and nothing else.
+
+**In the code:** `core/site/plan.go`; `TestABuildWritesWhatTheCoreSaidAndNoMore`. A kit that writes
+one more file of its own names it in `kitFiles`.
+
 ## The new pages replace the old in one system call
 
 **Decided:** a build runs in a work directory beside the live ones, on the same file system.

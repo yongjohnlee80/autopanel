@@ -323,3 +323,22 @@ func TestAContentHostIsALinkToItsSite(t *testing.T) {
 		t.Error("a removed site's content host stayed")
 	}
 }
+
+// TestAFolderWithNoPageIsNoPage: a folder in the output that holds no page is
+// answered as a path nothing is at, with the slash and without, and sends
+// nobody anywhere. The output check lets none through; the server does not
+// lean on that.
+func TestAFolderWithNoPageIsNoPage(t *testing.T) {
+	s, _ := served(t)
+	for _, p := range []string{"/_kit", "/_kit/", "/doc", "/doc/", "/nothing"} {
+		if res := get(s, "GET", "blog.example.com", p); res.StatusCode != http.StatusNotFound || res.Header.Get("Location") != "" {
+			t.Errorf("%s: %d, to %q", p, res.StatusCode, res.Header.Get("Location"))
+		}
+	}
+	if res := get(s, "GET", "blog.example.com", "/a"); res.StatusCode != http.StatusMovedPermanently || res.Header.Get("Location") != "/a/" {
+		t.Errorf("a folder with its page: %d, to %q", res.StatusCode, res.Header.Get("Location"))
+	}
+	if res := get(s, "GET", "blog.example.com", "/doc/_doc.html"); res.StatusCode != http.StatusOK {
+		t.Errorf("a file in a folder with no page: %d", res.StatusCode)
+	}
+}

@@ -2,11 +2,15 @@ package site_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -89,8 +93,23 @@ func (p *pipe) Run(_ context.Context, j site.Job) (string, error) {
 	return "built", kit(content, out)
 }
 
-// kit lays out a page for each document at the path the core chose, with the
-// kit's scripts on a page that draws a diagram.
+// integrity is a script's, as Subresource Integrity has it.
+func integrity(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
+}
+
+const (
+	scriptM   = "m()"
+	scriptS   = "s()"
+	emptyFeed = `<?xml version="1.0"?><rss version="2.0"><channel><title>t</title><link>https://example.org/</link><description>d</description></channel></rss>`
+)
+
+// kit writes what the site's kit writes, each page as little as it can be: a
+// page for each document and folder at the path the core chose, with the kit's
+// scripts where a diagram is drawn, each document's files beside it, and the
+// kit's own files. A held document's feed names it, as a theme might have it:
+// the core must not keep that.
 func kit(content, out string) error {
 	raw, err := os.ReadFile(filepath.Join(content, "build.json"))
 	if err != nil {
@@ -100,51 +119,57 @@ func kit(content, out string) error {
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return err
 	}
-	write := func(name, page string) error {
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(out, name)), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(out, name), []byte(page), 0o644)
-	}
-	if err := write("index.html", "<!doctype html><title>home</title><h1>home</h1>"); err != nil {
-		return err
-	}
+	files := map[string]string{"index.html": "<!doctype html><title>home</title><h1>home</h1>", "look.css": ":root{}",
+		"feed.xml": emptyFeed, "sitemap.xml": emptyFeed, "robots.txt": "User-agent: *\n", "_kit/m.js": scriptM, "_kit/s.js": scriptS}
 	if in.Held {
-		// a held document's build: its page at the root, its look beside it,
-		// and (as a theme might) a feed naming it, which the core must not keep
-		if err := write("look.css", ":root{}"); err != nil {
-			return err
-		}
-		if err := write("feed.xml", `<?xml version="1.0"?><rss version="2.0"><channel><title>`+in.Docs[0].Slug+`</title><link>https://example.org/</link><description>d</description></channel></rss>`); err != nil {
-			return err
-		}
-		// its images beside the page, and an .html document's inert copy
-		d := in.Docs[0]
-		dir := filepath.Join(content, filepath.FromSlash(d.Dir))
-		_ = filepath.WalkDir(dir, func(p string, e os.DirEntry, err error) error {
-			if err != nil || e.IsDir() || !strings.HasSuffix(p, ".png") {
-				return nil
-			}
-			data, _ := os.ReadFile(p)
-			rel, _ := filepath.Rel(dir, p)
-			return write(filepath.ToSlash(rel), string(data))
-		})
-		if d.Format == site.HTML {
-			if err := write(site.InertPage, "<!doctype html><p>inert</p>"); err != nil {
-				return err
-			}
-		}
+		files["feed.xml"] = strings.Replace(emptyFeed, "<title>t", "<title>"+in.Docs[0].Slug, 1)
+	}
+	for _, f := range in.Folders {
+		files[f.Page] = "<!doctype html><title>" + f.Path + "</title>"
 	}
 	for _, d := range in.Docs {
-		body := "<!doctype html><title>" + d.Slug + "</title><article>" + d.Slug + "</article>"
+		files[d.Page] = "<!doctype html><title>" + d.Slug + "</title><article>" + d.Slug + "</article>"
 		if d.Mermaid {
-			body += `<script src="` + in.Base + `/_kit/m.js" integrity="sha256-M" defer></script><script src="` + in.Base + `/_kit/s.js" integrity="sha256-S" defer></script>`
+			files[d.Page] += `<script src="` + in.Base + `/_kit/m.js" integrity="` + integrity(scriptM) + `" defer></script>` +
+				`<script src="` + in.Base + `/_kit/s.js" integrity="` + integrity(scriptS) + `" defer></script>`
 		}
-		if err := write(d.Page, body); err != nil {
+		if d.Format == site.HTML {
+			src, err := os.ReadFile(filepath.Join(content, d.Source))
+			if err != nil {
+				return err
+			}
+			if d.Active {
+				files[site.ActiveDir+"/"+d.Path+"/index.html"] = string(src)
+			} else if page, _, err := site.CleanHTML(src); err != nil {
+				return err
+			} else {
+				files[path.Join(path.Dir(d.Page), site.InertPage)] = string(page)
+			}
+		}
+		dir := filepath.Join(content, filepath.FromSlash(d.Dir))
+		_ = filepath.WalkDir(dir, func(p string, e os.DirEntry, err error) error {
+			if err == nil && !e.IsDir() && strings.HasSuffix(p, ".png") {
+				data, _ := os.ReadFile(p)
+				rel, _ := filepath.Rel(dir, p)
+				files[path.Join(path.Dir(d.Page), filepath.ToSlash(rel))] = string(data)
+			}
+			return nil
+		})
+	}
+	for name, data := range files {
+		if err := write(out, name, data); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func write(out, name, data string) error {
+	to := filepath.Join(out, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(to, []byte(data), 0o644)
 }
 
 func (p *pipe) TakeAway(j site.Job) (string, error) { return filepath.Join(j.Ref.(string), "out"), nil }
@@ -213,7 +238,7 @@ func buildSetup(t *testing.T) *buildFixture {
 		t.Fatal(err)
 	}
 	p := &pipe{t: t, dir: t.TempDir()}
-	b := site.NewBuilds(st.Sites(), p, site.Kit{Scripts: []site.KitScript{{Path: "/_kit/m.js", Integrity: "sha256-M"}, {Path: "/_kit/s.js", Integrity: "sha256-S"}}},
+	b := site.NewBuilds(st.Sites(), p, site.Kit{Scripts: []site.KitScript{{Path: "/_kit/m.js", Integrity: integrity(scriptM)}, {Path: "/_kit/s.js", Integrity: integrity(scriptS)}}},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	m := site.NewModule(st.Sites(), people{"user:ann": {ID: ann.ID, Name: "ann"}, "user:root": {ID: 999, Name: "root", Admin: true}})
 	m.SetBuilds(b)
@@ -424,7 +449,10 @@ func TestAFailedBuildLeavesTheLivePages(t *testing.T) {
 	if err := f.b.BuildOnce(f.ctx, f.blog.ID); err != nil {
 		t.Fatal(err)
 	}
-	f.pipe.theme = func(_, out string) error {
+	f.pipe.theme = func(content, out string) error {
+		if err := kit(content, out); err != nil {
+			return err
+		}
 		return os.WriteFile(filepath.Join(out, "index.html"), []byte("<script>alert(1)</script>"), 0o644)
 	}
 	f.put(t, "hello", "public", "# Hello again")
@@ -443,7 +471,7 @@ func TestAFailedBuildLeavesTheLivePages(t *testing.T) {
 		if err := kit(content, out); err != nil {
 			return err
 		}
-		return os.WriteFile(filepath.Join(out, "index.html"), []byte(`<script src="/_kit/m.js" integrity="sha256-M" defer></script>`), 0o644)
+		return os.WriteFile(filepath.Join(out, "index.html"), []byte(`<script src="/_kit/m.js" integrity="`+integrity(scriptM)+`" defer></script>`), 0o644)
 	}
 	f.put(t, "hello", "public", "# Hello, a third time")
 	if err := f.b.BuildOnce(f.ctx, f.blog.ID); !errors.Is(err, site.ErrOutput) {
@@ -594,4 +622,137 @@ func TestABuildTakesWhatIsPublicAlongItsPath(t *testing.T) {
 	if _, ok := f.pipe.public["docs/guides/install/linux/index.md"]; !ok {
 		t.Fatal("the source is not at its path in the public job's input")
 	}
+}
+
+const flowPNG = "\x89PNG\r\n\x1a\nflow"
+
+// planned is a site with one of each thing a public build holds: documents, a
+// folder, an image, a diagram's source, an .html document and one that runs
+// its scripts; and a protected document, which it does not.
+func planned(t *testing.T) *buildFixture {
+	t.Helper()
+	f := buildSetup(t)
+	content := "content.example.com"
+	if _, err := call[site.SiteConfigView](t, f.m, "user:root", "site.set", site.SiteSet{Host: "blog.example.com", ContentHost: &content}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call[site.NodeView](t, f.m, "user:ann", "site.folder.add", site.FolderAsk{Site: "blog.example.com", Path: "guides", Visibility: "public"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []site.Put{
+		{Slug: "hello", Format: site.Markdown, Body: "# Hello\n\n![x](img/x.png)\n"},
+		{Slug: "install", Folder: "guides", Format: site.Markdown, Body: "# Install\n\n```mermaid\ngraph TD; A-->B\n```\n"},
+		{Slug: "old", Format: site.HTML, Body: "<h1 onclick='x()'>Old</h1><script>x()</script>"},
+		{Slug: "calc", Folder: "guides", Format: site.HTML, Body: "<script>calc()</script>", Active: true},
+		{Slug: "offer", Format: site.Markdown, Body: "# The offer", Visibility: site.Protected},
+	} {
+		d.Site = "blog.example.com"
+		if d.Visibility == "" {
+			d.Visibility = site.Public
+		}
+		if _, err := call[site.Published](t, f.m, "user:ann", "site.doc.put", d); err != nil {
+			t.Fatalf("%s: %v", d.Slug, err)
+		}
+	}
+	root, err := f.st.Sites().Root(f.ctx, f.blog.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello, err := f.st.Sites().Child(f.ctx, root.ID, "hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{"img/x.png": flowPNG, "flow.mmd": "graph TD; A-->B"} {
+		mime, err := site.ResourceType(name, []byte(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(data))
+		if _, err := f.st.Sites().PutResource(f.ctx, hello.ID, site.Resource{Name: name, MIME: mime, Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:])}, []byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f
+}
+
+// TestABuildWritesWhatTheCoreSaidAndNoMore: a whole build passes; with one
+// file or folder more, one missing, or one that is not what was published, it
+// fails and the pages that were served stay.
+func TestABuildWritesWhatTheCoreSaidAndNoMore(t *testing.T) {
+	const png = "\x89PNG\r\n\x1a\nrest"
+	good := "<!doctype html><title>t</title><p>safe</p>"
+	add := func(name, data string) func(string) error {
+		return func(out string) error { return write(out, name, data) }
+	}
+	gone := func(name string) func(string) error {
+		return func(out string) error { return os.Remove(filepath.Join(out, filepath.FromSlash(name))) }
+	}
+	folder := func(name string) func(string) error {
+		return func(out string) error { return os.MkdirAll(filepath.Join(out, filepath.FromSlash(name)), 0o755) }
+	}
+	for what, c := range map[string]struct {
+		change func(out string) error
+		names  string // what the refusal names; "": it passes
+	}{
+		"nothing changed":                         {func(string) error { return nil }, ""},
+		"a stylesheet of the bundler's":           {add("_astro/a.css", "p{}"), ""},
+		"a theme's image":                         {add("_theme/mark.png", png), ""},
+		"a page at an address no document has":    {add("more/index.html", good), "more"},
+		"a page at the protected document's":      {add("offer/index.html", good), "offer"},
+		"a file beside a document":                {add("hello/other.png", png), "hello/other.png"},
+		"another page beside a document":          {add("hello/two.html", good), "hello/two.html"},
+		"an inert copy of a document without one": {add("hello/_doc.html", good), "hello/_doc.html"},
+		"an inert copy that is another":           {add("old/_doc.html", good), "old/_doc.html"},
+		"an active document there is none of":     {add("_active/hello/index.html", good), "_active/hello"},
+		"an active document that is another":      {add("_active/guides/calc/index.html", good), "_active/guides/calc/index.html"},
+		"an image that is another":                {add("hello/img/x.png", png), "hello/img/x.png"},
+		"a diagram's source, which is not served": {add("hello/flow.mmd", "graph TD"), "hello/flow.mmd"},
+		"a document's image missing":              {gone("hello/img/x.png"), "hello/img/x.png"},
+		"an image at the root":                    {add("mark.png", png), "mark.png"},
+		"a stylesheet that is not the bundler's":  {add("more.css", "p{}"), "more.css"},
+		"an image among the bundler's":            {add("_astro/mark.png", png), "_astro/mark.png"},
+		"a stylesheet among the theme's":          {add("_theme/a.css", "p{}"), "_theme/a.css"},
+		"a page among the theme's":                {add("_theme/index.html", good), "_theme/index.html"},
+		"a folder in the theme's":                 {add("_theme/deep/mark.png", png), "_theme/deep"},
+		"a folder that holds an image":            {add("offer/mark.png", png), "offer"},
+		"an empty folder":                         {folder("offer"), "offer"},
+		"an empty folder in a document's":         {folder("hello/more"), "hello/more"},
+		"a document's page missing":               {gone("guides/install/index.html"), "guides/install/index.html"},
+		"a folder's page missing":                 {gone("guides/index.html"), "guides/index.html"},
+		"the home page missing":                   {gone("index.html"), "index.html"},
+		"an .html document's inert copy missing":  {gone("old/_doc.html"), "old/_doc.html"},
+		"an active document missing":              {gone("_active/guides/calc/index.html"), "_active/guides/calc/index.html"},
+		"the look missing":                        {gone("look.css"), "look.css"},
+		"a script of the kit's missing":           {gone("_kit/s.js"), "_kit/s.js"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			f := planned(t)
+			f.pipe.theme = func(content, out string) error {
+				if err := kit(content, out); err != nil || strings.Contains(mustRead(t, filepath.Join(content, "build.json")), `"held":true`) {
+					return err
+				}
+				return c.change(out)
+			}
+			err := f.b.BuildOnce(f.ctx, f.blog.ID)
+			if c.names == "" {
+				if err != nil || len(f.pipe.published) != 1 {
+					t.Fatalf("refused: %v", err)
+				}
+				return
+			}
+			var refused *site.OutputError
+			if !errors.As(err, &refused) || refused.Path != c.names || len(f.pipe.published) != 0 {
+				t.Fatalf("%v; want a refusal of %s", err, c.names)
+			}
+		})
+	}
+}
+
+func mustRead(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
