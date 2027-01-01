@@ -117,7 +117,7 @@ const (
 func (m *Module) Verbs() []module.Verb {
 	// A member's verb names their own files: nothing of its param is recorded.
 	mine := func(c module.Contract) module.Contract {
-		c.Area, c.Since, c.Session, c.Personal = "drive", since, true, true
+		c.Area, c.Since, c.Session, c.App, c.Personal = "drive", since, true, true, true
 		return c
 	}
 	admin := func(c module.Contract) module.Contract {

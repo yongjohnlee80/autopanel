@@ -90,6 +90,25 @@ func tokenLogin(ctx context.Context, c *hostcontrol.Client, path string) (auth.L
 // caller's passphrase again (docs/decisions/auth.md#browser-sessions).
 var asksAgain = map[string]bool{"auth.token.create": true, "auth.totp.begin": true, "auth.totp.disable": true, "drive.device.add": true}
 
+// attestVerb takes a code of the caller's app, and the login has just spent one.
+const attestVerb = "auth.totp.attest"
+
+// codeAgain asks for attestVerb's code on the terminal, after the login: one
+// given on the command line would be older than the login's, and is refused.
+func codeAgain() (any, error) {
+	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
+	if err != nil {
+		return nil, errors.New(attestVerb + " asks for a code, which needs a terminal")
+	}
+	defer tty.Close()
+	fmt.Fprint(tty, "The next code from your app (wait for it to change; the login used this one): ")
+	line, err := bufio.NewReader(tty).ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"code": strings.TrimSpace(line)}, nil
+}
+
 // passphraseAgain asks for the passphrase on the terminal and puts it into
 // param, which must be a JSON object or nothing: a passphrase is never read
 // from the command line, where process listings and shell history keep it.

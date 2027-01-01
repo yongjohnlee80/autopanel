@@ -62,6 +62,7 @@ type Session struct {
 	SeenAt    int64
 	Client    string // the address at login, for the list a user sees
 	Agent     string // the browser's name at login, cut short
+	TOTPGen   int64  // the generation of the factor the sign-in verified a code of; 0: none, or a session older than the record of it
 }
 
 // SessionStore keeps the sessions.
@@ -143,7 +144,10 @@ type Opened struct {
 // login request is ended first, whoever's it was: nothing set before a login
 // survives it. The id and the key are new random bytes; the user's oldest
 // session goes when this is one too many.
-func (ss *Sessions) New(ctx context.Context, userID int64, host, client, agent, presented string) (Opened, error) {
+//
+// gen is the generation of the second factor the sign-in verified, 0 for a
+// user without one: on the admin host the session is good while it stands.
+func (ss *Sessions) New(ctx context.Context, userID int64, host, client, agent, presented string, gen int64) (Opened, error) {
 	l, ok := limitsOf(host)
 	if !ok {
 		return Opened{}, ErrNoSession
@@ -165,7 +169,7 @@ func (ss *Sessions) New(ctx context.Context, userID int64, host, client, agent, 
 	if len(agent) > maxAgent {
 		agent = agent[:maxAgent]
 	}
-	s := Session{IDHash: hashID(cookie), CSRFKey: key, UserID: userID, Host: host, CreatedAt: now.Unix(), SeenAt: now.Unix(), Client: client, Agent: agent}
+	s := Session{IDHash: hashID(cookie), CSRFKey: key, UserID: userID, Host: host, CreatedAt: now.Unix(), SeenAt: now.Unix(), Client: client, Agent: agent, TOTPGen: gen}
 	if err := ss.store.PutSession(ctx, s, MaxSessions, func(o Session) bool { return expired(o, now) }); err != nil {
 		return Opened{}, err
 	}

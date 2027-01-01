@@ -115,6 +115,10 @@ func (u uiClient) TOTPDisable(ctx context.Context, passphrase, code string) erro
 	return u.call(ctx, "auth.totp.disable", auth.CodeAsk{Code: code, Passphrase: passphrase}, nil)
 }
 
+func (u uiClient) TOTPAttest(ctx context.Context, code string) error {
+	return u.call(ctx, "auth.totp.attest", auth.AttestAsk{Code: code}, nil)
+}
+
 func (u uiClient) Tokens(ctx context.Context) ([]auth.TokenView, error) {
 	var ts []auth.TokenView
 	return ts, u.call(ctx, "auth.token.list", nil, &ts)

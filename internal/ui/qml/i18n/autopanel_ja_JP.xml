@@ -1311,6 +1311,10 @@
         <source>The one stack the token may deploy:</source>
         <translation>トークンがデプロイできる唯一のスタック:</translation>
     </message>
+    <message id="autopanel.label.prompt.totpHost">
+        <source>A code from the app: the admin host then takes this two-factor</source>
+        <translation>アプリのコードを入力すると、管理ホストがこの二要素認証を受け付けます</translation>
+    </message>
     <message id="autopanel.label.prompt.totpOff">
         <source>A code from the app, to turn two-factor off</source>
         <translation>二要素認証をオフにするには、アプリのコード</translation>
@@ -1783,6 +1787,10 @@
         <source>Two-&amp;factor…</source>
         <translation>二要素認証(&amp;f)…</translation>
     </message>
+    <message id="autopanel.menu.users.totpHost">
+        <source>Two-factor for the admin &amp;host…</source>
+        <translation>管理ホスト用の二要素認証(&amp;h)…</translation>
+    </message>
     <message id="autopanel.menu.view.activity">
         <source>&amp;Activity</source>
         <translation>アクティビティ(&amp;a)</translation>
@@ -1930,6 +1938,18 @@
     <message id="autopanel.notice.account.roleSet">
         <source>%1 is now %2</source>
         <translation>%1 のロールを %2 にしました</translation>
+    </message>
+    <message id="autopanel.notice.account.totpHost">
+        <source>the admin host takes your two-factor now; your sessions there have ended</source>
+        <translation>管理ホストが二要素認証を受け付けるようになりました。そこでのセッションは終了しました</translation>
+    </message>
+    <message id="autopanel.notice.account.totpHostAlready">
+        <source>the admin host takes your two-factor already</source>
+        <translation>管理ホストはすでに二要素認証を受け付けています</translation>
+    </message>
+    <message id="autopanel.notice.account.totpHostNone">
+        <source>turn two-factor on first; turned on here, the admin host takes it</source>
+        <translation>先に二要素認証をオンにしてください。ここでオンにすれば管理ホストが受け付けます</translation>
     </message>
     <message id="autopanel.notice.account.totpOff">
         <source>two-factor is off</source>
@@ -3502,6 +3522,10 @@
     <message id="autopanel.title.prompt.tokenStack">
         <source>Stack</source>
         <translation>スタック</translation>
+    </message>
+    <message id="autopanel.title.prompt.totpHost">
+        <source>Two-factor for the admin host</source>
+        <translation>管理ホスト用の二要素認証</translation>
     </message>
     <message id="autopanel.title.prompt.totpOff">
         <source>Turn off two-factor</source>

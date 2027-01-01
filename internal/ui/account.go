@@ -312,7 +312,7 @@ func (h *host) openTwoFactor() error {
 						return
 					}
 					h.promptDone()
-					h.me.TOTP = false
+					h.me.TOTP, h.me.TOTPBy = false, ""
 					h.say(h.tr("autopanel.notice.account.totpOff"))
 				})
 				return nil
@@ -333,6 +333,37 @@ func (h *host) openTwoFactor() error {
 	})
 }
 
+// openTwoFactorHost vouches here, at a terminal, for a two-factor that was
+// turned on from a browser, or before AutoPanel kept where: the admin host takes
+// no other.
+//
+// Decision: docs/decisions/auth.md#the-admin-hosts-second-factor
+func (h *host) openTwoFactorHost() error {
+	switch {
+	case !h.me.TOTP:
+		h.say(h.tr("autopanel.notice.account.totpHostNone"))
+		return nil
+	case h.me.TOTPBy == auth.TOTPTerminal:
+		h.say(h.tr("autopanel.notice.account.totpHostAlready"))
+		return nil
+	}
+	return h.prompt("autopanel.title.prompt.totpHost", "autopanel.label.prompt.totpHost", "", func(code string) error {
+		h.background(func(ctx context.Context) error { return h.client.TOTPAttest(ctx, strings.TrimSpace(code)) }, func(err error) {
+			switch {
+			case errors.Is(err, auth.ErrBadCode):
+				h.promptRefused(h.tr("autopanel.notice.account.badCode"))
+			case err != nil:
+				h.promptRefused(h.trf("autopanel.notice.app.error", err.Error()))
+			default:
+				h.promptDone()
+				h.me.TOTPBy = auth.TOTPTerminal
+				h.say(h.tr("autopanel.notice.account.totpHost"))
+			}
+		})
+		return nil
+	})
+}
+
 // totpConfirmed is the code typed in the enrolment dialog.
 func (h *host) totpConfirmed(code string) error {
 	var r auth.Recovery
@@ -350,7 +381,7 @@ func (h *host) totpConfirmed(code string) error {
 		}
 		_ = h.p.SetMany(map[string]any{"App.totpText": ""}) // the seed leaves the screen
 		_ = h.p.Call("totpDialog", "close")
-		h.me.TOTP = true
+		h.me.TOTP, h.me.TOTPBy = true, auth.TOTPTerminal
 		h.showOnce(h.tr("autopanel.title.dialog.recovery"), h.tr("autopanel.label.account.recovery")+"\n\n  "+strings.Join(r.Recovery, "\n  "))
 	})
 	return nil

@@ -34,7 +34,7 @@ var policy = map[Role]map[string]access{
 // ownVerbs are the auth verbs every role may call on its own account.
 var ownVerbs = map[string]bool{
 	"auth.whoami": true, "auth.passphrase.change": true,
-	"auth.totp.begin": true, "auth.totp.confirm": true, "auth.totp.disable": true,
+	"auth.totp.begin": true, "auth.totp.confirm": true, "auth.totp.disable": true, "auth.totp.attest": true,
 	"auth.token.list": true, "auth.token.create": true, "auth.token.revoke": true,
 	"auth.session.list": true, "auth.session.end": true,
 }

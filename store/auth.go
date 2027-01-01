@@ -201,7 +201,12 @@ func (s *Store) holdUser(ctx context.Context, tx dao.TxConn, userID int64) error
 
 // Secret opens the secret name, or ErrNoSecret.
 func (s *Store) Secret(ctx context.Context, v *keyslot.Vault, name string) ([]byte, error) {
-	rows, err := s.conn.QueryContext(ctx, s.q("SELECT value FROM secret WHERE name = ?"), name)
+	return s.openSecret(ctx, s.conn, v, name)
+}
+
+// openSecret is Secret on a connection or in a transaction.
+func (s *Store) openSecret(ctx context.Context, on rowQuerier, v *keyslot.Vault, name string) ([]byte, error) {
+	rows, err := on.QueryContext(ctx, s.q("SELECT value FROM secret WHERE name = ?"), name)
 	if err != nil {
 		return nil, err
 	}
@@ -240,11 +245,13 @@ func (s *Store) SecretNames(ctx context.Context) ([]string, error) {
 
 // DeleteSecret forgets the secret name, with its audit entry.
 func (s *Store) DeleteSecret(ctx context.Context, name string) error {
-	return s.tx(ctx, func(tx dao.TxConn) error {
-		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM secret WHERE name = ?"), name); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, s.q("INSERT INTO audit(at, actor, action, subject, detail) VALUES (?, ?, 'secret.delete', ?, '')"), s.now().Unix(), audit.Actor(ctx), "secret "+name)
+	return s.tx(ctx, func(tx dao.TxConn) error { return s.dropSecret(ctx, tx, name) })
+}
+
+func (s *Store) dropSecret(ctx context.Context, tx dao.TxConn, name string) error {
+	if _, err := tx.ExecContext(ctx, s.q("DELETE FROM secret WHERE name = ?"), name); err != nil {
 		return err
-	})
+	}
+	_, err := tx.ExecContext(ctx, s.q("INSERT INTO audit(at, actor, action, subject, detail) VALUES (?, ?, 'secret.delete', ?, '')"), s.now().Unix(), audit.Actor(ctx), "secret "+name)
+	return err
 }

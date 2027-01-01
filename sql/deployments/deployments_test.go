@@ -477,6 +477,7 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	checkDrive(t, ctx, db)
 	checkMailBox(t, ctx, db)
 	checkDevices(t, ctx, db)
+	checkFactors(t, ctx, db)
 	checkThemes(t, ctx, db)
 	checkDeployTokens(t, ctx, db)
 	checkStackIDs(t, ctx, db)
@@ -634,6 +635,55 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 			t.Errorf("the store accepted %s", what)
 		}
 	}
+}
+
+// checkFactors checks 000019, there and back: a factor that an earlier core
+// enrolled gets generation 1 and no place, a user without one 0, a session 0;
+// and the revert leaves the users, their factors and their sessions.
+func checkFactors(t *testing.T, ctx context.Context, db dao.DataConn) {
+	t.Helper()
+	must := func(q string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	one := func(rows string) {
+		t.Helper()
+		if n, err := countRows(ctx, db, rows); err != nil || n != 1 {
+			t.Fatalf("%d rows of %s, want 1: %v", n, rows, err)
+		}
+	}
+	revert := func() {
+		t.Helper()
+		if name, err := deployments.Runner().Revert(ctx, db, 19); err != nil {
+			t.Fatalf("reverting 000019 = %q, %v", name, err)
+		}
+		for _, q := range []string{"SELECT totp_by FROM app_user", "SELECT totp_gen FROM app_user", "SELECT totp_gen FROM web_session"} {
+			if _, err := db.ExecContext(ctx, q); err == nil {
+				t.Fatalf("%s outlived the revert", q)
+			}
+		}
+	}
+	revert()
+	must("INSERT INTO app_user(name, created_at, totp) VALUES ('with', 0, 1)")
+	must("INSERT INTO app_user(name, created_at) VALUES ('without', 0)")
+	key := "'" + strings.Repeat("k", 32) + "'"
+	must("INSERT INTO web_session(id_hash, csrf_key, user_id, host, created_at, seen_at) SELECT " + key + ", " + key + ", id, 'admin', 10, 10 FROM app_user WHERE name = 'with'")
+	if _, err := deployments.Runner().Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	one("app_user WHERE name = 'with' AND totp = 1 AND totp_gen = 1 AND totp_by = ''")
+	one("app_user WHERE name = 'without' AND totp_gen = 0 AND totp_by = ''")
+	one("web_session WHERE totp_gen = 0")
+	if _, err := db.ExecContext(ctx, "UPDATE app_user SET totp_by = 'somewhere' WHERE name = 'with'"); err == nil {
+		t.Fatal("a factor enrolled nowhere was taken")
+	}
+	must("UPDATE app_user SET totp_by = 'terminal', totp_gen = 4 WHERE name = 'with'")
+	revert()
+	one("app_user WHERE name = 'with' AND totp = 1")
+	one("web_session WHERE host = 'admin'")
+	must("DELETE FROM app_user WHERE name IN ('with', 'without')")
 }
 
 // checkThemes checks 000018, and reverts it: a theme that a site names is not
@@ -806,6 +856,9 @@ func checkStackIDs(t *testing.T, ctx context.Context, db dao.DataConn) {
 		t.Fatalf("%d rows that refer to a stack outlived it: %v", n, err)
 	}
 	must("DROP TABLE refers")
+	if name, err := deployments.Runner().Revert(ctx, db, 19); err != nil { // applied again above
+		t.Fatalf("reverting 000019 = %q, %v", name, err)
+	}
 	if name, err := deployments.Runner().Revert(ctx, db, 18); err != nil { // applied again above
 		t.Fatalf("reverting 000018 = %q, %v", name, err)
 	}

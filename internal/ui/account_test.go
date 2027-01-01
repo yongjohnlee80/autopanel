@@ -154,6 +154,14 @@ func (f *fakeClient) TOTPDisable(_ context.Context, pass, code string) error {
 	return nil
 }
 
+func (f *fakeClient) TOTPAttest(_ context.Context, code string) error {
+	if code != totpCode {
+		return auth.ErrBadCode
+	}
+	f.ask("totp host")
+	return nil
+}
+
 func (f *fakeClient) Tokens(context.Context) ([]auth.TokenView, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -366,6 +374,37 @@ func TestTwoFactorEnrolment(t *testing.T) {
 	s.Keys(t, enter)
 	waitAsked(t, s, f, "totp off")
 	s.WaitForText(t, "two-factor is off")
+}
+
+// TestTwoFactorIsVouchedForHere: one turned on from a browser takes a code, and
+// then the admin host takes it; with none, or one turned on here, the panel says
+// so and asks nothing.
+func TestTwoFactorIsVouchedForHere(t *testing.T) {
+	f := newFakeClient()
+	h, s := openHost(t, f, 120, 36)
+	signIn(t, s)
+	at := func(on bool, by string) {
+		t.Helper()
+		run(t, h, func() error { h.me.TOTP, h.me.TOTPBy = on, by; return h.openTwoFactorHost() })
+	}
+	at(false, "")
+	s.WaitForText(t, "turn two-factor on first")
+	at(true, auth.TOTPTerminal)
+	s.WaitForText(t, "takes your two-factor already")
+	at(true, auth.TOTPApp)
+	s.WaitForText(t, "Two-factor for the admin host")
+	s.Keys(t, decltest.Type("000000")...)
+	s.Keys(t, enter)
+	s.WaitForText(t, "that code is not right")
+	for range 6 {
+		s.Keys(t, backspace)
+	}
+	s.Keys(t, decltest.Type(totpCode)...)
+	s.Keys(t, enter)
+	waitAsked(t, s, f, "totp host")
+	s.WaitForText(t, "the admin host takes your two-factor now")
+	run(t, h, h.openTwoFactorHost)
+	s.WaitForText(t, "takes your two-factor already")
 }
 
 // TestTheLoginAsksTheCode: with two-factor, the code goes with the passphrase;

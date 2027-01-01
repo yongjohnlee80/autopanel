@@ -64,7 +64,7 @@ const anaFirst = "a first passphrase for her"
 
 func open(t *testing.T, ss *auth.Sessions, user int64, host string) auth.Opened {
 	t.Helper()
-	o, err := ss.New(context.Background(), user, host, "203.0.113.5", "test", "")
+	o, err := ss.New(context.Background(), user, host, "203.0.113.5", "test", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

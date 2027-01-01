@@ -145,7 +145,7 @@ every key. `r` reads the screen again and `q` quits.
 | Certs | **Certificates**: each name's certificate, when it expires and why its last order failed; **Type**: which Let's Encrypt service issues them, staging or production; **Cloudflare token**: lets AutoPanel write DNS records |
 | Services | **Stacks** and **Add a stack**: your services, below |
 | Mail | **Set up mail**, **Domains**, **Accounts**, **Server**, **DNS records**: mail with Stalwart, below |
-| Users | **Manage users**, **Passphrase**, **Two-factor**, **API tokens**, below |
+| Users | **Manage users**, **Passphrase**, **Two-factor**, **Two-factor for the admin host**, **API tokens**, below |
 | Go | **Terminal**: shells on the server, a tab each |
 | View | the widgets, the status bar, and the layout |
 | Help | **Keys** and **About** |
@@ -785,6 +785,15 @@ for them (the admin's passphrase is asked again):
 sudo autopanel --call auth.totp.disable '{"name": "ana"}'
 ```
 
+An administrator or an operator turns two-factor on here or with `autopanel --call`, never from a browser,
+because the admin application's host takes only a two-factor of this kind. If yours was turned on from a
+browser, or by a version before this one, type one code under **Users → Two-factor for the admin host…**,
+or:
+
+```sh
+sudo autopanel --call auth.totp.attest   # asks for the next code, after the login's
+```
+
 **Users → API tokens…** makes a token for a script: a name, a role (viewer unless you ask for
 more, and never above your own) and how many days it lasts (90 by default, 365 at most), then your
 passphrase again. It is shown once; put it in a file only root can read and pass the file:
@@ -824,6 +833,10 @@ sudo autopanel --call sys.app.get
 ```
 
 A set without `admin_host` turns the admin host off, so name every host you want to keep.
+
+Signing in on the admin host takes an administrator or an operator with two-factor that was turned on, or
+vouched for, on this server itself ([above](#users-two-factor-and-api-tokens)). Without it the answer
+is that of a wrong passphrase; the audit log says why.
 
 A browser sign-in never opens the vault, is limited to 5 a minute from an address, and counts its
 failures apart from the console's, so nobody on the internet can lock you out at the host.

@@ -52,7 +52,7 @@ func newFixture(t *testing.T) fixture {
 	st := authtest.New("root", slot)
 	vault := &keyslot.Vault{}
 	aud := &nopAudit{}
-	m, err := auth.New(st, authtest.NewSecrets(), aud, vault, nil, cheap)
+	m, err := auth.New(st, st.Kept, aud, vault, nil, cheap)
 	if err != nil {
 		t.Fatal(err)
 	}

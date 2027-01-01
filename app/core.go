@@ -180,6 +180,15 @@ func (m servicesModule) Errors() []module.PublicError {
 		module.PublicError{Err: errNotRoot, Code: -32189, Name: "services.not_root", Message: "this core does not run as root, so it can run no stack"})
 }
 
+// controlModules are the modules whose verbs the control socket, the API and
+// the browser sessions are served from. The core and the list of contracts
+// (contractModules) both take them from here: a module that is served is one
+// that the tests of the contracts read.
+func controlModules(am *auth.Module, gm *gate.Module, fm *forward.Module, tm *coretunnel.Module, certs *certsModule, sys *sysModule, fw firewallModule,
+	svcs servicesModule, mm *mail.Module, api *apiModule, sites *coresite.Module, drive *coredrive.Module) []module.Module {
+	return []module.Module{am, gm, fm, tm, certs, sys, fw, svcs, mm, api, sites, drive}
+}
+
 // gateUnit is the gate's unit, as install.sh installs it.
 const gateUnit = "autopanel-gate.service"
 
@@ -450,7 +459,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	driveMod.SetHalt(driveKeeper.halt)
 	driveMod.SetDeviceHost(func() string { return apiMod.appHostOf(hostgate.HostDevices) })
 	driveKeeper.follow(ctx) // after its socket is there to be asked
-	mods := []module.Module{am, gm, fm, tm, &certsModule{sw: sw}, sys, firewallModule{fwm}, servicesModule{svcs}, mailMod, apiMod, siteMod, driveMod}
+	mods := controlModules(am, gm, fm, tm, &certsModule{sw: sw}, sys, firewallModule{fwm}, servicesModule{svcs}, mailMod, apiMod, siteMod, driveMod)
 	if err := apiMod.serve(mods...); err != nil {
 		return err
 	}

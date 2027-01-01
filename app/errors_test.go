@@ -7,15 +7,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/yongjohnlee80/autopanel/core/services"
 	"github.com/yongjohnlee80/autopanel/internal/module"
 )
 
 // errorModules are the modules whose declared errors cross a wire: the ones
-// --contracts lists, and the two the core wraps with an error of the host's
-// own (a core that is not root; an enrolment the tunnels' link refuses).
+// --contracts lists, and the tunnels' link, with an error of the host's own (an
+// enrolment it refuses).
 func errorModules() []module.Module {
-	return append(contractModules(), servicesModule{services.NewModule(nil, nil)}, tunnelLink{})
+	return append(contractModules(), tunnelLink{})
 }
 
 // TestNoErrorCodeNamesTwoErrors: a declared error crosses the wire with a
