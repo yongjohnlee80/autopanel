@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,13 +29,13 @@ says() { # <unit> <setting> <default>: the last one in the unit's drop-ins, by n
 }
 stop() { rm -f "$s/$1.active" "$s/$1.pid"; }
 start() { # as systemd: a unit whose condition does not hold is not started, and that is no error
-  [ ! -e "$HOST/etc/$1.service.d/fence.conf" ] || [ ! -e "$HOST/state/upgrade.fence" ] || return 0
+  ! "$HOST/path/busctl" get-property x "$1" | grep -q ConditionPathExists || [ ! -e "$HOST/state/upgrade.fence" ] || return 0
   f=$HOST/etc/$1.service; d=$HOST/etc/$1.service.d
   [ -f "$f" ] || { f=$HOST/run/$1.service; d=$HOST/run/$1.service.d; }
   [ -f "$f" ] || return 1
   case "$1" in
     autopanel-gate) [ -e "$s/autopanel-core.active" ] || return 1; touch "$s/$1.active"; return 0 ;;
-    autopanel-site|autopanel-drive) touch "$s/$1.active"; return 0 ;;
+    autopanel-site|autopanel-drive|autopanel-mail) touch "$s/$1.active"; return 0 ;;
   esac
   mode=$(says "$1" ExecStart "$HOST/bin/autopanel --core"); mode=${mode#* }
   other=autopanel-probation; [ "$1" = autopanel-core ] || other=autopanel-core
@@ -69,6 +70,21 @@ case "$cmd" in
 esac
 `
 
+// fakeBusctl says a unit's conditions as systemd 255 does: an empty one clears
+// those before it.
+const fakeBusctl = `#!/bin/bash
+[ ! -e "$HOST/nobus" ] || exit 1
+if [ "$1" = call ]; then echo "o \"${@: -1}\""; exit 0; fi
+u=${3%%.service}; c='a(sbbsi) 0'
+while read -r _ f; do while read -r l; do
+  case "$l" in
+    ConditionPathExists=) c='a(sbbsi) 0' ;;
+    ConditionPathExists=!*) c="a(sbbsi) 1 \"ConditionPathExists\" false true \"${l#*!}\" 0" ;;
+  esac
+done < "$f"; done < <(for f in "$HOST/etc/$u.service.d"/*.conf "$HOST"/every/*.conf; do [ ! -f "$f" ] || echo "${f##*/} $f"; done | LC_ALL=C sort)
+echo "$c"
+`
+
 // fakeAutopanel is version V, an ordinal; BREAKS is what is wrong with it.
 const fakeAutopanel = `#!/bin/bash
 V=%d BREAKS=%q
@@ -90,9 +106,13 @@ case "$1" in
         echo "$(cat "$HOST/systemd/autopanel-$u.pid") $v $part"; exit 0
       fi
     done; exit 1 ;;
+  --settings) # as systemd reads the file; "unread" is a file that it does not
+    [ "$AUTOPANEL_UPGRADE_ENV_FILE" = "$HOST/env" ] && ! grep -q 'AUTOPANEL_STATE_DIR\|unread' "$HOST/env" || exit 1
+    e=$(sed -n 's/^ *AUTOPANEL_STORE_ENGINE *= *//p' "$HOST/env"); printf 'engine=%%s\nsocket=\n' "${e:-sqlite}" ;;
   --store-can-keep) [ -e "$HOST/tools" ] || exit 3 ;;
+  --store-id) cat "$HOST/storeid" 2>/dev/null || echo "sqlite:$db" ;;
   --store-keep) cp "$db" "$2/store.dump" ;;
-  --store-restore) cp "$2/store.dump" "$db" ;;
+  --store-restore) [ "$3" = "$("$0" --store-id)" ] || { echo "another store" >> "$HOST/wrong"; exit 1; }; cp "$2/store.dump" "$db" ;;
   --store-head) sort -n "$db" | tail -n 1 ;;
   --says) if [ "$BREAKS" = version ]; then echo v9; elif [ $V = 1 ]; then echo -; else echo v$V; fi ;;
 esac
@@ -126,12 +146,12 @@ func newUpgradeHost(t *testing.T, breaks string) *upgradeHost {
 PATH=$HOST/path:$PATH
 PREFIX_BIN=$HOST/bin UNIT_DIR=$HOST/etc STATE_DIR=$HOST/state RUN_UNITS=$HOST/run SHARE_DIR=$HOST/share ENV_FILE=$HOST/env
 APPS_DIR=$SHARE_DIR/apps UNINSTALLER=$HOST/bin/uninstall DROPIN=$UNIT_DIR/autopanel-core.service.d/restart.conf
-CORE_UNIT=$UNIT_DIR/autopanel-core.service GATE_UNIT=$UNIT_DIR/autopanel-gate.service SITE_UNIT=$UNIT_DIR/autopanel-site.service DRIVE_UNIT=$UNIT_DIR/autopanel-drive.service
+CORE_UNIT=$UNIT_DIR/autopanel-core.service GATE_UNIT=$UNIT_DIR/autopanel-gate.service SITE_UNIT=$UNIT_DIR/autopanel-site.service DRIVE_UNIT=$UNIT_DIR/autopanel-drive.service MAIL_UNIT=$UNIT_DIR/autopanel-mail.service
 JOURNAL=$STATE_DIR/upgrade.journal FENCE=$STATE_DIR/upgrade.fence KEPT=$STATE_DIR/previous TOOL_KEPT=$PREFIX_BIN/autopanel.upgrade
 FILES=$HOST/new BINARY=$FILES/autopanel VERSION="autopanel v2" RESTART=${RESTART:-always} START=1 KEEP_STORE=${KEEP_STORE:-1}
 say() { echo "$*"; }; info() { echo "$*"; }; warn() { echo "warning: $*"; }; die() { echo "error: $*"; exit 1; }
 cleanup() { :; }; chown() { :; }; sleep() { :; }
-sync() { [ $# != 0 ] || cat "$PREFIX_BIN/autopanel" "$CORE_UNIT" "$GATE_UNIT" "$SITE_UNIT" "$DRIVE_UNIT" "$UNINSTALLER" "$APPS_DIR/app" > "$HOST/synced" 2>/dev/null || :; }
+sync() { [ $# != 0 ] || cat "$PREFIX_BIN/autopanel" "$CORE_UNIT" "$GATE_UNIT" "$SITE_UNIT" "$DRIVE_UNIT" "$MAIL_UNIT" "$UNINSTALLER" "$APPS_DIR/app" > "$HOST/synced" 2>/dev/null || :; }
 echo 0 > "$HOST/n"
 set -T
 trap 'read -r n < "$HOST/n"; echo $((n+1)) > "$HOST/n"; [ "$n" != "$STOP" ] || kill -$SIGNAL -- $VICTIM$$' DEBUG
@@ -140,6 +160,7 @@ resume
 [ "${ONLY_RESUME:-}" ] || upgrade
 `
 	h.write("path/systemctl", fakeSystemctl, 0o700)
+	h.write("path/busctl", fakeBusctl, 0o700)
 	h.write("path/journalctl", "#!/bin/sh\n", 0o700)
 	h.write("bin/autopanel", fmt.Sprintf(fakeAutopanel, 1, ""), 0o755)
 	h.write("bin/uninstall", "1", 0o755)
@@ -152,8 +173,8 @@ resume
 	if err := os.Symlink("bundle.old", filepath.Join(h.dir, "share/apps")); err != nil {
 		t.Fatal(err)
 	}
-	for _, u := range []string{"core", "gate", "site", "drive"} {
-		if u != "drive" { // version 1 had none
+	for _, u := range []string{"core", "gate", "site", "drive", "mail"} {
+		if u != "drive" && u != "mail" { // version 1 had none
 			h.write("etc/autopanel-"+u+".service", "1", 0o644)
 		}
 		h.write("new/autopanel-"+u+".service", "2", 0o644)
@@ -231,6 +252,7 @@ func (h *upgradeHost) whole(v int) (wrong []string) {
 	for name, want := range map[string]string{
 		"bin/uninstall": s, "share/apps/app": s, "etc/autopanel-core.service": s, "etc/autopanel-gate.service": s, "etc/autopanel-site.service": s,
 		"etc/autopanel-drive.service":               map[int]string{1: "", 2: "2"}[v],
+		"etc/autopanel-mail.service":                map[int]string{1: "", 2: "2"}[v],
 		"etc/autopanel-core.service.d/restart.conf": map[int]string{1: "1", 2: ""}[v],
 	} {
 		if got := h.read(name); got != want {
@@ -384,7 +406,7 @@ func (h *upgradeHost) between(said string) {
 			h.t.Errorf("version 2 runs at step %q\n%s", step, said)
 		}
 	}
-	if synced := h.read("synced"); step == "standing" && (!strings.Contains(synced, "V=2 ") || !strings.HasSuffix(synced, "222222")) {
+	if synced := h.read("synced"); step == "standing" && (!strings.Contains(synced, "V=2 ") || !strings.HasSuffix(synced, "2222222")) {
 		h.t.Errorf("it stands, and what was installed may not be on the disk\n%s", said)
 	}
 	if wrong := h.never(); len(wrong) > 0 {
@@ -566,9 +588,10 @@ func TestACoreConfiguredElsewhereIsRefused(t *testing.T) {
 		"another command": func(h *upgradeHost) {
 			h.write("etc/autopanel-core.service.d/zzzz.conf", "[Service]\nExecStart="+h.dir+"/bin/autopanel --core --more\n", 0o644)
 		},
-		"no file":             func(h *upgradeHost) { h.write("envfiles", "\n", 0o600) },
-		"another folder":      func(h *upgradeHost) { h.write("env", "AUTOPANEL_STATE_DIR=/x\n", 0o600) },
-		"an escaped password": func(h *upgradeHost) { h.write("env", `AUTOPANEL_POSTGRES_DSN="a\\b"`+"\n", 0o600) },
+		"no file":                      func(h *upgradeHost) { h.write("envfiles", "\n", 0o600) },
+		"another folder":               func(h *upgradeHost) { h.write("env", "AUTOPANEL_STATE_DIR=/x\n", 0o600) },
+		"a file systemd does not read": func(h *upgradeHost) { h.write("env", "unread\n", 0o600) },
+		"no store there is":            func(h *upgradeHost) { h.write("env", "AUTOPANEL_STORE_ENGINE=mysql\n", 0o600) },
 	} {
 		h := newUpgradeHost(t, "")
 		spoil(h)
@@ -576,6 +599,124 @@ func TestACoreConfiguredElsewhereIsRefused(t *testing.T) {
 			t.Errorf("%s: %v\n%s", name, ok, said)
 		}
 		h.mustBe(1, name)
+	}
+}
+
+// onProbation is a host whose upgrade was cut off after everything was kept
+// and the new files went in.
+func onProbation(t *testing.T, before func(h *upgradeHost)) *upgradeHost {
+	t.Helper()
+	for at := 0; at < 3000; at += 25 {
+		h := newUpgradeHost(t, "")
+		before(h)
+		h.run("STOP=" + strconv.Itoa(at))
+		if h.systemctl("boot"); strings.HasPrefix(h.read("state/upgrade.journal"), "step=probation") && h.installed() == 2 {
+			return h
+		}
+	}
+	t.Fatal("no stop was on probation")
+	return nil
+}
+
+// TestTheStoreIsPutBackOverItsOwnAlone: the settings were changed while the
+// upgrade lay there. Nothing is written to the store they name now, and once
+// they name the kept one again the upgrade is taken back.
+func TestTheStoreIsPutBackOverItsOwnAlone(t *testing.T) {
+	needBash(t)
+	h := onProbation(t, func(h *upgradeHost) { h.onPostgres(true); h.write("storeid", "postgres:1:2:3\n", 0o600) })
+	h.write("storeid", "postgres:1:9:3\n", 0o600)
+	h.write("state/autopanel.db", "another's\n", 0o600)
+	said, ok := h.run()
+	if ok || h.running() != 0 || h.read("state/autopanel.db") != "another's\n" || !strings.Contains(said, "names another store") {
+		t.Errorf("version %d runs, the other store is %q\n%s", h.running(), h.read("state/autopanel.db"), said)
+	}
+	h.write("storeid", "postgres:1:2:3\n", 0o600)
+	said, _ = h.run()
+	h.mustBe(1, said)
+}
+
+// TestUnitsThatCannotBeKeptDownAreNotUpgraded: a drop-in of the host's clears
+// the units' conditions, for one unit or for all, or systemd can't be asked.
+func TestUnitsThatCannotBeKeptDownAreNotUpgraded(t *testing.T) {
+	needBash(t)
+	reset := "[Unit]\nConditionPathExists=\n"
+	for name, spoil := range map[string]func(h *upgradeHost){
+		"the core's":      func(h *upgradeHost) { h.write("etc/autopanel-core.service.d/zz.conf", reset, 0o644) },
+		"the mail page's": func(h *upgradeHost) { h.write("etc/autopanel-mail.service.d/zz.conf", reset, 0o644) },
+		"every service's": func(h *upgradeHost) { h.write("every/zz.conf", reset, 0o644) },
+		"no answer":       func(h *upgradeHost) { h.write("nobus", "", 0o644) },
+	} {
+		h := newUpgradeHost(t, "")
+		spoil(h)
+		said, ok := h.run()
+		if ok || !strings.Contains(said, "Nothing was changed") {
+			t.Errorf("%s: %v\n%s", name, ok, said)
+		}
+		h.mustBe(1, said)
+		if left, _ := filepath.Glob(filepath.Join(h.dir, "etc/*/fence.conf")); len(left) != 0 {
+			t.Errorf("%s: %v is left", name, left)
+		}
+	}
+	// It came while the upgrade lay there: nothing is put back under units that could start.
+	h := onProbation(t, func(*upgradeHost) {})
+	h.write("etc/autopanel-core.service.d/zz.conf", reset, 0o644)
+	said, ok := h.run()
+	if ok || h.installed() != 2 || !strings.Contains(said, "nothing was put back") {
+		t.Errorf("a way back without a fence: %v, version %d\n%s", ok, h.installed(), said)
+	}
+	if err := os.Remove(filepath.Join(h.dir, "etc/autopanel-core.service.d/zz.conf")); err != nil {
+		t.Fatal(err)
+	}
+	said, _ = h.run()
+	h.mustBe(1, said)
+}
+
+// TestAJournalThatSaysNothingLeavesAllAsItIs: one that is gone, empty, cut
+// short or not to be read says nothing of what was decided. The fence and the
+// copies stay, and with the journal whole again the upgrade is taken up.
+func TestAJournalThatSaysNothingLeavesAllAsItIs(t *testing.T) {
+	needBash(t)
+	for name, spoil := range map[string]func(was string) string{
+		"empty":              func(string) string { return "" },
+		"without its step":   func(was string) string { _, rest, _ := strings.Cut(was, "\n"); return rest },
+		"a step of nobody's": func(string) string { return "x\nend\n" },
+		"cut short":          func(was string) string { return was[:len(was)/2] },
+		"without its end":    func(was string) string { return strings.TrimSuffix(was, "end\n") },
+		"without its copies": func(was string) string {
+			return strings.Join(slices.DeleteFunc(strings.Split(was, "\n"), func(l string) bool { return strings.HasPrefix(l, "kept=") }), "\n")
+		},
+		"gone":     nil,
+		"a folder": nil,
+	} {
+		h := onProbation(t, func(*upgradeHost) {})
+		p, was := filepath.Join(h.dir, "state/upgrade.journal"), h.read("state/upgrade.journal")
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case spoil != nil:
+			h.write("state/upgrade.journal", spoil(was), 0o600)
+		case name == "a folder":
+			if err := os.Mkdir(p, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		said, ok := h.run()
+		h.systemctl("boot")
+		if ok || h.running() != 0 || h.installed() != 2 || !strings.Contains(said, "Nothing was changed and nothing started") {
+			t.Errorf("%s: %v, version %d runs, %d is installed\n%s", name, ok, h.running(), h.installed(), said)
+		}
+		for _, kept := range []string{"state/upgrade.fence", "state/previous/autopanel.db", "bin/autopanel.upgrade"} {
+			if _, err := os.Stat(filepath.Join(h.dir, kept)); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		if err := os.RemoveAll(p); err != nil {
+			t.Fatal(err)
+		}
+		h.write("state/upgrade.journal", was, 0o600)
+		said, _ = h.run()
+		h.mustBe(1, said)
 	}
 }
 

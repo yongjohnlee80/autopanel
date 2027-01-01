@@ -243,7 +243,7 @@ func TestAPostgreSQLStoreIsPutBackAsItWas(t *testing.T) {
 		if got, err := Peek(ctx, cfg); err != nil || got != "999999_update_later.sql" {
 			t.Fatalf("a newer store's head = %q, %v", got, err)
 		}
-		if err := RestoreCheckpoint(ctx, cfg, dir); err != nil {
+		if err := RestoreCheckpoint(ctx, cfg, dir, identity(t, cfg)); err != nil {
 			t.Fatal(err)
 		}
 		after := contents(t, admin, schema)
@@ -297,14 +297,14 @@ func TestACheckpointThatIsNotWholeTouchesNothing(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, checkpointFile), b, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := RestoreCheckpoint(ctx, cfg, dir); err == nil {
+		if err := RestoreCheckpoint(ctx, cfg, dir, identity(t, cfg)); err == nil {
 			t.Errorf("%s: it was put back", name)
 		}
 		if !maps.Equal(before, contents(t, admin, schema)) {
 			t.Fatalf("%s: the store was changed", name)
 		}
 	}
-	if err := RestoreCheckpoint(ctx, cfg, t.TempDir()); err == nil {
+	if err := RestoreCheckpoint(ctx, cfg, t.TempDir(), identity(t, cfg)); err == nil {
 		t.Error("no checkpoint at all was put back")
 	}
 }
@@ -332,7 +332,7 @@ func TestARestoreThatFailsPartWayLeavesTheStore(t *testing.T) {
 	if !maps.Equal(before, contents(t, admin, schema)) {
 		t.Error("the store is not as it was")
 	}
-	if err := RestoreCheckpoint(ctx, cfg, dir); err != nil {
+	if err := RestoreCheckpoint(ctx, cfg, dir, identity(t, cfg)); err != nil {
 		t.Errorf("run again: %v", err)
 	}
 	if left, _ := os.ReadDir(dir); len(left) != 1 {
@@ -360,7 +360,7 @@ func TestARestoreTakesNothingOfOthersWithIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := contents(t, admin, schema)
-	if err := RestoreCheckpoint(ctx, cfg, dir); err == nil || !strings.Contains(err.Error(), "depend") {
+	if err := RestoreCheckpoint(ctx, cfg, dir, identity(t, cfg)); err == nil || !strings.Contains(err.Error(), "depend") {
 		t.Errorf("the restore = %v; want it stopped by what depends on a table", err)
 	}
 	if !maps.Equal(before, contents(t, admin, schema)) {
@@ -401,7 +401,7 @@ func TestASchemaSharedWithOthersIsNotKept(t *testing.T) {
 			t.Fatal(err)
 		}
 		before := contents(t, admin, schema)
-		for what, err := range map[string]error{"looked at": CanCheckpoint(ctx, cfg), "kept": Checkpoint(ctx, cfg, t.TempDir()), "put back": RestoreCheckpoint(ctx, cfg, dir)} {
+		for what, err := range map[string]error{"looked at": CanCheckpoint(ctx, cfg), "kept": Checkpoint(ctx, cfg, t.TempDir()), "put back": RestoreCheckpoint(ctx, cfg, dir, identity(t, cfg))} {
 			if !errors.Is(err, ErrShared) || !strings.Contains(err.Error(), "theirs") {
 				t.Errorf("%s: %s: %v", make, what, err)
 			}
@@ -412,5 +412,61 @@ func TestASchemaSharedWithOthersIsNotKept(t *testing.T) {
 		if _, err := admin.ExecContext(ctx, drop); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func identity(t *testing.T, cfg Config) string {
+	t.Helper()
+	id, err := Identity(context.Background(), cfg)
+	if err != nil || id == "" {
+		t.Fatalf("%q, %v", id, err)
+	}
+	return id
+}
+
+// TestACheckpointIsPutBackOverItsOwnStoreAlone: the settings name another
+// AutoPanel's store by the time the upgrade is taken back. It has the same
+// tables and the same schema's name, and passes for AutoPanel's own.
+func TestACheckpointIsPutBackOverItsOwnStoreAlone(t *testing.T) {
+	dsn, admin, schema := ownSchemaDSN(t)
+	ctx := context.Background()
+	cfg := Config{Engine: dao.DialectPostgres, DSN: dsn}
+	fill := func(what string) string {
+		t.Helper()
+		s, err := Open(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if err := s.PutSetting(ctx, "whose", what); err != nil {
+			t.Fatal(err)
+		}
+		return identity(t, cfg)
+	}
+	first := fill("the first")
+	dir := t.TempDir()
+	if err := Checkpoint(ctx, cfg, dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`ALTER SCHEMA "` + schema + `" RENAME TO "first one"`, `CREATE SCHEMA "` + schema + `"`} {
+		if _, err := admin.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _, _ = admin.ExecContext(ctx, `DROP SCHEMA IF EXISTS "first one" CASCADE`) })
+	if second := fill("the second"); second == first {
+		t.Fatalf("both are %q", first)
+	}
+	before := contents(t, admin, schema)
+	for _, id := range []string{first, ""} {
+		if err := RestoreCheckpoint(ctx, cfg, dir, id); !errors.Is(err, ErrAnotherStore) {
+			t.Errorf("with %q: %v", id, err)
+		}
+	}
+	if after := contents(t, admin, schema); !maps.Equal(before, after) {
+		t.Error("another store was written to")
+	}
+	if a, b := identity(t, Config{Engine: dao.DialectSQLite, Path: "/a/autopanel.db"}), identity(t, Config{Engine: dao.DialectSQLite, Path: "/b/autopanel.db"}); a == b {
+		t.Errorf("two files are both %q", a)
 	}
 }

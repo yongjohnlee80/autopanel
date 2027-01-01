@@ -71,6 +71,38 @@ func Peek(ctx context.Context, cfg Config) (string, error) {
 	return heads[0], nil
 }
 
+// ErrAnotherStore is a store that is not the one a checkpoint was taken of.
+var ErrAnotherStore = errors.New("store: this is another store than the one that was kept")
+
+// Identity names the store cfg leads to, and not what it holds: a SQLite
+// store's file; of a PostgreSQL store the cluster, by the number it was given
+// when it was made, the database and the schema. A store that is made again,
+// or another one of the same name, has another.
+func Identity(ctx context.Context, cfg Config) (string, error) {
+	if cfg.Engine != dao.DialectPostgres {
+		return "sqlite:" + cfg.Path, nil
+	}
+	conn, err := postgres.OpenNamed(ctx, "autopanel-identity", cfg.DSN)
+	if err != nil {
+		return "", fmt.Errorf("store: opening: %w", err)
+	}
+	defer conn.Close()
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback() }()
+	got, err := column(ctx, tx, `SELECT 'postgres:' || (SELECT system_identifier FROM pg_control_system()) || ':' || d.oid || ':' || n.oid
+FROM pg_database d, pg_namespace n WHERE d.datname = current_database() AND n.nspname = current_schema()`)
+	if err != nil {
+		return "", fmt.Errorf("store: which store it is: %w", err)
+	}
+	if len(got) != 1 {
+		return "", errors.New("store: the connection's search_path names no schema there is")
+	}
+	return got[0], nil
+}
+
 // openAsIs opens the store for reading alone.
 func openAsIs(ctx context.Context, cfg Config) (dao.DataConn, error) {
 	if cfg.Engine == dao.DialectPostgres {
@@ -100,6 +132,9 @@ func CanCheckpoint(ctx context.Context, cfg Config) error {
 			return ErrNoTools
 		}
 	}
+	if _, err := Identity(ctx, cfg); err != nil {
+		return err // it could not be told from another when it is put back
+	}
 	dir, err := os.MkdirTemp("", "autopanel-check")
 	if err != nil {
 		return err
@@ -125,8 +160,16 @@ func dump(ctx context.Context, cfg Config, dir string, more ...string) error {
 
 // RestoreCheckpoint makes the PostgreSQL store at cfg the one dir holds. What
 // a newer AutoPanel added goes with the rest. It is one transaction: whatever
-// stops it, the store is as it was before the call or as it was kept.
-func RestoreCheckpoint(ctx context.Context, cfg Config, dir string) error {
+// stops it, the store is as it was before the call or as it was kept. id is the
+// Identity of the store the checkpoint was taken of: any other is not touched.
+func RestoreCheckpoint(ctx context.Context, cfg Config, dir, id string) error {
+	now, err := Identity(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	if id == "" || now != id {
+		return ErrAnotherStore
+	}
 	return restore(ctx, cfg, dir, "")
 }
 

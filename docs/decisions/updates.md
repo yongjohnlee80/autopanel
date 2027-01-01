@@ -82,6 +82,13 @@ too, and what ran is started again.
   that lost its power in the middle comes up with AutoPanel stopped, and serves nothing until the
   installer is run again. **Why not start something:** what is installed may then be half of each
   version, and a store put back under a running core loses what that core wrote.
+- **The fence is seen to hold, in systemd and not in the file.** A drop-in of the host's that is read
+  later can clear a unit's conditions with an empty `ConditionPathExists=`. The installer asks systemd
+  for each unit's conditions, before anything is stopped, once the new units are in, and before
+  anything is put back; a host where the fence is not among them is not upgraded.
+- **A journal that cannot be read decides nothing.** It ends with a line that says it is whole. One
+  that is cut short, unreadable or not there while the fence is up leaves everything as it is: no
+  unit is started, and no copy is removed. It is a person's to look at.
 - **Nothing is copied over a store that may be in use:** every unit is seen stopped first, by what
   systemd says of it.
 - **Nothing is started on what is not known:** a kept copy that is missing or altered, or a store
@@ -91,14 +98,22 @@ too, and what ran is started again.
   files may be on two file systems.
 - **After the decision nothing is taken back.** The new core may have acted outside the host. One
   that answered when it was tried and then does not start is said, with where the copies are.
-- **The release's own binary asks the questions** (`--alive`, `--store-head`, `--store-keep`,
-  `--store-restore`): the one before may lack them. `--alive` answers the process that holds the
+- **systemd reads the environment file, and nothing else does.** The binary has systemd start a
+  program that prints what the file gives it, and goes by that. systemd takes off the spaces around
+  a name and a value, joins quoted parts, and goes on over line ends: a second reader that differs in
+  one of these would keep no copy of the store the core opens. `AUTOPANEL_STATE_DIR` and PostgreSQL's
+  own variables (`PGHOST` and the like) are refused there, for the tools that copy the store would
+  not go by them.
+- **The release's own binary asks the questions** (`--alive`, `--settings`, `--store-id`,
+  `--store-head`, `--store-keep`, `--store-restore`): the one before may lack them. `--alive` answers the process that holds the
   control socket, by the kernel's record, so another core left running is not taken for the new one.
 - **It is not done** for a first install, with `--no-start`, or when the release asked for is from
   before a core could be tried; the installer says so.
 
 **In the code:** `install.sh`, from "an upgrade that is taken back"; `app/probation.go`;
-`TestAnUpgradeStoppedAnywhereIsTakenUp` stops it at its commands, as a power cut and as a signal.
+`TestAnUpgradeStoppedAnywhereIsTakenUp` stops it at its commands, as a power cut and as a signal;
+`TestUnitsThatCannotBeKeptDownAreNotUpgraded`, `TestAJournalThatSaysNothingLeavesAllAsItIs`,
+`TestTheStoreIsPutBackOverItsOwnAlone`.
 
 ### A new core is first asked what it is, and does nothing else
 
@@ -130,6 +145,11 @@ some seconds longer than a plain restart; a large store takes as long as its new
 is kept by `pg_dump` and put back by `psql`, in one transaction with the removal of what is there:
 whatever stops it, the store is the one or the other. A revert undoes a script; it does not undo what
 a start wrote into tables that were already there.
+
+- **It is put back over the store it was taken from, and no other.** The journal has which one that
+  is: for PostgreSQL the cluster's own number, the database and the schema, as the server says them.
+  The settings may name another AutoPanel's store by the time an upgrade is taken up, with the same
+  tables in a schema of the same name. Nothing is written to that one, and nothing is started.
 
 - **The schema has to be AutoPanel's alone.** One that holds another's table, view, function or type
   is refused before anything is stopped: putting it back would undo what they wrote since. So is one

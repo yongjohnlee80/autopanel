@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,13 +20,14 @@ import (
 	"github.com/yongjohnlee80/autopanel/core/gate"
 	hostcontrol "github.com/yongjohnlee80/autopanel/host/control"
 	hostgate "github.com/yongjohnlee80/autopanel/host/gate"
+	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
 	"github.com/yongjohnlee80/autopanel/internal/keyslot"
 	"github.com/yongjohnlee80/autopanel/internal/module"
 	"github.com/yongjohnlee80/autopanel/store"
 )
 
 // aliveSince is the protocol sys.alive arrived in.
-const aliveSince = 16
+const aliveSince = 17
 
 var errOnProbation = errors.New("app: an upgrade is under way")
 
@@ -162,16 +164,55 @@ const (
 	exitShared  = 4 // the schema is not AutoPanel's alone
 )
 
+// coreEnvVar names the core's environment file to upgradeStep.
+const coreEnvVar = "AUTOPANEL_UPGRADE_ENV_FILE"
+
+// takeCoreEnvironment makes this process's environment the one systemd gives
+// the core from file. systemd reads the file, for a program of its own that
+// prints it: what it takes for a name, a value, a quote or a continued line is
+// then what the core gets, and no second reader has to agree with it.
+func takeCoreEnvironment(ctx context.Context, file string) error {
+	out, err := runHostTool(ctx, hostcmd.SystemdRun, "--quiet", "--wait", "--pipe", "--collect", "-p", "EnvironmentFile="+file, "/usr/bin/env", "-0")
+	if err != nil {
+		return fmt.Errorf("what systemd reads in %s: %w", file, err)
+	}
+	given := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	os.Clearenv()
+	for _, kv := range given {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			return fmt.Errorf("what systemd reads in %s is not understood", file)
+		}
+		switch {
+		case k == "AUTOPANEL_STATE_DIR", k == "STATE_DIRECTORY", k == "RUNTIME_DIRECTORY":
+			return fmt.Errorf("%s sets %s, which the core's unit has to say", file, k)
+		case strings.HasPrefix(k, "PG"):
+			// The core would take it into its connection, and PostgreSQL's tools,
+			// which copy the store, are not given it.
+			return fmt.Errorf("%s sets %s: what it says belongs in AUTOPANEL_POSTGRES_DSN", file, k)
+		}
+		if err := os.Setenv(k, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // upgradeStep is what install.sh asks of the binary in an upgrade. Each reads
 // the configuration as the core does.
 func upgradeStep(args []string, stdout, stderr io.Writer) int {
-	dirs := 0
-	if args[0] == "--store-keep" || args[0] == "--store-restore" {
-		dirs = 1
-	}
-	if len(args) != 1+dirs {
+	if len(args) != 1+map[string]int{"--store-keep": 1, "--store-restore": 2}[args[0]] {
 		fmt.Fprint(stderr, usage)
 		return 2
+	}
+	if file := os.Getenv(coreEnvVar); file != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		err := takeCoreEnvironment(ctx, file)
+		cancel()
+		if err != nil {
+			fmt.Fprintf(stderr, "autopanel %s: %v\n", args[0], err)
+			return 1
+		}
 	}
 	cfg, err := LoadConfig()
 	if err == nil {
@@ -208,6 +249,22 @@ func upgradeAnswer(cfg Config, args []string, stdout io.Writer) error {
 			fmt.Fprintln(stdout, pid, a.Version, as)
 		}
 		return err
+	case "--settings":
+		socket := os.Getenv("AUTOPANEL_SOCKET")
+		if cfg.Engine != dao.DialectSQLite && cfg.Engine != dao.DialectPostgres {
+			return fmt.Errorf("AUTOPANEL_STORE_ENGINE: %q is no store there is", cfg.Engine)
+		}
+		if strings.ContainsAny(socket, "\r\n") {
+			return errors.New("AUTOPANEL_SOCKET is more than one line")
+		}
+		fmt.Fprintf(stdout, "engine=%s\nsocket=%s\n", cfg.Engine, socket)
+		return nil
+	case "--store-id":
+		id, err := store.Identity(ctx, storeConfig(cfg))
+		if err == nil {
+			fmt.Fprintln(stdout, id)
+		}
+		return err
 	case "--store-head":
 		head, err := store.Peek(ctx, storeConfig(cfg))
 		if err == nil {
@@ -223,7 +280,7 @@ func upgradeAnswer(cfg Config, args []string, stdout io.Writer) error {
 	if args[0] == "--store-keep" {
 		return store.Checkpoint(ctx, storeConfig(cfg), args[1])
 	}
-	return store.RestoreCheckpoint(ctx, storeConfig(cfg), args[1])
+	return store.RestoreCheckpoint(ctx, storeConfig(cfg), args[1], args[2])
 }
 
 // alive answers which process holds the control socket and what it says it

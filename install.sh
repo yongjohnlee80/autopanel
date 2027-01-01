@@ -212,7 +212,7 @@ fi
 # there, and no unit of AutoPanel starts while it is, at a boot or by anyone's
 # hand.
 
-ALL="autopanel-gate autopanel-site autopanel-drive autopanel-core"
+ALL="autopanel-gate autopanel-site autopanel-drive autopanel-mail autopanel-core"
 PROBATION=autopanel-probation          # the unit a new core is asked in; it is in /run, so a boot forgets it
 
 upgrade_log() { sed -n "s/^$1=//p" "$JOURNAL" 2>/dev/null | head -n 1; }
@@ -221,25 +221,62 @@ sum_of() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 # step <name> [key=value ...] writes the step this run takes next, on disk
 # before it answers. What the journal held stays, but for a new upgrade, which
 # begins with staging. The file is replaced whole: a cut of power leaves the one
-# before or this one.
+# before or this one. Its last line says that it is all there.
 step() {
   name=$1
   {
     printf 'step=%s\n' "$1" && shift &&
-      { [ "$name" = staging ] || [ ! -f "$JOURNAL" ] || sed '/^step=/d' "$JOURNAL"; } &&
-      for line in "$@"; do printf '%s\n' "$line"; done
+      { [ "$name" = staging ] || [ ! -f "$JOURNAL" ] || sed -e '/^step=/d' -e '/^end$/d' "$JOURNAL"; } &&
+      for line in "$@"; do printf '%s\n' "$line"; done && echo end
   } > "$JOURNAL.new" && sync "$JOURNAL.new" && mv -f "$JOURNAL.new" "$JOURNAL" && sync "$STATE_DIR"
 }
 
-fence_up() {
+# journal_whole: the journal can be read, to its end, and says what an upgrade
+# at its step has written. One that does not says nothing of what was decided.
+journal_whole() {
+  held=$(cat "$JOURNAL" 2>/dev/null) || return 1
+  [ "$(printf '%s\n' "$held" | tail -n 1)" = end ] || return 1
+  case "$(printf '%s\n' "$held" | head -n 1)" in
+    step=staging) ;;
+    step=checkpointed|step=probation|step=standing|step=taking-back|step=restored|step=stranded)
+      printf '%s\n' "$held" | grep -q '^kept=' && printf '%s\n' "$held" | grep -q '^store-id=.' || return 1 ;;
+    step=*) ;; # a later installer's: resume says so
+    *) return 1 ;;
+  esac
+  printf '%s\n' "$held" | grep -q '^from=.' && printf '%s\n' "$held" | grep -q '^to=.' &&
+    printf '%s\n' "$held" | grep -qxE 'store=(sqlite|postgres|none)'
+}
+
+# fenced: systemd has the fence among the conditions of every unit. A drop-in
+# of the host's that is read later can have taken it out again, by an empty
+# ConditionPathExists=; the file alone says nothing of that.
+fenced() {
+  for u in $ALL; do
+    at=$(busctl call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager LoadUnit s "$u.service" 2>/dev/null) || return 1
+    at=${at#*\"}
+    busctl get-property org.freedesktop.systemd1 "${at%\"}" org.freedesktop.systemd1.Unit Conditions 2>/dev/null |
+      grep -qF "\"ConditionPathExists\" false true \"$FENCE\"" || return 1
+  done
+}
+# fence_ready gives each unit its condition. While $FENCE is not there, it holds.
+fence_ready() {
   for u in $ALL; do
     install -d -m 0755 "$UNIT_DIR/$u.service.d" &&
       printf '# install.sh: nothing of AutoPanel starts in the middle of an upgrade.\n[Unit]\nConditionPathExists=!%s\n' "$FENCE" \
         > "$UNIT_DIR/$u.service.d/fence.conf" &&
       sync "$UNIT_DIR/$u.service.d/fence.conf" "$UNIT_DIR/$u.service.d" || return 1
   done
-  sync "$UNIT_DIR" && systemctl daemon-reload && : > "$FENCE" && sync "$FENCE" "$STATE_DIR"
+  sync "$UNIT_DIR" && systemctl daemon-reload && fenced
 }
+# fence_gone takes the conditions away again, where nothing has begun.
+fence_gone() {
+  for u in $ALL; do
+    rm -f "${UNIT_DIR:?}/$u.service.d/fence.conf"
+    rmdir "$UNIT_DIR/$u.service.d" 2>/dev/null || true
+  done
+  systemctl daemon-reload || true
+}
+fence_up() { fence_ready && : > "$FENCE" && sync "$FENCE" "$STATE_DIR"; }
 fence_down() { rm -f "${FENCE:?}" && sync "$STATE_DIR"; }
 
 # stopped: systemd says that the unit is. One on its way, or one it does not
@@ -257,22 +294,17 @@ stop_all() {
   done
 }
 
-# env_value <name> reads the core's environment file as systemd does: a line
-# is a name and a value, which one pair of quotes may enclose.
-env_value() {
-  sed -n "s/^[[:space:]]*$1=//p" "$ENV_FILE" 2>/dev/null | tail -n 1 |
-    sed -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'\$/\1/"
-}
 # tool asks the new binary, which has the answers an older one lacks. It is
-# kept until the upgrade has ended, whichever way.
-tool() {
-  (
-    AUTOPANEL_STORE_ENGINE=$(env_value AUTOPANEL_STORE_ENGINE)
-    AUTOPANEL_POSTGRES_DSN=$(env_value AUTOPANEL_POSTGRES_DSN)
-    AUTOPANEL_SOCKET=$(env_value AUTOPANEL_SOCKET)
-    export AUTOPANEL_STORE_ENGINE AUTOPANEL_POSTGRES_DSN AUTOPANEL_SOCKET
-    exec "$TOOL" "$@"
-  )
+# kept until the upgrade has ended, whichever way. It has systemd say what
+# environment $ENV_FILE gives the core, and goes by that: nothing here reads
+# the file, whose quotes, spaces and continued lines have rules of their own.
+tool() { AUTOPANEL_UPGRADE_ENV_FILE=$ENV_FILE "$TOOL" "$@"; }
+# settings reads what this script itself needs of it.
+settings() {
+  set_to=$(tool --settings) || return 1
+  ENGINE=$(printf '%s\n' "$set_to" | sed -n 's/^engine=//p')
+  SOCKET=$(printf '%s\n' "$set_to" | sed -n 's/^socket=//p')
+  case "$ENGINE" in sqlite|postgres) ;; *) return 1 ;; esac
 }
 
 # answered <version> <unit> <seconds> <in-use|probation> [old] waits until the
@@ -280,11 +312,12 @@ tool() {
 # version and in that part. A core from before it could say its version
 # answers "-", which is taken for the one put back (old).
 answered() {
+  settings || return 1
   waited=0
   while [ "$waited" -lt "$3" ]; do
     case "$(state_of "$2")" in inactive|failed) return 1 ;; esac
     pid=$(systemctl show -p MainPID --value "$2" 2>/dev/null)
-    said=$(tool --alive 2>/dev/null)
+    said=$(AUTOPANEL_SOCKET=$SOCKET "$TOOL" --alive 2>/dev/null)
     if [ -n "$said" ] && [ "${said%% *}" = "$pid" ]; then
       case "${said#* }" in
         "$1 $4") return 0 ;;
@@ -310,7 +343,7 @@ gate_up() {
 # its place.
 parts() {
   printf '%s\n' "autopanel $PREFIX_BIN/autopanel" "core.service $CORE_UNIT" "gate.service $GATE_UNIT" \
-    "site.service $SITE_UNIT" "drive.service $DRIVE_UNIT" "restart.conf $DROPIN" "uninstall $UNINSTALLER"
+    "site.service $SITE_UNIT" "drive.service $DRIVE_UNIT" "mail.service $MAIL_UNIT" "restart.conf $DROPIN" "uninstall $UNINSTALLER"
 }
 
 # keep_all copies it all to $KEPT and says, for the journal, what each copy's
@@ -322,11 +355,17 @@ keep_all() {
   done <<EOF
 $(parts)
 EOF
+  # Which store it is, so that the copy is put back over no other.
+  id=$(tool --store-id) || id=""
+  [ -n "$id" ] || [ "$1" = none ] || return 1
+  printf 'store-id=%s\n' "${id:--}"
   case "$1" in
     sqlite)
       [ -f "$STATE_DIR/autopanel.db" ] || return 1
       for f in "$STATE_DIR"/autopanel.db*; do cp -p "$f" "$KEPT/" || return 1; done ;;
     postgres) tool --store-keep "$KEPT" || return 1 ;;
+    none) ;;
+    *) return 1 ;;
   esac
   for f in "$KEPT"/*; do
     sync "$f" || return 1
@@ -345,7 +384,15 @@ put_back_file() {
     [ "$(sum_of "$2.back")" = "$(sum_of "$KEPT/$1")" ] && mv -f "$2.back" "$2" && sync "$(dirname "$2")"
 }
 
+# store_back puts the store back, over the store it was taken from: the
+# settings may have been changed since to name another.
 store_back() {
+  if [ "$(upgrade_log store)" != none ]; then
+    id=$(tool --store-id) && [ "$id" = "$(upgrade_log store-id)" ] || {
+      warn "$ENV_FILE names another store than the one that was kept, or it does not answer. Nothing was written to it"
+      return 1
+    }
+  fi
   case "$(upgrade_log store)" in
     sqlite)
       # Every file is checked before the first is replaced.
@@ -354,7 +401,7 @@ store_back() {
       for f in $dbs; do whole "$f" || return 1; done
       rm -f "${STATE_DIR:?}"/autopanel.db* || return 1
       for f in $dbs; do put_back_file "$f" "$STATE_DIR/$f" || return 1; done ;;
-    postgres) whole store.dump && tool --store-restore "$KEPT" ;;
+    postgres) whole store.dump && tool --store-restore "$KEPT" "$(upgrade_log store-id)" ;;
     none) ;; # not kept: opens says whether the version before can use it
     *) return 1 ;;
   esac
@@ -497,6 +544,11 @@ on_exit() {
   set +e
   trap - EXIT
   trap '' INT TERM HUP PIPE
+  if [ -e "$JOURNAL" ] && ! journal_whole; then
+    warn "$JOURNAL cannot be read, so nothing was put back and nothing started; what was kept is in $KEPT"
+    cleanup
+    exit 1
+  fi
   case "$(upgrade_log step)" in
     staging)
       warn "nothing was replaced; starting what ran"
@@ -512,11 +564,11 @@ on_exit() {
 
 # resume takes up a run that did not end.
 resume() {
-  if [ -z "$(upgrade_log step)" ]; then
-    if [ -e "$FENCE" ]; then
-      warn "$FENCE was left by no upgrade this can find; it is removed"
-      fence_down
-    fi
+  ls -A "$STATE_DIR" >/dev/null 2>&1 || [ ! -e "$STATE_DIR" ] || die "$STATE_DIR cannot be read; nothing was changed"
+  if [ ! -e "$JOURNAL" ] && [ ! -L "$JOURNAL" ]; then
+    # The fence comes after the journal and goes before it. By itself it says
+    # that an upgrade was under way, and not how far it was.
+    [ ! -e "$FENCE" ] || die "an upgrade did not end, and $JOURNAL, which says how far it came, is not there. Nothing was changed and nothing started: what it had kept is in $KEPT. Once what is installed and its store belong together, remove $FENCE and run this again"
     # What an upgrade that had just ended, or had not begun, left. A folder of
     # copies with no unit in it is an earlier installer's: the store it kept.
     [ ! -f "$KEPT/core.service" ] || rm -rf "${KEPT:?}"
@@ -525,6 +577,8 @@ resume() {
     tidy_apps
     return 0
   fi
+  journal_whole ||
+    die "an upgrade did not end, and $JOURNAL, which says how far it came, cannot be read or is not whole. Nothing was changed and nothing started: what it had kept is in $KEPT. Once what is installed and its store belong together, remove $JOURNAL and $FENCE and run this again"
   [ "$START" -eq 1 ] || die "an upgrade did not end; run this without --no-start to take it up"
   if [ -x "$TOOL_KEPT" ]; then TOOL=$TOOL_KEPT; else TOOL=$PREFIX_BIN/autopanel; fi
   case "$(upgrade_log step)" in
@@ -563,7 +617,7 @@ runs() {
 }
 # same_store <unit>: the unit's core opens the store that $ENV_FILE and
 # $STATE_DIR name, which is the one that is kept, and answers where it is
-# asked. A backslash is refused for systemd reads one as more than itself.
+# asked. What the file itself may not say, tool refuses.
 same_store() {
   [ "$(systemctl show -p EnvironmentFiles --value "$1")" = "$ENV_FILE (ignore_errors=no)" ] &&
     [ "$(systemctl show -p StateDirectory --value "$1")" = "${STATE_DIR##*/}" ] || return 1
@@ -571,8 +625,7 @@ same_store() {
   for p in RootDirectory RootImage BindPaths BindReadOnlyPaths TemporaryFileSystem PassEnvironment UnsetEnvironment; do
     [ -z "$(systemctl show -p "$p" --value "$1")" ] || return 1
   done
-  ! systemctl show -p Environment --value "$1" | grep -qE '(AUTOPANEL_(STORE_ENGINE|POSTGRES_DSN|STATE_DIR|SOCKET)|(STATE|RUNTIME)_DIRECTORY)=' &&
-    ! grep -qE '^[[:space:]]*((AUTOPANEL_STATE_DIR|STATE_DIRECTORY|RUNTIME_DIRECTORY)=|AUTOPANEL_(STORE_ENGINE|POSTGRES_DSN|SOCKET)=.*\\)' "$ENV_FILE"
+  ! systemctl show -p Environment --value "$1" | grep -qE '(AUTOPANEL_(STORE_ENGINE|POSTGRES_DSN|STATE_DIR|SOCKET)|(STATE|RUNTIME)_DIRECTORY|PG[A-Z]+)='
 }
 
 # only_itself <unit>: starting and stopping the unit runs its one command and
@@ -633,8 +686,8 @@ can_upgrade() {
     die "autopanel-core.service does not run $PREFIX_BIN/autopanel --core as root: it was set up otherwise, and this cannot upgrade it; nothing was changed"
   same_store autopanel-core ||
     die "the core's unit or $ENV_FILE sets the store in a way this cannot follow: AUTOPANEL_STORE_ENGINE and AUTOPANEL_POSTGRES_DSN belong in $ENV_FILE, and the state in $STATE_DIR; nothing was changed"
-  STORE=$(env_value AUTOPANEL_STORE_ENGINE)
-  STORE=${STORE:-sqlite}
+  settings || die "what $ENV_FILE sets could not be read, or sets the store in a way this cannot follow; nothing was changed"
+  STORE=$ENGINE
   NEEDS=""
   why=""
   if [ "$STORE" = postgres ]; then
@@ -657,6 +710,11 @@ can_upgrade() {
     added=$(systemctl show -p DropInPaths --value "$PROBATION" | tr ' ' '\n' | grep -v zzz-probation.conf | tr '\n' ' ')
     forget_probation
     die "the new version cannot be tried by itself, because of $why. This host's settings for every service change it: ${added:-none was found}. Nothing was changed"
+  fi
+  if ! fence_ready; then
+    forget_probation
+    [ -e "$FENCE" ] || fence_gone
+    die "systemd does not keep AutoPanel's units from starting in the middle of an upgrade: a drop-in of this host's clears their conditions (an empty ConditionPathExists=), or busctl does not answer. Nothing was changed"
   fi
 }
 
@@ -688,6 +746,7 @@ upgrade() {
   step probation
   install_files
   is_trial || die "the new version cannot be tried by itself, because of $why"
+  fenced || die "the new units could be started in the middle of the upgrade"
   systemctl start "$PROBATION" || true # the answer says how it went
   # A large store takes a while to bring up to date: it is given an hour as
   # long as it runs, and one that has stopped is not waited for.
@@ -1009,6 +1068,7 @@ install_files() {
   install -m 0644 "$FILES/autopanel-gate.service" "$GATE_UNIT"
   install -m 0644 "$FILES/autopanel-site.service" "$SITE_UNIT"
   install -m 0644 "$FILES/autopanel-drive.service" "$DRIVE_UNIT"
+  install -m 0644 "$FILES/autopanel-mail.service" "$MAIL_UNIT"
   if [ -d "$FILES/apps" ]; then # a build from source may have none
     place_apps
   fi

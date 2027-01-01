@@ -60,7 +60,7 @@ const usage = `usage:
   autopanel --probation             install.sh's: a new core that brings the store up to date, says what version
                                     it is and does nothing else
   autopanel --alive                 install.sh's: the process and the version that answer on the control socket
-  autopanel --store-head | --store-can-keep | --store-keep <dir> | --store-restore <dir>
+  autopanel --settings | --store-head | --store-id | --store-can-keep | --store-keep <dir> | --store-restore <dir> <id>
                                     install.sh's: the store's newest schema script; and a PostgreSQL store kept
                                     in a folder, and put back from it
   autopanel --version
@@ -117,7 +117,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
-	case "--alive", "--store-head", "--store-can-keep", "--store-keep", "--store-restore":
+	case "--alive", "--settings", "--store-id", "--store-head", "--store-can-keep", "--store-keep", "--store-restore":
 		return upgradeStep(args, stdout, stderr)
 	case "--gate":
 		if err := Gate(GateLinkSocket(), log); err != nil {
