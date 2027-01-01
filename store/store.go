@@ -111,7 +111,22 @@ func (s *Store) tx(ctx context.Context, fn func(tx dao.TxConn) error) (err error
 	if err = fn(tx); err != nil {
 		return err
 	}
+	if err = s.durable(ctx, tx); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// durable has tx's commit on the store's disk when it answers, as SQLite's is
+// (Open): on a PostgreSQL where that is turned off it is asked for. Any other
+// setting is as the administrator wants it, for each waits for the disk. It is
+// a query, so it comes after all of tx's own.
+func (s *Store) durable(ctx context.Context, tx dao.TxConn) error {
+	if s.Engine() != dao.DialectPostgres {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, "SELECT set_config('synchronous_commit', 'on', true) WHERE current_setting('synchronous_commit') = 'off'")
+	return err
 }
 
 // readCommitted has tx see, at each of its statements, what had committed

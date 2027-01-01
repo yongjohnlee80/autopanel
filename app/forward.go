@@ -95,6 +95,7 @@ func forwardReserved(cfg Config) func() forward.Reserved {
 			r.Inner[p.Loopback] = "mail"
 		}
 		r.Inner[mail.ManagePort] = "mail"
+		r.Inner[mail.TrialPort] = "mail"
 		return r
 	}
 }

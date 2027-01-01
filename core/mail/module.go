@@ -303,6 +303,7 @@ type Module struct {
 	log        *slog.Logger
 	now        func() time.Time
 	base       string // Stalwart's management API: ManageURL()
+	trialBase  string // the same of a server that is being tried
 	dns        DNS    // nil: records are shown, never published
 	certs      Certs  // nil: no certificate is handed over
 	sync       syncState
@@ -378,7 +379,7 @@ type Progress struct {
 // NewModule is the mail verbs and loop.
 func NewModule(store Store, vault Vault, registry Registry, stacks Stacks, host Host, product provider.Product, streams Streams, log *slog.Logger) *Module {
 	return &Module{store: store, vault: vault, registry: registry, stacks: stacks, host: host, product: product, streams: streams, log: log, now: time.Now,
-		base: ManageURL(), sync: syncState{kick: make(chan struct{}, 1)}}
+		base: ManageURL(), trialBase: trialURL(), sync: syncState{kick: make(chan struct{}, 1)}}
 }
 
 // SetDNS names the DNS provider records are published with. Set once, before
@@ -607,7 +608,7 @@ func (m *Module) Held(ctx context.Context, name string) error {
 // Reserved: the loopback ports the mail stack publishes are its alone.
 func (m *Module) Reserved() []services.Claim {
 	out := make([]services.Claim, 0, len(Ports)+1)
-	for _, p := range append(LoopbackPorts(), ManagePort) {
+	for _, p := range append(LoopbackPorts(), ManagePort, TrialPort) {
 		out = append(out, services.Claim{Stack: Stack, PortUse: services.PortUse{Proto: "tcp", From: p, To: p}})
 	}
 	return out
@@ -1193,8 +1194,10 @@ func (m *Module) bootstrap(ctx context.Context, st State, upSince time.Time) err
 
 // client is the mail server's API as the core uses it: with the sealed API
 // key.
-func (m *Module) client() provider.Server {
-	return m.product.Client(m.base, func(ctx context.Context) (string, error) {
+func (m *Module) client() provider.Server { return m.clientAt(m.base) }
+
+func (m *Module) clientAt(base string) provider.Server {
+	return m.product.Client(base, func(ctx context.Context) (string, error) {
 		k, err := m.vault.Get(ctx, sealedKey)
 		return string(k), err
 	})
@@ -2024,6 +2027,10 @@ func (m *Module) remove(ctx context.Context, p RemoveAsk) (Removed, error) {
 		return Removed{}, err
 	case !ok:
 		return Removed{}, ErrNotSetUp
+	}
+	// A move that waits to be tried again has given its lock back.
+	if err := m.notMoving(ctx); err != nil {
+		return Removed{}, err
 	}
 	// A join, whatever its state, is ended first: removing mail drops mail's
 	// rows, and a join's row and the secret sealed for it would be left

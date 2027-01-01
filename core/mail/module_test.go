@@ -625,7 +625,7 @@ func TestTheGuard(t *testing.T) {
 	for _, c := range m.Reserved() {
 		ports = append(ports, c.From)
 	}
-	if !slices.Equal(ports, []int{10025, 10465, 10587, 10993, 18480}) {
+	if !slices.Equal(ports, []int{10025, 10465, 10587, 10993, 18480, 18481}) {
 		t.Fatalf("reserved ports: %v", ports)
 	}
 	masked := m.Mask(Stack, []string{"starting", "one-time: Zx9-secret", "an ordinary line"})

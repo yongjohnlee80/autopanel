@@ -229,8 +229,8 @@ func (m *Module) step(ctx context.Context, what string) {
 	}
 }
 
-// notMoving refuses a repair while a move holds mail: one that waits to be
-// tried again has given the locks back.
+// notMoving refuses a repair, or mail's removal, while a move holds mail: one
+// that waits to be tried again has given the locks back.
 func (m *Module) notMoving(ctx context.Context) error {
 	u, err := m.lastUpdate(ctx)
 	if err == nil && u.holds() {

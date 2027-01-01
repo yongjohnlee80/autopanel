@@ -13,7 +13,7 @@ import (
 
 func testRule(root string) Loopback {
 	return Loopback{Root: root, GateUser: "autopanel", GateUID: 997, StackUID: 990,
-		Forwarded: []int{10993, 10025, 10587, 10465}, Manage: 18480}
+		Forwarded: []int{10993, 10025, 10587, 10465}, Manage: 18480, Trial: 18481}
 }
 
 func TestRules(t *testing.T) {
@@ -23,6 +23,7 @@ func TestRules(t *testing.T) {
 		"type filter hook output priority 0; policy accept;",
 		`oifname "lo" tcp dport { 10025, 10465, 10587, 10993 } meta skuid != "autopanel" drop`,
 		`oifname "lo" tcp dport 18480 meta skuid != 0 drop`,
+		`oifname "lo" tcp dport 18481 meta skuid != 0 drop`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the rule lacks %q:\n%s", want, got)
@@ -85,7 +86,7 @@ func TestValid(t *testing.T) {
 
 // listing is `nft -j list table inet autopanel_loopback` from nftables 1.0.9,
 // with the rule loaded and the gate's user resolved to 997.
-const listing = `{"nftables": [{"metainfo": {"version": "1.0.9", "release_name": "Old Doc Yak #3", "json_schema_version": 1}}, {"table": {"family": "inet", "name": "autopanel_loopback", "handle": 8}}, {"chain": {"family": "inet", "table": "autopanel_loopback", "name": "output", "handle": 1, "type": "filter", "hook": "output", "prio": 0, "policy": "accept"}}, {"rule": {"family": "inet", "table": "autopanel_loopback", "chain": "output", "handle": 3, "expr": [{"match": {"op": "==", "left": {"meta": {"key": "oifname"}}, "right": "lo"}}, {"match": {"op": "==", "left": {"payload": {"protocol": "tcp", "field": "dport"}}, "right": {"set": [10025, 10465, 10587, 10993]}}}, {"match": {"op": "!=", "left": {"meta": {"key": "skuid"}}, "right": 997}}, {"drop": null}]}}, {"rule": {"family": "inet", "table": "autopanel_loopback", "chain": "output", "handle": 4, "expr": [{"match": {"op": "==", "left": {"meta": {"key": "oifname"}}, "right": "lo"}}, {"match": {"op": "==", "left": {"payload": {"protocol": "tcp", "field": "dport"}}, "right": 18480}}, {"match": {"op": "!=", "left": {"meta": {"key": "skuid"}}, "right": 0}}, {"drop": null}]}}]}`
+const listing = `{"nftables": [{"metainfo": {"version": "1.0.9", "release_name": "Old Doc Yak #3", "json_schema_version": 1}}, {"table": {"family": "inet", "name": "autopanel_loopback", "handle": 8}}, {"chain": {"family": "inet", "table": "autopanel_loopback", "name": "output", "handle": 1, "type": "filter", "hook": "output", "prio": 0, "policy": "accept"}}, {"rule": {"family": "inet", "table": "autopanel_loopback", "chain": "output", "handle": 3, "expr": [{"match": {"op": "==", "left": {"meta": {"key": "oifname"}}, "right": "lo"}}, {"match": {"op": "==", "left": {"payload": {"protocol": "tcp", "field": "dport"}}, "right": {"set": [10025, 10465, 10587, 10993]}}}, {"match": {"op": "!=", "left": {"meta": {"key": "skuid"}}, "right": 997}}, {"drop": null}]}}, {"rule": {"family": "inet", "table": "autopanel_loopback", "chain": "output", "handle": 4, "expr": [{"match": {"op": "==", "left": {"meta": {"key": "oifname"}}, "right": "lo"}}, {"match": {"op": "==", "left": {"payload": {"protocol": "tcp", "field": "dport"}}, "right": 18480}}, {"match": {"op": "!=", "left": {"meta": {"key": "skuid"}}, "right": 0}}, {"drop": null}]}}, {"rule": {"family": "inet", "table": "autopanel_loopback", "chain": "output", "handle": 5, "expr": [{"match": {"op": "==", "left": {"meta": {"key": "oifname"}}, "right": "lo"}}, {"match": {"op": "==", "left": {"payload": {"protocol": "tcp", "field": "dport"}}, "right": 18481}}, {"match": {"op": "!=", "left": {"meta": {"key": "skuid"}}, "right": 0}}, {"drop": null}]}}]}`
 
 func TestCompare(t *testing.T) {
 	l := testRule("/")

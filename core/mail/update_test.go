@@ -45,6 +45,7 @@ type moveWorld struct {
 	loose   string // what was done to the host and may be on no disk yet
 	lost    string // the step whose record is written and whose answer is lost
 	unread  int    // how often the store cannot be read after that
+	onTrial func() // called while the trial runs
 	onRead  func() // called when the record was read, before it is answered
 	pin     string // the image a later AutoPanel pins, "" for this one's
 	wrong   []string
@@ -191,6 +192,9 @@ func (s moveStacks) TrialStart(_ context.Context, _ string, compose []byte, dir 
 	})
 }
 func (s moveStacks) TrialRuns(context.Context, string, []byte, string) (up, failed bool, err error) {
+	if s.w.onTrial != nil {
+		s.w.onTrial()
+	}
 	s.w.mu.Lock()
 	defer s.w.mu.Unlock()
 	s.w.asked++
@@ -306,10 +310,11 @@ func (s moveStore) Updating(ctx context.Context) (string, error) {
 	return record, err
 }
 
-// moveServer answers for whichever server runs.
+// moveServer answers for the server at the port it is asked at.
 type moveServer struct {
 	provider.Server
-	w *moveWorld
+	w     *moveWorld
+	trial bool // asked at the trial's port
 }
 
 func (s moveServer) up() error {
@@ -318,7 +323,7 @@ func (s moveServer) up() error {
 	if s.w.dead {
 		return errDead
 	}
-	if s.w.runs == "" && s.w.trial == "" || s.w.trial != "" && (s.w.broken == "silent" || s.w.broken == "quits") {
+	if s.trial && s.w.trial == "" || !s.trial && s.w.runs == "" || s.trial && (s.w.broken == "silent" || s.w.broken == "quits") {
 		return errors.New("connection refused")
 	}
 	return nil
@@ -334,7 +339,7 @@ func (s moveServer) DKIMKeys(context.Context) ([]provider.DKIMKey, error) {
 }
 func (s moveServer) Accounts(context.Context) ([]provider.Account, error) {
 	as := []provider.Account{{ID: "a", Address: "ana@example.net", Aliases: []provider.Alias{{Local: "anna", DomainID: "d"}}}, {ID: "b", Address: "ben@example.net"}}
-	if s.w.trial != "" && s.w.broken == "forgets" {
+	if s.trial && s.w.broken == "forgets" {
 		as = as[1:]
 	}
 	return as, s.up()
@@ -346,7 +351,7 @@ type moveProduct struct {
 }
 
 func (p moveProduct) Client(base string, key func(context.Context) (string, error)) provider.Server {
-	return moveServer{p.Product.Client(base, key), p.w}
+	return moveServer{p.Product.Client(base, key), p.w, base != ManageURL()}
 }
 
 func (p moveProduct) Image() string {
@@ -795,5 +800,59 @@ func TestNobodyElseStartsTheServerInAMove(t *testing.T) {
 		if err := call("services.start"); err != nil {
 			t.Errorf("a start while the move is %q: %v", step, err)
 		}
+	}
+}
+
+// TestAChangeAdmittedBeforeAMoveNeverReachesItsTrial: a call that was given
+// the server before it was stopped goes on while the copy is tried. It fails,
+// and is not done to a copy that may be thrown away.
+func TestAChangeAdmittedBeforeAMoveNeverReachesItsTrial(t *testing.T) {
+	quickMoves(t)
+	ctx := context.Background()
+	w := newMoveWorld(t)
+	m := w.core(setUpStore())
+	admitted, err := m.ready(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	w.onTrial = func() {
+		asked++
+		if _, err := admitted.Domains(ctx); err == nil {
+			t.Error("the trial answered a call meant for the server before")
+		}
+	}
+	if got, err := w.move(m); err != nil || got.Outcome != endMoved || asked == 0 {
+		t.Fatalf("%+v, %v, asked %d times", got, err, asked)
+	}
+	if _, err := admitted.Domains(ctx); err != nil {
+		t.Errorf("after the move: %v", err)
+	}
+}
+
+// TestMailIsNotRemovedInAMove: also while a step that failed waits to be tried
+// again, when the move has given its locks back. Ended, it is no hindrance.
+func TestMailIsNotRemovedInAMove(t *testing.T) {
+	m, svcs, st, _, _, _ := wired(t)
+	ctx := context.Background()
+	out, err := m.setup(ctx, SetupAsk{Host: "mail.example.net", Domain: "example.net"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.apply(ctx, Accept{Accept: out.SHA256}); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []string{stepCopy, stepTry, stepMove, stepBack} {
+		st.updating = `{"step":"` + step + `","why":"no room"}`
+		if _, err := m.remove(ctx, RemoveAsk{LeaveRecords: true}); !errors.Is(err, ErrUpdating) {
+			t.Errorf("removed while the move is %s: %v", step, err)
+		}
+	}
+	if _, _, err := svcs.Up(ctx, Stack); err != nil || st.state == nil {
+		t.Errorf("the stack is gone: %v, %+v", err, st.state)
+	}
+	st.updating = `{"step":"","outcome":"updated"}`
+	if _, err := m.remove(ctx, RemoveAsk{LeaveRecords: true}); errors.Is(err, ErrUpdating) {
+		t.Errorf("after the move: %v", err)
 	}
 }

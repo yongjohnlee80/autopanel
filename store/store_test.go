@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/yongjohnlee80/autopanel/core/forward"
 	"io/fs"
 	"os"
@@ -148,6 +149,65 @@ func TestACommitIsOnTheDisk(t *testing.T) {
 	var level int
 	if !rows.Next() || rows.Scan(&level) != nil || level != 2 {
 		t.Errorf("synchronous = %d; want 2, FULL", level)
+	}
+}
+
+// TestACommitWaitsForPostgresDisk: also where the server, the role or the
+// database has synchronous_commit off.
+func TestACommitWaitsForPostgresDisk(t *testing.T) {
+	s := engines(t)[dao.DialectPostgres]
+	if s == nil {
+		t.Skip("needs AUTOPANEL_TEST_POSTGRES_DSN")
+	}
+	ctx := context.Background()
+	one := func(q interface {
+		QueryContext(context.Context, string, ...any) (dao.Rows, error)
+	}, sql string, args ...any) (v string) {
+		t.Helper()
+		rows, err := q.QueryContext(ctx, sql, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		if !rows.Next() {
+			t.Fatal("no row")
+		}
+		if err := rows.Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for i := range 20 {
+		var at string
+		if err := s.tx(ctx, func(tx dao.TxConn) error {
+			if _, err := tx.ExecContext(ctx, "SET LOCAL synchronous_commit = off"); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, "INSERT INTO setting(key, value, updated_at) VALUES ($1, 'x', 1)", fmt.Sprint("durable-", i)); err != nil {
+				return err
+			}
+			at = one(tx, "SELECT pg_current_wal_insert_lsn()::text")
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := one(s.conn, "SELECT (pg_current_wal_flush_lsn() >= $1::pg_lsn)::text", at); got != "true" {
+			t.Fatalf("commit %d answered and is on no disk", i)
+		}
+	}
+	if err := s.tx(ctx, func(tx dao.TxConn) error {
+		if _, err := tx.ExecContext(ctx, "SET LOCAL synchronous_commit = local"); err != nil {
+			return err
+		}
+		if err := s.durable(ctx, tx); err != nil {
+			return err
+		}
+		if got := one(tx, "SHOW synchronous_commit"); got != "local" {
+			t.Errorf("an administrator's own setting became %q", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 

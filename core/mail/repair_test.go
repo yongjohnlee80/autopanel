@@ -369,8 +369,16 @@ func TestARepairMovesNoServer(t *testing.T) {
 	if _, err := f.m.repair(ctx, RepairAsk{}); err != nil || string(f.h.definition) != string(f.m.composeOf(memory.Old, "")) {
 		t.Errorf("the older server's repair: %v, its definition now\n%s", err, f.h.definition)
 	}
+	f = left(memory.Old)
+	f.h.definition = append([]byte("# not "+memory.Image+"\n"), f.h.definition...)
+	if _, err := f.m.repair(ctx, RepairAsk{}); err != nil || string(f.h.definition) != string(f.m.composeOf(memory.Old, "")) {
+		t.Errorf("the older server's repair, another image in a comment: %v, its definition now\n%s", err, f.h.definition)
+	}
 	for name, spoil := range map[string]func(f *repairFixture){
-		"unreadable":  func(f *repairFixture) { f.h.definitionErr = errors.New("no such device") },
+		"unreadable": func(f *repairFixture) { f.h.definitionErr = errors.New("no such device") },
+		"another's, and ours in a comment": func(f *repairFixture) {
+			f.h.definition = append([]byte("# before: "+memory.Old+"\n# "+memory.Image+"\n"), f.m.composeOf("registry.invalid/other@sha256:1", "")...)
+		},
 		"another's":   func(f *repairFixture) { f.h.definition = f.m.composeOf("registry.invalid/other@sha256:1", "") },
 		"a move runs": func(f *repairFixture) { f.st.updating = `{"step":"moving"}` },
 	} {

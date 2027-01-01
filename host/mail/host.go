@@ -172,7 +172,7 @@ func (h *Host) loopback(stackUID int) (Loopback, error) {
 		return Loopback{}, err
 	}
 	l := Loopback{Root: h.Root, GateUser: h.GateUser, GateUID: gateUID, StackUID: stackUID,
-		Forwarded: coremail.LoopbackPorts(), Manage: coremail.ManagePort}
+		Forwarded: coremail.LoopbackPorts(), Manage: coremail.ManagePort, Trial: coremail.TrialPort}
 	// A host whose installer has not made the mail page's user yet has no mail
 	// page, and the port is root's alone.
 	if p, err := user.Lookup(PageUser); err == nil {

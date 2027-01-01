@@ -13,6 +13,7 @@ import (
 
 	"github.com/yongjohnlee80/autopanel/core/audit"
 	"github.com/yongjohnlee80/autopanel/core/mail/provider"
+	"github.com/yongjohnlee80/autopanel/core/services"
 )
 
 // MOVING THE MAIL SERVER — to the image this AutoPanel pins, when an
@@ -145,10 +146,10 @@ func (m *Module) runsImage(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("reading the mail stack's definition: %w", err)
 	}
-	for _, image := range m.images() {
-		if strings.Contains(string(def), " "+image+"\n") {
-			return image, nil
-		}
+	// The one service's own image, as the services module reads it: not a
+	// digest that stands anywhere in the text.
+	if st, _ := services.Parse(def, nil); len(st.Services) == 1 && slices.Contains(m.images(), st.Services[0].Image) {
+		return st.Services[0].Image, nil
 	}
 	return "", with(ErrNotOurs, "it names an image that is none of AutoPanel's")
 }
@@ -168,11 +169,12 @@ func (m *Module) accepted(u *Update) ([]byte, error) {
 	return def, nil
 }
 
-// trialOf is the definition image is tried with: without mail's ports. What
-// the gate still holds, or a program of this host, then reaches nothing of a
-// server whose data may be thrown away.
+// trialOf is the definition image is tried with: without mail's ports, and
+// with the management API at a port of its own. What the gate still holds, a
+// program of this host, or a change that was admitted before the move, then
+// reaches nothing of a server whose data may be thrown away.
 func (m *Module) trialOf(image string) []byte {
-	return m.product.Compose(provider.Stack{Name: Stack, Manage: ManagePort, Image: image})
+	return m.product.Compose(provider.Stack{Name: Stack, Manage: TrialPort, Image: image})
 }
 
 // setDoors has the gate's mail ports as the store says: open unless a move
@@ -315,7 +317,7 @@ func (m *Module) update(ctx context.Context, p UpdateAsk) (Moving, error) {
 	} else if boot.Bootstrapped == 0 {
 		return Moving{}, ErrNotReady
 	}
-	had, err := m.holds(ctx)
+	had, err := holds(ctx, m.client())
 	if err != nil {
 		return Moving{}, serverErr(err)
 	}
@@ -408,6 +410,15 @@ func (m *Module) try(ctx context.Context, u *Update, had []string) error {
 	if err := m.putUpdate(ctx, u, stepTry, "", nil); err != nil {
 		return err
 	}
+	// The rule that keeps the trial's port root's: this may be the first start
+	// of an AutoPanel that has one.
+	uid, err := m.host.StackUID(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := m.host.EnsureLoopback(ctx, uid); err != nil {
+		return fmt.Errorf("the loopback rule: %w", err)
+	}
 	if err := m.stacks.TrialStart(ctx, Stack, m.trialOf(u.To), TrialDir); err != nil {
 		return fmt.Errorf("starting the new version: %w", err)
 	}
@@ -442,7 +453,7 @@ func (m *Module) trialHolds(ctx context.Context, trial []byte) ([]string, error)
 			return nil, errors.New("the new version was not started")
 		case up:
 			ran = true
-			has, err := m.holds(ctx)
+			has, err := holds(ctx, m.clientAt(m.trialBase))
 			if err == nil {
 				return has, nil
 			}
@@ -457,10 +468,9 @@ func (m *Module) trialHolds(ctx context.Context, trial []byte) ([]string, error)
 	}
 }
 
-// holds is what the mail server that answers now has, a line for each thing:
-// its domains, its accounts with their aliases, and its DKIM keys.
-func (m *Module) holds(ctx context.Context) ([]string, error) {
-	c := m.client()
+// holds is what c's mail server has, a line for each thing: its domains, its
+// accounts with their aliases, and its DKIM keys.
+func holds(ctx context.Context, c provider.Server) ([]string, error) {
 	ds, err := c.Domains(ctx)
 	if err != nil {
 		return nil, err

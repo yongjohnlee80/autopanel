@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	coremail "github.com/yongjohnlee80/autopanel/core/mail"
 	hostservices "github.com/yongjohnlee80/autopanel/host/services"
 )
@@ -137,10 +139,21 @@ func (h *Host) DropCopy(context.Context) error {
 	return root.RemoveAll(coremail.TrialDir)
 }
 
-// Settled has all that was written on this host on its disks: the folders, the
-// definition and the units are on more than one of them, perhaps.
+// Settled has what a move wrote on its disks: the folders and the units are in
+// the stack user's home, the definition is with the stacks', and the two may be
+// on different disks. A disk that could not take it is an error, which sync(2)
+// would not say.
 func (h *Host) Settled(context.Context) error {
-	syscall.Sync()
+	for _, dir := range []string{h.homeDir(), h.Stacks} {
+		d, err := os.Open(dir)
+		if err != nil {
+			return err
+		}
+		err = unix.Syncfs(int(d.Fd()))
+		if err = errors.Join(err, d.Close()); err != nil {
+			return fmt.Errorf("writing %s out to its disk: %w", dir, err)
+		}
+	}
 	return nil
 }
 

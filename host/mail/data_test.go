@@ -147,3 +147,14 @@ func TestNoLinkOfTheStackUsersIsFollowed(t *testing.T) {
 		t.Errorf("what the link named is gone: %v", err)
 	}
 }
+
+func TestWhatCannotBeWrittenOutIsSaid(t *testing.T) {
+	h, _ := dataHost(t)
+	if err := h.Settled(context.Background()); err != nil {
+		t.Errorf("both folders are there: %v", err)
+	}
+	h.Stacks = filepath.Join(h.Stacks, "gone")
+	if err := h.Settled(context.Background()); err == nil {
+		t.Error("a folder that cannot be written out was taken for written")
+	}
+}

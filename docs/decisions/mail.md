@@ -69,6 +69,9 @@ publishes another loopback port between them is not caught by it.
 core handed it for a request (the mail page's process, below). It holds no key of the server's, and
 opens none of the forwarded ports. A host that lacks the user has a rule that names root alone.
 
+**A third port** is a mail server's that is being tried ([below](#the-mail-server-moves-by-a-reviewed-step)):
+root's alone.
+
 **In the code:** `host/mail/loopback.go` (`Rules`, `managers`, `Unit`, `DropIn`, `Install`, `Check`,
 `Ensure`, `Remove`), `internal/hostcmd` (`Nft`).
 
@@ -973,15 +976,17 @@ does not come up would leave data that the one before was never made to read.
 - **The trial has no way out.** It is the stack's own units under another name, on a network Podman
   calls internal: no route leaves it, by name or by address. A message that waits in the queue would
   otherwise go out from the trial, and once more from the server before when the trial fails.
-- **And no way in:** the trial publishes the management port and none of mail's, so nothing that the
-  gate or this host still sends there reaches it. The gate forwards nothing from before the copy to
+- **And no way in:** the trial publishes none of mail's ports, and its management API at a port of
+  its own (18481, root's alone), so neither what the gate still sends nor a change that was admitted
+  before the move reaches it. The gate forwards nothing from before the copy to
   the end: its ports are set from the store, under the lock a move closes them under. What a stranger's
   server cannot deliver it keeps and tries again, so nothing is taken in by a server that is then
   thrown away. AutoPanel refuses changes to mail meanwhile (`mail.updating`), and no pass runs.
 - **It has to have everything:** AutoPanel's key signs in, and every domain, account, alias and DKIM
   key of the server before is there. Its messages are not read one by one.
 - **Nobody else touches the stack.** From before the copy to the end, `services.start`, `stop`,
-  `restart`, `pull`, `apply` and the rest refuse it (`services.held`), and so does a repair. The store
+  `restart`, `pull`, `apply` and the rest refuse it (`services.held`), and so do a repair and mail's
+  removal. The store
   says so, and not the process: it holds across a restart of AutoPanel, and a store that cannot be
   read holds it too.
 - **Each step is in the store before it is taken.** The stack is stopped as a person stops one, so a
