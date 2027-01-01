@@ -1053,9 +1053,9 @@ sudo autopanel --call site.set '{"host": "blog.example.com", "theme": "mine"}'
 
 - **A theme is code.** It runs while the site is built, in a container with no network that holds the
   public documents alone. A page with a script, a form or something from another host is refused, and the
-  pages that are served stay as they were; `site.status` says which file and line is wrong.
+  pages that are served stay as they were; `site.status` says why, with the file and line where there is one.
 - **Protected, internal and private documents keep the kit's look.**
-- **At most** 500 files and 5 MiB, no links, and no other folders.
+- **At most** 500 files, 5 MiB in all and 1 MiB a file; no links, and no other folders. One layout at least.
 
 Why it is built this way: [docs/decisions/site.md](docs/decisions/site.md).
 

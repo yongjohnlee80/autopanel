@@ -5120,8 +5120,8 @@
         <translation>테마(&amp;t)…</translation>
     </message>
     <message id="autopanel.notice.themes.added">
-        <source>Theme %1 added: %2 files, %3 sites rebuilt</source>
-        <translation>테마 %1 추가됨: 파일 %2개, 다시 빌드되는 사이트 %3개</translation>
+        <source>Theme %1 added: %2 files, %3 sites to rebuild</source>
+        <translation>테마 %1 추가됨: 파일 %2개, 다시 빌드할 사이트 %3개</translation>
     </message>
     <message id="autopanel.notice.themes.bad">
         <source>The folder is no theme: %1</source>

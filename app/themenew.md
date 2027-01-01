@@ -37,10 +37,12 @@ sudo autopanel --call site.set '{"host": "blog.example.com", "theme": "mine"}'
 ```
 
 Add it again after each change; the sites that use it are built again. If a build fails, the pages that
-are served stay, and the site's details say which file and line is wrong.
+are served stay, and the site's details say why: the file and the line where Astro names them, or else
+what was refused in a page, or that the build ran out of its 120 seconds or its 512 MB.
 
 ## What isn't allowed
 
 - Scripts, forms, style attributes, and anything from another host: the build is refused.
-- Links, other folders, more than 500 files or 5 MiB: the folder is refused.
+- Links, other folders, more than 500 files, 5 MiB in all or 1 MiB a file: the folder is refused. One
+  layout at least has to be there.
 - Protected, internal and private documents keep AutoPanel's look.

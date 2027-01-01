@@ -59,3 +59,18 @@ func TestAStarterIsATheme(t *testing.T) {
 		t.Error("a folder in none was made")
 	}
 }
+
+// TestAStarterThatCannotEndDeletesNothing: the folder is taken over while it is
+// written. What is in it stays, and the error says that it is not whole.
+func TestAStarterThatCannotEndDeletesNothing(t *testing.T) {
+	folder := filepath.Join(t.TempDir(), "mine")
+	if err := os.MkdirAll(filepath.Join(folder, "layouts", "Home.astro"), 0o755); err != nil { // no file can be written there
+		t.Fatal(err)
+	}
+	if err := fillStarter(folder); err == nil {
+		t.Fatal("it was written")
+	}
+	if _, err := os.Stat(filepath.Join(folder, "layouts", "Home.astro")); err != nil {
+		t.Errorf("what was there is gone: %v", err)
+	}
+}

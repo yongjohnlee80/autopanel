@@ -33,15 +33,19 @@ func siteThemeNew(folder string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func writeStarter(folder string) (err error) {
+// writeStarter makes folder and writes the theme into it. It deletes nothing when
+// it cannot end: what is in the folder by then may be somebody's.
+func writeStarter(folder string) error {
 	if err := os.Mkdir(folder, 0o755); err != nil {
 		return err
 	}
-	defer func() {
-		if err != nil { // it is ours: Mkdir made it
-			_ = os.RemoveAll(folder)
-		}
-	}()
+	if err := fillStarter(folder); err != nil {
+		return fmt.Errorf("%s is not whole, delete it before you try again: %w", folder, err)
+	}
+	return nil
+}
+
+func fillStarter(folder string) error {
 	if err := os.WriteFile(filepath.Join(folder, "README.md"), themeReadme, 0o644); err != nil {
 		return err
 	}

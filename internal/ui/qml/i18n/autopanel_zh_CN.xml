@@ -5120,8 +5120,8 @@
         <translation>主题(&amp;t)…</translation>
     </message>
     <message id="autopanel.notice.themes.added">
-        <source>Theme %1 added: %2 files, %3 sites rebuilt</source>
-        <translation>主题 %1 已添加：%2 个文件，重建 %3 个站点</translation>
+        <source>Theme %1 added: %2 files, %3 sites to rebuild</source>
+        <translation>主题 %1 已添加：%2 个文件，待重建 %3 个站点</translation>
     </message>
     <message id="autopanel.notice.themes.bad">
         <source>The folder is no theme: %1</source>
