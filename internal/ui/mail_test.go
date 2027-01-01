@@ -1018,9 +1018,16 @@ func TestASmallHostIsRefusedInTheUsersLanguage(t *testing.T) {
 
 	// Nothing says how much there is: the refusal still stands.
 	run(t, h, func() error { return h.setLanguage("en") })
-	f.mu.Lock()
-	f.metricsErr = errors.New("gone")
-	f.mu.Unlock()
-	s.Keys(t, enter)
-	s.WaitForText(t, "this host has — MiB")
+	for _, unread := range []func(){func() { f.noMemory = true }, func() { f.noMemory, f.metricsErr = false, errors.New("gone") }} {
+		f.mu.Lock()
+		unread()
+		f.mu.Unlock()
+		s.Keys(t, enter)
+		s.WaitForText(t, "this host has — MiB")
+		f.mu.Lock()
+		f.noMemory, f.metricsErr = false, nil
+		f.mu.Unlock()
+		s.Keys(t, enter)
+		s.WaitForText(t, "this host has 2048 MiB")
+	}
 }

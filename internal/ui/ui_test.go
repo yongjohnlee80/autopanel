@@ -51,6 +51,7 @@ type fakeClient struct {
 	sshNote    string
 
 	metricsErr   error // what Metrics answers, when set
+	noMemory     bool  // Metrics could not read how much the host has
 	metricsReads int
 	domainAsks   []string // "add example.org" or "remove example.com"
 	api          API      // the HTTPS API's settings
@@ -415,7 +416,11 @@ func (f *fakeClient) Metrics(context.Context) (Metrics, error) {
 	if f.metricsErr != nil {
 		return Metrics{}, f.metricsErr
 	}
-	return someMetrics(), nil
+	m := someMetrics()
+	if f.noMemory {
+		m.Host.MemTotal = 0
+	}
+	return m, nil
 }
 
 func (f *fakeClient) Certificates(context.Context) ([]Cert, error) {

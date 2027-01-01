@@ -735,7 +735,7 @@ func (h *host) askMailSetup() error {
 			h.background(func(ctx context.Context) (err error) {
 				out, err = h.client.MailSetup(ctx, host, domain)
 				if errors.Is(err, mail.ErrSmallHost) { // the refusal's figure is in the daemon's English
-					if m, merr := h.client.Metrics(ctx); merr == nil {
+					if m, merr := h.client.Metrics(ctx); merr == nil && m.Host.MemTotal > 0 { // 0: it could not be read
 						has = strconv.FormatUint(m.Host.MemTotal>>20, 10)
 					}
 				}
