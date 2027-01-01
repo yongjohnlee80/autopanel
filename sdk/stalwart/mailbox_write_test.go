@@ -29,6 +29,7 @@ type writable struct {
 	people   []any                     // the identities
 	asked    []string                  // the methods, in order; "upload" for one
 	sent     []string                  // the messages that went out
+	became   map[string]any            // how the last went for each it is for; nil: nothing known
 	put      map[string]string         // what was uploaded, by blob
 	// instead, when it is not nil and gives a method's whole answer, is used
 	// in place of the stand-in's own. An "error" key makes it a method's error.
@@ -95,6 +96,10 @@ func (s *writable) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"blobId": id})
 		return
 	}
+	if blob, ok := strings.CutPrefix(r.URL.Path, "/jmap/download/acc/"); ok {
+		_, _ = io.WriteString(w, s.put[strings.TrimSuffix(blob, "/file")])
+		return
+	}
 	var q struct {
 		MethodCalls [][3]json.RawMessage `json:"methodCalls"`
 	}
@@ -142,6 +147,8 @@ func (s *writable) answer(method string, args map[string]any) []any {
 		after := args["onSuccessUpdateEmail"].(map[string]any)["#s"]
 		return []any{[]any{method, map[string]any{"created": map[string]any{"s": map[string]any{"id": "x"}}}, "c"},
 			[]any{"Email/set", s.set(map[string]any{"update": map[string]any{sub["emailId"].(string): after}}), "c"}}
+	case "EmailSubmission/get":
+		return []any{[]any{method, map[string]any{"list": []any{map[string]any{"id": "x", "deliveryStatus": s.became}}}, "c"}}
 	case "Email/set":
 		return []any{[]any{method, s.set(args), "c"}}
 	}
@@ -346,9 +353,118 @@ func TestAReplyNamesWhatItAnswers(t *testing.T) {
 			t.Errorf("%s: %d references", what, len(refs))
 		}
 	}
+}
+
+// TestAnAnswerOutlivesWhatItAnswers: a reply to a message that was deleted
+// meanwhile is kept and is in its thread as long as its draft knew it; a server
+// that fails is not taken for that.
+func TestAnAnswerOutlivesWhatItAnswers(t *testing.T) {
+	ctx, m := context.Background(), newWritable(t)
+	m.add("letter", "in", map[string]any{"messageId": []string{"b@x"}, "references": []string{"a@x"}})
+	save := func(d provider.Draft) string {
+		t.Helper()
+		id, err := m.SaveDraft(ctx, d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	threaded := func(what, id string) {
+		t.Helper()
+		as(t, what+", in reply to", m.messages[id]["inReplyTo"], []string{"b@x"})
+		as(t, what+", references", m.messages[id]["references"], []string{"a@x", "b@x"})
+	}
+	first := save(provider.Draft{Answers: "letter", Text: "one"})
+	threaded("the answer", first)
+	again := save(provider.Draft{Replaces: first, Text: "gone on with, and the page no longer knows what it answers"})
+	threaded("gone on with", again)
+	delete(m.messages, "letter")
+	threaded("with the letter gone", save(provider.Draft{Replaces: again, Answers: "letter", Text: "two"}))
+	id := save(provider.Draft{Answers: "letter", Text: "begun before it went"})
+	as(t, "with no draft before, in reply to", m.messages[id]["inReplyTo"], nil)
+
+	m.addDraft("strange", map[string]any{"inReplyTo": []string{"c@x>\r\nBcc: eve@x"}, "references": []string{"c@x"}})
+	as(t, "a strange draft's, in reply to", m.messages[save(provider.Draft{Replaces: "strange"})]["inReplyTo"], nil)
+
+	n := len(m.messages)
+	m.instead = func(method string, args map[string]any) map[string]any {
+		if method == "Email/get" {
+			return map[string]any{"error": map[string]any{"type": "serverFail"}}
+		}
+		return nil
+	}
+	if _, err := m.SaveDraft(ctx, provider.Draft{Answers: "letter"}); err == nil || len(m.messages) != n {
+		t.Errorf("the server failed: %v, and %d drafts more", err, len(m.messages)-n)
+	}
+}
+
+// TestAMessageGoesAlongWhole: one that is passed on as a file is the message
+// as it came, under the name it is given.
+func TestAMessageGoesAlongWhole(t *testing.T) {
 	m := newWritable(t)
-	if _, err := m.SaveDraft(context.Background(), provider.Draft{Answers: "nosuch"}); !errors.Is(err, provider.ErrNoMessage) || len(m.messages) != 0 {
-		t.Errorf("a reply to a message that is gone: %v", err)
+	m.put["raw1"] = "Subject: Hello\r\n\r\nBcc: is only text here\r\n"
+	m.add("letter", "in", map[string]any{"blobId": "raw1", "size": len(m.put["raw1"])})
+	m.add("odd", "in", map[string]any{"blobId": "../x"})
+	file := provider.DraftFile{Message: "letter", Whole: true, Name: "Hello.eml", Type: "application/octet-stream"}
+	id, err := m.SaveDraft(context.Background(), provider.Draft{Files: []provider.DraftFile{file}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	as(t, "the file", m.messages[id]["attachments"], []any{map[string]any{"blobId": "raw1", "name": "Hello.eml", "type": "application/octet-stream", "disposition": "attachment"}})
+	file.Message = "odd"
+	if _, err := m.SaveDraft(context.Background(), provider.Draft{Files: []provider.DraftFile{file}}); !errors.Is(err, provider.ErrGone) {
+		t.Errorf("one with no content: %v; want ErrGone", err)
+	}
+}
+
+// TestAMessagePassedOnNamesNoBlindCopy: what its owner sent is kept with them.
+// Nothing else in it changes, and one whose headers have no end is not read.
+func TestAMessagePassedOnNamesNoBlindCopy(t *testing.T) {
+	long := "To: " + strings.Repeat("a@x.org, ", 9000) + "b@x.org\r\n"
+	for what, c := range map[string][2]string{
+		"one line":           {"To: a@x.org\r\nBcc: hid@x.org\r\nSubject: s\r\n\r\nbody\r\nBcc: text\r\n", "To: a@x.org\r\nSubject: s\r\n\r\nbody\r\nBcc: text\r\n"},
+		"folded lines":       {"Bcc: hid@x.org,\r\n hid2@x.org,\r\n\thid3@x.org\r\nTo: a@x.org\r\n\r\nb", "To: a@x.org\r\n\r\nb"},
+		"written otherwise":  {"bCC : hid@x.org\nRESENT-BCC: hid@x.org\nX-Bcc-Note: kept\n\nb", "X-Bcc-Note: kept\n\nb"},
+		"twice, and no body": {"Bcc: hid@x.org\r\nTo: a@x.org\r\nBcc: hid@x.org", "To: a@x.org\r\n"},
+		"a line of blanks":   {"Bcc: hid@x.org,\r\n \r\n hid2@x.org\r\nTo: a@x.org\r\n\r\nb", "To: a@x.org\r\n\r\nb"},
+		"long lines":         {long + "Bcc: " + strings.Repeat("hid@x.org, ", 9000) + "hid@x.org\r\nSubject: s\r\n\r\nb", long + "Subject: s\r\n\r\nb"},
+	} {
+		m := newWritable(t)
+		m.put["raw1"] = c[0]
+		m.add("letter", "se", map[string]any{"blobId": "raw1", "size": len(c[0])})
+		id, err := m.SaveDraft(context.Background(), provider.Draft{Files: []provider.DraftFile{{Message: "letter", Whole: true, Name: "m.eml", Type: "application/octet-stream"}}})
+		if err != nil {
+			t.Errorf("%s: %v", what, err)
+			continue
+		}
+		blob := m.messages[id]["attachments"].([]any)[0].(map[string]any)["blobId"].(string)
+		if blob == "raw1" || m.put[blob] != c[1] {
+			t.Errorf("%s: %s is %.200q; want %.200q", what, blob, m.put[blob], c[1])
+		}
+	}
+	m := newWritable(t)
+	m.put["raw1"] = "X: " + strings.Repeat("a", maxHead)
+	m.add("letter", "se", map[string]any{"blobId": "raw1", "size": len(m.put["raw1"])})
+	if _, err := m.SaveDraft(context.Background(), provider.Draft{Files: []provider.DraftFile{{Message: "letter", Whole: true, Name: "m.eml"}}}); !errors.Is(err, provider.ErrTooLarge) || len(m.messages) != 1 {
+		t.Errorf("headers without an end: %v; want ErrTooLarge and no draft", err)
+	}
+}
+
+// TestNoNameTurnsWhatIsBesideIt: a mark that turns the direction of what
+// follows is in no name and no address that is shown.
+func TestNoNameTurnsWhatIsBesideIt(t *testing.T) {
+	m := newWritable(t)
+	turned := []any{map[string]any{"name": "\u202Emoc.knab@evil.io", "email": "\u2066oi.live@bank.example"}}
+	m.add("letter", "in", map[string]any{"from": turned, "attachments": []any{map[string]any{"blobId": "b1", "type": "text/plain", "name": "in\u202Efdp.exe"}}})
+	got, err := m.Message(context.Background(), "letter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.From) != 1 || got.From[0] != (provider.Person{Name: "moc.knab@evil.io", Address: "oi.live@bank.example"}) || len(got.Files) != 1 || got.Files[0].Name != "infdp.exe" {
+		t.Errorf("from %+v, files %+v", got.From, got.Files)
+	}
+	if s := provider.Undirected("a\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069 \u05D0\u200Fb"); s != "a \u05D0\u200Fb" {
+		t.Errorf("what is left is %+q", s)
 	}
 }
 
@@ -392,9 +508,9 @@ func TestASentDraftIsFiled(t *testing.T) {
 			delete(m.folders, "sent")
 		}
 		m.addDraft("d", map[string]any{"from": addressed("ANA@example.net")})
-		filed, err := m.Send(context.Background(), "d")
-		if err != nil || !filed || !slices.Equal(m.sent, []string{"d as mine"}) {
-			t.Fatalf("sending: filed %v, %v, went out: %q", filed, err, m.sent)
+		o, err := m.Send(context.Background(), "d")
+		if err != nil || !o.Sent || !o.Filed || o.Draft || len(o.Missed) != 0 || !slices.Equal(m.sent, []string{"d as mine"}) {
+			t.Fatalf("sending: %+v, %v, went out: %q", o, err, m.sent)
 		}
 		want := folder
 		if want == "" {
@@ -467,13 +583,61 @@ func TestASendingThatFailsIsNotSaidToBeOne(t *testing.T) {
 		m := newWritable(t)
 		m.addDraft("d", nil)
 		m.instead = refusing(c.method, c.answer)
-		filed, err := m.Send(context.Background(), "d")
-		if err == nil || filed || c.want != nil && !errors.Is(err, c.want) {
-			t.Errorf("%s: filed %v, %v; want an error (%v)", what, filed, err, c.want)
+		o, err := m.Send(context.Background(), "d")
+		if err == nil || o.Sent || o.Filed || c.want != nil && !errors.Is(err, c.want) {
+			t.Errorf("%s: %+v, %v; want an error (%v)", what, o, err, c.want)
 		}
 		if len(m.sent) != 0 || !m.has("d", "$draft") || slices.Contains(m.asked, "Email/set") {
 			t.Errorf("%s: went out %q, the draft is %v", what, m.sent, m.messages["d"])
 		}
+	}
+}
+
+// TestWhoAMessageMissedIsSaid: the server makes a submission also of a message
+// it takes for nobody. That one is no sent message: it is a draft again. Of
+// one that went to some, those it did not go to are named.
+func TestWhoAMessageMissedIsSaid(t *testing.T) {
+	yes, queued := map[string]any{"delivered": "unknown", "smtpReply": "250 2.1.5 OK"}, map[string]any{"delivered": "queued", "smtpReply": "250 2.1.5 Queued"}
+	none, full := map[string]any{"delivered": "no", "smtpReply": "550 5.1.1 Mailbox does not exist."}, map[string]any{"delivered": "no", "smtpReply": "452 4.4.5 Rate limit exceeded, try again later."}
+	for what, c := range map[string]struct {
+		status map[string]any
+		want   provider.Outcome
+	}{
+		"all":             {map[string]any{"a@x.org": yes, "b@x.org": queued}, provider.Outcome{Sent: true, Filed: true}},
+		"one of two":      {map[string]any{"a@x.org": none, "b@x.org": yes}, provider.Outcome{Sent: true, Filed: true, Missed: []provider.Missed{{Address: "a@x.org"}}}},
+		"none of two":     {map[string]any{"b@x.org": none, "a@x.org": full}, provider.Outcome{Draft: true, Missed: []provider.Missed{{Address: "a@x.org", Later: true}, {Address: "b@x.org"}}}},
+		"nothing is said": {nil, provider.Outcome{Sent: true, Filed: true}},
+	} {
+		m := newWritable(t)
+		m.addDraft("d", nil)
+		m.became = c.status
+		o, err := m.Send(context.Background(), "d")
+		if err != nil || !reflect.DeepEqual(o, c.want) {
+			t.Errorf("it went to %s: %+v, %v; want %+v", what, o, err, c.want)
+		}
+		if in := m.in("d"); m.has("d", "$draft") == c.want.Sent || slices.Equal(in, []string{"dr"}) == c.want.Sent {
+			t.Errorf("it went to %s, and is in %v: %v", what, in, m.messages["d"])
+		}
+		if !c.want.Sent { // and can be sent again
+			m.became = map[string]any{"a@x.org": yes}
+			if o, err := m.Send(context.Background(), "d"); err != nil || !o.Sent || !o.Filed {
+				t.Errorf("sent again: %+v, %v", o, err)
+			}
+		}
+	}
+
+	m := newWritable(t) // it went to nobody, and can't be made a draft again
+	m.addDraft("d", nil)
+	m.became = map[string]any{"a@x.org": none}
+	m.instead = refusing("Email/set", map[string]any{"error": map[string]any{"type": "serverFail"}})
+	if o, err := m.Send(context.Background(), "d"); err != nil || o.Sent || o.Draft || len(o.Missed) != 1 {
+		t.Errorf("not put back: %+v, %v", o, err)
+	}
+	m = newWritable(t) // how it went can't be read: it may have gone out
+	m.addDraft("d", nil)
+	m.instead = refusing("EmailSubmission/get", map[string]any{"error": map[string]any{"type": "forbidden"}})
+	if o, err := m.Send(context.Background(), "d"); err != nil || !o.Sent || !o.Filed {
+		t.Errorf("not known: %+v, %v", o, err)
 	}
 }
 
@@ -625,5 +789,29 @@ func TestWhatTheServerAnswersToAWrite(t *testing.T) {
 	}
 	if m.has("a", "$seen") {
 		t.Error("the message is marked, and every call failed")
+	}
+}
+
+// TestAFullMailboxAndOneThatMayNotSendAreSaidAsSuch, and a message that goes
+// while it is being deleted is deleted.
+func TestAFullMailboxAndOneThatMayNotSendAreSaidAsSuch(t *testing.T) {
+	for kind, want := range map[string]error{"overQuota": provider.ErrFull, "forbiddenFrom": provider.ErrMayNotSend, "forbiddenMailFrom": provider.ErrMayNotSend, "forbiddenToSend": provider.ErrMayNotSend, "blobNotFound": provider.ErrGone} {
+		c := changed{NotCreated: map[string]*SetError{"d": {Type: kind}}}
+		if err := c.refused("Email/set"); !errors.Is(err, want) {
+			t.Errorf("%s: %v", kind, err)
+		}
+	}
+	m, _ := fakeMailbox(t, func(method string, args map[string]any) any {
+		switch method {
+		case "Mailbox/get":
+			return map[string]any{"list": []any{map[string]any{"id": "t", "name": "Trash", "role": "trash"}}}
+		case "Email/get":
+			return map[string]any{"list": []any{map[string]any{"id": "a", "mailboxIds": map[string]bool{"in": true}}, map[string]any{"id": "b", "mailboxIds": map[string]bool{"t": true}}}}
+		}
+		gone := map[string]any{"type": "notFound"}
+		return map[string]any{"notUpdated": map[string]any{"a": gone}, "notDestroyed": map[string]any{"b": gone}}
+	})
+	if err := m.Delete(context.Background(), []string{"a", "b"}); err != nil {
+		t.Errorf("gone between the look and the change: %v", err)
 	}
 }

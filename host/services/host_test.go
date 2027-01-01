@@ -712,3 +712,61 @@ func TestDropAuthFiles(t *testing.T) {
 		t.Errorf("left = %v, %v; want the one in use and the other file", left, err)
 	}
 }
+
+// TestTheCredentialsFileIsTheStacksAlone: nobody else reads it, each pull has
+// one of its own, one that was left is taken away, and a directory that is not
+// there is an error.
+func TestTheCredentialsFileIsTheStacksAlone(t *testing.T) {
+	dir := t.TempDir()
+	left := filepath.Join(dir, authPrefix+"left.json")
+	if err := os.WriteFile(left, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-pullTime - time.Minute)
+	if err := os.Chtimes(left, old, old); err != nil {
+		t.Fatal(err)
+	}
+	c := services.Credential{User: "bob", Secret: "s3cret"}
+	one, err := writeAuthFile(dir, os.Getuid(), os.Getgid(), "ghcr.io", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := writeAuthFile(dir, os.Getuid(), os.Getgid(), "ghcr.io", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one == two {
+		t.Errorf("two pulls share %s", one)
+	}
+	for _, f := range []string{one, two} {
+		fi, err := os.Lstat(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode() != 0o600 || filepath.Dir(f) != dir {
+			t.Errorf("%s has mode %v; want a plain file in %s that its owner alone reads", f, fi.Mode(), dir)
+		}
+		want, err := authJSON("ghcr.io", c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := read(t, f); got != string(want) {
+			t.Errorf("%s does not hold the registry's credential", f)
+		}
+	}
+	if _, err := os.Lstat(left); !os.IsNotExist(err) {
+		t.Errorf("the file that was left: %v; want it gone", err)
+	}
+	if f, err := writeAuthFile(filepath.Join(dir, "none"), os.Getuid(), os.Getgid(), "ghcr.io", c); err == nil || f != "" {
+		t.Errorf("with no directory = %q, %v; want an error and no file", f, err)
+	}
+}
+
+// TestACredentialForNoStackIsNotWritten: a stack with no user of its own gets
+// no file, and nothing is pulled.
+func TestACredentialForNoStackIsNotWritten(t *testing.T) {
+	err := (&Host{}).pull(context.Background(), "no-such-stack-here", "ghcr.io/a/b:1", &services.Credential{User: "bob", Secret: "s3cret"})
+	if err == nil || !strings.Contains(err.Error(), "the credential of ghcr.io/a/b:1") || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("err = %v; want which credential, and not its secret", err)
+	}
+}

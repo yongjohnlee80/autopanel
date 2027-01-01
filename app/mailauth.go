@@ -46,7 +46,7 @@ func (c mailCore) MailBox(ctx context.Context, q webmail.Ask) webmail.Answer {
 		return webmail.Answer{Status: mail.WayUnavailable}
 	}
 	if q.Call && (!c.api.sameOrigin(hostgate.HostApp, q.Authority, q.Origin, q.FetchSite) || !c.api.sessions.CSRF(s, q.Session, q.CSRF)) {
-		return webmail.Answer{Status: webmail.Forbidden}
+		return webmail.Answer{Status: webmail.CrossOrigin}
 	}
 	if u.MustChange { // as a session's call: nothing but the passphrase's change first
 		return webmail.Answer{Status: webmail.MustChange}

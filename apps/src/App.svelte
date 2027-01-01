@@ -4,9 +4,7 @@
   import { Session } from './lib/session.js';
   import { Speech, pick } from './lib/speech.js';
   import SignIn from './SignIn.svelte';
-  import NewPassphrase from './NewPassphrase.svelte';
-  import Home from './Home.svelte';
-  import Drive from './drive/Drive.svelte';
+  import Page from './Page.svelte';
 
   const session = new Session();
   const router = new Router();
@@ -20,11 +18,16 @@
   let notice = $state('');
   let path = $state(router.path);
   let left = null; // what had the focus when the session ended
+  let unsaved = $state(false); // signing out was put off: the page holds something that could not be kept
+  let leaving = false;
 
   router.onChange(async (p) => {
+    const before = document.activeElement;
     path = p;
     await tick();
-    toHeading();
+    // A page that puts a person somewhere itself, as in a form's first field, knows better.
+    const now = document.activeElement;
+    if (now === before || now === document.body) toHeading();
   });
 
   // The application an address belongs to, when this person has it; the first
@@ -74,6 +77,7 @@
     const same = over && u.id === user.id;
     user = u; // another person's page is made anew: it is keyed by the account's id
     over = false;
+    unsaved = false;
     notice = '';
     view = 'page';
     await tick();
@@ -82,7 +86,20 @@
     left = null;
   }
 
+  // What is being written is kept first. When it can't be, that is said, and
+  // the second time a person goes without it.
   async function signOut() {
+    if (leaving) return;
+    leaving = true;
+    const kept = await session.parting();
+    leaving = false;
+    if (over) return; // the session had ended: the sign-in is shown over the page
+    if (!kept && !unsaved) {
+      unsaved = true;
+      setTimeout(() => (unsaved = false), 60_000); // what is written after that is warned of again
+      return;
+    }
+    unsaved = false;
     try {
       await session.signOut();
       notice = '';
@@ -117,14 +134,7 @@
   {/if}
   {#if user}
     {#key user.id}
-      <div class="page" hidden={over} inert={over}>
-        {#if user.must_change}
-          <NewPassphrase {session} {speech} {user} done={() => (user = { ...user, must_change: false })} {signOut} />
-        {:else}
-          <Home {user} {speech} {router} {path} {signOut} {app} />
-          {#if app === 'drive'}<Drive {session} {speech} {router} {path} />{/if}
-        {/if}
-      </div>
+      <Page {session} {speech} {router} {path} {user} {app} {over} {unsaved} {signOut} changed={() => (user = { ...user, must_change: false })} />
     {/key}
   {/if}
 {/if}

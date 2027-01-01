@@ -594,6 +594,10 @@ func (s *Server) failed(w http.ResponseWriter, r *http.Request, err error) {
 		refuse(w, http.StatusConflict, "mail.not_a_draft", "the message was sent already, or is no draft")
 	case errors.Is(err, provider.ErrNotOwnDraft):
 		refuse(w, http.StatusConflict, "mail.not_own_draft", "another program wrote this draft; save it here first")
+	case errors.Is(err, provider.ErrFull):
+		refuse(w, http.StatusInsufficientStorage, "mail.full", "the mailbox is full: delete something first")
+	case errors.Is(err, provider.ErrMayNotSend):
+		refuse(w, http.StatusForbidden, "mail.may_not_send", "the mail server lets this mailbox send nothing now; the draft is still there")
 	case errors.Is(err, provider.ErrGone):
 		refuse(w, http.StatusGone, "mail.file_gone", "a file is not kept any more; attach it again")
 	case errors.Is(err, provider.ErrTooBig):
@@ -620,6 +624,8 @@ func (s *Server) refused(w http.ResponseWriter, status string) {
 		refuse(w, http.StatusUnauthorized, "app.unauthorized", "sign in first")
 	case Forbidden:
 		refuse(w, http.StatusForbidden, "app.forbidden", "this must come from this host's own page")
+	case CrossOrigin: // by the name a session's other calls have: the page asks for the sign-in again
+		refuse(w, http.StatusForbidden, "app.cross_origin", "this must come from this host's own page, with its token")
 	case MustChange:
 		refuse(w, http.StatusForbidden, "app.must_change", "change your passphrase first")
 	case coremail.WayNoMailbox:

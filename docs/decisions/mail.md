@@ -777,8 +777,7 @@ refuses it, which it does as soon as the app password is destroyed.
 **Decided:** a member's mailbox is read for the browser by a process of its own, `autopanel --mail`,
 as a user of its own. The gate passes it `/v1/mail/` of the application host. For every request it
 asks the core whose mailbox the request is for, on a socket only its user reaches, and is handed that
-mailbox's app password for that request alone. The page itself is a later step: today the process
-answers its calls and nothing shows them.
+mailbox's app password for that request alone. The page is a section of its own, below.
 
 **Why a process of its own:** it reads what strangers send. The gate holds every connection of the
 host, and the core every key; neither should parse a message.
@@ -825,6 +824,11 @@ host, and the core every key; neither should parse a message.
   answer was lost, the message is a draft no more and is not sent twice. When it went out and could
   not be filed, the draft's mark is taken off by itself, and if that fails too the answer says so. One send of a mailbox runs
   at a time, and a browser that goes away does not cut it short.
+- **Sent means that the mail server took it for somebody.** The server makes a submission also of a message
+  it takes for nobody: a mailbox that is not there, or its own limit on how much one domain sends one
+  person in an hour, stands only in the submission's status, and no bounce comes. So the status is
+  read after each send. One that went to nobody is a draft again; of one that went to some, those it
+  did not go to are named. What another host refuses later comes back as a message.
 - **Deleting moves to the trash;** from the trash, for good.
 - **Bounds:** 300 requests a minute from one address at the gate, apart from the API's own rate; a
   request 16 KiB, a draft 256 KiB, a file to attach 18 MiB; 50 recipients a message, 30 messages
@@ -832,6 +836,9 @@ host, and the core every key; neither should parse a message.
   eight in all, each ended when no byte moves for 30 seconds; three operations at once that hold an
   answer of the mail server's, each at most 2 MiB; 256 KiB of a message's text and 1 MiB of its HTML,
   from eight parts, more being cut and said so; a download 50 MiB; the process 64 MiB.
+- **The kernel keeps little of a connection to the mail server:** 128 KiB each way is asked for. What it
+  keeps is the process's memory, and left alone it grew to some megabytes a transfer where one end is
+  slower than the other: eight of them ended the process.
 - **The core runs it** once mail is set up, while the applications have a host, and stops it
   otherwise.
 
@@ -850,6 +857,43 @@ no other, and signs in to neither IMAP nor SMTP.
 `TestAStalwartMailboxIsWritten`,
 `TestTheBoundsOfASession`, `TestEveryCallIsOfTheMailboxsOwnAccount`,
 `TestTheMailboxsPathsGoToTheMailPage`, `TestTheMailPagesUnit`.
+
+
+## The mail page
+
+**Decided:** a message opens beside the list, and one is written in the same place. On a narrow
+screen one of them shows at a time. It is part of the one bundle of the applications, under their
+policy, and is offered to a user with a mailbox joined to them.
+
+- **A draft is saved one save after another,** each in place of the one before. A change made while one
+  is under way is saved after it. Sending waits for the last one, so what goes out is what is on
+  the screen.
+- **A send whose answer was lost is asked again with the same draft.** The mail server knows it as sent
+  already, and the page says so. What was typed after it went out becomes a new message.
+- **Nothing typed is thrown away by a failure:** a full mailbox, a server that stops or a session that
+  ends leaves the text in the page, and the sign-in comes over it. Another person who signs in
+  there gets a page made anew.
+- **The text comes first, and the layout as it was sent on request,** in a frame with no scripts and no
+  origin of its own. A message with no text at all shows its layout at once, in the same frame.
+- **A page's calls are good for the person it was made for, and for nobody after them.** Another can sign in
+  over an ended session before the page behind is taken down, and what that page still saves would
+  go into their mailbox. So a page has the session through a handle of its own, the only way to ask
+  anything, and it refuses once the person is another.
+- **Signing out keeps what is being written first.** When it can't all be kept, the page says so, and
+  signs out when asked again.
+- **The form can't be written in while it is kept or sent:** the words would be in neither.
+- **A message that is passed on goes along whole, as a file, when its text and its files don't hold all of
+  it:** it has a layout and no text, or more text or files than are read. The form says so. The lines that
+  name its blind copies are taken out by the process, for what a member sent is kept with them.
+- **An answer stays in its thread** when its draft is gone on with, and when what it answers is deleted
+  meanwhile.
+- **No name turns the direction of what stands beside it:** the marks that do are taken out of names,
+  addresses and files' names, and each is shown by itself.
+- **A full mailbox and one that may not send are errors of their own:** the member can mend the first
+  and not the second.
+- **A message that is gone already counts as deleted,** so that two open pages do not argue.
+
+**In the code:** `apps/src/mail` (`box.js` the lists, `draft.js` a draft's life), `host/webmail`.
 
 ## Removing mail
 

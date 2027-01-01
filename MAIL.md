@@ -291,6 +291,7 @@ and `in use` or `pending until …`.
 | `i` | Aliases… | set the other addresses of mail's domains that deliver to the mailbox |
 | `w` | Forward… | send the mailbox's mail on to an address outside mail's domains; an empty line stops it |
 | `c` | Keep copy | keep a copy of forwarded mail in the mailbox, or stop keeping one (asks first) |
+| `u` | User… | say which user of AutoPanel the mailbox belongs to, so that they can open it [in a browser](#mail-in-a-browser) |
 
 **Forwarding:**
 
@@ -332,6 +333,60 @@ the panel refuses to change or delete it.
 4. Once the app has signed in, press **Done** (`d`). An app password is **pending** for ten
    minutes: if Done is not pressed by then, it stops working and is destroyed, and you make
    another. **Cancel** revokes it at once.
+
+## Mail in a browser
+
+A user of AutoPanel can read and write the mail of one mailbox in a browser, with no mail app and no
+app password. Mail apps go on working beside it.
+
+**Turn it on:**
+
+1. Name a host for the browser applications, if the drive has not got you one already: see
+   "Signing in from a browser" in the [README](README.md).
+2. Give the person a login under **Users → Manage users…**. The role `member` is enough: it may do
+   nothing on the server itself.
+3. **Mail → Accounts**, select their mailbox, press **User…** (`u`) and type the login's name. One
+   mailbox a user, and one user a mailbox.
+
+They sign in at `https://web.example.com` and open **Mail**. Somebody with no mailbox is not shown
+it. An empty line in **User…** ends it again, and deletes no mail.
+
+**What the page does:**
+
+- Lists a folder, newest first, looks for new mail once a minute, and searches the whole mailbox.
+- Opens a message beside the list; on a phone, in place of it.
+- Writes, replies and forwards, in plain text, with files. A draft saves itself a few seconds after
+  the last change. A message is always from the mailbox's own address.
+- Moves, flags and deletes. What is deleted goes to the trash, with an Undo; from the trash it is
+  deleted for good.
+
+**A message from a stranger runs nothing and fetches nothing.** It is shown as text. **Show it as it
+was sent** shows its layout, with every picture left out, so its sender does not learn that it was
+opened. Links open in a new tab, which is not told where it came from. A file is always a download.
+
+**Limits:**
+
+| What | Most |
+| --- | --- |
+| One file attached | 18 MB |
+| A whole message as it is sent | 25 MB. Files grow by a third on their way, so about 18 MB of files together |
+| Files in a message | 25 |
+| People a message goes to | 50, Cc and Bcc included |
+| Messages a mailbox sends from the page | 30 an hour |
+| Messages from one domain to one person of this server | 25 an hour, the mail server's own limit. The page says when it stops one |
+| Text shown of one message | 256 KB. The whole message can be downloaded, up to 50 MB |
+
+**Who can read it:**
+
+- **Signing out ends the page's access at once.** It does not end a mail app's: an app password works
+  until it is revoked.
+- **An administrator can't open another person's mail through the page,** but can join a mailbox to
+  their own login, or make an app password for it. Both are in the audit log.
+- **The server itself can read all mail.** Stalwart keeps messages readable for its own work, so
+  whoever is root on the server can read every mailbox.
+
+**Not in it yet:** contacts, a calendar, filters, vacation replies, writing with a layout, and the
+pictures inside a message.
 
 ## The background pass
 
@@ -523,6 +578,20 @@ It withdraws each record it can and answers the ones it could not confirm withdr
 Look for those at your DNS provider and delete them: a record left pointing at this host is
 someone else's later.
 
+### Somebody can't open their mail in the browser
+
+| What the page says | What to do |
+| --- | --- |
+| no **Mail** after signing in | the login has no mailbox: **Mail → Accounts**, **User…** |
+| "Your mailbox needs an administrator" | the mailbox joined to them is gone from the mail server, or AutoPanel's way into it is. **User…** with an empty line, then join it again |
+| "Your mailbox is switched off" | **Mail → Accounts**, **Enable** |
+| "The mailbox can't be reached now" | the mail server is stopped or starting: **Mail → Server**, and `services.logs` below |
+| "The mailbox is full" | they delete something, and empty it from the trash too |
+| "this mailbox may not send now" | the mail server refused its sender: see `services.logs` below |
+
+The page's own process is `autopanel-mail`: `systemctl status autopanel-mail`. It runs once mail is set
+up and the applications have a host.
+
 ## From the command line
 
 Every screen reads and writes through the same calls, as root or with an API token:
@@ -534,6 +603,8 @@ sudo autopanel --call mail.sync
 sudo autopanel --call mail.records.takeover '{"domain":"example.com","name":"example.com","type":"MX"}'
 sudo autopanel --call mail.account.list
 sudo autopanel --call mail.apppassword.list '{"address":"ana@example.com"}'
+sudo autopanel --call mail.account.join '{"address":"ana@example.com","user":"ana"}'
+sudo autopanel --call mail.account.joins
 sudo autopanel --call services.logs '{"name":"mail","limit":100}'
 ```
 
@@ -542,6 +613,4 @@ sudo autopanel --call services.logs '{"name":"mail","limit":100}'
 
 ## Not built yet
 
-- Webmail. Stalwart's own web interface does it meanwhile, through an SSH tunnel to its
-  management port.
 - A menu row for removing mail; opening ports under `firewalld`.

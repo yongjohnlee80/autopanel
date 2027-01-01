@@ -54,7 +54,8 @@ type wrote struct {
 	sent    []string
 	changes []string
 	up      string
-	hold    chan struct{} // when set, a send waits for it
+	hold    chan struct{}     // when set, a send waits for it
+	outcome *provider.Outcome // when set, what becomes of a send
 }
 
 func (b fakeBox) did(what string, a ...any) error {
@@ -76,19 +77,22 @@ func (b fakeBox) SaveDraft(_ context.Context, d provider.Draft) (string, error) 
 	b.drafts = append(b.drafts, d)
 	return "d1", b.err
 }
-func (b fakeBox) Send(ctx context.Context, id string) (bool, error) {
+func (b fakeBox) Send(ctx context.Context, id string) (provider.Outcome, error) {
 	if b.hold != nil {
 		<-b.hold
 	}
 	if ctx.Err() != nil {
-		return false, ctx.Err()
+		return provider.Outcome{}, ctx.Err()
 	}
 	b.wrote.mu.Lock()
 	defer b.wrote.mu.Unlock()
 	if b.err == nil {
 		b.sent = append(b.sent, b.Answer.Address+" "+id)
 	}
-	return b.err == nil, b.err
+	if b.outcome != nil {
+		return *b.outcome, b.err
+	}
+	return provider.Outcome{Sent: b.err == nil, Filed: b.err == nil}, b.err
 }
 func (b fakeBox) Move(_ context.Context, ids []string, folder string) error {
 	return b.did("move", ids, folder)
@@ -218,7 +222,7 @@ func TestWhatTheCoreRefusesIsRefused(t *testing.T) {
 		code int
 		name string
 	}{
-		Unauthorised: {401, "app.unauthorized"}, Forbidden: {403, "app.forbidden"}, MustChange: {403, "app.must_change"}, Busy: {503, "mail.busy"},
+		Unauthorised: {401, "app.unauthorized"}, Forbidden: {403, "app.forbidden"}, CrossOrigin: {403, "app.cross_origin"}, MustChange: {403, "app.must_change"}, Busy: {503, "mail.busy"},
 		coremail.WayNoMailbox: {404, "mail.no_mailbox"}, coremail.WayBroken: {404, "mail.broken"}, coremail.WayDisabled: {403, "mail.disabled"},
 		coremail.WayUnavailable: {503, "mail.unavailable"}, "": {503, "mail.unavailable"}, "a new one": {503, "mail.unavailable"},
 	} {

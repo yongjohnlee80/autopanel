@@ -239,6 +239,8 @@ constant id with data for its message, alerts first, and each is one cheap read:
 
 - a pending reboot;
 - failed units;
+- AutoPanel's units and the stacks' containers of which the kernel killed a process for memory in the
+  last day;
 - the firewall off, partial, or leaving IPv6 to itself;
 - rules nothing listens behind;
 - an enable waiting for its confirm;
@@ -250,7 +252,12 @@ constant id with data for its message, alerts first, and each is one cheap read:
 
 None is a scan of the file system.
 
-**In the code:** `app/checks.go`, `app/firewall.go` (`ownerChecks`); `TestHostChecksFindThePosture`.
+**A kill for memory is read from the journal,** by the id of systemd's entry for it, and not from the
+unit's result: a container's unit ends with "exit-code", for Podman is its main process and is not what
+the kernel killed. The unit starts again within seconds, so nothing else would show it.
+
+**In the code:** `app/checks.go`, `app/firewall.go` (`ownerChecks`); `TestHostChecksFindThePosture`,
+`TestAServiceKilledForMemoryIsSaid`.
 
 ## The installer
 

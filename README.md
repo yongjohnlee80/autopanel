@@ -724,15 +724,15 @@ give a mailbox to another user, end its join first. A joined mailbox, a user who
 itself are not removed until the join is ended. A mailbox removed in the mail server itself
 while it was joined leaves its join as a row of its own, marked **join only**, after the
 mailboxes; so do all joins while the mail server does not answer. Only **User…** applies to such
-a row, to end the join. For now the join only records whose the mailbox is: nothing reads or
-sends mail through it yet. Whose a mailbox is, is shown to administrators and operators; the
+a row, to end the join. The user then reads and writes its mail in a browser, at `/mail` on the
+[application host](#signing-in-from-a-browser-the-application-hosts). Whose a mailbox is, is shown to administrators and operators; the
 mail role sees that it is joined.
 
 **Aliases…** (`i`) gives a mailbox more addresses, **Forward…** (`w`) sends its mail on to an
 address outside mail's domains, and **Disable** (`d`) stops its sign-ins until it is enabled again.
 
-**Not yet:** webmail. It is to be AutoPanel's own page, where a member reads and sends the mail of
-the mailbox joined to them; the join above is its first part.
+**Mail in a browser** is AutoPanel's own page. A stranger's message runs nothing and fetches nothing in it.
+[MAIL.md](MAIL.md#mail-in-a-browser) has how to turn it on, its limits, and who can read what.
 
 ### Users, two-factor and API tokens
 
@@ -747,7 +747,7 @@ second factor, and make tokens for scripts.
 | operator | run routes, stacks and mail, read their logs and the host's files; not users, certificates' settings or the gate's settings |
 | mail | manage mail domains and accounts; read routes, domains and the server's status; not stacks or certificates |
 | viewer | read what the screen shows, change nothing; never logs, files or who logged in |
-| member | nothing of the server: their own account, their own drive, and their own mailbox once webmail comes |
+| member | nothing of the server: their own account, their own drive, and the mailbox joined to them |
 
 Everyone may change their own passphrase, two-factor and tokens. Menus a role cannot use are greyed
 out, and the daemon refuses them regardless. Only admins hold a copy of the master key. The
@@ -798,8 +798,8 @@ panel says so, waits for the daemon and asks for the login again.
 
 ### Signing in from a browser: the application hosts
 
-The browser applications are served on host names of their own, off until you name them. The drive
-is there (below); mail and the admin application are still to come. The sign-in is at `/v1/session`
+The browser applications are served on host names of their own, off until you name them: the
+drive (below) and [mail](MAIL.md#mail-in-a-browser). The admin application is still to come. The sign-in is at `/v1/session`
 on those hosts.
 
 The name's domain is registered first, as for a site (**Routes → Domains**, or the first line here),
@@ -1126,7 +1126,7 @@ A deployed service is stopped by `--apply`, and its user and directory are delet
 | HTTPS API | JSON over HTTPS for scripts elsewhere, with an API token, on a host of its own: reads of the status, checks, routes, domains, certificates, stacks and the firewall. Off until its host is set |
 | Stacks | a compose file, reviewed before it runs, under rootless Podman as a user of its own |
 | Site | a host's pages built from published documents (Markdown, Markdown with its files, or HTML) in a container with no network, and checked before they are served. Four levels: public, protected by a passphrase, members only, or private with a share list. Mermaid diagrams and Vega-Lite charts |
-| Mail | Stalwart behind the gate; DNS records published and kept through Cloudflare, or listed to enter by hand; DKIM keys rotated; app passwords per device. See [MAIL.md](MAIL.md) |
+| Mail | Stalwart behind the gate; DNS records published and kept through Cloudflare, or listed to enter by hand; DKIM keys rotated; app passwords per device; a page to read and write mail in a browser. See [MAIL.md](MAIL.md) |
 | Drive | members' files in a browser: folders, sending, sharing, a trash and earlier versions. Contents encrypted on the host, in an S3-compatible bucket |
 | Firewall | the server's own firewall through `ufw`: its rules and who made each, every open port's verdict, a guard against locking yourself out of SSH, an enable that undoes itself unless a new login confirms it, ports opened for mail and for stacks and closed with them |
 | Monitoring | metrics, the audit log, login attempts, open ports and who holds them, and host checks: the server's posture as findings |
@@ -1140,7 +1140,7 @@ A deployed service is stopped by `--apply`, and its user and directory are delet
 **Next:**
 
 1. Publishing to a site straight from AutoDoc, and over the HTTPS API with a token.
-2. Mail and the admin pages as browser applications.
+2. The admin pages as a browser application.
 3. Health checks per upstream.
 
 ## Design principles

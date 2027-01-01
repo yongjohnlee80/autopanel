@@ -49,10 +49,28 @@ func (m *mailbox) Address() string { return m.address }
 // mailbox's secret to wherever it points.
 var mailboxHTTP = &http.Client{
 	Transport: &http.Transport{
-		DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		DialContext:           dialMailbox,
 		ResponseHeaderTimeout: callTimeout, MaxIdleConnsPerHost: 4, IdleConnTimeout: 30 * time.Second,
 	},
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// mailboxBuffer is what the kernel may keep of a connection to the mail server
+// each way. It is the process's own memory to the kernel, and left alone it
+// grows to some megabytes a connection while one end is slower than the other:
+// a file going up to a mail server that is busy, or a download a browser takes
+// slowly. The server is on this host, where a small one costs no speed.
+const mailboxBuffer = 128 << 10
+
+func dialMailbox(ctx context.Context, network, addr string) (net.Conn, error) {
+	c, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, addr)
+	if t, ok := c.(*net.TCPConn); err == nil && ok {
+		if err := errors.Join(t.SetWriteBuffer(mailboxBuffer), t.SetReadBuffer(mailboxBuffer)); err != nil {
+			_ = c.Close()
+			return nil, err
+		}
+	}
+	return c, err
 }
 
 func (m *mailbox) do(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
@@ -162,7 +180,7 @@ type person struct {
 func people(ps []person) []provider.Person {
 	out := make([]provider.Person, 0, min(len(ps), provider.MaxPeople))
 	for _, p := range ps[:min(len(ps), provider.MaxPeople)] {
-		out = append(out, provider.Person{Name: deref(p.Name), Address: p.Email})
+		out = append(out, provider.Person{Name: provider.Undirected(deref(p.Name)), Address: provider.Undirected(p.Email)})
 	}
 	return out
 }
@@ -368,7 +386,7 @@ func (m *mailbox) Message(ctx context.Context, id string) (provider.Message, err
 }
 
 func (p bodyPart) attachment() provider.Attachment {
-	return provider.Attachment{Name: deref(p.Name), Type: p.Type, Size: p.Size}
+	return provider.Attachment{Name: provider.Undirected(deref(p.Name)), Type: p.Type, Size: p.Size}
 }
 
 func (m *mailbox) HTML(ctx context.Context, id string) (string, error) {
