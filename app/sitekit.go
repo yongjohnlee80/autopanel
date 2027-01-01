@@ -95,6 +95,10 @@ func siteBuild(stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "autopanel --site-build: a document's images:", err)
 		return 1
 	}
+	if err := copyThemeAssets(p); err != nil {
+		fmt.Fprintln(stderr, "autopanel --site-build: the theme's files:", err)
+		return 1
+	}
 	if err := copyInert(p); err != nil {
 		fmt.Fprintln(stderr, "autopanel --site-build: an html document's copy:", err)
 		return 1
@@ -264,6 +268,51 @@ func copyImages(p kitPaths) error {
 		dir.Close()
 		if err != nil {
 			return fmt.Errorf("%s: %w", d.Path, err)
+		}
+	}
+	return nil
+}
+
+// copyThemeAssets puts the images and fonts of the owner's theme, when this
+// build was given one, in the output's ThemeDir, where its layouts name them.
+// It runs after Astro, which empties the output as it begins. The rest of a
+// theme is its source, and is never served.
+func copyThemeAssets(p kitPaths) error {
+	src, err := os.OpenRoot(filepath.Join(p.Project, "src", "theme", "assets"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenRoot(p.Out)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	files, err := fs.ReadDir(src.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, e := range files {
+		switch strings.ToLower(filepath.Ext(e.Name())) {
+		case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".woff", ".woff2":
+		default:
+			continue
+		}
+		if !e.Type().IsRegular() {
+			continue
+		}
+		data, err := src.ReadFile(e.Name())
+		if err != nil {
+			return err
+		}
+		if err := dst.MkdirAll(coresite.ThemeDir, 0o755); err != nil {
+			return err
+		}
+		if err := dst.WriteFile(coresite.ThemeDir+"/"+e.Name(), data, 0o644); err != nil {
+			return err
 		}
 	}
 	return nil

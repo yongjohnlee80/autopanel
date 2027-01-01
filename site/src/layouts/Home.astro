@@ -1,0 +1,25 @@
+---
+// The home page: the page the configuration names, or the newest documents
+// (journal), or what the root holds (docs).
+import Base from 'kit:Base';
+import { config, children, latest, fragment, href, docTitle, type InputDoc } from 'kit:input';
+
+interface Props { named?: InputDoc }
+const { named } = Astro.props;
+const entries = config.theme === 'journal' ? latest(20) : children('');
+---
+<Base title={named ? docTitle(named) : config.title} description={config.tagline} path="">
+  {named ? (
+    <article class="doc" set:html={fragment(named)} />
+  ) : (
+    <ul class="entries">
+      {entries.map((e) => (
+        <li class={`entry entry-${e.kind}`}>
+          <a href={href(e.path)}>{e.title}</a>
+          {e.date && <time datetime={e.date}>{e.date}</time>}
+          {e.summary && <p>{e.summary}</p>}
+        </li>
+      ))}
+    </ul>
+  )}
+</Base>

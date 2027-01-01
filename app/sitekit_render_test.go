@@ -4,6 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -229,6 +232,54 @@ func TestAnHTMLDocumentIsAFrameOfItsInertCopy(t *testing.T) {
 	// A build with no .html document has nothing to copy.
 	if err := copyInert(kitPaths{Fragments: t.TempDir(), Out: p.Out}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestAThemesImagesAndFontsAreServed: they are in the output as they were, and
+// of the rest of a theme nothing is. A build with no theme has no such folder.
+func TestAThemesImagesAndFontsAreServed(t *testing.T) {
+	base := t.TempDir()
+	p := kitPaths{Project: filepath.Join(base, "site"), Out: filepath.Join(base, "out")}
+	if err := os.MkdirAll(p.Out, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	served := filepath.Join(p.Out, coresite.ThemeDir)
+	if err := copyThemeAssets(p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(served); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("with no theme: %v", err)
+	}
+	theme := filepath.Join(p.Project, "src", "theme")
+	for name, body := range map[string]string{
+		"assets/mark.png": "\x89PNG\r\n\x1a\nmark", "assets/text.woff2": "wOF2text",
+		"assets/notes.json": "{}", "assets/page.astro": "<p>", "assets/deep/other.png": "\x89PNG\r\n\x1a\n", "layouts/Home.astro": "<p>",
+	} {
+		to := filepath.Join(theme, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(to, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("text.woff2", filepath.Join(theme, "assets", "link.woff2")); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyThemeAssets(p); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	entries, err := os.ReadDir(served)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		b, _ := os.ReadFile(filepath.Join(served, e.Name()))
+		got[e.Name()] = string(b)
+	}
+	if want := (map[string]string{"mark.png": "\x89PNG\r\n\x1a\nmark", "text.woff2": "wOF2text"}); !maps.Equal(got, want) {
+		t.Errorf("served: %q; want %q", got, want)
 	}
 }
 

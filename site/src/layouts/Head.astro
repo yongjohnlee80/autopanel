@@ -1,0 +1,27 @@
+---
+// What every page's head holds: its title, its addresses for a reader and a
+// feed, the configuration's look, and, on a page with a diagram, the kit's two
+// scripts. A layout with a frame of its own puts it in its <head>.
+//
+// mermaid: the page draws a diagram, as the core read the document. Only then
+// does it load the kit's two scripts, by their integrity; the output check
+// refuses them on any other page.
+import { config, absolute, kit, held, own } from 'kit:input';
+
+interface Props { title: string; description?: string; path: string; type?: 'website' | 'article'; mermaid?: boolean }
+const { title, description, path, type = 'website', mermaid = false } = Astro.props;
+const full = title === config.title ? title : `${title} · ${config.title}`;
+---
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{full}</title>
+{description && <meta name="description" content={description} />}
+{!held && <link rel="canonical" href={absolute(path)} />}
+{!held && <link rel="alternate" type="application/rss+xml" title={config.title} href="/feed.xml" />}
+<link rel="stylesheet" href={own('/look.css')} />
+{!held && <meta property="og:title" content={title} />}
+{!held && <meta property="og:type" content={type} />}
+{!held && <meta property="og:url" content={absolute(path)} />}
+{!held && description && <meta property="og:description" content={description} />}
+{held && <meta name="robots" content="noindex" />}
+{mermaid && kit.scripts.map((s) => <script is:inline src={own(s.path)} integrity={s.integrity} defer></script>)}

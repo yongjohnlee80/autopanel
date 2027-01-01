@@ -184,6 +184,24 @@ whole configuration is checked before it is stored, and a refused one changes no
 
 **In the code:** `core/site/config.go`; `site.set` and `site.get` in `core/site/module.go`.
 
+## A page's address is the kit's, its look a layout's
+
+**Decided:** the kit's pages choose which addresses a site has, and hand each to one of three
+layouts: `Article.astro` for a document, `List.astro` for a folder, `Home.astro` for the home page.
+For each, the kit takes the file of that name from a theme of the owner's when the build was given
+one (`site/src/theme/layouts/`), and its own otherwise. **A build is given none yet:** how a theme is
+kept and chosen comes next.
+
+- **A layout leans on names, not on paths:** `kit:input` (what is published), `kit:Base` (the
+  kit's frame), `kit:Head` (its head alone). The kit's own layouts use the same three.
+- **The kit's stylesheet belongs to its frame.** `Base.astro` links it itself. Imported, it would be on
+  every page of a route, and under the pages of a theme with a frame of its own.
+- **A theme's images and fonts are served under `/_theme/`,** copied once Astro is done, which
+  empties the output as it begins. Nothing else of a theme is copied.
+- **A held document is laid out by the kit:** its build is never given a theme.
+
+**In the code:** `site/astro.config.mjs`, `copyThemeAssets` in `app/sitekit.go`.
+
 ## What a build wrote is checked before it is served
 
 **Decided:** a build's output is untrusted, because a theme is code and the builder ran it. The
@@ -587,7 +605,7 @@ Mermaid's theme, as before. A Mermaid release that writes its styles in a new wa
 engines run again before it is pinned.
 
 **In the code:** `app/sitekit_mermaid.js` (the start, embedded), `app/sitekit.go`
-(`kitScriptFiles`), `site/src/styles/site.css`; `app/sitekit_mermaid_test.mjs` (the start against
+(`kitScriptFiles`), `site/src/styles/Base.css`; `app/sitekit_mermaid_test.mjs` (the start against
 a page of plain objects, run by CI in the kit's own Node), `TestTheStartScriptIsTheKitsOwn`.
 
 ## The site kit: Astro, in an image of its own

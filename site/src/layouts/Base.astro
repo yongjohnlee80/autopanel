@@ -2,32 +2,21 @@
 // Every page's frame: its head, the site's navigation and its footer. No
 // script and no style of the page's own: one stylesheet for the kit, one for
 // the configuration's look.
-import '../styles/site.css';
-import { config, absolute, kit, held, own, href, siteLink } from '../lib/input';
+//
+// The kit's is linked here and not imported: an imported one is on every page
+// of a route, a theme's own among them.
+import sheet from '../styles/Base.css?url';
+import Head from 'kit:Head';
+import { config, kit, href, siteLink } from 'kit:input';
 
-// mermaid: the page draws a diagram, as the core read the document. Only then
-// does it load the kit's two scripts, by their integrity; the output check
-// refuses them on any other page.
 interface Props { title: string; description?: string; path: string; type?: 'website' | 'article'; mermaid?: boolean }
-const { title, description, path, type = 'website', mermaid = false } = Astro.props;
-const full = title === config.title ? title : `${title} · ${config.title}`;
+const { mermaid = false } = Astro.props;
 ---
 <!doctype html>
 <html lang={config.language} data-mermaid={mermaid ? kit.mermaidTheme : undefined}>
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{full}</title>
-    {description && <meta name="description" content={description} />}
-    {!held && <link rel="canonical" href={absolute(path)} />}
-    {!held && <link rel="alternate" type="application/rss+xml" title={config.title} href="/feed.xml" />}
-    <link rel="stylesheet" href={own('/look.css')} />
-    {!held && <meta property="og:title" content={title} />}
-    {!held && <meta property="og:type" content={type} />}
-    {!held && <meta property="og:url" content={absolute(path)} />}
-    {!held && description && <meta property="og:description" content={description} />}
-    {held && <meta name="robots" content="noindex" />}
-    {mermaid && kit.scripts.map((s) => <script is:inline src={own(s.path)} integrity={s.integrity} defer></script>)}
+    <Head {...Astro.props} />
+    <link rel="stylesheet" href={sheet} />
   </head>
   <body class={`theme-${config.theme}`}>
     <header class="site-header">

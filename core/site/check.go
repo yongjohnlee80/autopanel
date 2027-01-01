@@ -54,6 +54,11 @@ type CheckOptions struct {
 // never serves it on the site's own host.
 const ActiveDir = "_active"
 
+// ThemeDir is where a build puts the images and fonts of a theme of the
+// owner's: each as <ThemeDir>/<name>. No document or folder can be there: a
+// slug begins with a letter or a digit.
+const ThemeDir = "_theme"
+
 // KitScript is one script the kit ships: its path on the site and its
 // Subresource Integrity value.
 type KitScript struct{ Path, Integrity string }
