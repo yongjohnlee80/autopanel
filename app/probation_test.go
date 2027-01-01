@@ -166,8 +166,12 @@ func TestTheCoresEnvironmentIsSystemdsReading(t *testing.T) {
 			_ = os.Setenv(k, v)
 		}
 	})
+	// An installed AutoPanel has its folder, by which the state is found. Where
+	// none is, as where these tests run, a home stands in for it.
+	home := "HOME=" + t.TempDir() + "\x00"
 	ask := func(out string, args ...string) (string, string, int) {
 		t.Helper()
+		out = home + out
 		fakeHostReads(t, nil, map[string]string{call: out})
 		_ = os.Setenv(coreEnvVar, file)
 		_ = os.Setenv("AUTOPANEL_POSTGRES_DSN", "the caller's")
@@ -182,18 +186,21 @@ func TestTheCoresEnvironmentIsSystemdsReading(t *testing.T) {
 	if out, _, code := ask("PATH=/usr/bin\x00", "--settings"); code != 0 || out != "engine=sqlite\nsocket=\n" || os.Getenv("AUTOPANEL_POSTGRES_DSN") != "" {
 		t.Errorf("nothing set: %d %q, and the caller's DSN is %q", code, out, os.Getenv("AUTOPANEL_POSTGRES_DSN"))
 	}
-	for name, given := range map[string]string{
-		"another folder": "AUTOPANEL_STATE_DIR=/x\x00", "systemd's own word for it": "STATE_DIRECTORY=/x\x00", "PostgreSQL's own": "PGHOST=db\x00",
-		"no store there is": "AUTOPANEL_STORE_ENGINE=mysql\x00", "no variable": "what\x00",
+	for name, c := range map[string]struct{ given, why string }{
+		"another folder":            {"AUTOPANEL_STATE_DIR=/x\x00", "sets AUTOPANEL_STATE_DIR"},
+		"systemd's own word for it": {"STATE_DIRECTORY=/x\x00", "sets STATE_DIRECTORY"},
+		"PostgreSQL's own":          {"PGHOST=db\x00", "sets PGHOST"},
+		"no store there is":         {"AUTOPANEL_STORE_ENGINE=mysql\x00", `"mysql" is no store there is`},
+		"no variable":               {"what\x00", "is not understood"},
 	} {
-		if out, said, code := ask(given, "--settings"); code == 0 || out != "" {
-			t.Errorf("%s: %d %q %q", name, code, out, said)
+		if out, said, code := ask(c.given, "--settings"); code != 1 || out != "" || !strings.Contains(said, c.why) {
+			t.Errorf("%s: %d %q %q; want it refused because it %s", name, code, out, said, c.why)
 		}
 	}
 	_ = os.Setenv(coreEnvVar, "/etc/another.env") // systemd says nothing of it
 	var stdout, stderr bytes.Buffer
-	if code := upgradeStep([]string{"--settings"}, &stdout, &stderr); code == 0 || stdout.Len() != 0 {
-		t.Errorf("a file that is not read: %d %q", code, stdout.String())
+	if code := upgradeStep([]string{"--settings"}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "what systemd reads in /etc/another.env") {
+		t.Errorf("a file that is not read: %d %q %q", code, stdout.String(), stderr.String())
 	}
 }
 
