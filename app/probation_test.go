@@ -196,3 +196,40 @@ func TestTheCoresEnvironmentIsSystemdsReading(t *testing.T) {
 		t.Errorf("a file that is not read: %d %q", code, stdout.String())
 	}
 }
+
+// TestTheInstallersCommands, by the program's own entry: what the installer
+// reads is on stdout alone, a command that fails says why and ends above 0,
+// and one that is asked wrongly touches nothing.
+func TestTheInstallersCommands(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "none.sock")
+	for k, v := range map[string]string{coreEnvVar: "", "AUTOPANEL_STATE_DIR": dir, "AUTOPANEL_SOCKET": socket, "AUTOPANEL_STORE_ENGINE": "sqlite", "AUTOPANEL_POSTGRES_DSN": ""} {
+		t.Setenv(k, v)
+	}
+	for _, c := range []struct {
+		engine string
+		args   []string
+		code   int
+		out    string // the whole of stdout
+		said   string // a part of stderr
+	}{
+		{"sqlite", []string{"--settings"}, 0, "engine=sqlite\nsocket=" + socket + "\n", ""},
+		{"none", []string{"--settings"}, 1, "", "is no store there is"},
+		{"sqlite", []string{"--alive"}, 1, "", "autopanel --alive: "}, // nothing answers
+		{"sqlite", []string{"--store-keep", filepath.Join(dir, "kept")}, 1, "", "a SQLite store is a file"},
+		{"sqlite", []string{"--store-restore", filepath.Join(dir, "kept"), "id"}, 1, "", "a SQLite store is a file"},
+		{"sqlite", []string{"--store-keep"}, 2, "", "usage:"},
+		{"sqlite", []string{"--store-restore", filepath.Join(dir, "kept")}, 2, "", "usage:"},
+		{"none", []string{"--probation"}, 1, "", "autopanel on probation stopped"},
+	} {
+		t.Setenv("AUTOPANEL_STORE_ENGINE", c.engine)
+		var out, said strings.Builder
+		code := Main(c.args, &out, &said)
+		if code != c.code || out.String() != c.out || !strings.Contains(said.String(), c.said) {
+			t.Errorf("%v on %s = %d, %q, %q; want %d, %q and %q", c.args, c.engine, code, out.String(), said.String(), c.code, c.out, c.said)
+		}
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Errorf("left behind: %v, %v; want nothing", left, err)
+	}
+}
