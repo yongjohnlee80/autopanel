@@ -832,6 +832,9 @@ host, and the core every key; neither should parse a message.
   eight in all, each ended when no byte moves for 30 seconds; three operations at once that hold an
   answer of the mail server's, each at most 2 MiB; 256 KiB of a message's text and 1 MiB of its HTML,
   from eight parts, more being cut and said so; a download 50 MiB; the process 64 MiB.
+- **The kernel keeps little of a connection to the mail server:** 128 KiB each way is asked for. What it
+  keeps is the process's memory, and left alone it grew to some megabytes a transfer where one end is
+  slower than the other: eight of them ended the process.
 - **The core runs it** once mail is set up, while the applications have a host, and stops it
   otherwise.
 

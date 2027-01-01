@@ -65,7 +65,7 @@ func TestTheBuildRunsWithEveryLimit(t *testing.T) {
 	if h.argv[len(h.argv)-1] != b.Image {
 		t.Errorf("the image is not last: %v", h.argv)
 	}
-	if !slices.Contains(h.props, "MemoryMax="+unitMemoryMax) || !slices.Contains(h.props, "MemorySwapMax=0") {
+	if !slices.Contains(h.props, "MemoryMax=768M") || !slices.Contains(h.props, "MemorySwapMax=0") {
 		t.Errorf("the unit's limits: %v", h.props)
 	}
 	// No theme: no theme mount.

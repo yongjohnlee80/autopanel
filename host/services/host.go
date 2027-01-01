@@ -15,12 +15,14 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/services"
+	"github.com/yongjohnlee80/autopanel/internal/budget"
 	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
 )
 
@@ -159,7 +161,7 @@ func (h *Host) namespace(ctx context.Context, name string, uid int) error {
 	if namespaceUp(filepath.Join(h.runtime, strconv.Itoa(uid)), h.proc, uid) {
 		return nil
 	}
-	_, err := h.Transient(ctx, name, nil, "/usr/bin/podman", "unshare", "/usr/bin/true")
+	_, err := h.Transient(ctx, name, budget.Namespace.Props(), "/usr/bin/podman", "unshare", "/usr/bin/true")
 	return err
 }
 
@@ -314,16 +316,17 @@ func (h *Host) HasImage(ctx context.Context, name, ref string) (bool, error) {
 
 // pull runs "podman pull" as a transient unit of the stack user's own systemd,
 // and waits for it. Run as the core's own child it would count against the
-// core's memory limit, and unpacking an image takes more than the core has.
+// core's memory limit; the unit has one of its own.
 func (h *Host) pull(ctx context.Context, name, ref string) error {
-	_, err := h.Transient(ctx, name, nil, "/usr/bin/podman", "pull", "--quiet", ref)
+	_, err := h.Transient(ctx, name, budget.Pull.Props(), "/usr/bin/podman", "pull", "--quiet", ref)
 	return err
 }
 
 // Transient runs argv as a transient unit of the stack user's own systemd and
 // waits for it, answering what it printed. The unit is collected when it
 // ends, its control group killed with it, so nothing it started outlives it.
-// props are the unit's properties (systemd-run -p), such as MemoryMax.
+// props are the unit's properties (systemd-run -p), such as MemoryMax. One that
+// was ended for memory is ErrMemory: the command itself had no time to say so.
 func (h *Host) Transient(ctx context.Context, name string, props []string, argv ...string) ([]byte, error) {
 	usr, uid, _, err := stackUser(name)
 	if err != nil {
@@ -332,13 +335,49 @@ func (h *Host) Transient(ctx context.Context, name string, props []string, argv 
 	home := h.home(name)
 	args := []string{"-u", usr, "--", "/usr/bin/env", "-C", home,
 		"XDG_RUNTIME_DIR=/run/user/" + strconv.Itoa(uid), "HOME=" + home,
-		"/usr/bin/systemd-run", "--user", "--quiet", "--wait", "--collect", "--pipe", "--working-directory=" + home,
+		"/usr/bin/systemd-run", "--user", "--wait", "--collect", "--pipe", "--working-directory=" + home,
 		"--setenv=HOME=" + home}
 	for _, p := range props {
 		args = append(args, "-p", p)
 	}
-	return hostcmd.Run(ctx, hostcmd.Runuser, append(append(args, "--"), argv...)...)
+	out, err := hostcmd.Run(ctx, hostcmd.Runuser, append(append(args, "--"), argv...)...)
+	return out, transientError(err, props)
 }
+
+// ErrMemory is a command that was ended because it needed more memory than it
+// may use.
+var ErrMemory = errors.New("services: it needed more memory than it may use, and was ended")
+
+// transientError is a transient unit's error in words of its command. systemd
+// says why the unit ended and tells its own story around it: the reason is
+// taken from there, and the rest is left out.
+func transientError(err error, props []string) error {
+	var f *hostcmd.Failure
+	if !errors.As(err, &f) {
+		return err
+	}
+	var said []string
+	memory := false
+	for _, l := range strings.Split(f.Said, "\n") {
+		memory = memory || l == "Finished with result: oom-kill"
+		if !slices.ContainsFunc(unitLines, func(p string) bool { return strings.HasPrefix(l, p) }) {
+			said = append(said, l)
+		}
+	}
+	if memory {
+		limit := ""
+		for _, p := range props {
+			if v, ok := strings.CutPrefix(p, "MemoryMax="); ok {
+				limit = " (" + v + ")"
+			}
+		}
+		return fmt.Errorf("%w%s", ErrMemory, limit)
+	}
+	return &hostcmd.Failure{Tool: f.Tool, Err: f.Err, Said: strings.TrimSpace(strings.Join(said, "\n"))}
+}
+
+// unitLines are how the lines begin that systemd-run writes around a command.
+var unitLines = []string{"Running as unit: ", "Finished with result: ", "Main processes terminated with: ", "Service runtime: ", "CPU time consumed: ", "Memory peak: ", "Memory swap peak: ", "IP traffic ", "IO bytes "}
 
 // Pull pulls ref as the stack's user and answers the digest it resolved.
 func (h *Host) Pull(ctx context.Context, name, ref string) (string, error) {
