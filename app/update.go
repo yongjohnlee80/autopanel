@@ -33,7 +33,7 @@ const (
 	noticeWait  = 15 * time.Second // for the two files together
 	sigMax      = 1 << 10
 
-	updateSince = 16 // the protocol these verbs arrived in
+	updateSince = 17 // the protocol these verbs arrived in
 )
 
 // noticeHosts are the hosts a release's file is read from: GitHub, and where
