@@ -960,6 +960,7 @@ func TestAMailboxsChangesAreTheAdminHosts(t *testing.T) {
 		}
 	}
 }
+
 // thisVerb is a module of the verb given.
 type thisVerb struct{ v module.Verb }
 
