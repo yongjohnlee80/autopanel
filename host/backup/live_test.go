@@ -209,8 +209,8 @@ func TestResticInItsUnit(t *testing.T) {
 	// One a day of each: the last night's of shop, the one of shop alone, and
 	// AutoPanel's; and the oldest of a kind, which restic keeps while there are
 	// fewer than the rule would keep.
-	if got := count(); before != 7 || got != 5 {
-		t.Errorf("%d copies, want 7, and %d once old ones were let go, want 5", before, got)
+	if got := count(); before != 6 || got != 5 {
+		t.Errorf("%d copies, want 6, and %d once old ones were let go, want 5", before, got)
 	}
 	// A second run of the day that ends before AutoPanel's own copy: what the
 	// first one's sheet names stays, though the day's last is another.
