@@ -4640,8 +4640,8 @@
         <translation>Não manter cópia</translation>
     </message>
     <message id="autopanel.question.mail.forwardNoKeep">
-        <source>Stop keeping a copy of %1's forwarded mail? Its mailbox then receives only what is marked as spam, and a message that cannot be sent on goes back to its sender.</source>
-        <translation>Deixar de manter uma cópia do e-mail encaminhado de %1? A caixa passa a receber apenas o que for marcado como spam, e uma mensagem que não possa ser encaminhada volta ao remetente.</translation>
+        <source>Stop keeping a copy of %1's forwarded mail? Its mailbox then receives only what is marked as spam, and mail servers' reports. Of a message that cannot be sent on it gets such a report, with who wrote it and its subject; the message itself is gone.</source>
+        <translation>Parar de manter uma cópia do e-mail encaminhado de %1? A caixa passa a receber apenas o que for marcado como spam e os avisos dos servidores de e-mail. De uma mensagem que não puder ser encaminhada ela recebe um aviso com quem a escreveu e o assunto; a mensagem em si se perde.</translation>
     </message>
     <message id="autopanel.title.widget.mail">
         <source>Mail</source>

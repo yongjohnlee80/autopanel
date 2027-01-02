@@ -65,12 +65,19 @@ type Server interface {
 	// SetForward has the account's mail sent on to f.To, addresses outside
 	// the server's own domains, keeping a copy in the mailbox when f.Keep; no
 	// address turns forwarding off, which is no error when it was off. Mail
-	// the server marks as spam is not sent on. Forwarding set by other means
+	// the server marks as spam is not sent on, and neither is a mail server's
+	// own report. When a message cannot be sent on, the mailbox gets such a
+	// report, with a copy kept and without. Forwarding set by other means
 	// (a script the account's owner wrote) is never replaced: a Refusal.
 	// More addresses than the server sends to is ErrTooManyForwards.
 	SetForward(ctx context.Context, accountID string, f Forward) error
 	// Forward answers how the account forwards.
 	Forward(ctx context.Context, accountID string) (ForwardState, error)
+	// RenewForward has forwarding that an earlier AutoPanel set do what
+	// SetForward's does now: to the same addresses, a copy kept or not as it
+	// was. It reports whether there was anything to do. What is not
+	// AutoPanel's, or is off, is left as it is.
+	RenewForward(ctx context.Context, accountID string) (bool, error)
 	// Queue sums what waits to leave the server: at most limit messages are
 	// counted (MaxQueue when limit is 0 or more than it).
 	Queue(ctx context.Context, limit int) (Queue, error)

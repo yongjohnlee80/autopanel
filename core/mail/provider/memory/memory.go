@@ -48,6 +48,9 @@ type Server struct {
 	// Redirects is how many addresses the server sends one message on to;
 	// 0 is a mail server's usual one.
 	Redirects int
+	// OldForwards are the accounts whose forwarding an earlier AutoPanel set,
+	// by ID, until it is renewed.
+	OldForwards map[string]bool
 
 	seq      int
 	domains  map[string]*provider.Domain
@@ -392,6 +395,21 @@ func (s *Server) redirects() int {
 		return 1
 	}
 	return min(s.Redirects, provider.MaxForwards)
+}
+
+// RenewForward renews forwarding a test marked as an earlier AutoPanel's.
+func (s *Server) RenewForward(_ context.Context, id string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.enter("RenewForward"); err != nil {
+		return false, err
+	}
+	a, err := s.account(id)
+	if err != nil || a.other || len(a.forward.To) == 0 || !s.OldForwards[id] {
+		return false, err
+	}
+	delete(s.OldForwards, id)
+	return true, nil
 }
 
 // Forward answers how the account forwards.
@@ -937,6 +955,13 @@ func (k keyed) SetForward(ctx context.Context, id string, f provider.Forward) er
 		return err
 	}
 	return k.s.SetForward(ctx, id, f)
+}
+
+func (k keyed) RenewForward(ctx context.Context, id string) (bool, error) {
+	if err := k.check(ctx); err != nil {
+		return false, err
+	}
+	return k.s.RenewForward(ctx, id)
 }
 
 func (k keyed) Forward(ctx context.Context, id string) (provider.ForwardState, error) {

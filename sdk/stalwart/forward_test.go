@@ -19,12 +19,16 @@ import (
 // script with one byte changed is not AutoPanel's.
 func TestTheForwardScriptIsReadBackAsItWasWritten(t *testing.T) {
 	all := []string{"a@example.org", "b.c+d@mail.example.com", "E=f@example.net", "g-h@x.example.org", "i@example.co.uk"}
-	for n := 1; n <= len(all); n++ {
+	for n := 1; n <= 2*len(all); n++ {
+		shape, n := forwardNow, n
+		if n > len(all) { // and the shape it had before
+			shape, n = forwardV1, n-len(all)
+		}
 		for _, keep := range []bool{true, false} {
 			f := provider.Forward{To: all[:n], Keep: keep}
-			script := generateForward(f)
-			got, ok := parseForward(script)
-			if !ok || !slices.Equal(got.To, f.To) || got.Keep != keep {
+			script := shape.script(f)
+			got, old, ok := parseForward(script)
+			if !ok || old != (shape == forwardV1) || !slices.Equal(got.To, f.To) || got.Keep != keep {
 				t.Fatalf("%d addresses, keep %v: read back %+v, %v\n%s", n, keep, got, ok, script)
 			}
 			if strings.Count(script, "redirect :copy") != n || strings.Contains(script, "discard;") == keep {
@@ -35,8 +39,8 @@ func TestTheForwardScriptIsReadBackAsItWasWritten(t *testing.T) {
 				// A changed byte either makes it no script of AutoPanel's, or
 				// (inside an address) another plain address: never a quote,
 				// a backslash or a space that could end the string.
-				if g, ok := parseForward(changed); ok {
-					if generateForward(g) != changed || len(g.To) != n {
+				if g, _, ok := parseForward(changed); ok {
+					if shape.script(g) != changed || len(g.To) != n {
 						t.Fatalf("a script changed at byte %d was read as AutoPanel's:\n%s", i, changed)
 					}
 					for _, to := range g.To {
@@ -51,14 +55,15 @@ func TestTheForwardScriptIsReadBackAsItWasWritten(t *testing.T) {
 	for what, script := range map[string]string{
 		"nothing":                   "",
 		"another script":            "require [\"fileinto\"];\nfileinto \"Junk\";\n",
-		"the marker alone":          forwardMarker,
-		"no address":                forwardMarker + forwardRequire + forwardIf + forwardEnd,
+		"the marker alone":          strings.SplitAfter(forwardNow.head, "\n")[0],
+		"no address":                forwardNow.head + forwardEnd,
 		"a command after the end":   generateForward(provider.Forward{To: all[:1], Keep: true}) + "redirect \"x@evil.example\";\n",
-		"a command inside":          forwardMarker + forwardRequire + forwardIf + forwardLine + all[0] + forwardLineEnd + "    redirect \"x@evil.example\";\n" + forwardEnd,
+		"a command inside":          forwardNow.head + forwardNow.line + all[0] + forwardLineEnd + "    redirect \"x@evil.example\";\n" + forwardEnd,
+		"a line of the older shape": forwardNow.head + forwardV1.line + all[0] + forwardLineEnd + forwardEnd,
 		"no last newline":           strings.TrimSuffix(generateForward(provider.Forward{To: all[:1], Keep: true}), "\n"),
-		"discard before a redirect": forwardMarker + forwardRequire + forwardIf + forwardDiscard + forwardLine + all[0] + forwardLineEnd + forwardEnd,
+		"discard before a redirect": forwardNow.head + forwardDiscard + forwardNow.line + all[0] + forwardLineEnd + forwardEnd,
 	} {
-		if f, ok := parseForward(script); ok {
+		if f, _, ok := parseForward(script); ok {
 			t.Errorf("%s was read as AutoPanel's: %+v", what, f)
 		}
 	}
@@ -323,5 +328,55 @@ func TestForwardingIsOneScriptOfAutoPanelsOwn(t *testing.T) {
 	}
 	if name, text := g.active(); name != forwardScript || text != generateForward(away) || len(g.scripts) != 1 {
 		t.Fatalf("set again: %q, %d scripts", name, len(g.scripts))
+	}
+}
+
+// TestAnOlderScriptIsWrittenAnew: forwarding that an earlier AutoPanel set is
+// read as it was, and renewed to the same addresses; what is off, new or the
+// owner's own is left.
+func TestAnOlderScriptIsWrittenAnew(t *testing.T) {
+	ctx := context.Background()
+	for _, f := range []provider.Forward{{To: []string{"a@example.org"}}, {To: []string{"a@example.org"}, Keep: true}} {
+		g := newSieveStalwart(t)
+		s := newServer(t, g)
+		g.add(forwardScript, forwardV1.script(f), true)
+		if st, err := s.Forward(ctx, "acc"); err != nil || st.Other || !slices.Equal(st.To, f.To) || st.Keep != f.Keep {
+			t.Fatalf("an older script: %+v, %v", st, err)
+		}
+		if did, err := s.RenewForward(ctx, "acc"); !did || err != nil {
+			t.Fatalf("renewed: %v, %v", did, err)
+		}
+		if name, text := g.active(); name != forwardScript || text != generateForward(f) || len(g.scripts) != 1 {
+			t.Errorf("after it: %q, %d scripts\n%s", name, len(g.scripts), text)
+		}
+		if did, err := s.RenewForward(ctx, "acc"); did || err != nil {
+			t.Errorf("a second time: %v, %v", did, err)
+		}
+	}
+	for what, put := range map[string]func(g *sieveStalwart){
+		"none": func(*sieveStalwart) {},
+		"off": func(g *sieveStalwart) {
+			g.add(forwardScript, forwardV1.script(provider.Forward{To: []string{"a@example.org"}}), false)
+		},
+		"the owner's own": func(g *sieveStalwart) { g.add("vacation", "keep;\n", true) },
+		"an older one, then theirs": func(g *sieveStalwart) {
+			g.add(forwardScript, forwardV1.script(provider.Forward{To: []string{"a@example.org"}})+"keep;\n", true)
+		},
+	} {
+		g := newSieveStalwart(t)
+		put(g)
+		_, before := g.active()
+		if did, err := newServer(t, g).RenewForward(ctx, "acc"); did || err != nil {
+			t.Errorf("%s: %v, %v", what, did, err)
+		}
+		if _, after := g.active(); after != before {
+			t.Errorf("%s: changed to\n%s", what, after)
+		}
+	}
+	g := newSieveStalwart(t)
+	g.failGet = true
+	g.add(forwardScript, forwardV1.script(provider.Forward{To: []string{"a@example.org"}}), true)
+	if did, err := newServer(t, g).RenewForward(ctx, "acc"); did || err == nil {
+		t.Errorf("a server that does not answer: %v, %v", did, err)
 	}
 }
