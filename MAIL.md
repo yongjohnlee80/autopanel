@@ -312,7 +312,10 @@ and `in use` or `pending until …`.
 - **When a message cannot be sent on, the mailbox gets a report of it,** "Failed to deliver message",
   with who wrote it, its subject and the reason; whoever wrote it is not told. An address that does not
   exist or refuses is reported at once. A server that does not answer is tried for three days, with a
-  first report after a day. Such reports are never sent on themselves.
+  first report after a day.
+- **Mail with no sender on its envelope is never sent on:** it stays in the mailbox, with a copy kept or
+  not. That is every delivery report (also of mail the person sent from this address), a read receipt, and
+  most automatic answers. Somebody who reads at the other address looks for those in this mailbox.
 - **One address by default.** The mail server sends a message on to one address unless its
   administrator raises that in the server itself; the panel refuses more than it will send to.
 - **Some forwarded mail is refused by strict recipients** (Gmail, for one): a message from a
@@ -320,8 +323,8 @@ and `in use` or `pending until …`.
   passes, because forwarding changes nothing of the message.
 - **With no copy kept, the message itself is gone when it cannot be sent on:** the report holds its first
   lines (who, to whom, the subject) and not its text. Keep a copy when that matters.
-- Before v0.2.25 there was no report at all. An upgrade sets the forwarding that is there already right,
-  within the hour.
+- Before v0.2.25 there was no report at all, and mail with no sender was sent on. An upgrade changes the
+  forwarding that is there already, within the hour.
 - A mailbox whose owner wrote a filter of their own in the mail server (a Sieve script) shows
   that instead, and the panel does not change it.
 

@@ -379,9 +379,12 @@ type Module struct {
 
 	// forwardMu keeps the pass from writing back forwarding that a person
 	// changes at that moment: it reads one account's and writes it anew.
-	forwardMu       sync.Mutex
-	forwardsRenewed atomic.Bool // an earlier AutoPanel's forwarding was looked for, in every mailbox
-	audit           Auditor     // nil: the steps of a repair are not audited
+	forwardMu sync.Mutex
+	// An earlier AutoPanel's forwarding was looked for in these mailboxes, and
+	// in every one. The pass's own, under passMu.
+	forwardsSeen    map[string]bool
+	forwardsRenewed bool
+	audit           Auditor // nil: the steps of a repair are not audited
 	queued          queueCache
 }
 

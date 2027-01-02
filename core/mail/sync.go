@@ -214,12 +214,12 @@ func (m *Module) syncFor(ctx context.Context, st State, began uint64) Sync {
 }
 
 // renewForwards has the forwarding that an earlier AutoPanel set report what
-// it could not send on: once in a run of the core, for nothing sets an old one
-// again. A mailbox that fails is tried at the next pass, with all others.
+// it could not send on: each mailbox once in a run of the core, for nothing
+// sets an old one again. One that fails is tried at the next pass.
 //
 // Decision: docs/decisions/mail.md#forwarding-is-one-sieve-script-which-autopanel-writes
 func (m *Module) renewForwards(ctx context.Context, c provider.Server, fail func(string, error)) {
-	if m.forwardsRenewed.Load() {
+	if m.forwardsRenewed {
 		return
 	}
 	accounts, err := c.Accounts(ctx)
@@ -229,7 +229,7 @@ func (m *Module) renewForwards(ctx context.Context, c provider.Server, fail func
 	}
 	all := true
 	for _, a := range accounts {
-		if a.Admin {
+		if a.Admin || m.forwardsSeen[a.ID] {
 			continue
 		}
 		if err := m.renewForward(ctx, c, a.ID); err != nil {
@@ -237,13 +237,19 @@ func (m *Module) renewForwards(ctx context.Context, c provider.Server, fail func
 			all = false
 		}
 	}
-	m.forwardsRenewed.Store(all)
+	m.forwardsRenewed = all
 }
 
 func (m *Module) renewForward(ctx context.Context, c provider.Server, id string) error {
 	m.forwardMu.Lock()
 	defer m.forwardMu.Unlock()
 	_, err := c.RenewForward(ctx, id)
+	if err == nil {
+		if m.forwardsSeen == nil {
+			m.forwardsSeen = map[string]bool{}
+		}
+		m.forwardsSeen[id] = true
+	}
 	return err
 }
 

@@ -176,9 +176,19 @@ func TestForwardedMailThatFailsAgainstStalwart(t *testing.T) {
 			break
 		}
 	}
+	time.Sleep(15 * time.Second) // for a second report, which would come as quickly as the first
 	for _, v := range tries {
 		via, writer := subjects(v.via), subjects(v.writer)
 		t.Logf("to %s, a copy kept %v: the mailbox has %q, who wrote it %q", v.to, v.keep, via, writer)
+		reports := 0
+		for _, m := range via {
+			if m == "Failed to deliver message" {
+				reports++
+			}
+		}
+		if reports > 1 || len(writer) > 0 { // a report that was sent on fails, and is reported again
+			t.Errorf("to %s, a copy kept %v: %d reports in the mailbox, %q with who wrote it", v.to, v.keep, reports, writer)
+		}
 		if !told(via, v.keep, v.subject) {
 			t.Errorf("to %s, a copy kept %v: nobody is told that it was not sent on", v.to, v.keep)
 		}

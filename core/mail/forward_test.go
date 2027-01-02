@@ -37,7 +37,7 @@ func TestThePassRenewsForwarding(t *testing.T) {
 		if op != "RenewForward" {
 			return nil
 		}
-		if n++; n%2 == 1 && n < 3 { // one mailbox, in the first pass
+		if n++; n == 1 { // one mailbox, in the first pass
 			return errors.New("the server is away")
 		}
 		return nil
@@ -47,8 +47,8 @@ func TestThePassRenewsForwarding(t *testing.T) {
 		t.Errorf("the first pass leaves %d old ones and says %q", len(s.OldForwards), out.Errors)
 	}
 	m.syncAll(ctx, *st.state)
-	if len(s.OldForwards) != 0 {
-		t.Errorf("the second leaves %d", len(s.OldForwards))
+	if len(s.OldForwards) != 0 || n != 3 {
+		t.Errorf("the second leaves %d; %d mailboxes were asked in both, want 3", len(s.OldForwards), n)
 	}
 	before := n
 	m.syncAll(ctx, *st.state)
