@@ -53,7 +53,8 @@ of 7 days, 4 weeks and 6 months stay.
 
 - **A night that was missed waits for the next.** Made up when the host comes up, it would stop every service
   by day. After 48 hours without a whole run a host check says so.
-- **The last copies of a stack that was removed stay,** for the rule counts days that have a copy.
+- **The last copies of a stack that was removed stay,** for the rule counts days that have a copy. While there
+  are fewer than the rule would keep, the oldest stays too.
 - **A copy of one stack, made by hand, is counted apart.** It would else take the place of the one that a
   generation of the same day names.
 - **Once a week** the repository's lists are checked, a twelfth of its data read back, and the newest copy of

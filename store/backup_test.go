@@ -103,6 +103,17 @@ func TestTheStoresCopyIsAStore(t *testing.T) {
 		if v, _, err := c.Setting(ctx, "x"); err != nil || v != "two" {
 			t.Errorf("%q, %v", v, err)
 		}
+		if err := LookAtCopy(ctx, cfg, dir); err != nil {
+			t.Errorf("a good copy: %v", err)
+		}
+		if b, err := os.ReadFile(copied); err != nil {
+			t.Fatal(err)
+		} else if half := t.TempDir(); os.WriteFile(filepath.Join(half, CopyFile), b[:len(b)/2], 0o600) != nil || LookAtCopy(ctx, cfg, half) == nil {
+			t.Error("half a copy is taken for one")
+		}
+		if LookAtCopy(ctx, cfg, t.TempDir()) == nil {
+			t.Error("no copy is taken for one")
+		}
 		if err := s.CopyTo(ctx, cfg, filepath.Join(dir, "none")); err == nil {
 			t.Error("a folder that is not there")
 		}

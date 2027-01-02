@@ -384,3 +384,55 @@ func TestTheRecoveryKeyIsReplaced(t *testing.T) {
 		t.Errorf("one that is not there after it: %v, %q", err, f.calls)
 	}
 }
+
+// TestTheRuleIsGivenToEachKind: nights and copies of one stack are counted by
+// themselves, and no rule lets everything go.
+func TestTheRuleIsGivenToEachKind(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(t, Place{Folder: "/mnt/b"})
+	if err := f.r.LetGo(ctx, backup.Rule{Daily: 7, Weekly: 4, Monthly: 6}); err != nil || !slices.Equal(f.calls, []string{
+		"systemd-run forget --tag kept,night --group-by host --keep-daily 7 --keep-weekly 4 --keep-monthly 6",
+		"systemd-run forget --tag kept,alone --group-by host --keep-daily 7 --keep-weekly 4 --keep-monthly 6"}) {
+		t.Errorf("%v, %q", err, f.calls)
+	}
+	f.calls = nil
+	if err := f.r.LetGo(ctx, backup.Rule{}); err == nil || len(f.calls) != 0 {
+		t.Errorf("a rule that keeps none: %v, %q", err, f.calls)
+	}
+	f.on = func(string) ([]byte, error) { return []byte(done), nil }
+	if _, err := f.r.Keep(ctx, "shop", backup.Run{ID: "r", Stack: "shop"}); err != nil || !strings.Contains(f.calls[0], "--tag kept,alone,run=r ") {
+		t.Errorf("one stack alone: %v, %q", err, f.calls)
+	}
+}
+
+// TestTheWeeklyLook reads a part, and opens the newest copy of the store.
+func TestTheWeeklyLook(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(t, Place{Folder: "/mnt/b"})
+	f.r.Self.Dir = filepath.Join(t.TempDir(), "self")
+	looked, bad := "", error(nil)
+	f.r.Self.Look = func(_ context.Context, dir string) error { looked = dir; return bad }
+	list := `[{"id":"old","hostname":".host","time":"2027-01-01T00:00:00Z"},{"id":"new","hostname":".host","time":"2027-01-02T00:00:00Z"}]`
+	f.on = func(w string) ([]byte, error) { return []byte(list), nil }
+	if err := f.r.Check(ctx, 3, 12); err != nil || f.calls[0] != "systemd-run check --read-data-subset 3/12" || !strings.HasPrefix(f.calls[2], "systemd-run restore new --target ") || looked != filepath.Join(f.r.Self.Dir, "look", f.r.Self.Dir) {
+		t.Errorf("%v, %q, looked in %s", err, f.calls, looked)
+	}
+	if !slices.Contains(f.props, "--property=BindPaths="+filepath.Join(f.r.Self.Dir, "look")) {
+		t.Errorf("what it may write: %q", f.props)
+	}
+	bad = errors.New("no")
+	if err := f.r.Check(ctx, 3, 12); !errors.Is(err, bad) {
+		t.Errorf("a copy that does not open: %v", err)
+	}
+	list = "[]"
+	if err := f.r.Check(ctx, 3, 12); err == nil {
+		t.Error("no copy at all is well")
+	}
+	f.on = func(w string) ([]byte, error) { return nil, exit(t, "1", "damaged") }
+	if err := f.r.Check(ctx, 3, 12); err == nil || len(f.calls) == 0 {
+		t.Error("a damaged repository is well")
+	}
+	if err := f.r.Prune(ctx); err == nil {
+		t.Error("a prune that failed is well")
+	}
+}

@@ -160,4 +160,54 @@ func TestResticInItsUnit(t *testing.T) {
 		t.Errorf("the next one: %+v, %v", c, err)
 	}
 	restic("check", "--read-data")
+
+	// AutoPanel's own, the rule, the room and the weekly look.
+	looked := ""
+	r.Self = Self{Dir: filepath.Join(dir, "self"), Store: func(_ context.Context, to string) error {
+		return os.WriteFile(filepath.Join(to, "store.db"), []byte("rows"), 0o600)
+	}, Look: func(_ context.Context, in string) error {
+		b, err := os.ReadFile(filepath.Join(in, "store.db"))
+		looked = string(b)
+		return err
+	}, Sheet: func(context.Context) (backup.HostSheet, error) { return backup.HostSheet{AutoPanel: "v1"}, nil }}
+	if err := r.Check(ctx, 1, 12); err == nil {
+		t.Error("a repository with no copy of AutoPanel itself is well")
+	}
+	for range 2 {
+		must(r.Snapshot(ctx))
+		if c, err := r.KeepHost(ctx, "r4", []backup.Part{{Stack: "shop", Outcome: backup.Failed, Why: "no"}}); err != nil || c.Files != 2 {
+			t.Fatalf("AutoPanel's own: %+v, %v", c, err)
+		}
+	}
+	if _, err := r.Keep(ctx, "shop", backup.Run{ID: "r5", Stack: "shop"}); err != nil {
+		t.Fatal(err)
+	}
+	count := func() int { return strings.Count(restic("snapshots", "--json"), `"short_id"`) }
+	before := count()
+	must(r.LetGo(ctx, backup.Rule{Daily: 7, Weekly: 4, Monthly: 6}))
+	// One a day of each: the last night's of shop, the one of shop alone, and
+	// AutoPanel's; and the oldest of a kind, which restic keeps while there are
+	// fewer than the rule would keep.
+	if got := count(); before != 7 || got != 5 {
+		t.Errorf("%d copies, want 7, and %d once old ones were let go, want 5", before, got)
+	}
+	must(r.Prune(ctx))
+	for part := 1; part <= 12; part++ {
+		must(r.Check(ctx, part, 12))
+	}
+	if _, err := os.Stat(r.Self.Dir); looked != "rows" || !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the store's copy has %q; its folder: %v", looked, err)
+	}
+	r.Self.Look = func(context.Context, string) error { return errors.New("it does not open") }
+	if err := r.Check(ctx, 1, 12); err == nil {
+		t.Error("a copy that does not open is well")
+	}
+	// Data that is lost is found.
+	packs, _ := filepath.Glob(filepath.Join(repo, "data", "*", "*"))
+	for _, p := range packs {
+		must(os.Truncate(p, 10))
+	}
+	if err := r.Check(ctx, 1, 1); err == nil {
+		t.Error("a repository whose data is cut is well")
+	}
 }
