@@ -845,7 +845,8 @@ vouched for, on this server itself ([above](#users-two-factor-and-api-tokens)). 
 is that of a wrong passphrase; the audit log says why. Its pages show what needs you, the routes and their
 certificates, the stacks, mail, the users and the audit log. A mailbox's daily changes are made there too: a
 new mailbox, its other addresses, forwarding, whose it is, its app passwords, and disabling it. A new app
-password and a forwarding ask for a new code from your authenticator, which then stands for 15 minutes.
+password, a forwarding and giving a mailbox to a user ask for a new code from your authenticator, which then
+stands for 15 minutes.
 Everything else is changed in the panel.
 
 A browser sign-in never opens the vault, is limited to 5 a minute from an address, and counts its

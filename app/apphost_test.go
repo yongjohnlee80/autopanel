@@ -838,8 +838,8 @@ func (f *appFixture) giveCode(t *testing.T, name, cookie string) {
 	}
 }
 
-// TestWhatOpensAPersonsMailAsksForACode: a session makes no app password and
-// sets no forwarding before a code was given in it, whoever's it is and
+// TestWhatOpensAPersonsMailAsksForACode: a session makes no app password, sets no
+// forwarding and gives no mailbox to a user before a code was given in it, whoever's it is and
 // whatever page it has. What else a mailbox has is changed without. These are
 // all the verbs that ask for one: another is added here by name.
 func TestWhatOpensAPersonsMailAsksForACode(t *testing.T) {
@@ -851,13 +851,14 @@ func TestWhatOpensAPersonsMailAsksForACode(t *testing.T) {
 			}
 		}
 	}
-	if want := map[string]string{"mail.apppassword.add": "", "mail.account.set": "forward"}; !maps.Equal(marked, want) {
+	if want := map[string]string{"mail.apppassword.add": "", "mail.account.join": "", "mail.account.set": "forward"}; !maps.Equal(marked, want) {
 		t.Fatalf("these ask for a code: %v, want %v", marked, want)
 	}
 	ran := []string{}
 	f := withMail(t, &ran)
 	asks := [][2]string{
 		{"mail.apppassword.add", mailboxChanges["mail.apppassword.add"]},
+		{"mail.account.join", mailboxChanges["mail.account.join"]},
 		{"mail.account.set", mailboxChanges["mail.account.set"]},
 		{"mail.account.set", `{"address":"ana@example.com","forward":{"to":[],"keep":true}}`},
 		{"mail.account.set", `{"address":"ana@example.com","disabled":true,"Forward":{"to":["ana@elsewhere.net"]}}`},

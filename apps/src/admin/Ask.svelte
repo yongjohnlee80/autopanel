@@ -26,19 +26,22 @@
     if (busy) return;
     busy = true;
     failed = '';
+    let sent = false; // the change itself: what fails before it is not done for sure
     try {
       if (asks) {
-        await fresh.give(code.trim());
+        const given = code.trim();
+        code = ''; // each is good once
+        await fresh.give(given);
         stands = true;
       }
+      sent = true;
       await done();
     } catch (err) {
-      code = ''; // each is good once
       if (err.name === 'app.fresh_code') {
         fresh.over();
         stands = false;
       }
-      failed = failure(speech, err);
+      failed = sent ? failure(speech, err) : speech.say(err);
       busy = false;
     }
   }
@@ -50,10 +53,12 @@
 <dialog {@attach open} oncancel={(e) => busy && e.preventDefault()} onclose={gone} aria-labelledby="ask-title" aria-busy={busy}>
   <form onsubmit={submit}>
     <h2 id="ask-title">{title}</h2>
-    {@render children()}
-    {#if asks}
-      <label>{t('code_again')}<input bind:value={code} required maxlength="12" inputmode="numeric" autocomplete="one-time-code" spellcheck="false"></label>
-    {/if}
+    <fieldset disabled={busy}>
+      {@render children()}
+      {#if asks}
+        <label>{t('code_again')}<input bind:value={code} required maxlength="12" inputmode="numeric" autocomplete="one-time-code" spellcheck="false"></label>
+      {/if}
+    </fieldset>
     {#if failed}<p class="bad" role="alert">{failed}</p>{/if}
     <p class={busy ? 'hint' : 'gone'} role="status">{busy ? t('working') : ''}</p>
     <p class="acts">

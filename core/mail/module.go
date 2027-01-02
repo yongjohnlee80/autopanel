@@ -545,7 +545,7 @@ func (m *Module) Verbs() []module.Verb {
 		}(), m.accountSet),
 		module.Handle(change("mail.account.remove", "{address}", "Deletes a mail account and its mail. Refused while the account is joined to a user: end the join first."), m.accountRemove),
 		module.Handle(func() module.Contract {
-			c := browsers(adminChange("mail.account.join", "{address, user}", "Joins a user of AutoPanel to a mail account: the mailbox is that user's, and nobody else's, in the mail page. One mailbox a user, and one user a mailbox."))
+			c := fresh(browsers(adminChange("mail.account.join", "{address, user}", "Joins a user of AutoPanel to a mail account: the mailbox is that user's, and nobody else's, in the mail page. One mailbox a user, and one user a mailbox.")))
 			c.Since, c.Result = 14, "{address, user, state}"
 			return c
 		}(), m.join),

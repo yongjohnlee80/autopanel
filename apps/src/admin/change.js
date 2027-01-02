@@ -21,7 +21,7 @@ export function changes(a, may, users = null) {
 /** Whether a call asks for a fresh code, by its verb's contract: each does, or one that
  *  carries one of some keys. The core decides; this is for the page to ask in time. */
 export const needsCode = (contract, param = {}) =>
-  Boolean(contract?.fresh) && (!contract.fresh_for || contract.fresh_for.some((k) => param[k] !== undefined && param[k] !== null));
+  Boolean(contract?.fresh) && (!contract.fresh_for?.length || contract.fresh_for.some((k) => param[k] !== undefined && param[k] !== null));
 
 /** A code of the second factor, given again in this session: for how long it stands, as
  *  far as this page knows. Less than the core's 15 minutes, by this page's own clock. */
@@ -29,6 +29,7 @@ export class FreshCode {
   #call;
   #now;
   #until = 0;
+  #turn = 0;
 
   constructor(call, now = () => Date.now()) {
     this.#call = call;
@@ -40,13 +41,15 @@ export class FreshCode {
   }
 
   async give(code) {
-    const sent = this.#now();
+    const [sent, turn] = [this.#now(), this.#turn];
     await this.#call('auth.session.fresh', { code });
-    this.#until = sent + 14 * 60_000;
+    if (turn === this.#turn) this.#until = sent + 14 * 60_000;
   }
 
-  /** The core asked for one all the same, or somebody else signed in. */
+  /** The core asked for one all the same, or the session is over: also for a code that is
+   *  still on its way. */
   over() {
+    this.#turn++;
     this.#until = 0;
   }
 }

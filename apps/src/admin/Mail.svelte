@@ -41,6 +41,7 @@
     }
     asking = false;
     const { given } = made;
+    if (given.name === 'app.fresh_code') fresh.over(); // it ran out between the two
     if (given instanceof Error) tell(t('made_not_given', { address: made.address, user: whose, why: failure(speech, given) }), true);
     else tell(t(given ? 'made_given' : 'made', { address: made.address, user: given }));
     await changed();

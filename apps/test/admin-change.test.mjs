@@ -93,7 +93,7 @@ test('no answer, or a fault, leaves open whether a change was made; a refusal do
 test('which calls ask for a fresh code is what their contracts say', () => {
   const set = { verb: 'mail.account.set', fresh: true, fresh_for: ['forward'] };
   for (const [contract, param, want] of [[undefined, {}, false], [{ verb: 'a' }, { forward: 1 }, false], [{ verb: 'a', fresh: true }, undefined, true],
-    [set, { aliases: [] }, false], [set, undefined, false], [set, { forward: null }, false], [set, { forward: { to: [] } }, true]]) {
+    [set, { aliases: [] }, false], [set, undefined, false], [set, { forward: null }, false], [set, { forward: { to: [] } }, true], [{ verb: 'a', fresh: true, fresh_for: [] }, {}, true]]) {
     assert.equal(needsCode(contract, param), want, JSON.stringify([contract, param]));
   }
 });
@@ -118,5 +118,9 @@ test('a code stands for a while from when it was sent, and no longer than the pa
   assert.equal(f.stands(), false);
   await f.give('234567');
   f.over();
+  assert.equal(f.stands(), false);
+  const late = f.give('345678'); // the session is over before its answer
+  f.over();
+  await late;
   assert.equal(f.stands(), false);
 });
