@@ -291,7 +291,8 @@ func copiedStack(cfg Config, st *store.Store, below string) func(context.Context
 	}
 }
 
-// stuckData reports whether a stack's data is that of a restore that is stuck.
+// stuckData reports whether the data of a stack is that of a restore that is
+// stuck: by its name for a run, and by its id for the stacks themselves.
 func stuckData(st *store.Store) func(context.Context, string) (bool, error) {
 	return func(ctx context.Context, name string) (bool, error) {
 		s, err := st.Services().Get(ctx, name)
@@ -301,7 +302,15 @@ func stuckData(st *store.Store) func(context.Context, string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		return st.Backups().StuckRestore(ctx, s.ID)
+		return stuckByID(st)(ctx, s.ID)
+	}
+}
+
+func stuckByID(st *store.Store) func(context.Context, string) (bool, error) {
+	return func(ctx context.Context, id string) (bool, error) {
+		all, err := st.Backups().RestoresOf(ctx, id)
+		_, stuck := backup.StuckIn(all)
+		return stuck, err
 	}
 }
 

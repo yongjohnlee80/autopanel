@@ -295,7 +295,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	gm := gate.NewModule(st.Routes(), st.Domains(), reload)
 	svcs := services.NewModule(st.Services(), serviceHost(cfg))
 	svcs.SetAudit(st)
-	svcs.SetBroken(st.Backups().StuckRestore) // one whose restore is stuck stays stopped
+	svcs.SetBroken(stuckByID(st)) // one whose restore is stuck stays stopped
 	// What an import left when the core stopped in it is settled before any
 	// stack is added or applied.
 	if err := svcs.Settle(ctx); err != nil {

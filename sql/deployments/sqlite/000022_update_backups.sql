@@ -8,6 +8,7 @@
 --   stack_id  the stack's own id: one made again under the name is another
 --   down      why it did not come up, though it has its own data again
 --   ran, was  the services that are to be up again, and those that are waited for
+--   on_stuck  1: the stack was stuck before it, and is again when it is taken back
 --   stopped   1: they were stopped for it, and a start of the core settles paths
 --   up        1: the stack was seen up on the copy
 --   paths     each of its data with how far it came, as JSON; a row is written
@@ -62,6 +63,7 @@ CREATE TABLE backup_restore (
   down     TEXT NOT NULL,
   ran      TEXT NOT NULL,
   was      TEXT NOT NULL,
+  on_stuck INTEGER NOT NULL,
   stopped  INTEGER NOT NULL,
   up       INTEGER NOT NULL,
   paths    TEXT NOT NULL,

@@ -48,11 +48,30 @@ func (s *shelf) OpenRestores(ctx context.Context) (out []Restore, err error) {
 		return nil
 	})
 }
-func (s *shelf) StuckRestore(_ context.Context, id string) (bool, error) {
-	all, _ := s.Restores(context.Background(), 0)
-	i := slices.IndexFunc(all, func(r Restore) bool { return r.StackID == id })
-	return i >= 0 && all[i].Outcome == Stuck, nil
+func (s *shelf) RestoresOf(ctx context.Context, id string) (out []Restore, err error) {
+	return out, s.do(ctx, "RestoresOf", func() error {
+		all, _ := s.Restores(ctx, 0)
+		out = slices.DeleteFunc(all, func(r Restore) bool { return r.StackID != id })
+		return nil
+	})
 }
+
+// stuck is a shelf whose blog is stuck: half its own data and half a copy's, all
+// of it down.
+func stuckShelf(t *testing.T) *shelf {
+	s := newShelf(t)
+	s.disk["live stack/db"], s.disk["kept0 stack/db"] = "mixed", "own"
+	s.up["blog/web"], s.up["blog/db"], s.parked["blog"] = false, false, true
+	s.rows["0"] = Restore{ID: "0", Stack: "blog", StackID: "id-blog", Began: 1, Ended: 2, Outcome: Stuck, Ran: []string{"web", "db"}, Was: []string{"web", "db"}, Kept: true}
+	return s
+}
+
+func (s *shelf) isStuck() bool {
+	all, _ := s.Restores(context.Background(), 0)
+	_, is := StuckIn(all)
+	return is
+}
+
 func (s *shelf) Fetch(ctx context.Context, r Restore) error {
 	return s.do(ctx, "Fetch", func() error {
 		for _, p := range r.Paths {
@@ -307,3 +326,114 @@ func TestOneThatHasItsOwnDataAgainIsNotStuck(t *testing.T) {
 type lame struct{ stacks }
 
 func (lame) Await(context.Context, string, []string) error { return errors.New("not up") }
+
+// TestASecondTryOnAStuckStack: it is stuck until one is done. One that is cut in
+// its fetch, fails, or does not come up lets it go in no case: nothing starts it
+// on what is neither its own data nor a copy's; and what comes up on the copy is
+// what was up before it all.
+func TestASecondTryOnAStuckStack(t *testing.T) {
+	ctx := context.Background()
+	down := func(s *shelf, when string) {
+		t.Helper()
+		if !s.isStuck() || s.up["blog/web"] || s.up["blog/db"] || !s.parked["blog"] || s.disk["live stack/db"] != "mixed" {
+			t.Errorf("%s: stuck %v, up %v %v, a boot starts it %v, %v", when, s.isStuck(), s.up["blog/web"], s.up["blog/db"], !s.parked["blog"], s.disk)
+		}
+	}
+	// While it fetches, and cut there.
+	s := stuckShelf(t)
+	s.killAt = 1 // at the fetch
+	_, _ = s.restorer().Run(ctx, wanted)
+	down(s, "while it fetches")
+	s.dead, s.killAt = false, -1
+	_ = s.restorer().Settle(ctx)
+	down(s, "cut in the fetch, and settled")
+	// The place is away.
+	s = stuckShelf(t)
+	s.fail["Fetch"] = errors.New("no route")
+	if got, err := s.restorer().Run(ctx, wanted); err != nil || got.Outcome != Failed {
+		t.Errorf("%+v, %v", got, err)
+	}
+	down(s, "a fetch that failed")
+	// It does not come up on the copy.
+	s = stuckShelf(t)
+	s.sick = true
+	if got, err := s.restorer().Run(ctx, wanted); err != nil || got.Outcome != Stuck || !got.OnStuck || !strings.Contains(got.Why, "stuck before, and is again") {
+		t.Errorf("%+v, %v", got, err)
+	}
+	down(s, "one that did not come up")
+	// And on which nothing comes up, though all was down before it.
+	s = stuckShelf(t)
+	r := s.restorer()
+	r.Stacks = lame{stacks{s}}
+	if got, err := r.Run(ctx, wanted); err != nil || got.Outcome != Stuck || !slices.Equal(got.Was, []string{"web", "db"}) {
+		t.Errorf("a copy on which nothing comes up: %+v, %v", got, err)
+	}
+	down(s, "a copy on which nothing comes up")
+	// One that is done ends it.
+	s = stuckShelf(t)
+	if got, err := s.restorer().Run(ctx, wanted); err != nil || got.Outcome != Done || s.isStuck() || !s.up["blog/web"] || s.parked["blog"] {
+		t.Errorf("%+v, %v, stuck %v", got, err, s.isStuck())
+	}
+
+	// Killed at any call, before or after it, and again in the settling: done, up
+	// and free; or as it was, down and stuck.
+	for _, sick := range []bool{false, true} {
+		steps := stuckShelf(t)
+		steps.sick = sick
+		_, _ = steps.restorer().Run(ctx, wanted)
+		for at := range len(steps.calls) {
+			for _, after := range []bool{false, true} {
+				for again := -1; again < 20; again++ {
+					s := stuckShelf(t)
+					s.sick, s.killAt, s.after = sick, at, after
+					_, _ = s.restorer().Run(ctx, wanted)
+					s.dead, s.n, s.killAt = false, 0, again
+					clear(s.held)
+					_ = s.restorer().Settle(ctx)
+					s.dead, s.killAt = false, -1
+					clear(s.held)
+					_ = s.restorer().Settle(ctx)
+					when := fmt.Sprintf("sick %v, killed at %d, %s (after it %v), and again at %d", sick, at, steps.calls[at], after, again)
+					if s.disk["live stack/db"] == "copy" {
+						if s.isStuck() || !s.up["blog/web"] || s.parked["blog"] {
+							t.Fatalf("%s: on the copy, stuck %v, up %v, a boot starts it %v", when, s.isStuck(), s.up["blog/web"], !s.parked["blog"])
+						}
+					} else if down(s, when); t.Failed() {
+						return
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestNothingIsStuckWhereNothingWasMoved: the stack cannot be stopped, and runs
+// on as it did.
+func TestNothingIsStuckWhereNothingWasMoved(t *testing.T) {
+	for _, call := range []string{"Park blog", "Stop blog"} {
+		s := newShelf(t)
+		s.fail[call] = errors.New("no")
+		got, err := s.restorer().Run(context.Background(), wanted)
+		if err != nil || got.Outcome != Back || s.isStuck() || s.on() != "own" || s.parked["blog"] {
+			t.Errorf("%s fails: %+v, %v, on %s", call, got, err, s.on())
+		}
+		s.asBefore(t, call+" fails")
+	}
+}
+
+func TestStuckIsEndedByDoneOrSomebodysWord(t *testing.T) {
+	cut := Restore{Stopped: true}
+	for _, c := range []struct {
+		rows []Restore // the newest first
+		want bool
+	}{
+		{nil, false}, {[]Restore{{Ended: 1, Outcome: Stuck}}, true}, {[]Restore{cut}, true}, {[]Restore{{}}, false},
+		{[]Restore{{Ended: 2, Outcome: Failed}, {Ended: 1, Outcome: Stuck}}, true}, {[]Restore{{Ended: 2, Outcome: Back}, {Ended: 1, Outcome: Stuck}}, true},
+		{[]Restore{{}, {Ended: 1, Outcome: Stuck}}, true}, {[]Restore{{Ended: 2, Outcome: Done}, {Ended: 1, Outcome: Stuck}}, false}, {[]Restore{{Ended: 2, Outcome: Left}, {Ended: 1, Outcome: Stuck}}, false},
+		{[]Restore{{Ended: 2, Outcome: Failed}, {Ended: 1, Outcome: Done}}, false},
+	} {
+		if _, got := StuckIn(c.rows); got != c.want {
+			t.Errorf("%+v: %v", c.rows, got)
+		}
+	}
+}

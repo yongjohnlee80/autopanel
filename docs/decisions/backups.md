@@ -99,8 +99,8 @@ that is applied now stays.
 
 - **A stack whose restore is stuck stays stopped:** no boot starts it, nobody's start, deploy or apply does, and
   no run copies it, for a database would write on half of its own data and half of the copy's. A host check says
-  so. It ends with a restore that ends well, or with `backup.restore.leave`, by which somebody says that the data is
-  right as it is. Already while the paths are moved, a boot would not start it: a host may lose its power then.
+  so. It is a state of the stack, and ends with a restore that is done, or with `backup.restore.leave`, by which somebody says that the data is
+  right as it is. One that fails, or is taken back, leaves the stack stuck as it was. Already while the paths are moved, a boot would not start it: a host may lose its power then.
 
 - **A stack that does not come up on the copy gets its own data back.** Waited for is what had not ended by itself
   before: a service that was broken is what a restore may be for.

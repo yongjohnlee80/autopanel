@@ -127,7 +127,7 @@ func TestABackupStopsARealStack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svcs.SetBroken(st.Backups().StuckRestore)
+	svcs.SetBroken(stuckByID(st))
 	stuck := backup.Restore{ID: "s1", Stack: "blog", StackID: svc.ID, Began: 5, Ended: 6, Outcome: backup.Stuck}
 	if err := errors.Join(st.Backups().PutRestore(ctx, stuck), svcs.Halts().Park(ctx, "blog"), svcs.Halts().Stop(ctx, "blog", []string{"web"})); err != nil {
 		t.Fatal(err)
@@ -157,6 +157,28 @@ func TestABackupStopsARealStack(t *testing.T) {
 	}
 	if strings.Contains(unit(), "[Install]") {
 		t.Error("a boot starts it")
+	}
+	// Nor after a person's stop of it, which writes the units anew, or a second
+	// try that failed.
+	do("services.stop", map[string]any{"name": "blog"}, nil)
+	if err := svcs.Halts().Unpark(ctx, "blog"); err != nil { // nobody does, and it must not hang on that
+		t.Fatal(err)
+	}
+	if err := st.Services().SetStopped(ctx, "blog", nil); err != nil {
+		t.Fatal(err)
+	}
+	do("services.stop", map[string]any{"name": "blog", "service": "web"}, nil)
+	if strings.Contains(unit(), "[Install]") {
+		t.Error("a boot starts it once a person stopped a service")
+	}
+	if err := st.Backups().PutRestore(ctx, backup.Restore{ID: "s2", Stack: "blog", StackID: svc.ID, Began: 7, Ended: 8, Outcome: backup.Failed}); err != nil {
+		t.Fatal(err)
+	}
+	if is, err := stuckData(st)(ctx, "blog"); err != nil || !is {
+		t.Errorf("a second try that failed lets it go: %v, %v", is, err)
+	}
+	if err := st.Services().SetStopped(ctx, "blog", nil); err != nil {
+		t.Fatal(err)
 	}
 	stuck.Outcome = backup.Left
 	if err := errors.Join(st.Backups().PutRestore(ctx, stuck), svcs.Halts().Unpark(ctx, "blog")); err != nil {

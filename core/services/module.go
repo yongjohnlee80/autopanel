@@ -858,12 +858,21 @@ func (m *Module) stop(ctx context.Context, r Ref) (View, error) {
 
 // remember records which services are stopped, and writes each unit with or
 // without its [Install] section to match: the store first, so that a failure
-// leaves a record an apply acts on.
+// leaves a record an apply acts on. Of a stack whose data is broken none has one:
+// a boot would start the others.
 func (m *Module) remember(ctx context.Context, svc Service) error {
 	if err := m.store.SetStopped(ctx, svc.Name, svc.Stopped); err != nil {
 		return err
 	}
-	if err := m.host.Install(ctx, Unit{Name: svc.Name, Files: unitFiles(svc.Applied.Units, svc.Stopped)}); err != nil {
+	off := svc.Stopped
+	if m.broken != nil {
+		if broken, err := m.broken(ctx, svc.ID); err != nil {
+			return err
+		} else if broken {
+			off = containers(svc.Applied.Units)
+		}
+	}
+	if err := m.host.Install(ctx, Unit{Name: svc.Name, Files: unitFiles(svc.Applied.Units, off)}); err != nil {
 		return fmt.Errorf("services: writing the units of %s: %w", svc.Name, err)
 	}
 	return nil

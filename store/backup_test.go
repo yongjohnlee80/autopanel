@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/yongjohnlee80/autopanel/core/backup"
@@ -155,25 +156,22 @@ func TestARestoreIsKeptStepByStep(t *testing.T) {
 			if got, err := b.Restores(ctx, 5); err != nil || !reflect.DeepEqual(got, []backup.Restore{r}) {
 				t.Errorf("%+v, %v", got, err)
 			}
-			// The last one of that stack says, and no other stack's of the name.
-			stuck := func(id string, want bool) {
-				t.Helper()
-				if got, err := b.StuckRestore(ctx, id); err != nil || got != want {
-					t.Errorf("%s is stuck: %v, %v; want %v", id, got, err, want)
-				}
-			}
-			stuck("one", false)
-			for _, next := range []backup.Restore{{ID: "y", Stack: "shop", StackID: "one", Began: 6, Ended: 7, Outcome: backup.Stuck}, {ID: "z", Stack: "shop", StackID: "two", Began: 8, Ended: 9, Outcome: backup.Done}} {
+			// Those of a stack are told by its id, and not by its name.
+			for _, next := range []backup.Restore{{ID: "y", Stack: "shop", StackID: "one", Began: 6, Ended: 7, Outcome: backup.Stuck, OnStuck: true}, {ID: "z", Stack: "shop", StackID: "two", Began: 8, Ended: 9, Outcome: backup.Done}} {
 				if err := b.PutRestore(ctx, next); err != nil {
 					t.Fatal(err)
 				}
-				stuck("one", true)
 			}
-			stuck("two", false)
-			if err := b.PutRestore(ctx, backup.Restore{ID: "zz", Stack: "shop", StackID: "one", Began: 9, Ended: 10, Outcome: backup.Done}); err != nil {
-				t.Fatal(err)
+			for id, want := range map[string]string{"one": "y x", "two": "z", "none": ""} {
+				all, err := b.RestoresOf(ctx, id)
+				var got []string
+				for _, r := range all {
+					got = append(got, r.ID)
+				}
+				if err != nil || strings.Join(got, " ") != want || want == "y x" && !all[0].OnStuck {
+					t.Errorf("%s: %q, %v; want %q", id, got, err, want)
+				}
 			}
-			stuck("one", false)
 		})
 	}
 }

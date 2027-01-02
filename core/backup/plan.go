@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -210,18 +211,25 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 		return nil, err
 	}
 	var stuck []string
-	later := map[string]bool{}
-	for _, b := range restores { // the newest first: a later one that ended well says that it is mended
-		if !later[b.Stack] {
-			if b.Outcome == Stuck || b.Ended == 0 && (goes == nil || goes.ID != b.ID) {
-				stuck = append(stuck, b.Stack)
-			} else if b.Down != "" {
-				if err := look(b.Stack, b.Was); err != nil {
-					return nil, err
-				}
+	byStack := map[string][]Restore{} // the newest first
+	for _, b := range restores {
+		if goes == nil || goes.ID != b.ID {
+			byStack[b.Stack] = append(byStack[b.Stack], b)
+		}
+	}
+	for _, stack := range slices.Sorted(maps.Keys(byStack)) {
+		id, _, err := r.Stacks.Identity(ctx, stack)
+		if err != nil {
+			return nil, err
+		}
+		of := slices.DeleteFunc(byStack[stack], func(b Restore) bool { return id == "" || b.StackID != id })
+		if _, is := StuckIn(of); is {
+			stuck = append(stuck, stack)
+		} else if len(of) > 0 && of[0].Down != "" {
+			if err := look(stack, of[0].Was); err != nil {
+				return nil, err
 			}
 		}
-		later[b.Stack] = true
 	}
 	for _, p := range open {
 		if len(p.Ran) == 0 || p.Started || now != nil && p.Run == now.ID || slices.Contains(stuck, p.Stack) {

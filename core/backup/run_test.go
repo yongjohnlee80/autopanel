@@ -164,6 +164,9 @@ func (w *world) Start(ctx context.Context, name string, us []string) error {
 	})
 }
 func (w *world) Identity(ctx context.Context, name string) (id, definition string, err error) {
+	if _, is := w.applied[name]; !is {
+		return "", "", w.do(ctx, "Identity "+name, nil)
+	}
 	return "id-" + name, w.defined[name], w.do(ctx, "Identity "+name, nil)
 }
 func (w *world) Park(ctx context.Context, name string) error {

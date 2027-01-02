@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -178,5 +179,54 @@ func TestWhatIsUpIsToldByService(t *testing.T) {
 	}
 	if _, err := f.m.Halts().Seen(ctx, "gone", []string{"db"}); err == nil {
 		t.Error("a stack that is not there is seen")
+	}
+}
+
+// TestAStackWithBrokenDataIsNotStartedByAnybody: no start, restart or apply, and
+// no boot, also after somebody stopped one service of it, which writes the units
+// anew. A stop is taken. Once it is settled, a boot starts what nobody stopped.
+func TestAStackWithBrokenDataIsNotStartedByAnybody(t *testing.T) {
+	ctx := context.Background()
+	f := setup(t)
+	f.add("shop")
+	boots := func() (out []string) {
+		for p, body := range f.h.units["shop"] {
+			if strings.HasSuffix(p, ".container") && strings.Contains(body, "[Install]") {
+				out = append(out, p[strings.LastIndexByte(p, '/')+1:])
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	if got := boots(); len(got) != 2 {
+		t.Fatalf("a boot starts %q", got)
+	}
+	svc, _ := f.s.Get(ctx, "shop")
+	broken := true
+	f.m.SetBroken(func(_ context.Context, id string) (bool, error) { return broken && id == svc.ID, nil })
+	if err := f.m.Halts().Park(ctx, "shop"); err != nil || len(boots()) != 0 {
+		t.Errorf("parked: %v, a boot starts %q", err, boots())
+	}
+	f.h.calls("")
+	_, started := f.m.start(ctx, Ref{Name: "shop"})
+	_, restarted := f.m.restart(ctx, Ref{Name: "shop"})
+	_, applied := f.apply("shop")
+	_, deployed := f.m.deploy(ctx, DeployAsk{Ref: Ref{Name: "shop"}})
+	for what, err := range map[string]error{"a start": started, "a restart": restarted, "an apply": applied, "a deploy": deployed} {
+		if !errors.Is(err, ErrBrokenData) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if _, err := f.m.stop(ctx, Ref{Name: "shop", Service: "web"}); err != nil || len(boots()) != 0 {
+		t.Errorf("one service stopped: %v, a boot starts %q", err, boots())
+	}
+	broken = false
+	if err := f.m.Halts().Unpark(ctx, "shop"); err != nil || !reflect.DeepEqual(boots(), []string{"shop-db.container"}) {
+		t.Errorf("settled: %v, a boot starts %q", err, boots())
+	}
+	away := errors.New("the store is away")
+	f.m.SetBroken(func(context.Context, string) (bool, error) { return false, away })
+	if _, err := f.m.start(ctx, Ref{Name: "shop"}); !errors.Is(err, away) {
+		t.Errorf("while it is not known: %v", err)
 	}
 }

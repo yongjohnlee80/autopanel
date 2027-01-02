@@ -125,8 +125,12 @@ func (h Halts) Stop(ctx context.Context, name string, names []string) error {
 
 // Identity is the stack's own id, which no other stack ever has, and a hash of
 // the definition that is applied with it: its files, its units, and its data.
+// Both are "" for a stack that is not there.
 func (h Halts) Identity(ctx context.Context, name string) (id, definition string, err error) {
 	s, err := h.m.store.Get(ctx, name)
+	if errors.Is(err, ErrNotFound) {
+		return "", "", nil
+	}
 	if err != nil {
 		return "", "", err
 	}
@@ -158,14 +162,19 @@ func (h Halts) write(ctx context.Context, name string, parked bool) error {
 	}
 	stopped := s.Stopped
 	if parked {
-		stopped = nil
-		for _, u := range s.Applied.Units {
-			if u.Kind == KindContainer {
-				stopped = append(stopped, u.Service)
-			}
-		}
+		stopped = containers(s.Applied.Units)
 	}
 	return h.m.host.Install(ctx, Unit{Name: name, Files: unitFiles(s.Applied.Units, stopped)})
+}
+
+// containers are the services of units.
+func containers(units []UnitFile) (out []string) {
+	for _, u := range units {
+		if u.Kind == KindContainer {
+			out = append(out, u.Service)
+		}
+	}
+	return out
 }
 
 // Seen is each service's state: "active" when it is up and nothing of it is

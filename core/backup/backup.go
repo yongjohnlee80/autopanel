@@ -112,7 +112,8 @@ type Stacks interface {
 	// person's stop is: a boot brings them up.
 	Stop(ctx context.Context, name string, services []string) error
 	// Identity is the stack's id, which no other ever has, of the same name or
-	// another, and a hash of the definition applied now.
+	// another, and a hash of the definition applied now; "" for a stack that is
+	// not there.
 	Identity(ctx context.Context, name string) (id, definition string, err error)
 	// Park keeps a boot of the host from starting the stack, until Unpark.
 	Park(ctx context.Context, name string) error

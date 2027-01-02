@@ -162,17 +162,30 @@ func TestWhatTheChecksSay(t *testing.T) {
 		"unreadable":                {func(_ *world, s *settled, _ *Module) { s.care.Why = "secret words" }, []Finding{{"backup-unread", true, "2027-01-12 08:00 UTC"}}},
 		"not read for long":         {func(_ *world, s *settled, _ *Module) { s.care.Well = t0 - 16*day }, []Finding{{"backup-unread", true, "2026-12-30 08:00 UTC"}}},
 		"a restore is stuck": {func(w *world, s *settled, _ *Module) {
-			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", Began: 1, Ended: 2, Outcome: Stuck}}}
+			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", StackID: "id-blog", Began: 1, Ended: 2, Outcome: Stuck}}}
 		}, []Finding{{"backup-restore", true, "blog"}}},
 		"one that is down on its own data": {func(w *world, s *settled, _ *Module) {
-			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", Began: 1, Ended: 2, Outcome: Back, Down: "not up", Was: []string{"web", "db"}}}}
+			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", StackID: "id-blog", Began: 1, Ended: 2, Outcome: Back, Down: "not up", Was: []string{"web", "db"}}}}
 			w.up["blog/db"] = false
 		}, []Finding{{"backup-down", true, "blog (db)"}}},
 		"a later one ended well": {func(w *world, s *settled, _ *Module) {
-			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", Began: 1, Ended: 2, Outcome: Stuck}, "2": {ID: "2", Stack: "blog", Began: 3, Ended: 4, Outcome: Done}}}
+			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", StackID: "id-blog", Began: 1, Ended: 2, Outcome: Stuck}, "2": {ID: "2", Stack: "blog", StackID: "id-blog", Began: 3, Ended: 4, Outcome: Done}}}
+		}, nil},
+		"a later one failed": {func(w *world, s *settled, _ *Module) {
+			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", StackID: "id-blog", Began: 1, Ended: 2, Outcome: Stuck}, "2": {ID: "2", Stack: "blog", StackID: "id-blog", Began: 3, Ended: 4, Outcome: Failed}}}
+		}, []Finding{{"backup-restore", true, "blog"}}},
+		"another try goes on": {func(w *world, s *settled, m *Module) {
+			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", StackID: "id-blog", Began: 1, Ended: 2, Outcome: Stuck}, "2": {ID: "2", Stack: "blog", StackID: "id-blog", Began: 3}}}
+			m.tellRestore(&Restore{ID: "2"})
+		}, []Finding{{"backup-restore", true, "blog"}}},
+		"a stuck stack that was removed": {func(w *world, s *settled, _ *Module) {
+			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "gone", StackID: "id-gone", Began: 1, Ended: 2, Outcome: Stuck}}}
+		}, nil},
+		"and made again under its name": {func(w *world, s *settled, _ *Module) {
+			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", StackID: "the one before", Began: 1, Ended: 2, Outcome: Stuck}}}
 		}, nil},
 		"one that goes on": {func(w *world, s *settled, m *Module) {
-			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", Began: 1}}}
+			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", StackID: "id-blog", Began: 1}}}
 			m.tellRestore(&Restore{ID: "1"})
 		}, nil},
 		"a volume is gone": {func(w *world, _ *settled, _ *Module) {

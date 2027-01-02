@@ -52,11 +52,14 @@ type Restore struct {
 	// Ran are the services that are to be up again; written before the stop.
 	Ran []string `json:"ran,omitempty"`
 	// Was are those of them that are waited for: all but what had ended by itself.
-	Was     []string `json:"was,omitempty"`
-	Stopped bool     `json:"stopped"` // they were stopped for it: from here on a start settles the paths
-	Up      bool     `json:"up"`      // the stack was seen up on the copy
-	Paths   []Path   `json:"paths"`
-	Kept    bool     `json:"kept"` // what it replaced is still there
+	Was []string `json:"was,omitempty"`
+	// OnStuck is one that began on a stack that was stuck: taken back, it is
+	// stuck again, and what it went back to is not the stack's own.
+	OnStuck bool   `json:"on_stuck,omitempty"`
+	Stopped bool   `json:"stopped"` // they were stopped for it: from here on a start settles the paths
+	Up      bool   `json:"up"`      // the stack was seen up on the copy
+	Paths   []Path `json:"paths"`
+	Kept    bool   `json:"kept"` // what it replaced is still there
 }
 
 // Where says which of a path's three places hold something.
@@ -90,9 +93,25 @@ type RestoreStore interface {
 	Restores(ctx context.Context, n int) ([]Restore, error)
 	// OpenRestores are those without an end.
 	OpenRestores(ctx context.Context) ([]Restore, error)
-	// StuckRestore reports whether the last restore of the stack of that id is
-	// stuck.
-	StuckRestore(ctx context.Context, stackID string) (bool, error)
+	// RestoresOf are all of the stack of that id, the newest first.
+	RestoresOf(ctx context.Context, stackID string) ([]Restore, error)
+}
+
+// StuckIn reports whether a stack is stuck, by its restores, the newest first,
+// and which of them says so: one that is stuck, or one that was cut after the
+// stop and is not settled. It is a state of the stack, and only a restore that
+// was done, or somebody's word, ends it: not one that failed, was taken back, or
+// only fetches yet.
+func StuckIn(restores []Restore) (Restore, bool) {
+	for _, r := range restores {
+		switch {
+		case r.Outcome == Stuck, r.Ended == 0 && r.Stopped:
+			return r, true
+		case r.Outcome == Done, r.Outcome == Left:
+			return Restore{}, false
+		}
+	}
+	return Restore{}, false
 }
 
 // Rows are both stores, as one.
@@ -152,6 +171,15 @@ func (p *Restorer) swap(ctx context.Context, r *Restore) error {
 		return err
 	}
 	r.Was = slices.DeleteFunc(slices.Clone(ran), func(s string) bool { return seen[s] == "inactive" })
+	all, err := p.Store.RestoresOf(ctx, r.StackID)
+	if err != nil {
+		return err
+	}
+	if before, stuck := StuckIn(all); stuck { // all of it is down, and says nothing of what should be up
+		if r.OnStuck, r.Was = true, both(before.Was, ran); len(r.Was) == 0 {
+			r.Was = ran
+		}
+	}
 	r.Ran, r.Stopped = ran, true
 	if err := p.Store.PutRestore(ctx, *r); err != nil {
 		r.Stopped = false // nothing was
@@ -250,8 +278,10 @@ func (p *Restorer) back(ctx context.Context, r *Restore, why error) error {
 		r.Outcome = Stuck
 		return errors.Join(why, fmt.Errorf("its own data could not be put back: %w", err))
 	}
-	// It may have been started since; and what does not come up is not stuck.
-	if err := errors.Join(p.Stacks.Park(ctx, r.Stack), p.Stacks.Stop(ctx, r.Stack, r.Ran)); err != nil {
+	// It may have been started since. With nothing moved yet there is nothing
+	// that a service must be kept from.
+	begun := slices.ContainsFunc(r.Paths, func(p Path) bool { return p.State != NotBegun })
+	if err := errors.Join(p.Stacks.Park(ctx, r.Stack), p.Stacks.Stop(ctx, r.Stack, r.Ran)); err != nil && (begun || r.OnStuck) {
 		return stuck(err)
 	}
 	for i := len(r.Paths) - 1; i >= 0; i-- {
@@ -259,7 +289,12 @@ func (p *Restorer) back(ctx context.Context, r *Restore, why error) error {
 			return stuck(fmt.Errorf("%s: %w", r.Paths[i].Path, err))
 		}
 	}
-	r.Kept, r.Outcome = false, Back
+	r.Kept = false
+	if r.OnStuck {
+		r.Outcome = Stuck
+		return errors.Join(why, errors.New("it was stuck before, and is again: what is there is neither its own data nor a copy's, whole"))
+	}
+	r.Outcome = Back
 	up, cancel := context.WithTimeout(ctx, startWait)
 	defer cancel()
 	if err := p.up(up, r); err != nil { // its data is whole: it may be started

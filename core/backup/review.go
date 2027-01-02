@@ -226,8 +226,12 @@ func (m *Module) removeKept(ctx context.Context, p KeptAsk) (struct{}, error) {
 		return struct{}{}, err
 	}
 	i := slices.IndexFunc(all, func(r Restore) bool { return r.ID == p.Restore && r.Stack == p.Stack })
-	// Of one that is stuck what is kept may be the only whole data there is.
-	if i < 0 || !all[i].Kept || all[i].Outcome != Done && all[i].Outcome != Left {
+	if i < 0 || !all[i].Kept || all[i].Ended == 0 {
+		return struct{}{}, ErrNothingKept
+	}
+	// Of a stack that is stuck it may be the only whole data there is.
+	same := slices.DeleteFunc(slices.Clone(all), func(r Restore) bool { return r.StackID != all[i].StackID })
+	if _, stuck := StuckIn(same); stuck {
 		return struct{}{}, ErrNothingKept
 	}
 	if err := t.Copies.Forget(ctx, all[i]); err != nil {
@@ -253,18 +257,29 @@ func (m *Module) leave(ctx context.Context, p KeptAsk) (struct{}, error) {
 	if err != nil {
 		return struct{}{}, err
 	}
-	i := slices.IndexFunc(all, func(r Restore) bool { return r.Stack == p.Stack })
-	if i < 0 || all[i].ID != p.Restore || all[i].Outcome != Stuck {
+	i := slices.IndexFunc(all, func(r Restore) bool { return r.ID == p.Restore && r.Stack == p.Stack })
+	if i < 0 || all[i].Outcome != Stuck {
 		return struct{}{}, ErrNotStuck
 	}
-	hold, err := t.Restorer.Stacks.Hold(ctx, p.Stack)
+	r := all[i]
+	same := slices.DeleteFunc(slices.Clone(all), func(o Restore) bool { return o.StackID != r.StackID })
+	if last, stuck := StuckIn(same); !stuck || last.ID != r.ID {
+		return struct{}{}, ErrNotStuck
+	}
+	id, _, err := t.Restorer.Stacks.Identity(ctx, p.Stack)
 	if err != nil {
 		return struct{}{}, err
 	}
-	defer hold()
-	if err := t.Restorer.Stacks.Unpark(ctx, p.Stack); err != nil {
-		return struct{}{}, err
+	if id == r.StackID { // else it was removed, and there is nothing to let go
+		hold, err := t.Restorer.Stacks.Hold(ctx, p.Stack)
+		if err != nil {
+			return struct{}{}, err
+		}
+		defer hold()
+		if err := t.Restorer.Stacks.Unpark(ctx, p.Stack); err != nil {
+			return struct{}{}, err
+		}
 	}
-	all[i].Outcome = Left
-	return struct{}{}, t.Restorer.Store.PutRestore(ctx, all[i])
+	r.Outcome = Left
+	return struct{}{}, t.Restorer.Store.PutRestore(ctx, r)
 }
