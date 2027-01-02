@@ -19,7 +19,7 @@ type backups struct{ s *Store }
 const keptRuns = 400 * 24 * 3600
 
 func (b backups) AddRun(ctx context.Context, r backup.Run) error {
-	_, err := b.s.conn.ExecContext(ctx, b.s.q("INSERT INTO backup_run(id, began, ended, outcome, why) VALUES (?, ?, ?, ?, ?)"), r.ID, r.Began, r.Ended, r.Outcome, r.Why)
+	_, err := b.s.conn.ExecContext(ctx, b.s.q("INSERT INTO backup_run(id, stack, began, ended, outcome, why) VALUES (?, ?, ?, ?, ?, ?)"), r.ID, r.Stack, r.Began, r.Ended, r.Outcome, r.Why)
 	return err
 }
 
@@ -68,12 +68,12 @@ func (b backups) Last(ctx context.Context, n int) ([]backup.Told, error) {
 }
 
 const (
-	runColumns  = "SELECT id, began, ended, outcome, why FROM backup_run"
+	runColumns  = "SELECT id, stack, began, ended, outcome, why FROM backup_run"
 	partColumns = "SELECT run, stack, ran, started, outcome, why, snapshot, at, bytes, files, down FROM backup_part"
 )
 
 func scanRun(rows dao.Rows) (r backup.Run, err error) {
-	err = rows.Scan(&r.ID, &r.Began, &r.Ended, &r.Outcome, &r.Why)
+	err = rows.Scan(&r.ID, &r.Stack, &r.Began, &r.Ended, &r.Outcome, &r.Why)
 	return r, err
 }
 

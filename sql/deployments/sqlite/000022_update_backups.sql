@@ -1,7 +1,8 @@
 -- 000022: the backups' runs, and each stack's part in them.
 --
 -- backup_run: one night's, or one that somebody asked for. ended 0 and outcome
---   '' while it goes on, or when the core stopped in it.
+--   '' while it goes on, or when the core stopped in it. stack is the one it
+--   was asked for, '' for all.
 --
 -- backup_part: one stack's in a run; '.host' is AutoPanel itself.
 --   ran       the services that were stopped for the copy, with a space between,
@@ -11,6 +12,7 @@
 --   down      for how many seconds the stack was stopped
 CREATE TABLE backup_run (
   id      TEXT PRIMARY KEY,
+  stack   TEXT NOT NULL,
   began   INTEGER NOT NULL,
   ended   INTEGER NOT NULL,
   outcome TEXT NOT NULL,

@@ -662,7 +662,7 @@ func checkBackups(t *testing.T, ctx context.Context, db dao.DataConn) {
 	part := func(run string) string {
 		return "INSERT INTO backup_part(run, stack, ran, started, outcome, why, snapshot, at, bytes, files, down) VALUES ('" + run + "', 'shop', 'db web', 0, '', '', '', 0, 0, 0, 0)"
 	}
-	must("INSERT INTO backup_run(id, began, ended, outcome, why) VALUES ('r1', 1, 0, '', '')")
+	must("INSERT INTO backup_run(id, stack, began, ended, outcome, why) VALUES ('r1', '', 1, 0, '', '')")
 	must(part("r1"))
 	for what, q := range map[string]string{"a stack twice in a run": part("r1"), "a part of no run": part("r2")} {
 		if exec(q) == nil {

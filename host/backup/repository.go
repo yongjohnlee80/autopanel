@@ -72,10 +72,13 @@ func (r *Restic) Make(ctx context.Context) (made bool, err error) {
 	return err == nil, err
 }
 
+// End ends a unit that is left.
+func (r *Repository) End(ctx context.Context) error { return r.stop(ctx) }
+
 // Ready ends a unit that is left, clears the lock of a restic of this host that
 // is gone, and removes the live copies.
 func (r *Repository) Ready(ctx context.Context) error {
-	if err := r.stop(ctx); err != nil {
+	if err := r.End(ctx); err != nil {
 		return err
 	}
 	if _, err := r.do(ctx, job{args: []string{"unlock"}, most: quick}); err != nil {

@@ -37,6 +37,9 @@ var (
 // codes are restic's exit codes that say more than that it failed.
 var codes = map[int]error{3: errUnread, 10: ErrNoRepository, 11: ErrLocked, 12: ErrKey}
 
+// in is where the unit finds its secrets.
+const in = "/run/credentials/" + Unit + "/"
+
 // Restic runs restic, each time in a unit whose root is empty but for restic,
 // the repository or the way to it, and what the one command may see.
 type Restic struct {
@@ -57,6 +60,8 @@ type Restic struct {
 type job struct {
 	args []string
 	see  []string // bound to be read, at their own paths
+	// with are more secrets, by the file's name that in gives the path of.
+	with map[string][]byte
 	most time.Duration
 }
 
@@ -75,6 +80,7 @@ func (r *Restic) do(ctx context.Context, j job) ([]byte, error) {
 		return nil, err
 	}
 	secrets := map[string][]byte{"key": key}
+	maps.Copy(secrets, j.with)
 	if r.Place.Folder == "" {
 		if secrets["remote"], err = remote.file(); err != nil {
 			return nil, err
@@ -127,7 +133,6 @@ func (r *Restic) unit(j job, secrets map[string][]byte) ([]string, error) {
 	if program == "" {
 		program = Program
 	}
-	in := "/run/credentials/" + Unit + "/"
 	args := []string{"--wait", "--pipe", "--collect", "--service-type=exec", "--unit=" + Unit,
 		"--description=AutoPanel: backups", "--setenv=LC_ALL=C",
 		"--setenv=RESTIC_REPOSITORY=" + r.Place.String(), "--setenv=RESTIC_PASSWORD_FILE=" + in + "key",

@@ -49,7 +49,7 @@ func TestRunsAreKept(t *testing.T) {
 			open(nil, []backup.Part{web}) // its services are down
 
 			// A later one: the old one stays while it tells of them, and then goes.
-			two := backup.Run{ID: "r2", Began: keptRuns + 1000}
+			two := backup.Run{ID: "r2", Stack: "shop", Began: keptRuns + 1000}
 			must(b.AddRun(ctx, two))
 			two.Ended, two.Outcome = two.Began+1, backup.Whole
 			must(b.EndRun(ctx, two))

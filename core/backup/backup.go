@@ -4,7 +4,10 @@
 // Decision: docs/decisions/backups.md
 package backup
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // The ends of a run and of its parts. "" is one that has not ended.
 const (
@@ -21,7 +24,10 @@ const Host = ".host"
 
 // Run is one night's work, or what somebody asked for.
 type Run struct {
-	ID      string `json:"id"`
+	ID string `json:"id"`
+	// Stack is the one stack it was asked for, "" for everything. A run of one
+	// makes no generation.
+	Stack   string `json:"stack,omitempty"`
 	Began   int64  `json:"began"`
 	Ended   int64  `json:"ended"`
 	Outcome string `json:"outcome"`
@@ -64,6 +70,9 @@ type Store interface {
 	Last(ctx context.Context, n int) ([]Told, error)
 }
 
+// ErrNoStack is a stack that is not there, or was never applied.
+var ErrNoStack = errors.New("backup: there is no such stack, or it was never applied")
+
 // Told is a run with its parts.
 type Told struct {
 	Run
@@ -90,8 +99,10 @@ type Stacks interface {
 
 // Repository is the restic repository, and what is copied into it.
 type Repository interface {
-	// Ready clears a lock this host left and the live copies of earlier runs,
-	// and ends a copy that still runs.
+	// End ends a copy that still runs, of a core that is gone.
+	End(ctx context.Context) error
+	// Ready is End, and clears a lock this host left and the live copies of
+	// earlier runs.
 	Ready(ctx context.Context) error
 	// Live copies a stack while it runs, so that the kept copy has less to
 	// send. It is never listed and never put back.

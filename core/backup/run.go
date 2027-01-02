@@ -27,30 +27,39 @@ type Runner struct {
 	Log        *slog.Logger
 }
 
-// Run copies every stack, and AutoPanel itself. It answers how the run ended;
-// an error is one that kept it from beginning or from being recorded.
-func (r *Runner) Run(ctx context.Context) (Run, error) {
+// Run copies every stack, and AutoPanel itself; or one stack alone. It answers
+// how the run ended; an error is one that kept it from beginning or from being
+// recorded.
+func (r *Runner) Run(ctx context.Context, only string) (Run, error) {
 	// What an earlier one left is put right first. What stays down stays told of
 	// by its row, and keeps no stack from its copy.
 	if err := r.Settle(ctx); err != nil {
 		r.Log.Error("backup: an earlier run is not settled", "err", err)
 	}
-	run := Run{ID: r.NewID(), Began: r.Now().Unix()}
+	run := Run{ID: r.NewID(), Stack: only, Began: r.Now().Unix()}
 	if err := r.Store.AddRun(ctx, run); err != nil {
 		return run, err
 	}
-	parts, err := r.parts(ctx, run.ID)
+	parts, err := r.parts(ctx, run)
 	run.Ended, run.Outcome = r.Now().Unix(), Whole
-	host := len(parts) > 0 && parts[len(parts)-1].Stack == Host && parts[len(parts)-1].Outcome == Whole
+	good := 0
 	for _, p := range parts {
-		if p.Outcome != Whole && p.Outcome != Gone {
+		switch p.Outcome {
+		case Whole:
+			good++
+		case Gone:
+		default:
 			run.Outcome, run.Why = Partial, join(run.Why, p.Stack+": "+p.Why)
 		}
+	}
+	whole := len(parts) > 0 && parts[len(parts)-1].Stack == Host && parts[len(parts)-1].Outcome == Whole
+	if only != "" {
+		whole = good == 1
 	}
 	switch {
 	case ctx.Err() != nil:
 		run.Outcome = Interrupted
-	case err != nil || !host: // without AutoPanel's own copy it is no generation
+	case err != nil || !whole: // without AutoPanel's own copy it is no generation
 		run.Outcome = Failed
 	}
 	if err != nil {
@@ -69,13 +78,20 @@ func join(a, b string) string {
 	return a + "; " + b
 }
 
-func (r *Runner) parts(ctx context.Context, run string) ([]Part, error) {
+func (r *Runner) parts(ctx context.Context, run Run) ([]Part, error) {
 	if err := r.Repository.Ready(ctx); err != nil {
 		return nil, err
 	}
 	names, err := r.Stacks.Names(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if run.Stack != "" {
+		if !slices.Contains(names, run.Stack) {
+			return nil, ErrNoStack
+		}
+		p, _ := r.stack(ctx, run.ID, run.Stack)
+		return []Part{p}, ctx.Err()
 	}
 	slices.SortStableFunc(names, func(a, b string) int { // the mail stack last
 		switch {
@@ -92,14 +108,14 @@ func (r *Runner) parts(ctx context.Context, run string) ([]Part, error) {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		p, took := r.stack(ctx, run, n)
+		p, took := r.stack(ctx, run.ID, n)
 		stored = stored || took
 		out = append(out, p)
 	}
 	if ctx.Err() != nil {
 		return out, ctx.Err()
 	}
-	return append(out, r.host(ctx, run, out, stored)), nil
+	return append(out, r.host(ctx, run.ID, out, stored)), nil
 }
 
 // host copies AutoPanel itself. Its store was copied with mail stopped, or is
@@ -224,7 +240,7 @@ func (r *Runner) Settle(ctx context.Context) error {
 		return err
 	}
 	// A copy that outlived the core reads a stack that is about to start.
-	errs := []error{r.Repository.Ready(ctx)}
+	errs := []error{r.Repository.End(ctx)}
 	for _, p := range parts {
 		if err := r.again(ctx, p); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", p.Stack, err))

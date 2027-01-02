@@ -170,6 +170,7 @@ func (w *world) down(name string) (out []string) {
 	}
 	return out
 }
+func (w *world) End(ctx context.Context) error { return w.do(ctx, "End", nil) }
 func (w *world) Ready(ctx context.Context) error {
 	return w.do(ctx, "Ready", func() error { clear(w.live); return nil })
 }
@@ -229,7 +230,7 @@ func (w *world) outcomes() map[string]string {
 
 func TestANightCopiesEverything(t *testing.T) {
 	w := newWorld(t)
-	got, err := w.runner().Run(context.Background())
+	got, err := w.runner().Run(context.Background(), "")
 	if err != nil || got.Outcome != Whole || got.Why != "" || got.Ended == 0 || w.runs["r1"] != got {
 		t.Fatalf("%+v, %v", got, err)
 	}
@@ -256,7 +257,7 @@ func TestANightCopiesEverything(t *testing.T) {
 // and killed once more in the middle of that, the one after does.
 func TestTheCoreKilledAtAnyStep(t *testing.T) {
 	steps := newWorld(t)
-	if _, err := steps.runner().Run(context.Background()); err != nil {
+	if _, err := steps.runner().Run(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, after := range []bool{false, true} {
@@ -264,7 +265,7 @@ func TestTheCoreKilledAtAnyStep(t *testing.T) {
 			for again := -1; again < 12; again++ {
 				w := newWorld(t)
 				w.killAt, w.after = at, after
-				_, _ = w.runner().Run(context.Background())
+				_, _ = w.runner().Run(context.Background(), "")
 				if !w.dead {
 					t.Fatalf("it was not killed at %d", at)
 				}
@@ -292,7 +293,7 @@ func TestTheCoreKilledAtAnyStep(t *testing.T) {
 					return
 				}
 				// And a night after it is as any.
-				if r, err := w.runner().Run(context.Background()); err != nil || r.Outcome != Whole || len(w.live) != 0 {
+				if r, err := w.runner().Run(context.Background(), ""); err != nil || r.Outcome != Whole || len(w.live) != 0 {
 					t.Fatalf("%s, the next night: %+v, %v", when, r, err)
 				}
 			}
@@ -324,7 +325,7 @@ func TestWhatFailsIsToldAndNothingStaysDown(t *testing.T) {
 	} {
 		w := newWorld(t)
 		w.fail[call] = no
-		got, err := w.runner().Run(context.Background())
+		got, err := w.runner().Run(context.Background(), "")
 		if err != nil || got.Outcome != want.outcome || want.outcome != Whole && !strings.Contains(got.Why, "no") {
 			t.Errorf("%s fails: %+v, %v; want %s", call, got, err, want.outcome)
 		}
@@ -352,7 +353,7 @@ func TestWhatFailsIsToldAndNothingStaysDown(t *testing.T) {
 	}
 	w := newWorld(t)
 	w.fail["AddRun"] = no
-	if _, err := w.runner().Run(context.Background()); err == nil || !slices.Equal(w.calls, []string{"Open", "AddRun"}) {
+	if _, err := w.runner().Run(context.Background(), ""); err == nil || !slices.Equal(w.calls, []string{"Open", "AddRun"}) {
 		t.Errorf("a run that cannot be written down goes on: %v, %q", err, w.calls)
 	}
 }
@@ -362,7 +363,7 @@ func TestACopyThatTakesTooLongIsGivenUp(t *testing.T) {
 	w.slow = time.Hour
 	r := w.runner()
 	r.StopLimit = 5 * time.Millisecond
-	got, err := r.Run(context.Background())
+	got, err := r.Run(context.Background(), "")
 	if err != nil || got.Outcome != Partial || !strings.Contains(w.rowOf("blog").Why, "given up after 5ms") || w.outcomes()[Host] != Whole {
 		t.Errorf("%+v, %v; %+v", got, err, w.rowOf("blog"))
 	}
@@ -376,7 +377,7 @@ func TestWhatPeopleDoMeanwhile(t *testing.T) {
 	w := newWorld(t)
 	r := w.runner()
 	r.Repository = removes{w}
-	if got, err := r.Run(context.Background()); err != nil || got.Outcome != Whole || w.rowOf("shop").Outcome != Gone {
+	if got, err := r.Run(context.Background(), ""); err != nil || got.Outcome != Whole || w.rowOf("shop").Outcome != Gone {
 		t.Errorf("a stack that went: %+v, %v, %+v", got, err, w.rowOf("shop"))
 	}
 
@@ -410,7 +411,7 @@ func TestAStopOfTheCoreEndsARun(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := w.runner()
 	r.Repository = ends{w, cancel}
-	got, err := r.Run(ctx)
+	got, err := r.Run(ctx, "")
 	if err != nil || got.Outcome != Interrupted || w.rowOf("blog").Outcome != Interrupted || !w.rowOf("blog").Started || w.outcomes()["shop"] != "" {
 		t.Errorf("%+v, %v, %+v, %v", got, err, w.rowOf("blog"), w.outcomes())
 	}
@@ -425,4 +426,21 @@ type ends struct {
 func (e ends) Keep(ctx context.Context, name, run string) (Copy, error) {
 	e.cancel()
 	return e.world.Keep(ctx, name, run)
+}
+
+// TestOneStackAlone: it is copied as any, with nothing else and no generation.
+func TestOneStackAlone(t *testing.T) {
+	w := newWorld(t)
+	got, err := w.runner().Run(context.Background(), "blog")
+	if err != nil || got.Outcome != Whole || got.Stack != "blog" || !reflect.DeepEqual(w.outcomes(), map[string]string{"blog": Whole}) || slices.Contains(w.calls, "KeepHost") {
+		t.Errorf("%+v, %v, %v", got, err, w.outcomes())
+	}
+	w.asBefore(t, "after it")
+	w.fail["Keep blog"] = errors.New("no")
+	if got, err := w.runner().Run(context.Background(), "blog"); err != nil || got.Outcome != Failed {
+		t.Errorf("one that fails: %+v, %v", got, err)
+	}
+	if got, err := w.runner().Run(context.Background(), "none"); err != nil || got.Outcome != Failed || got.Why != ErrNoStack.Error() {
+		t.Errorf("one that is not there: %+v, %v", got, err)
+	}
 }

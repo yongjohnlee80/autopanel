@@ -357,3 +357,30 @@ func TestAutoPanelsOwnCopyIsAGeneration(t *testing.T) {
 		t.Error("kept without a sheet")
 	}
 }
+
+// TestTheRecoveryKeyIsReplaced: the new one is there before the old one goes.
+func TestTheRecoveryKeyIsReplaced(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(t, Place{Folder: "/mnt/b"})
+	lists := []string{`[{"id":"h1","hostName":"host","current":true},{"id":"old","hostName":"recovery"}]`, `[{"id":"h1","hostName":"host","current":true},{"id":"old","hostName":"recovery"},{"id":"new","hostName":"recovery"}]`}
+	n := 0
+	f.on = func(words string) ([]byte, error) {
+		switch {
+		case strings.HasPrefix(words, "key list"):
+			n++
+			return []byte(lists[min(n, len(lists))-1]), nil
+		case strings.HasPrefix(words, "key add"):
+			if b, err := os.ReadFile(filepath.Join(f.r.Runtime, "secrets", "new")); err != nil || string(b) != "secret" || strings.Contains(words, "secret ") {
+				t.Errorf("the new key's file: %q, %v; %q", b, err, words)
+			}
+		}
+		return nil, nil
+	}
+	if err := f.r.NewRecovery(ctx, []byte("secret")); err != nil || f.calls[len(f.calls)-1] != "systemd-run key remove old" {
+		t.Errorf("%v, %q", err, f.calls)
+	}
+	n, lists[1], f.calls = 0, lists[0], nil
+	if err := f.r.NewRecovery(ctx, []byte("secret")); err == nil || strings.Contains(f.calls[len(f.calls)-1], "remove") {
+		t.Errorf("one that is not there after it: %v, %q", err, f.calls)
+	}
+}

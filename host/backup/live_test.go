@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/yongjohnlee80/autopanel/core/backup"
 )
 
 // TestResticInItsUnit runs the real restic in the real unit, as root, on a test
@@ -104,6 +106,22 @@ func TestResticInItsUnit(t *testing.T) {
 	}
 	if to, err := os.Readlink(filepath.Join(dir, "back", home, "v/_data")); err != nil || to != secret {
 		t.Errorf("the link is copied as %q, %v", to, err)
+	}
+
+	// The recovery key opens it, and the one before it no longer does.
+	opens := func(k string) bool {
+		cmd := exec.Command(program, "-r", repo, "--cache-dir", r.Cache, "--quiet", "cat", "config")
+		cmd.Env = append(os.Environ(), "RESTIC_PASSWORD="+k)
+		return cmd.Run() == nil
+	}
+	one, two := backup.NewKey(), backup.NewKey()
+	must(r.NewRecovery(ctx, []byte(one)))
+	if !opens(one) {
+		t.Error("the recovery key does not open it")
+	}
+	must(r.NewRecovery(ctx, []byte(two)))
+	if opens(one) || !opens(two) || !opens(string(key)) {
+		t.Errorf("after another: the first opens it %v, the second %v, this host's %v", opens(one), opens(two), opens(string(key)))
 	}
 
 	// Another key, and one that the unit's file cannot hold for the next run.
