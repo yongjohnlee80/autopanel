@@ -114,6 +114,13 @@ func TestBackupsAreSetAtATerminal(t *testing.T) {
 		t.Errorf("%+v, %v, %v", rec, err, s.set.Able(ctx))
 	}
 
+	if taken, err := s.set.holds(ctx, coredrive.Bucket{Endpoint: "https://s3.example.com", Name: "copies"}); err != nil || !taken {
+		t.Errorf("the drive may use the backups' bucket: %v, %v", taken, err)
+	}
+	if taken, err := s.set.holds(ctx, coredrive.Bucket{Endpoint: "https://s3.example.com", Name: "files"}); err != nil || taken {
+		t.Errorf("the drive may not use its own: %v, %v", taken, err)
+	}
+
 	// Once more, to the same place: its copies stay, and the keys with them.
 	before := r.key
 	a.answers = map[string][]string{"1 or 2": {"1"}, "Its address": {"https://s3.example.com"}, "bucket's name": {"copies"}, "A folder in it": {"host-a"}, "region": {""}, "key's id": {"AK2"}, "The secret": {"new"}}

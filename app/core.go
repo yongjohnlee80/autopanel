@@ -451,6 +451,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	drives := coredrive.New(st.Drives(), coredrive.DefaultLimits(), driveSessionLive)
 	driveMod := coredrive.NewModule(drives, drivePeople{am}, driveSwitch{st})
 	buckets := coredrive.NewBuckets(driveVault{st: st, vault: vault}, st.Drives(), driveProbe{log}, driveSwitch{st})
+	buckets.SetTaken(backupSettings{st: st, vault: vault}.holds)
 	driveMod.SetBuckets(buckets)
 	sys.driveChecks = driveChecks(drives, buckets, log)
 	// Its process asks on a socket of its own.

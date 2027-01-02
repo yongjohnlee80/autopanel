@@ -422,3 +422,27 @@ func TestTheHostIsToldOfATurn(t *testing.T) {
 		t.Errorf("the host was told %v, want on and then off", told)
 	}
 }
+
+// TestABucketOfSomethingElseIsRefused before it is tried, and while that
+// cannot be known.
+func TestABucketOfSomethingElseIsRefused(t *testing.T) {
+	ctx := context.Background()
+	each(t, drive.DefaultLimits(), func(t *testing.T, r *rig) {
+		p := &prober{}
+		b := r.buckets(&lever{}, p)
+		var failed error
+		b.SetTaken(func(_ context.Context, b drive.Bucket) (bool, error) { return b.Name == "copies", failed })
+		next := aBucket()
+		next.Name = "copies"
+		if _, err := b.Set(ctx, next, "secret"); !errors.Is(err, drive.ErrBadBucket) || len(p.got) != 0 {
+			t.Errorf("the backups' bucket: %v, tried %d times", err, len(p.got))
+		}
+		if _, err := b.Set(ctx, aBucket(), "secret"); err != nil {
+			t.Errorf("another: %v", err)
+		}
+		failed = errors.New("the store is away")
+		if _, err := b.Set(ctx, aBucket(), "secret"); !errors.Is(err, failed) {
+			t.Errorf("when it is not known: %v", err)
+		}
+	})
+}

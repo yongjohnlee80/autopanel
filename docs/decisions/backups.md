@@ -84,7 +84,7 @@ they have it (`backup.recovery.confirm`).
 **Decided:** `autopanel --backups set`, as root. No verb takes a path of the host or a credential, as with the
 store. It makes the repository and the recovery key, and only then names the place.
 
-- **A bucket the drive uses is refused:** losing it would lose both.
+- **A bucket the drive uses is refused,** and the drive is refused the backups': losing it would lose both.
 - **A folder must be there, and be root's alone.** A disk that isn't mounted would look the same as a folder
   that isn't made yet.
 - **A repository that this host's key does not open is refused.**

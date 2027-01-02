@@ -307,7 +307,7 @@ func (s backupSetUp) bucket(ctx context.Context) (p hostbackup.Place, r hostback
 	if err != nil {
 		return p, r, err
 	}
-	if has && d.Name == p.Bucket && hostOf(d.Endpoint) == hostOf(p.Endpoint) {
+	if has && sameBucket(p, d) {
 		return p, r, errors.New("the drive keeps its files in this bucket. The copies need one of their own, or losing it loses both")
 	}
 	return p, r, nil

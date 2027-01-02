@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/backup"
+	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
 	"github.com/yongjohnlee80/autopanel/core/mail"
 	"github.com/yongjohnlee80/autopanel/core/services"
 	hostbackup "github.com/yongjohnlee80/autopanel/host/backup"
@@ -47,6 +48,16 @@ func (b backupSettings) place(ctx context.Context) (p hostbackup.Place, set bool
 		return p, false, err
 	}
 	return p, true, json.Unmarshal([]byte(v), &p)
+}
+
+// holds reports whether the copies go to that bucket.
+func (b backupSettings) holds(ctx context.Context, d coredrive.Bucket) (bool, error) {
+	p, set, err := b.place(ctx)
+	return set && sameBucket(p, d), err
+}
+
+func sameBucket(p hostbackup.Place, d coredrive.Bucket) bool {
+	return p.Folder == "" && d.Name == p.Bucket && hostOf(d.Endpoint) == hostOf(p.Endpoint)
 }
 
 func (b backupSettings) Place(ctx context.Context) (string, error) {
