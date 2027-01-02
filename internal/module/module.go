@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strings"
 )
 
 // Contract is a verb as every surface sees it. It is pure data.
@@ -36,6 +37,14 @@ type Contract struct {
 	// App marks a session verb that the app host serves too, where every role
 	// signs in. Without Session it means nothing, and the core refuses it.
 	App bool `json:"app,omitempty"`
+	// Fresh marks a session verb that a browser runs only for 15 minutes after
+	// its person gave a code of their second factor in that session
+	// (auth.session.fresh). It is the admin host's alone, and no token's: the
+	// core refuses the mark on any other. The control socket asks nothing.
+	Fresh bool `json:"fresh,omitempty"`
+	// FreshFor narrows Fresh to the calls that carry one of these keys of the
+	// param, whatever they hold: the rest of the verb asks for no code.
+	FreshFor []string `json:"fresh_for,omitempty"`
 	// MaxBody is the largest request body, in bytes, the API takes for the
 	// verb; 0 is the API's default. Only a Public verb may set it.
 	MaxBody int `json:"max_body,omitempty"`
@@ -150,6 +159,38 @@ func Handle[P, R any](c Contract, fn func(context.Context, P) (R, error)) Verb {
 		}
 		return Wire(r)
 	}}
+}
+
+// Carried is what a decoded param has under key, as Decode would read it. A
+// key's case doesn't count there (encoding/json), so it doesn't here; and of
+// several that are the same but for case, Decode keeps the last in order that
+// isn't null. nil: the param has no such key, or null.
+func Carried(param any, key string) any {
+	m, _ := param.(map[string]any)
+	var last string
+	var has any
+	for k, v := range m {
+		if v != nil && k >= last && strings.EqualFold(k, key) {
+			last, has = k, v
+		}
+	}
+	return has
+}
+
+// NeedsFresh reports whether a call of the verb with these params asks a
+// browser for a fresh code.
+func (c Contract) NeedsFresh(params []any) bool {
+	if !c.Fresh || len(c.FreshFor) == 0 {
+		return c.Fresh
+	}
+	for _, p := range params {
+		for _, k := range c.FreshFor {
+			if Carried(p, k) != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Decode fills p from a decoded wire value, refusing unknown fields.

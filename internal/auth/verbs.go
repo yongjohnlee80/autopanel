@@ -55,6 +55,11 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(mine(plain(module.Contract{Verb: "auth.session.list", Since: 11, Result: "[{id, host, created_at, seen_at, client, agent, current}]",
 			Doc: "Your browser sessions, live ones only; current is the one this is called from."})), m.sessionList),
 		module.Handle(mine(since11(own("auth.session.end", "{id}", "", "Ends one of your browser sessions, by the id auth.session.list shows."))), m.sessionEnd),
+		module.Handle(func() module.Contract {
+			c := own("auth.session.fresh", "{code}", "{until}", "From a page of the admin host: a code of your two-factor app, given again in this session. Until then, 15 minutes on, this session may call the verbs marked fresh. Each code is good once; a recovery code is not taken.")
+			c.Since, c.Session = 20, true // and no App: the admin host's alone
+			return c
+		}(), m.sessionFresh),
 	}
 }
 
@@ -753,6 +758,67 @@ func (m *Module) totpDisable(ctx context.Context, p CodeAsk) (struct{}, error) {
 // AttestAsk is auth.totp.attest's param: a code of the factor, from the app.
 type AttestAsk struct {
 	Code string `json:"code"`
+}
+
+// Freshened is auth.session.fresh's answer: until when the code stands.
+type Freshened struct {
+	Until int64 `json:"until"` // Unix seconds
+}
+
+// sessionFresh takes a code again in a session of the admin host, and marks
+// that session alone. A wrong one counts as a failed browser login, as a wrong
+// passphrase asked again does: a session can't be used to guess at codes. One
+// that was used already, as the sign-in's own is for its half minute, is said
+// to be that and counts for nothing: it can't be used again, by anybody. A
+// right one doesn't clear the count, on purpose: only a whole sign-in does, so
+// whoever has the session alone can't win back the tries they spent.
+func (m *Module) sessionFresh(ctx context.Context, p AttestAsk) (Freshened, error) {
+	u, t, err := m.caller(ctx)
+	if err != nil {
+		return Freshened{}, err
+	}
+	sc, browser := SessionOf(ctx)
+	if !browser || sc.Host != HostAdmin || t != nil || m.sessions == nil {
+		return Freshened{}, ErrForbidden
+	}
+	if m.browserWaiting(u.Name) {
+		return Freshened{}, ErrThrottled
+	}
+	if !u.TOTP {
+		return Freshened{}, ErrNoTOTP
+	}
+	seed, err := m.secrets.Secret(ctx, m.vault, totpSecret(u.ID))
+	defer clear(seed)
+	if err != nil {
+		if errors.Is(err, keyslot.ErrLocked) {
+			return Freshened{}, ErrVaultLocked
+		}
+		return Freshened{}, err
+	}
+	code := strings.TrimSpace(p.Code)
+	step, ok := totpVerify(seed, code, m.now(), u.TOTPLastStep)
+	if !ok {
+		if _, used := totpVerify(seed, code, m.now(), 0); used {
+			return Freshened{}, ErrCodeUsed
+		}
+		m.browserFailed(u.Name)
+		m.audited(ctx, "auth.session.fresh", "user "+u.Name, "failed")
+		return Freshened{}, ErrBadCode
+	}
+	if spent, err := m.store.SpendStep(ctx, u.ID, u.TOTPGen, step); err != nil {
+		return Freshened{}, err
+	} else if !spent { // used in the meantime, or of another factor
+		return Freshened{}, ErrTOTPChanged
+	}
+	until, marked, err := m.sessions.Mark(ctx, sc.Cookie, u.TOTPGen)
+	if err != nil {
+		return Freshened{}, err
+	}
+	if !marked {
+		return Freshened{}, ErrTOTPChanged
+	}
+	m.audited(ctx, "auth.session.fresh", "user "+u.Name, "ok")
+	return Freshened{Until: until}, nil
 }
 
 // totpAttest vouches at a terminal for a factor that was enrolled from a

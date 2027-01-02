@@ -939,6 +939,123 @@ func TestAnAdminSessionIsOfItsFactor(t *testing.T) {
 	}
 }
 
+// freshVerbs ask for a fresh code: one always, one when a call carries a
+// forwarding.
+type freshVerbs struct{ ran []string }
+
+func (*freshVerbs) Name() string                 { return "f" }
+func (*freshVerbs) Errors() []module.PublicError { return nil }
+func (v *freshVerbs) Verbs() []module.Verb {
+	type set struct {
+		Address string    `json:"address"`
+		Aliases []string  `json:"aliases"`
+		Forward *[]string `json:"forward"`
+	}
+	always := module.Contract{Verb: "mail.f.always", Area: "mail", Session: true, Fresh: true, Mutates: true, Privileged: true}
+	some := always
+	some.Verb, some.FreshFor = "mail.f.some", []string{"forward"}
+	return []module.Verb{
+		module.Handle(always, func(context.Context, struct{}) (string, error) { v.ran = append(v.ran, "always"); return "", nil }),
+		module.Handle(some, func(_ context.Context, p set) (string, error) {
+			said := "some"
+			if p.Forward != nil {
+				said += " with a forwarding"
+			}
+			v.ran = append(v.ran, said)
+			return "", nil
+		}),
+	}
+}
+
+// TestAFreshCodeIsAskedByTheCore: a verb that asks for one doesn't run for a
+// session in which none was given, whatever the page shows; the refusal says so
+// and is on record. A call of it that carries nothing a code is for runs
+// without. The code is one session's, and the control socket is asked nothing.
+func TestAFreshCodeIsAskedByTheCore(t *testing.T) {
+	ctx := context.Background()
+	f, verbs := newAppCore(t), &freshVerbs{}
+	f.m.errs = nil
+	if err := f.m.serve(f.verbs, f.m, verbs); err != nil {
+		t.Fatal(err)
+	}
+	cookie, csrf := f.signIn(t, hostgate.HostAdmin, "neo")
+	other, otherCSRF := f.signIn(t, hostgate.HostAdmin, "neo")
+	call := func(cookie, csrf, verb, param string) hostgate.APIAnswer {
+		t.Helper()
+		return f.ask(t, hostgate.APIAsk{Verb: verb, Host: hostgate.HostAdmin, Authority: adminHost, Session: cookie, CSRF: csrf,
+			Origin: "https://" + adminHost, FetchSite: "same-origin", Method: "POST", Param: []byte(param)})
+	}
+	asked := func(what string, a hostgate.APIAnswer, verb string) {
+		t.Helper()
+		got := f.aud.all()
+		if kindOf(a) != hostgate.APIForbidden || a.Error.Name != "app.fresh_code" {
+			t.Errorf("%s: %+v, want that a fresh code is asked for", what, a.Error)
+		}
+		if l := got[len(got)-1]; !strings.Contains(l, "neo (admin ") || !strings.Contains(l, " | "+verb+" | ") || !strings.HasSuffix(l, "app.fresh_code") {
+			t.Errorf("%s is on record as %q", what, l)
+		}
+	}
+	with := map[string]string{
+		"a forwarding":                   `{"address":"a@example.com","forward":["x@elsewhere.net"]}`,
+		"one that is turned off":         `{"address":"a@example.com","forward":[]}`,
+		"one in another spelling":        `{"address":"a@example.com","Forward":["x@elsewhere.net"]}`,
+		"one behind a null":              `{"address":"a@example.com","forward":null,"fOrward":["x@elsewhere.net"]}`,
+		"one that is there twice":        `{"address":"a@example.com","forward":null,"forward":["x@elsewhere.net"]}`,
+		"one beside another address":     `{"address":"a@example.com","aliases":["b@example.com"],"forward":["x@elsewhere.net"]}`,
+		"one beside a key it hasn't got": `{"address":"a@example.com","forward":["x@elsewhere.net"],"other":1}`,
+	}
+	asked("with no code given", call(cookie, csrf, "mail.f.always", ""), "mail.f.always")
+	for what, param := range with {
+		asked(what, call(cookie, csrf, "mail.f.some", param), "mail.f.some")
+	}
+	if len(verbs.ran) != 0 {
+		t.Fatalf("it ran: %v", verbs.ran)
+	}
+	for what, param := range map[string]string{"another address": `{"address":"a@example.com","aliases":["b@example.com"]}`, "a null": `{"address":"a@example.com","forward":null}`} {
+		if a := call(cookie, csrf, "mail.f.some", param); a.Error != nil || len(verbs.ran) != 1 || verbs.ran[0] != "some" {
+			t.Errorf("%s: %+v, ran %v", what, a.Error, verbs.ran)
+		}
+		verbs.ran = nil
+	}
+	for _, param := range []string{`[{"address":"a@example.com","forward":["x@elsewhere.net"]}]`, `"forward"`} {
+		if a := call(cookie, csrf, "mail.f.some", param); kindOf(a) != hostgate.APIBadParam || len(verbs.ran) != 0 {
+			t.Errorf("%s: %+v, ran %v", param, a.Error, verbs.ran)
+		}
+	}
+
+	if _, ok, err := f.m.sessions.Mark(ctx, cookie, f.user(t, "neo").TOTPGen); !ok || err != nil {
+		t.Fatalf("giving a code: %v, %v", ok, err)
+	}
+	if a := call(cookie, csrf, "mail.f.always", ""); a.Error != nil {
+		t.Errorf("with a code given: %+v", a.Error)
+	}
+	if a := call(cookie, csrf, "mail.f.some", with["a forwarding"]); a.Error != nil {
+		t.Errorf("a forwarding, with a code given: %+v", a.Error)
+	}
+	if strings.Join(verbs.ran, ", ") != "always, some with a forwarding" {
+		t.Errorf("ran %v", verbs.ran)
+	}
+	asked("in another session of the same person", call(other, otherCSRF, "mail.f.always", ""), "mail.f.always")
+	web, webCSRF := f.signIn(t, hostgate.HostApp, "neo")
+	if a := f.callAs(t, web, webCSRF, "mail.f.always"); kindOf(a) != hostgate.APINotFound {
+		t.Errorf("on the app host: %+v", a.Error)
+	}
+	if _, err := hostcontrol.Invoke(ctx, f.m.sessionVerbs["mail.f.always"], f.m.errs, f.m.log, f.aud, "root", nil); err != nil {
+		t.Errorf("at the control socket: %v", err)
+	}
+
+	for what, c := range map[string]module.Contract{
+		"no session's":       {Verb: "x.y", Fresh: true},
+		"the app host's":     {Verb: "x.y", Fresh: true, Session: true, App: true},
+		"a token's":          {Verb: "x.y", Fresh: true, Session: true, Public: true},
+		"for keys, unmarked": {Verb: "x.y", Session: true, FreshFor: []string{"a"}},
+	} {
+		if err := (&apiModule{}).serve(loneVerb{c}); err == nil {
+			t.Errorf("the mark was taken on a verb that is %s", what)
+		}
+	}
+}
+
 // TestTheSessionVerbsAreExactlyThese: the session's public set, listed, so a
 // verb joins it only by a change to this test. A change that adds one says what
 // it answers and to whom, what its param can name, and why no reason of the
@@ -955,7 +1072,7 @@ func TestTheSessionVerbsAreExactlyThese(t *testing.T) {
 	if err := m.serve(append(mods, m)...); err != nil {
 		t.Fatal(err)
 	}
-	want := "auth.passphrase.change auth.session.end auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.user.list auth.whoami" +
+	want := "auth.passphrase.change auth.session.end auth.session.fresh auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.user.list auth.whoami" +
 		" certs.list" +
 		" drive.bucket.get drive.device.add drive.device.list drive.device.revoke drive.folder.add drive.get drive.list drive.member.device.revoke drive.member.devices drive.node.move drive.node.previous.list drive.node.previous.restore drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.quota.set drive.remove drive.set drive.share.list drive.share.set drive.sweep.get drive.upload.begin drive.upload.cancel drive.upload.get drive.usage" +
 		" gate.route.list mail.account.add mail.account.join mail.account.joins mail.account.list mail.account.set mail.account.unjoin mail.apppassword.add mail.apppassword.keep mail.apppassword.list mail.apppassword.revoke mail.queue mail.status services.list sys.audit.list sys.checks sys.metrics sys.status sys.update.get"

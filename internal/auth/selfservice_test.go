@@ -303,7 +303,7 @@ func TestSessionVerbs(t *testing.T) {
 	f := newFixture(t)
 	want := map[string]bool{"auth.whoami": true, "auth.passphrase.change": true, "auth.totp.begin": true, "auth.totp.confirm": true,
 		"auth.totp.disable": true, "auth.token.list": true, "auth.token.create": true, "auth.token.revoke": true,
-		"auth.session.list": true, "auth.session.end": true}
+		"auth.session.list": true, "auth.session.end": true, "auth.session.fresh": true}
 	for _, v := range f.m.Verbs() {
 		if v.Verb == "auth.user.list" {
 			if !v.Session || v.App || v.Mutates {
@@ -313,6 +313,9 @@ func TestSessionVerbs(t *testing.T) {
 		}
 		if v.Session != want[v.Verb] {
 			t.Errorf("%s: session = %v", v.Verb, v.Session)
+		}
+		if v.Session && v.App != (v.Verb != "auth.session.fresh") {
+			t.Errorf("%s: on the app host %v", v.Verb, v.App)
 		}
 		if v.Session && v.Public {
 			t.Errorf("%s: a session verb a token may call", v.Verb)

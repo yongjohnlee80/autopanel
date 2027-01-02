@@ -466,6 +466,12 @@ func TestTheSubjectNamesWhatTheCallActsOn(t *testing.T) {
 		{map[string]any{"from": "/srv/chat", "name": "chat", "accept": "abc"}, `name "chat" from "/srv/chat" accept "abc"`},
 		{map[string]any{"from": long}, `from "` + long[:160] + `"`},
 		{map[string]any{"other": "x"}, ``},
+		// The decoder takes a key in any case, so the record does.
+		{map[string]any{"NAME": "chat", "Service": "web"}, `name "chat" service "web"`},
+		{map[string]any{"name": nil, "Name": "chat"}, `name "chat"`},
+		{map[string]any{"": "x"}, ``},
+		// A code of the second factor is nobody's to read later.
+		{map[string]any{"code": "123456", "Code": "123456"}, ``},
 		// Mail: the account and the domain, never the password.
 		{map[string]any{"address": "ana@example.com", "password": "hunter2-long-password"}, `address "ana@example.com"`},
 		{map[string]any{"host": "mail.example.com", "domain": "example.com"}, `host "mail.example.com" domain "example.com"`},

@@ -58,6 +58,9 @@ func (f fixture) code(p *person) string {
 	return totp.Code(p.seed, *f.clock)
 }
 
+// codeNow is the code that a person's app shows now.
+func (f fixture) codeNow(p *person) string { return totp.Code(p.seed, *f.clock) }
+
 func (f fixture) enrol(t *testing.T, sc *auth.SessionCall, p *person) auth.Recovery {
 	t.Helper()
 	var r auth.Recovery
@@ -348,5 +351,148 @@ func TestAFactorThatChangesBeforeTheWrite(t *testing.T) {
 		if err := c.do(); err != nil {
 			t.Errorf("%s again, with a new code: %v", c.what, err)
 		}
+	}
+}
+
+// TestACodeGivenAgainInASession: a code of the app, given in a session of the
+// admin host, stands for that session alone, for 15 minutes, and for as long
+// as its factor does. Each is good once, and a wrong one counts as a wrong
+// passphrase from a browser does.
+func TestACodeGivenAgainInASession(t *testing.T) {
+	ctx := context.Background()
+	f, ss, _ := withSessions(t)
+	ana := f.person(t, "ana", anaFirst)
+	rec := f.enrol(t, nil, ana)
+	in := func() *auth.SessionCall {
+		t.Helper()
+		o, err := ss.New(ctx, ana.id, auth.HostAdmin, "203.0.113.5", "test", "", f.user(t, ana).TOTPGen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &auth.SessionCall{Host: auth.HostAdmin, Cookie: o.Cookie}
+	}
+	stands := func(sc *auth.SessionCall) bool {
+		t.Helper()
+		s, err := ss.Resolve(ctx, sc.Cookie, auth.HostAdmin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ss.Fresh(s, f.user(t, ana))
+	}
+	give := func(sc *auth.SessionCall, principal, code string) (auth.Freshened, error) {
+		var out auth.Freshened
+		err := f.callIn(t, sc, principal, "auth.session.fresh", auth.AttestAsk{Code: code}, &out)
+		return out, err
+	}
+	last := func(want string) {
+		t.Helper()
+		if got := f.aud.entries[len(f.aud.entries)-1]; got != want {
+			t.Errorf("on record: %q, want %q", got, want)
+		}
+	}
+	mine, other := in(), in()
+	var tok auth.NewToken
+	if err := f.call(t, ana.principal, "auth.token.create", auth.TokenAsk{Name: "x", Passphrase: anaFirst}, &tok); err != nil {
+		t.Fatal(err)
+	}
+	web := open(t, ss, ana.id, auth.HostApp)
+	for what, c := range map[string]struct {
+		sc        *auth.SessionCall
+		principal string
+	}{
+		"at the console":        {nil, ana.principal},
+		"on the app host":       {&auth.SessionCall{Host: auth.HostApp, Cookie: web.Cookie}, ana.principal},
+		"by a token":            {nil, "token:" + strconv.FormatInt(tok.ID, 10)},
+		"by a token, a session": {mine, "token:" + strconv.FormatInt(tok.ID, 10)},
+	} {
+		if _, err := give(c.sc, c.principal, f.code(ana)); !errors.Is(err, auth.ErrForbidden) {
+			t.Errorf("%s: %v, want that it is refused", what, err)
+		}
+	}
+	root := open(t, ss, 1, auth.HostAdmin)
+	if _, err := give(&auth.SessionCall{Host: auth.HostAdmin, Cookie: root.Cookie}, "user:1", "123456"); !errors.Is(err, auth.ErrNoTOTP) {
+		t.Errorf("with no factor: %v", err)
+	}
+	for what, code := range map[string]string{"a wrong code": "000000", "no code": "", "a recovery code": rec.Recovery[0]} {
+		if _, err := give(mine, ana.principal, code); !errors.Is(err, auth.ErrBadCode) {
+			t.Errorf("%s: %v", what, err)
+		}
+		last("auth.session.fresh user ana failed")
+		if _, err := give(mine, ana.principal, f.codeNow(ana)); !errors.Is(err, auth.ErrThrottled) {
+			t.Errorf("%s, and a right one at once: %v; want the wait", what, err)
+		}
+		if _, err := f.onAdmin("ana", anaFirst, f.codeNow(ana)); !errors.Is(err, auth.ErrThrottled) {
+			t.Errorf("%s, and a sign-in at once: %v; want the wait", what, err)
+		}
+		*f.clock = f.clock.Add(time.Minute)
+	}
+	if stands(mine) {
+		t.Fatal("a code stands that nobody gave")
+	}
+	if ss.Fresh(auth.Session{FreshAt: f.clock.Unix()}, auth.User{}) {
+		t.Fatal("a mark of generation 0 stands")
+	}
+
+	code := f.code(ana)
+	out, err := give(mine, ana.principal, " "+code+" ")
+	if err != nil || out.Until != f.clock.Add(auth.FreshTime).Unix() {
+		t.Fatalf("a right one: %+v, %v", out, err)
+	}
+	last("auth.session.fresh user ana ok")
+	if !stands(mine) || stands(other) {
+		t.Fatalf("it stands in its session: %v, and in another: %v", stands(mine), stands(other))
+	}
+	for _, sc := range []*auth.SessionCall{mine, other} { // it is told apart from a wrong one, and counts for nothing
+		if _, err := give(sc, ana.principal, code); !errors.Is(err, auth.ErrCodeUsed) {
+			t.Errorf("the same code again: %v", err)
+		}
+	}
+	if stands(other) {
+		t.Error("a code used in one session stands in another")
+	}
+	if _, err := f.onAdmin("ana", anaFirst, code); !errors.Is(err, auth.ErrBadLogin) {
+		t.Errorf("the same code to sign in with: %v", err)
+	}
+	*f.clock = f.clock.Add(auth.FreshTime - time.Second)
+	if !stands(mine) {
+		t.Error("it stands no more, a second early")
+	}
+	*f.clock = f.clock.Add(time.Second)
+	if stands(mine) {
+		t.Error("it stands after 15 minutes")
+	}
+
+	// The factor it was of is another by now.
+	mine, other = in(), in()
+	if _, err := give(mine, ana.principal, f.code(ana)); err != nil || !stands(mine) {
+		t.Fatalf("a right one again: %v", err)
+	}
+	if err := f.call(t, ana.principal, "auth.totp.attest", auth.AttestAsk{Code: f.code(ana)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if stands(mine) {
+		t.Error("it outlived its factor")
+	}
+	if _, err := give(other, ana.principal, f.code(ana)); !errors.Is(err, auth.ErrTOTPChanged) || stands(other) {
+		t.Errorf("a code of the factor of now, in a session of the one before: %v", err)
+	}
+
+	// The factor changes between the code and the write.
+	held := &meets{Store: f.store}
+	m, err := auth.New(held, f.store.Kept, f.aud, f.vault, nil, cheap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.SetClock(m, func() time.Time { return *f.clock })
+	m.SetSessions(ss)
+	sc, gen := in(), f.user(t, ana).TOTPGen
+	held.before = func() {
+		if ok, err := f.store.AttestTOTP(ctx, ana.id, gen); !ok || err != nil {
+			t.Error(ok, err)
+		}
+	}
+	f.m = m
+	if _, err := give(sc, ana.principal, f.code(ana)); !errors.Is(err, auth.ErrTOTPChanged) || stands(sc) {
+		t.Errorf("a factor that changed before the code was spent: %v", err)
 	}
 }
