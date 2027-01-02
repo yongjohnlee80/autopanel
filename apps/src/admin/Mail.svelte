@@ -1,5 +1,5 @@
 <script>
-  import { accountRows, mailWord, recordsWord } from './look.js';
+  import { accountRows, mailWord, recordsWords } from './look.js';
   import Facts from './Facts.svelte';
   import Pair from './Pair.svelte';
 
@@ -7,7 +7,7 @@
   const { t, size, date } = $derived(speech);
   const mail = $derived(of('mail.status').value);
   const queue = $derived(of('mail.queue').value);
-  const [records, n] = $derived(mail ? recordsWord(mail) : ['', 0]);
+  const records = $derived(mail ? recordsWords(mail).map(([word, n]) => t(word, { n })).join('; ') : '');
   const used = (a) => (a.quota ? t('of', { some: size(a.used), all: size(a.quota) }) : size(a.used));
   const rows = $derived(accountRows(of('mail.account.list').value, of('mail.account.joins').value).map((a) => ({ ...a, name: a.address, hint: used(a), end: a.disabled ? t('disabled') : a.user })));
 </script>
@@ -17,7 +17,7 @@
 {:else if mail}
   <div class="figs">
     <div><span>{t('mail_server')}</span><b>{t(mailWord(mail, of('services.list').value))}</b><span>{mail.host}</span></div>
-    <div><span>{t('domains')}</span><b>{mail.domains.length ? mail.domains.join(', ') : t('none')}</b><span>{t(records, { n })}</span></div>
+    <div><span>{t('domains')}</span><b>{mail.domains.length ? mail.domains.join(', ') : t('none')}</b><span>{records}</span></div>
     {#if queue}<div><span>{t('waiting')}</span><b>{t(queue.more ? 'messages_more' : 'messages', { n: queue.waiting })}</b><span>{queue.failing ? t('refused_now', { n: queue.failing }) : ''}</span></div>{/if}
   </div>
   {#if queue?.sample?.length}

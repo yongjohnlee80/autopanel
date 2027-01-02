@@ -43,21 +43,29 @@
   const at = $derived((seen, readAt(asked.map((v) => reads.of(v)))));
   const View = $derived(VIEWS[page]);
 
+  // Which sign-in this is: what was asked for one before it sets nothing any more.
+  let turn = 0;
+
   async function begin() {
+    const mine = ++turn;
+    may = null;
+    reads.clear();
     wrong = null;
     try {
-      may = new Set((await session.call('api.contracts')).map((c) => c.verb));
+      const verbs = (await session.call('api.contracts')).map((c) => c.verb);
+      if (mine === turn) may = new Set(verbs);
     } catch (e) {
-      wrong = e;
+      if (mine === turn) wrong = e;
     }
   }
 
   // Mail's own verbs answer nothing useful before it is set up, so its state is read first.
   async function look() {
+    const mine = turn;
     const asks = ASKS[page].filter(([verb]) => may.has(verb));
     const mail = asks.filter(([verb]) => verb.startsWith('mail.') && verb !== 'mail.status');
     await Promise.all(asks.filter((a) => !mail.includes(a)).map(([verb, param]) => reads.read(verb, param)));
-    if (reads.of('mail.status').value?.set_up) await Promise.all(mail.map(([verb, param]) => reads.read(verb, param)));
+    if (mine === turn && reads.of('mail.status').value?.set_up) await Promise.all(mail.map(([verb, param]) => reads.read(verb, param)));
   }
 
   $effect(() => {
@@ -65,11 +73,7 @@
   });
   // Signed in again over the page: the person may have another role since, so what
   // they have is asked anew, and nothing of before is shown.
-  $effect(() => session.onBack(() => {
-    may = null;
-    reads.clear();
-    begin();
-  }));
+  $effect(() => session.onBack(begin));
   untrack(() => !user.must_change && begin());
 </script>
 
@@ -94,7 +98,7 @@
             <button class="quiet" onclick={look} disabled={busy}>{t('refresh')}</button>
           </span>
         </div>
-        {#each failed as f (f.parts[0])}<p class="bad" role="alert">{f.parts.map((p) => t(p)).join(', ')}{': '}{say(f.error)}{#if f.at}{' '}{t('older_from', { time: own.date(f.at) })}{/if}</p>{/each}
+        {#each failed as f (f.key)}<p class="bad" role="alert">{f.parts.map((p) => t(p)).join(', ')}{': '}{say(f.error)}{#if f.at}{' '}{t('older_from', { time: own.date(f.at) })}{/if}</p>{/each}
         {#key page}<View speech={own} {router} {of} {may} />{/key}
       {:else if wrong}
         <p class="bad" role="alert">{say(wrong)}</p>

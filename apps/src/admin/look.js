@@ -81,7 +81,7 @@ export function readAt(reads) {
   return times.length ? Math.min(...times) : 0;
 }
 
-/** The reads that failed, by what is wrong: {error, parts (their words), at}. at is
+/** The reads that failed, by what is wrong: {key, error, parts (their words), at}. at is
  *  when the oldest of what is still shown of them was read, 0 for nothing shown. */
 export function failures(verbs, of) {
   const out = new Map();
@@ -92,7 +92,7 @@ export function failures(verbs, of) {
     if (!out.has(key)) out.set(key, { error, verbs: [] });
     out.get(key).verbs.push(verb);
   }
-  return [...out.values()].map((f) => ({ error: f.error, parts: [...new Set(f.verbs.map((v) => PARTS[v] ?? v))], at: readAt(f.verbs.map(of)) }));
+  return [...out].map(([key, f]) => ({ key, error: f.error, parts: [...new Set(f.verbs.map((v) => PARTS[v] ?? v))], at: readAt(f.verbs.map(of)) }));
 }
 
 /** A check's id ("unit-failed") as its words' key has it ("unitFailed"). */
@@ -137,15 +137,17 @@ export function mailWord(status, stacks) {
   return is.every((w) => w === 'well') ? 'running' : is.includes('bad') ? 'down' : 'stopped_by';
 }
 
-/** What is known of mail's DNS records, in a word and a number: what the last pass
+/** What is known of mail's DNS records, each a word and a number: what the last pass
  *  found wrong; that there was none, or that it had errors; those that are a person's
- *  to publish, which no pass looks at; and only then that they are right. */
-export function recordsWord(status) {
+ *  to publish, which no pass looks at; and that they are right only with none of these. */
+export function recordsWords(status) {
   const wrong = (status.records_not_ok ?? []).reduce((n, r) => n + r.count, 0);
-  if (wrong) return ['records_wrong', wrong];
-  if (!status.synced_at) return ['records_unchecked', 0];
-  if (status.sync_errors?.length) return ['records_trouble', 0];
-  return status.records_manual ? ['records_manual', status.records_manual] : ['records_ok', 0];
+  const out = [];
+  if (wrong) out.push(['records_wrong', wrong]);
+  if (!status.synced_at) out.push(['records_unchecked', 0]);
+  else if (status.sync_errors?.length) out.push(['records_trouble', 0]);
+  if (status.records_manual) out.push(['records_manual', status.records_manual]);
+  return out.length ? out : [['records_ok', 0]];
 }
 
 /** What needs somebody, the gravest first: the host's checks, the stacks that don't

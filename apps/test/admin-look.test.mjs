@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountRows, attention, camel, ending, failures, found, mailWord, pageAt, PAGES, pathOf, readAt, Reads, recordsWord, routeRows, stackState, wellness } from '../src/admin/look.js';
+import { accountRows, attention, camel, ending, failures, found, mailWord, pageAt, PAGES, pathOf, readAt, Reads, recordsWords, routeRows, stackState, wellness } from '../src/admin/look.js';
 
 const up = { active: 'active', health: 'healthy' };
 const held = () => {
@@ -62,6 +62,10 @@ test('each part that could not be read is named, with why, and when what is show
   const kept = { 'certs.list': { error: gone, at: 30 }, 'gate.route.list': { error: new Error('no answer'), at: 20 }, 'sys.status': { error: new Error('broken'), at: 0 }, 'sys.update.get': { error: new Error('broken'), at: 0 }, 'sys.checks': { error: null, at: 9 } };
   const list = failures(Object.keys(kept), (v) => kept[v]);
   assert.deepEqual(list.map((f) => [f.error.message, f.parts, f.at]), [['no answer', ['certificates', 'routes'], 20], ['broken', ['version'], 0]]);
+  // two parts of one word that fail each in its own way are two rows, and the page tells them apart
+  kept['sys.update.get'].error = new Error('late');
+  const two = failures(['sys.status', 'sys.update.get'], (v) => kept[v]);
+  assert.deepEqual([two.map((f) => f.parts[0]), new Set(two.map((f) => f.key)).size], [['version', 'version'], 2]);
   assert.deepEqual(failures(['sys.checks'], (v) => kept[v]), []);
 });
 
@@ -79,9 +83,9 @@ test('after another sign-in nothing of before is kept, nor what comes late', asy
 
 test('mail\'s DNS records are called right only after a pass that looked at them all', () => {
   const well = { synced_at: 5, sync_errors: [], records_not_ok: [], records_manual: 0 };
-  for (const [o, is] of [[{}, ['records_ok', 0]], [{ synced_at: 0 }, ['records_unchecked', 0]], [{ sync_errors: ['no answer'] }, ['records_trouble', 0]], [{ records_manual: 3 }, ['records_manual', 3]],
-    [{ records_not_ok: [{ count: 1 }, { count: 2 }], records_manual: 3, sync_errors: ['x'] }, ['records_wrong', 3]]]) assert.deepEqual(recordsWord({ ...well, ...o }), is);
-  assert.deepEqual(recordsWord({}), ['records_unchecked', 0]);
+  for (const [o, is] of [[{}, [['records_ok', 0]]], [{ synced_at: 0 }, [['records_unchecked', 0]]], [{ sync_errors: ['no answer'] }, [['records_trouble', 0]]], [{ records_manual: 3 }, [['records_manual', 3]]],
+    [{ records_not_ok: [{ count: 1 }, { count: 2 }], records_manual: 3, sync_errors: ['x'] }, [['records_wrong', 3], ['records_trouble', 0], ['records_manual', 3]]]]) assert.deepEqual(recordsWords({ ...well, ...o }), is);
+  assert.deepEqual(recordsWords({}), [['records_unchecked', 0]]);
 });
 
 test('a container is well only when it runs and is not unhealthy; one that somebody stopped is no fault', () => {
