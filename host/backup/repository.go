@@ -17,7 +17,9 @@ import (
 // How long a command may take. A stopped stack's copy has its caller's limit.
 const (
 	quick = 15 * time.Minute // it reads the repository's lists
-	long  = 12 * time.Hour   // it sends a stack for the first time
+	// setting is for somebody who waits at a terminal.
+	setting = 2 * time.Minute
+	long    = 12 * time.Hour // it sends a stack for the first time
 )
 
 // A copy's marks. A live one is never put back.
@@ -61,15 +63,21 @@ type Self struct {
 	Sheet func(ctx context.Context) (backup.HostSheet, error)
 }
 
-// Make makes the repository. One that is there is no failure: answered is
-// whether it was made.
+// Make makes the repository, and the bucket when there is none of that name.
+// One that is there, and that this host's key opens, is no failure: made says
+// whether it is new.
+//
+// It is made first and looked at second: a look at a bucket that is not there is
+// tried again for a quarter of an hour.
 func (r *Restic) Make(ctx context.Context) (made bool, err error) {
-	_, err = r.do(ctx, job{args: []string{"cat", "config"}, most: quick})
-	if !errors.Is(err, ErrNoRepository) {
-		return false, err
+	_, err = r.do(ctx, job{args: []string{"init"}, most: setting})
+	if err == nil {
+		return true, nil
 	}
-	_, err = r.do(ctx, job{args: []string{"init"}, most: quick})
-	return err == nil, err
+	if _, look := r.do(ctx, job{args: []string{"cat", "config"}, most: setting}); look == nil || errors.Is(look, ErrKey) {
+		return false, look
+	}
+	return false, err
 }
 
 // End ends a unit that is left.

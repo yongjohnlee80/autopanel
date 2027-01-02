@@ -217,24 +217,24 @@ func TestWhatResticSaysIsSaid(t *testing.T) {
 		t.Error("a copy with no name is taken")
 	}
 
-	// Made once, and the key that does not open it is said.
-	f.calls = nil
-	f.on = func(w string) ([]byte, error) {
-		if w == "cat config" {
-			return nil, exit(t, "10", "")
+	// Made once; one that is there is this host's or another's; and a place that
+	// cannot be used is told by what the making said.
+	there, other := exit(t, "1", "config already exists"), exit(t, "12", "")
+	for _, c := range []struct {
+		init, look error
+		made       bool
+		want       string
+	}{{nil, nil, true, ""}, {there, nil, false, ""}, {there, other, false, ErrKey.Error()}, {exit(t, "1", "no such host"), exit(t, "1", "timeout"), false, "no such host"}} {
+		f.on = func(w string) ([]byte, error) {
+			if w == "init" {
+				return nil, c.init
+			}
+			return nil, c.look
 		}
-		return nil, nil
-	}
-	if made, err := f.r.Make(ctx); !made || err != nil || f.calls[1] != "systemd-run init" {
-		t.Errorf("made: %v, %v, %q", made, err, f.calls)
-	}
-	f.on = func(string) ([]byte, error) { return nil, nil }
-	if made, err := f.r.Make(ctx); made || err != nil {
-		t.Errorf("one that is there: %v, %v", made, err)
-	}
-	f.on = func(string) ([]byte, error) { return nil, exit(t, "12", "") }
-	if made, err := f.r.Make(ctx); made || !errors.Is(err, ErrKey) {
-		t.Errorf("another's: %v, %v", made, err)
+		made, err := f.r.Make(ctx)
+		if made != c.made || (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+			t.Errorf("init %v, look %v: %v, %v", c.init, c.look, made, err)
+		}
 	}
 }
 

@@ -107,7 +107,7 @@ func (r *Restic) do(ctx context.Context, j job) ([]byte, error) {
 		if serr := r.stop(ctx); serr != nil {
 			return nil, errors.Join(ctx.Err(), serr)
 		}
-		return nil, errors.Join(ctx.Err(), err)
+		return nil, errors.Join(ctx.Err(), said(err))
 	}
 	return out, said(err)
 }
