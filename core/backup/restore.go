@@ -79,8 +79,16 @@ type Shelf interface {
 // done.
 type RestoreStore interface {
 	PutRestore(ctx context.Context, r Restore) error
+	// Restores are the newest, the newest first, at most n of them.
+	Restores(ctx context.Context, n int) ([]Restore, error)
 	// OpenRestores are those without an end.
 	OpenRestores(ctx context.Context) ([]Restore, error)
+}
+
+// Rows are both stores, as one.
+type Rows interface {
+	Store
+	RestoreStore
 }
 
 // Restorer puts stacks back.

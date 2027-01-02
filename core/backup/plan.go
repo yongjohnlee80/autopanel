@@ -166,17 +166,18 @@ type Finding struct {
 // backup.status, an administrator's, has them.
 func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 	add := func(id string, alert bool, detail string) { out = append(out, Finding{id, alert, detail}) }
-	r, _, err := m.open(ctx)
+	t, err := m.open(ctx)
 	if err != nil {
 		return nil, err
 	}
+	r := t.Runner
 	// Whatever is set now: a service that a run stopped is the first thing to say.
 	_, open, err := r.Store.Open(ctx)
 	if err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
-	now := m.now
+	now, goes := m.now, m.back
 	m.mu.Unlock()
 	sees := m.sees == nil || m.sees(ctx)
 	names := func(list []string) string {
@@ -208,6 +209,21 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 	if len(down) > 0 {
 		add("backup-down", true, names(down))
 	}
+	restores, err := t.Restorer.Store.Restores(ctx, 50)
+	if err != nil {
+		return nil, err
+	}
+	var stuck []string
+	later := map[string]bool{}
+	for _, b := range restores { // the newest first: a later one that ended well says that it is mended
+		if bad := b.Outcome == Stuck || b.Ended == 0 && (goes == nil || goes.ID != b.ID); bad && !later[b.Stack] {
+			stuck = append(stuck, b.Stack)
+		}
+		later[b.Stack] = true
+	}
+	if len(stuck) > 0 {
+		add("backup-restore", true, names(stuck))
+	}
 	able := m.set.Able(ctx)
 	if errors.Is(able, ErrNoPlace) {
 		add("backup-off", false, "")
@@ -229,7 +245,7 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 		return nil, err
 	}
 	when := func(t int64) string { return time.Unix(t, 0).UTC().Format("2006-01-02 15:04") + " UTC" }
-	t := m.clock().Unix()
+	at := m.clock().Unix()
 	whole, last := int64(0), (*Told)(nil)
 	for i := range runs {
 		if runs[i].Ended == 0 {
@@ -267,7 +283,7 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 	if err != nil {
 		return nil, err
 	}
-	if since := max(whole, set); t-since > 48*3600 {
+	if since := max(whole, set); at-since > 48*3600 {
 		d := "–"
 		if whole > 0 {
 			d = when(whole)
@@ -277,7 +293,7 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 	if key.Confirmed == 0 {
 		add("backup-recovery", true, "")
 	}
-	if care.Why != "" || care.Since > 0 && t-max(care.Well, care.Since) > 15*24*3600 {
+	if care.Why != "" || care.Since > 0 && at-max(care.Well, care.Since) > 15*24*3600 {
 		d := "–"
 		if care.Well > 0 {
 			d = when(care.Well)

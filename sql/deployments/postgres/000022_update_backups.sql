@@ -4,6 +4,14 @@
 --   '' while it goes on, or when the core stopped in it. stack is the one it
 --   was asked for, '' for all.
 --
+-- backup_restore: a stack put back from a copy. ended 0 while it goes on.
+--   ran, was  the services that are to be up again, and those that are waited for
+--   stopped   1: they were stopped for it, and a start of the core settles paths
+--   up        1: the stack was seen up on the copy
+--   paths     each of its data with how far it came, as JSON; a row is written
+--             before the step it tells of
+--   kept      1: what it replaced is still there
+--
 -- backup_part: one stack's in a run; '.host' is AutoPanel itself.
 --   ran       the services that were stopped for the copy, with a space between,
 --             written before they are; '' for none. was, those of them that were up
@@ -37,4 +45,21 @@ CREATE TABLE backup_part (
   down     bigint NOT NULL,
   without  text NOT NULL,
   PRIMARY KEY (run, stack)
+);
+
+CREATE TABLE backup_restore (
+  id       text COLLATE "C" PRIMARY KEY,
+  stack    text COLLATE "C" NOT NULL,
+  snapshot text COLLATE "C" NOT NULL,
+  files    bigint NOT NULL,
+  began    bigint NOT NULL,
+  ended    bigint NOT NULL,
+  outcome  text COLLATE "C" NOT NULL,
+  why      text NOT NULL,
+  ran      text COLLATE "C" NOT NULL,
+  was      text COLLATE "C" NOT NULL,
+  stopped  bigint NOT NULL,
+  up       bigint NOT NULL,
+  paths    text NOT NULL,
+  kept     bigint NOT NULL
 );

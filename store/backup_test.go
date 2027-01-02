@@ -128,3 +128,33 @@ func TestTheStoresCopyIsAStore(t *testing.T) {
 		}
 	})
 }
+
+// TestARestoreIsKeptStepByStep, on both engines.
+func TestARestoreIsKeptStepByStep(t *testing.T) {
+	for engine, s := range engines(t) {
+		t.Run(engine, func(t *testing.T) {
+			ctx, b := context.Background(), s.Backups()
+			r := backup.Restore{ID: "x", Stack: "shop", Snapshot: "abc", Files: 9, Began: 5, Paths: []backup.Path{{Path: "stack/db"}}}
+			for step, change := range []func(){func() {}, func() { r.Ran, r.Was, r.Stopped = []string{"db", "web"}, []string{"db"}, true },
+				func() { r.Paths[0].Had, r.Paths[0].State, r.Kept = true, backup.Aside, true }, func() { r.Up = true }} {
+				change()
+				if err := b.PutRestore(ctx, r); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := b.OpenRestores(ctx); err != nil || !reflect.DeepEqual(got, []backup.Restore{r}) {
+					t.Fatalf("step %d: %+v, %v; want %+v", step, got, err, r)
+				}
+			}
+			r.Ended, r.Outcome, r.Why = 9, backup.Back, "no"
+			if err := b.PutRestore(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := b.OpenRestores(ctx); err != nil || len(got) != 0 {
+				t.Errorf("one that ended is open: %+v, %v", got, err)
+			}
+			if got, err := b.Restores(ctx, 5); err != nil || !reflect.DeepEqual(got, []backup.Restore{r}) {
+				t.Errorf("%+v, %v", got, err)
+			}
+		})
+	}
+}

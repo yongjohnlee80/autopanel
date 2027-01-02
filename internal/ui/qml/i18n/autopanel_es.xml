@@ -4595,6 +4595,14 @@
         <source>It was not where it should be when the copy was made. Is the disk it is on there? Each night without it takes the place of an older copy that has it: until this is clear, have more days kept with backup.set.</source>
         <translation>No estaba en su sitio cuando se hizo la copia. ¿Está el disco en el que se encuentra? Cada noche sin él ocupa el lugar de una copia anterior que lo tiene: hasta aclararlo, guarda más días con backup.set.</translation>
     </message>
+    <message id="autopanel.value.check.backupRestore">
+        <source>A stack was not put back from a copy, and is stopped: %1</source>
+        <translation>Un stack no se restauró desde una copia, y está detenido: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupRestore">
+        <source>Neither the copy nor the stack's own data could be put in place whole, and everything was left as it is. Nothing is lost: what was there is under .kept in the stacks' folder. An administrator sees how far it came at a terminal: sudo autopanel --call backup.status.</source>
+        <translation>Ni la copia ni los datos propios del stack se pudieron poner enteros en su sitio, y todo quedó como está. Nada se ha perdido: lo que había está en .kept, en la carpeta de los stacks. Un administrador ve hasta dónde llegó en una terminal: sudo autopanel --call backup.status.</translation>
+    </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
         <translation>Reenviar (&amp;W)…</translation>

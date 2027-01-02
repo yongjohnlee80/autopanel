@@ -4595,6 +4595,14 @@
         <source>It was not where it should be when the copy was made. Is the disk it is on there? Each night without it takes the place of an older copy that has it: until this is clear, have more days kept with backup.set.</source>
         <translation>コピーの作成時、あるべき場所にありませんでした。そのディスクは接続されていますか。これがないまま夜が過ぎるたびに、それを含む古いコピーが置き換えられます。はっきりするまで backup.set で保存日数を増やしてください。</translation>
     </message>
+    <message id="autopanel.value.check.backupRestore">
+        <source>A stack was not put back from a copy, and is stopped: %1</source>
+        <translation>スタックをコピーから復元できず、停止しています: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupRestore">
+        <source>Neither the copy nor the stack's own data could be put in place whole, and everything was left as it is. Nothing is lost: what was there is under .kept in the stacks' folder. An administrator sees how far it came at a terminal: sudo autopanel --call backup.status.</source>
+        <translation>コピーもスタック自身のデータも完全には戻せず、すべてそのままにしてあります。失われたものはありません。元のデータはスタックのフォルダーの .kept にあります。どこまで進んだかは管理者が端末で確認できます: sudo autopanel --call backup.status。</translation>
+    </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
         <translation>転送(&amp;W)…</translation>

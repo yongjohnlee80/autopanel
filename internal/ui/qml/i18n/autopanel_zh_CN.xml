@@ -4595,6 +4595,14 @@
         <source>It was not where it should be when the copy was made. Is the disk it is on there? Each night without it takes the place of an older copy that has it: until this is clear, have more days kept with backup.set.</source>
         <translation>制作副本时它不在应有的位置。它所在的磁盘还在吗？每过一晚，没有它的副本就会取代含有它的旧副本：在弄清之前，请用 backup.set 保留更多天数。</translation>
     </message>
+    <message id="autopanel.value.check.backupRestore">
+        <source>A stack was not put back from a copy, and is stopped: %1</source>
+        <translation>堆栈未能从副本恢复，已停止：%1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupRestore">
+        <source>Neither the copy nor the stack's own data could be put in place whole, and everything was left as it is. Nothing is lost: what was there is under .kept in the stacks' folder. An administrator sees how far it came at a terminal: sudo autopanel --call backup.status.</source>
+        <translation>副本和堆栈自己的数据都未能完整归位，一切保持原样。没有丢失任何内容：原有数据在堆栈文件夹的 .kept 中。管理员可在终端查看进行到哪一步：sudo autopanel --call backup.status。</translation>
+    </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
         <translation>转发(&amp;W)…</translation>

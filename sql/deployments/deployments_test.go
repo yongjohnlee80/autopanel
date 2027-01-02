@@ -674,7 +674,7 @@ func checkBackups(t *testing.T, ctx context.Context, db dao.DataConn) {
 		t.Errorf("%d parts outlived their run, %v", n, err)
 	}
 	undoBackups(t, ctx, db)
-	for _, table := range []string{"backup_run", "backup_part"} {
+	for _, table := range []string{"backup_run", "backup_part", "backup_restore"} {
 		if exec("SELECT * FROM "+table) == nil {
 			t.Fatalf("%s outlived the revert", table)
 		}

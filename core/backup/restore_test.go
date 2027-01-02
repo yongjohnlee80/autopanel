@@ -31,6 +31,12 @@ func (s *shelf) PutRestore(ctx context.Context, r Restore) error {
 	r.Paths = slices.Clone(r.Paths)
 	return s.do(ctx, "PutRestore", func() error { s.rows[r.ID] = r; return nil })
 }
+func (s *shelf) Restores(context.Context, int) (out []Restore, err error) {
+	for _, k := range slices.Sorted(maps.Keys(s.rows)) {
+		out = append([]Restore{s.rows[k]}, out...)
+	}
+	return out, nil
+}
 func (s *shelf) OpenRestores(ctx context.Context) (out []Restore, err error) {
 	return out, s.do(ctx, "OpenRestores", func() error {
 		for _, r := range s.rows {

@@ -2,6 +2,7 @@ package backup
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -124,6 +125,7 @@ type found struct {
 	ID      string    `json:"id"`
 	Stack   string    `json:"hostname"`
 	At      time.Time `json:"time"`
+	Tags    []string  `json:"tags"`
 	Summary struct {
 		Files int64 `json:"total_files_processed"`
 		Bytes int64 `json:"total_bytes_processed"`
@@ -376,4 +378,23 @@ func (r *Repository) Check(ctx context.Context, part, parts int) error {
 		return fmt.Errorf("the copy of AutoPanel's store does not open: %w", err)
 	}
 	return nil
+}
+
+// Copies are the kept copies, of one stack or ("") of all, the newest first.
+func (r *Restic) Copies(ctx context.Context, stack string) ([]backup.Kept, error) {
+	which := []string{"--tag", kept}
+	if stack != "" {
+		which = append(which, "--host", stack)
+	}
+	all, err := r.list(ctx, which...)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]backup.Kept, 0, len(all))
+	for _, c := range all {
+		out = append(out, backup.Kept{Stack: c.Stack, Night: slices.Contains(c.Tags, night),
+			Copy: backup.Copy{Snapshot: c.ID, At: c.At.Unix(), Files: c.Summary.Files, Bytes: c.Summary.Bytes}})
+	}
+	slices.SortFunc(out, func(a, b backup.Kept) int { return cmp.Compare(b.At, a.At) })
+	return out, nil
 }

@@ -6,11 +6,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +23,7 @@ import (
 	"github.com/yongjohnlee80/autopanel/core/services"
 	hostbackup "github.com/yongjohnlee80/autopanel/host/backup"
 	hostservices "github.com/yongjohnlee80/autopanel/host/services"
+	"github.com/yongjohnlee80/autopanel/internal/budget"
 	"github.com/yongjohnlee80/autopanel/internal/keyslot"
 	"github.com/yongjohnlee80/autopanel/store"
 )
@@ -220,10 +224,10 @@ func runID() string {
 // as they are then.
 func backupsOf(cfg Config, st *store.Store, vault *keyslot.Vault, svcs *services.Module, sees func(context.Context) bool, log *slog.Logger) *backup.Module {
 	set := backupSettings{st: st, vault: vault}
-	return backup.NewModule(set, func(ctx context.Context) (*backup.Runner, backup.Keys, error) {
+	return backup.NewModule(set, func(ctx context.Context) (*backup.Tools, error) {
 		p, _, err := set.place(ctx)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		r := set.restic(p.Place, func(ctx context.Context) (hostbackup.Remote, error) { return set.remote(ctx, p.Remote) })
 		repo := &hostbackup.Repository{Restic: r, Now: time.Now, Stack: copiedStack(cfg, st, backupRuntime),
@@ -234,7 +238,13 @@ func backupsOf(cfg Config, st *store.Store, vault *keyslot.Vault, svcs *services
 					head, err := store.Peek(ctx, storeConfig(cfg))
 					return backup.HostSheet{AutoPanel: Version, Engine: st.Engine(), Script: head}, err
 				}}}
-		return &backup.Runner{Store: st.Backups(), Stacks: svcs.Halts(), Repository: repo, Mail: mail.Stack, Now: time.Now, NewID: runID, Log: log}, r, nil
+		host := hostservices.New(cfg.Services, cfg.Stacks)
+		shelf := &hostbackup.Shelf{Restic: r, Root: cfg.Services, Owner: host.Owner}
+		return &backup.Tools{Keys: r,
+			Runner:   &backup.Runner{Store: st.Backups(), Stacks: svcs.Halts(), Repository: repo, Mail: mail.Stack, Now: time.Now, NewID: runID, Log: log},
+			Restorer: &backup.Restorer{Store: st.Backups(), Stacks: svcs.Halts(), Shelf: shelf, Now: time.Now, Log: log},
+			Copies:   copies{r, shelf, st.Services()},
+		}, nil
 	}, lockBackups, sees, log)
 }
 
@@ -279,4 +289,76 @@ func copiedStack(cfg Config, st *store.Store, below string) func(context.Context
 		}
 		return hostbackup.Stack{Home: home, Folders: folders, Sheet: dir, Without: strings.Join(left, " ")}, os.WriteFile(filepath.Join(dir, backup.StackSheetFile), b, 0o600)
 	}
+}
+
+// copies are core/backup's: the repository's list, and what a review needs of a
+// copy, of the stack's definition and of this host.
+type copies struct {
+	*hostbackup.Restic
+	shelf *hostbackup.Shelf
+	all   services.Store
+}
+
+func (c copies) List(ctx context.Context, stack string) ([]backup.Kept, error) {
+	return c.Copies(ctx, stack)
+}
+
+func (c copies) Forget(ctx context.Context, r backup.Restore) error { return c.shelf.Forget(ctx, r) }
+
+func (c copies) Facts(ctx context.Context, stack, snapshot string) (f backup.Facts, err error) {
+	s, err := c.all.Get(ctx, stack)
+	if errors.Is(err, services.ErrNotFound) {
+		return f, backup.ErrNoStack
+	}
+	if err != nil {
+		return f, err
+	}
+	list, err := c.Copies(ctx, stack)
+	if err != nil {
+		return f, err
+	}
+	i := slices.IndexFunc(list, func(k backup.Kept) bool { return k.Snapshot == snapshot && k.Stack != backup.Host })
+	if i < 0 {
+		return f, backup.ErrNoCopy
+	}
+	sheet, err := c.Sheet(ctx, snapshot)
+	if err != nil {
+		return f, err
+	}
+	var then services.Applied
+	if err := json.Unmarshal(sheet.Applied, &then); err != nil {
+		return f, fmt.Errorf("backup: the definition in the copy's sheet: %w", err)
+	}
+	if f.Then, err = hostservices.Data(then); err != nil {
+		return f, err
+	}
+	if f.Now, err = hostservices.Data(s.Applied); err != nil {
+		return f, err
+	}
+	f.Copy, f.LeftOut, f.Images, f.Files = list[i], hostservices.VolumePaths(sheet.LeftOut), imagesOf(then, s.Applied), then.Manifest.SHA256 != s.Applied.Manifest.SHA256
+	f.Needs = budget.Restore(f.Copy.Files).High
+	f.Disk, f.Memory, err = c.shelf.Room()
+	return f, err
+}
+
+// imagesOf are the services whose image is not the same in both, by name.
+func imagesOf(then, now services.Applied) (out []backup.Image) {
+	ref := func(a services.Applied) map[string]string {
+		m := map[string]string{}
+		for _, u := range a.Units {
+			if u.Kind == services.KindContainer {
+				m[u.Service] = u.Image + "@" + u.Digest
+			}
+		}
+		return m
+	}
+	a, b := ref(then), ref(now)
+	both := maps.Clone(a)
+	maps.Copy(both, b)
+	for _, s := range slices.Sorted(maps.Keys(both)) {
+		if a[s] != b[s] {
+			out = append(out, backup.Image{Service: s, Copy: a[s], Now: b[s]})
+		}
+	}
+	return out
 }

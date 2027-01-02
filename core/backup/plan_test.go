@@ -41,7 +41,7 @@ func TestAPlanSaysTheNextNight(t *testing.T) {
 func TestTheNightsRunByThemselves(t *testing.T) {
 	w, s := newWorld(t), &settled{plan: DefaultPlan()}
 	s.care = Care{Since: 1, Pruned: 1 << 40, Checked: 1 << 40}
-	m := NewModule(s, func(context.Context) (*Runner, Keys, error) { return w.runner(), s, nil }, unlocked, nil, nothing())
+	m := NewModule(s, func(context.Context) (*Tools, error) { return tools(w, s), nil }, unlocked, nil, nothing())
 	m.look = time.Microsecond
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -161,6 +161,16 @@ func TestWhatTheChecksSay(t *testing.T) {
 		"the vault locked":          {func(_ *world, s *settled, _ *Module) { s.able = ErrLocked }, nil},
 		"unreadable":                {func(_ *world, s *settled, _ *Module) { s.care.Why = "secret words" }, []Finding{{"backup-unread", true, "2027-01-12 08:00 UTC"}}},
 		"not read for long":         {func(_ *world, s *settled, _ *Module) { s.care.Well = t0 - 16*day }, []Finding{{"backup-unread", true, "2026-12-30 08:00 UTC"}}},
+		"a restore is stuck": {func(w *world, s *settled, _ *Module) {
+			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", Began: 1, Ended: 2, Outcome: Stuck}}}
+		}, []Finding{{"backup-restore", true, "blog"}}},
+		"a later one ended well": {func(w *world, s *settled, _ *Module) {
+			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", Began: 1, Ended: 2, Outcome: Stuck}, "2": {ID: "2", Stack: "blog", Began: 3, Ended: 4, Outcome: Done}}}
+		}, nil},
+		"one that goes on": {func(w *world, s *settled, m *Module) {
+			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", Began: 1}}}
+			m.tellRestore(&Restore{ID: "1"})
+		}, nil},
 		"a volume is gone": {func(w *world, _ *settled, _ *Module) {
 			night := func(ended int64, without string) Told {
 				return Told{Run: Run{Ended: ended, Outcome: Whole}, Parts: []Part{{Stack: "shop", Outcome: Whole, Copy: Copy{Without: without}}}}
@@ -189,7 +199,7 @@ func TestWhatTheChecksSay(t *testing.T) {
 		}, []Finding{{"backup-down", true, "–"}, {"backup-failed", true, "2027-01-15 07:59 UTC"}}},
 	} {
 		w, s := good()
-		m := NewModule(s, func(context.Context) (*Runner, Keys, error) { return w.runner(), s, nil }, unlocked, nil, nothing())
+		m := NewModule(s, func(context.Context) (*Tools, error) { return tools(w, s), nil }, unlocked, nil, nothing())
 		m.clock = func() time.Time { return now }
 		c.spoil(w, s, m)
 		if got, err := m.Findings(context.Background()); err != nil || !slices.Equal(got, c.want) {

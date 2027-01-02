@@ -468,3 +468,19 @@ func TestTheWeeklyLook(t *testing.T) {
 		t.Error("a prune that failed is well")
 	}
 }
+
+// TestTheCopiesAreListed with the newest first, and no live one.
+func TestTheCopiesAreListed(t *testing.T) {
+	f := newFake(t, Place{Folder: "/mnt/b"})
+	f.on = func(string) ([]byte, error) {
+		return []byte(`[{"id":"a","hostname":"shop","time":"2027-01-01T00:00:00Z","tags":["kept","night","run=r"],"summary":{"total_files_processed":3,"total_bytes_processed":7}},{"id":"b","hostname":"shop","time":"2027-01-02T00:00:00Z","tags":["kept","alone","run=s"]}]`), nil
+	}
+	got, err := f.r.Copies(context.Background(), "shop")
+	want := []backup.Kept{{Stack: "shop", Copy: backup.Copy{Snapshot: "b", At: 1798848000}}, {Stack: "shop", Night: true, Copy: backup.Copy{Snapshot: "a", At: 1798761600, Files: 3, Bytes: 7}}}
+	if err != nil || !reflect.DeepEqual(got, want) || f.calls[0] != "systemd-run snapshots --tag kept --host shop" {
+		t.Errorf("%+v, %v, %q", got, err, f.calls)
+	}
+	if _, err := f.r.Copies(context.Background(), ""); err != nil || f.calls[1] != "systemd-run snapshots --tag kept" {
+		t.Errorf("all: %v, %q", err, f.calls)
+	}
+}

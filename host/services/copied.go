@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/yongjohnlee80/autopanel/core/backup"
@@ -71,4 +72,39 @@ func (h *Host) Owner(name string) (o backup.Owner, err error) {
 		}
 	}
 	return o, nil
+}
+
+// VolumePaths are where the named volumes' files are, from their user's home.
+func VolumePaths(names []string) (out []string) {
+	for _, n := range names {
+		out = append(out, filepath.Join(volumesDir, n, "_data"))
+	}
+	return out
+}
+
+// Data are the paths of a stack's data, from its user's home: what its services
+// write, in its folder and in its named volumes. One inside another is left to
+// it. A stack that writes to its own folder whole has no data apart from its
+// definition, and that is an error.
+func Data(a services.Applied) ([]string, error) {
+	var all []string
+	for _, d := range a.Data {
+		if !filepath.IsLocal(d) || filepath.Clean(d) == "." {
+			return nil, fmt.Errorf("services: a service writes to the stack's whole folder (%q), which holds its definition too", d)
+		}
+		all = append(all, filepath.Join("stack", d))
+	}
+	for _, u := range a.Units {
+		if u.Kind == services.KindVolume {
+			all = append(all, filepath.Join(volumesDir, strings.TrimSuffix(filepath.Base(u.Path), ".volume"), "_data"))
+		}
+	}
+	slices.Sort(all)
+	var out []string
+	for _, p := range slices.Compact(all) {
+		if !slices.ContainsFunc(out, func(o string) bool { return strings.HasPrefix(p, o+"/") }) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
 }

@@ -37,6 +37,7 @@ func TestEveryVerbHasADecision(t *testing.T) {
 		"gate.tunnel.agent.list": {"gate", false, true}, "gate.tunnel.agent.add": {"gate", true, false}, "gate.tunnel.agent.remove": {"gate", true, false},
 
 		"backup.status": {"backups", false, false}, "backup.run": {"backups", true, false}, "backup.set": {"backups", true, false},
+		"backup.list": {"backups", false, false}, "backup.restore.check": {"backups", false, false}, "backup.restore.apply": {"backups", true, false}, "backup.kept.remove": {"backups", true, false},
 		"backup.recovery.new": {"backups", true, false}, "backup.recovery.confirm": {"backups", true, false},
 
 		"certs.ca.set": {"certs", true, false}, "certs.cloudflare.set": {"certs", true, false}, "certs.cloudflare.clear": {"certs", true, false},

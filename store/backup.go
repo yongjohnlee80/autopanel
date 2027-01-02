@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	"github.com/yongjohnlee80/golib/dao"
@@ -9,8 +10,8 @@ import (
 	"github.com/yongjohnlee80/autopanel/core/backup"
 )
 
-// Backups is the backups' Store on the store.
-func (s *Store) Backups() backup.Store { return backups{s} }
+// Backups is the backups' rows on the store.
+func (s *Store) Backups() backup.Rows { return backups{s} }
 
 type backups struct{ s *Store }
 
@@ -94,4 +95,42 @@ func scanPart(rows dao.Rows) (p backup.Part, err error) {
 	}
 	p.Started = started != 0
 	return p, err
+}
+
+func (b backups) PutRestore(ctx context.Context, r backup.Restore) error {
+	paths, err := json.Marshal(r.Paths)
+	if err != nil {
+		return err
+	}
+	_, err = b.s.conn.ExecContext(ctx, b.s.q(`INSERT INTO backup_restore(id, stack, snapshot, files, began, ended, outcome, why, ran, was, stopped, up, paths, kept) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (id) DO UPDATE SET ended = excluded.ended, outcome = excluded.outcome, why = excluded.why, ran = excluded.ran, was = excluded.was,
+	stopped = excluded.stopped, up = excluded.up, paths = excluded.paths, kept = excluded.kept`),
+		r.ID, r.Stack, r.Snapshot, r.Files, r.Began, r.Ended, r.Outcome, r.Why, strings.Join(r.Ran, " "), strings.Join(r.Was, " "), flag(r.Stopped), flag(r.Up), string(paths), flag(r.Kept))
+	return err
+}
+
+func (b backups) OpenRestores(ctx context.Context) ([]backup.Restore, error) {
+	return queryAll(ctx, b.s, scanRestore, restoreColumns+" WHERE ended = 0 ORDER BY began, id")
+}
+
+func (b backups) Restores(ctx context.Context, n int) ([]backup.Restore, error) {
+	return queryAll(ctx, b.s, scanRestore, restoreColumns+" ORDER BY began DESC, id DESC LIMIT ?", n)
+}
+
+const restoreColumns = "SELECT id, stack, snapshot, files, began, ended, outcome, why, ran, was, stopped, up, paths, kept FROM backup_restore"
+
+func scanRestore(rows dao.Rows) (r backup.Restore, err error) {
+	var ran, was, paths string
+	var stopped, up, kept int64
+	if err := rows.Scan(&r.ID, &r.Stack, &r.Snapshot, &r.Files, &r.Began, &r.Ended, &r.Outcome, &r.Why, &ran, &was, &stopped, &up, &paths, &kept); err != nil {
+		return r, err
+	}
+	if ran != "" {
+		r.Ran = strings.Split(ran, " ")
+	}
+	if was != "" {
+		r.Was = strings.Split(was, " ")
+	}
+	r.Stopped, r.Up, r.Kept = stopped != 0, up != 0, kept != 0
+	return r, json.Unmarshal([]byte(paths), &r.Paths)
 }

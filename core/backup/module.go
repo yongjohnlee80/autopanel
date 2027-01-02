@@ -59,10 +59,18 @@ type Keys interface {
 	OnlyRecovery(ctx context.Context, id string) error
 }
 
+// Tools are what works with the repository and the stacks.
+type Tools struct {
+	Runner   *Runner
+	Restorer *Restorer
+	Keys     Keys
+	Copies   Copies
+}
+
 // Module answers for the backups, and makes the runs.
 type Module struct {
 	set  Settings
-	open func(ctx context.Context) (*Runner, Keys, error)
+	open func(ctx context.Context) (*Tools, error)
 	sees func(ctx context.Context) bool // whether the caller may read the stacks
 	log  *slog.Logger
 	// lock keeps the other processes of this host from the repository.
@@ -75,14 +83,15 @@ type Module struct {
 	going sync.WaitGroup // the runs
 
 	mu   sync.Mutex
-	now  *Run // the run that goes on
+	now  *Run     // the run that goes on
+	back *Restore // the restore that does
 	life context.Context
 }
 
 // NewModule is the backups of a host. open makes what runs them, by the
 // settings as they are then; it works without a place, for Settle. All are nil
 // for the list of contracts.
-func NewModule(set Settings, open func(context.Context) (*Runner, Keys, error), lock func() (func(), error), sees func(context.Context) bool, log *slog.Logger) *Module {
+func NewModule(set Settings, open func(context.Context) (*Tools, error), lock func() (func(), error), sees func(context.Context) bool, log *slog.Logger) *Module {
 	return &Module{set: set, open: open, lock: lock, sees: sees, log: log, clock: time.Now, look: 20 * time.Second}
 }
 
@@ -96,9 +105,10 @@ func (m *Module) Serve(ctx context.Context) error {
 		m.log.Warn("backup: backups are being set up while the core starts", "err", err)
 		release = func() {}
 	}
-	r, _, err := m.open(ctx)
+	t, err := m.open(ctx)
 	if err == nil {
-		err = r.Settle(ctx)
+		// What a run stopped first: a restore that goes back may take its time.
+		err = errors.Join(t.Runner.Settle(ctx), t.Restorer.Settle(ctx))
 	}
 	release()
 	m.one.Unlock()
@@ -127,23 +137,31 @@ func (m *Module) take() (release func(), err error) {
 	return func() { free(); m.one.Unlock() }, nil
 }
 
-// begin begins a run, which goes on when ctx ends, and answers its id.
-func (m *Module) begin(ctx context.Context, only string) (string, error) {
+// takeForLife is take for what goes on when its call has ended: life is the
+// core's own time.
+func (m *Module) takeForLife() (life context.Context, release func(), err error) {
 	m.mu.Lock()
-	life := m.life
+	life = m.life
 	m.mu.Unlock()
 	if life == nil || life.Err() != nil {
-		return "", ErrBusy
+		return nil, nil, ErrBusy
 	}
-	release, err := m.take()
+	release, err = m.take()
+	return life, release, err
+}
+
+// begin begins a run, which goes on when ctx ends, and answers its id.
+func (m *Module) begin(ctx context.Context, only string) (string, error) {
+	life, release, err := m.takeForLife()
 	if err != nil {
 		return "", err
 	}
-	r, _, err := m.ready(ctx)
+	t, err := m.ready(ctx)
 	if err != nil {
 		release()
 		return "", err
 	}
+	r := t.Runner
 	if only != "" { // said now, and not by a run that fails
 		names, err := r.Stacks.Names(ctx)
 		if err == nil && !slices.Contains(names, only) {
@@ -174,17 +192,23 @@ func (m *Module) begin(ctx context.Context, only string) (string, error) {
 	return id, nil
 }
 
-func (m *Module) ready(ctx context.Context) (*Runner, Keys, error) {
+func (m *Module) ready(ctx context.Context) (*Tools, error) {
 	if err := m.set.Able(ctx); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	r, keys, err := m.open(ctx)
+	t, err := m.open(ctx)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	p, err := m.set.Plan(ctx)
-	r.StopLimit = time.Duration(p.Stop) * time.Minute
-	return r, keys, err
+	t.Runner.StopLimit = time.Duration(p.Stop) * time.Minute
+	return t, err
+}
+
+func (m *Module) tellRestore(r *Restore) {
+	m.mu.Lock()
+	m.back = r
+	m.mu.Unlock()
 }
 
 func (m *Module) tell(r *Run) {
@@ -208,11 +232,18 @@ func (m *Module) Verbs() []module.Verb {
 	}
 	change := func(c module.Contract) module.Contract { c.Mutates, c.Privileged = true, true; return c }
 	return []module.Verb{
-		module.Handle(c("backup.status", "", "{place, why, plan: {at, stop, keep: {daily, weekly, monthly}}, care: {pruned, checked, well, why?, since}, running?: {id, stack?, began}, recovery: {made, confirmed}, runs: [{id, stack?, began, ended, outcome, why?, parts: [{stack, ran?, was?, started, left?, outcome, why?, snapshot?, at, bytes, files, without?, down}]}]}",
-			"Where the copies go, when, and how the last ten runs ended. care says when the room of old copies was last given back, and when what is there was last read back, and last well. why says why no run can begin: no-place, or locked. A part is a stack's, or AutoPanel's own, .host: when it was copied, and for how many seconds it was down. ran is what was stopped for it, was what was up before, and left why that is not up again; without are its named volumes that were not there. outcome is whole, partial, failed, interrupted or gone."), m.status),
+		module.Handle(c("backup.status", "", "{place, why, plan: {at, stop, keep: {daily, weekly, monthly}}, care: {pruned, checked, well, why?, since}, running?: {id, stack?, began}, recovery: {made, confirmed}, runs: [{id, stack?, began, ended, outcome, why?, parts: [{stack, ran?, was?, started, left?, outcome, why?, snapshot?, at, bytes, files, without?, down}]}], restoring?, restores: [{id, stack, snapshot, began, ended, outcome, why?, kept, paths: [{path, had, state}]}]}",
+			"Where the copies go, when, and how the last ten runs ended. care says when the room of old copies was last given back, and when what is there was last read back, and last well. why says why no run can begin: no-place, or locked. A part is a stack's, or AutoPanel's own, .host: when it was copied, and for how many seconds it was down. ran is what was stopped for it, was what was up before, and left why that is not up again; without are its named volumes that were not there. outcome is whole, partial, failed, interrupted or gone. A restore's is done; back, when the stack didn't come up and has its own data again; failed, when nothing was changed; or stuck. kept says that what it replaced is still there."), m.status),
 		module.Handle(change(c("backup.run", "{stack?}", "{id}", "Begins a run now: every stack, one after another, and AutoPanel itself; or one stack alone. Each stack is stopped for its copy. backup.status says how it goes.")), m.run),
 		module.Handle(change(c("backup.set", "{at?, stop?, keep?: {daily, weekly, monthly}}", "{at, stop, keep: {daily, weekly, monthly}}",
 			"Sets the plan, as much of it as is given: at is the hour of the night's run by the server's clock, such as 03:30, and \"\" for none; stop is for how many minutes a stack may be down for its copy; keep is how many days', weeks' and months' last copies stay.")), m.plan),
+		module.Handle(c("backup.list", "{stack?}", "[{stack, night, snapshot, at, bytes, files}]",
+			"The copies that can be put back, of one stack or of all, the newest first. night is one of a run of everything; .host is AutoPanel's own."), m.list),
+		module.Handle(c("backup.restore.check", "{stack, snapshot}", "{sha256, stack, copy, replaces, images: [{service, copy, now}], files_changed, disk_needs, disk_free, memory_needs, memory_free, refused}",
+			"What putting a stack back from that copy would do. Its data is replaced, and the definition that is applied now stays. refused says why it can't be done. What the stack writes until it is stopped for it is not in the copy."), m.checkRestore),
+		module.Handle(change(c("backup.restore.apply", "{stack, snapshot, accept}", "{id}",
+			"Puts a stack's data back as it was reviewed: accept is the review's sha256. The stack runs until the copy is there, and is then stopped for a moment. What is replaced is kept until backup.kept.remove; when the stack doesn't come up, its own data goes back. backup.status says how it goes.")), m.applyRestore),
+		module.Handle(change(c("backup.kept.remove", "{stack, restore}", "", "Removes what that restore replaced. This cannot be undone.")), m.removeKept),
 		module.Handle(change(c("backup.recovery.new", "", "{key}", "Makes a recovery key, which opens the copies when this host is gone, and answers it, once. The one before opens them too until backup.recovery.confirm confirms the new one.")), m.newRecovery),
 		module.Handle(change(c("backup.recovery.confirm", "{last}", "", "Says that somebody kept the recovery key: last is its last group of letters. No other recovery key opens the copies from then on.")), m.confirm),
 	}
@@ -225,6 +256,10 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrLocked, Code: -32441, Name: "backup.locked", Message: "the vault is locked, and the key of the copies is in it: root logs in once"},
 		{Err: ErrBusy, Code: -32442, Name: "backup.busy", Message: "a run is going on, backups are being set up at a terminal, or AutoPanel is just starting"},
 		{Err: ErrNoStack, Code: -32443, Name: "backup.no_stack", Message: "there is no such stack, or it was never applied"},
+		{Err: ErrNoCopy, Code: -32446, Name: "backup.no_copy", Message: "there is no such copy of this stack"},
+		{Err: ErrChanged, Code: -32447, Name: "backup.changed", Message: "this is not what was reviewed: review it again"},
+		{Err: ErrRefused, Code: -32448, Name: "backup.refused", Message: "the review refuses it, and says why"},
+		{Err: ErrNothingKept, Code: -32449, Name: "backup.nothing_kept", Message: "nothing that this restore replaced is there to be removed"},
 		{Err: ErrBadPlan, Code: -32445, Name: "backup.bad_plan", Message: "the plan can't be used"},
 		{Err: ErrNotTheKey, Code: -32444, Name: "backup.not_the_key", Message: "that is not the last group of the recovery key"},
 	}
@@ -242,6 +277,9 @@ type Status struct {
 		Confirmed int64 `json:"confirmed"`
 	} `json:"recovery"`
 	Runs []Told `json:"runs"`
+	// Restoring is the one that goes on, and Restores the last ten.
+	Restoring *Restore  `json:"restoring,omitempty"`
+	Restores  []Restore `json:"restores"`
 }
 
 func (m *Module) status(ctx context.Context, _ struct{}) (s Status, err error) {
@@ -267,11 +305,14 @@ func (m *Module) status(ctx context.Context, _ struct{}) (s Status, err error) {
 	if s.Care, err = m.set.Care(ctx); err != nil {
 		return Status{}, err
 	}
-	r, _, err := m.open(ctx)
+	t, err := m.open(ctx)
 	if err != nil {
 		return Status{}, err
 	}
-	if s.Runs, err = r.Store.Last(ctx, 10, false); err != nil {
+	if s.Runs, err = t.Runner.Store.Last(ctx, 10, false); err != nil {
+		return Status{}, err
+	}
+	if s.Restores, err = t.Restorer.Store.Restores(ctx, 10); err != nil {
 		return Status{}, err
 	}
 	m.mu.Lock()
@@ -279,6 +320,10 @@ func (m *Module) status(ctx context.Context, _ struct{}) (s Status, err error) {
 	if m.now != nil {
 		now := *m.now
 		s.Running = &now
+	}
+	if m.back != nil {
+		back := *m.back
+		s.Restoring = &back
 	}
 	return s, nil
 }
@@ -336,11 +381,11 @@ func (m *Module) newRecovery(ctx context.Context, _ struct{}) (Made, error) {
 		return Made{}, err
 	}
 	defer release()
-	r, keys, err := m.ready(ctx)
+	t, err := m.ready(ctx)
 	if err != nil {
 		return Made{}, err
 	}
-	key, k, err := NewRecovery(ctx, keys, r.Now().Unix())
+	key, k, err := NewRecovery(ctx, t.Keys, t.Runner.Now().Unix())
 	if err != nil {
 		return Made{}, err
 	}
@@ -376,11 +421,11 @@ func (m *Module) confirm(ctx context.Context, p ConfirmAsk) (struct{}, error) {
 		return struct{}{}, err
 	}
 	defer release()
-	r, keys, err := m.ready(ctx)
+	t, err := m.ready(ctx)
 	if err != nil {
 		return struct{}{}, err
 	}
-	if k, err = k.Confirm(ctx, keys, r.Now().Unix()); err != nil {
+	if k, err = k.Confirm(ctx, t.Keys, t.Runner.Now().Unix()); err != nil {
 		return struct{}{}, err
 	}
 	return struct{}{}, m.set.SetRecovery(ctx, k)
