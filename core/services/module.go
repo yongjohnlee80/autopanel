@@ -511,7 +511,7 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(module.Contract{Verb: "services.reimport", Since: 5, Param: "{name}", Result: "{name, from, sha256, files: [{path, mode, size, sha256}]}",
 			Mutates: true, Privileged: true, Right: deploy,
 			Doc: "Reads a stack's source again and answers what it holds now. It writes nothing: services.check with source reviews it, and services.apply with source writes it over the stack's definition and applies it."}, m.reimport),
-		module.Handle(module.Contract{Verb: "services.list", Public: true, Discloses: module.Plain, Since: 3, Result: "[" + viewShape + "]",
+		module.Handle(module.Contract{Verb: "services.list", Session: true, Public: true, Discloses: module.Plain, Since: 3, Result: "[" + viewShape + "]",
 			Doc: "Every stack: what was applied, and what the host says of each container now."}, m.list),
 		module.Handle(change("services.start", "{name, service?}",
 			"Starts a stack's containers, or one of them. Refused for a service whose requirement is stopped."), m.start),

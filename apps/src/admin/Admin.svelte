@@ -1,0 +1,102 @@
+<script>
+  // The admin host's page: the server, to look at. Which pages a person has is what
+  // the core lets them ask (/v1/contracts); each verb checks for itself. Nothing is
+  // read by itself: every read is a call, and a page that is left open must still
+  // come to the end of its session.
+  import { untrack } from 'svelte';
+  import NewPassphrase from '../NewPassphrase.svelte';
+  import { PAGES, pageAt, pathOf, Reads } from './look.js';
+  import words from './words/index.js';
+  import Overview from './Overview.svelte';
+  import Routes from './Routes.svelte';
+  import Stacks from './Stacks.svelte';
+  import Mail from './Mail.svelte';
+  import Users from './Users.svelte';
+  import Log from './Log.svelte';
+
+  let { session: everyones, speech, router, path, user, over, signOut, changed } = $props();
+  const session = untrack(() => everyones.mine());
+  const own = $derived(speech.with(words));
+  const { t, say } = $derived(own);
+  const VIEWS = { overview: Overview, routes: Routes, stacks: Stacks, mail: Mail, users: Users, log: Log };
+  // What each page reads. One that this person may not ask is not asked.
+  const ASKS = {
+    overview: [['sys.checks'], ['sys.metrics'], ['sys.status'], ['services.list'], ['certs.list'], ['mail.status'], ['mail.queue'], ['sys.update.get']],
+    routes: [['gate.route.list'], ['certs.list']],
+    stacks: [['services.list']],
+    mail: [['mail.status'], ['services.list'], ['mail.account.list'], ['mail.account.joins'], ['mail.queue']],
+    users: [['auth.user.list']],
+    log: [['sys.audit.list', { limit: 1000 }]],
+  };
+
+  let may = $state.raw(null); // the verbs this person has, null until they are known
+  let wrong = $state.raw(null); // why they are not
+  let seen = $state(0); // reads is not Svelte's to watch: this says that it changed
+  const reads = new Reads((verb, param) => session.call(verb, param), () => seen++);
+  const of = (verb) => (seen, reads.of(verb));
+
+  const pages = $derived(may ? PAGES.filter(([, verb]) => may.has(verb)).map(([name]) => name) : []);
+  const page = $derived(pageAt(path, pages));
+  const asked = $derived(may ? ASKS[page].map(([verb]) => verb).filter((v) => may.has(v)) : []);
+  const busy = $derived((seen, asked.some((v) => reads.of(v).busy)));
+  const error = $derived((seen, asked.map((v) => reads.of(v).error).find(Boolean)));
+  const at = $derived((seen, Math.min(...asked.map((v) => reads.of(v).at))));
+  const any = $derived((seen, asked.some((v) => reads.of(v).value !== undefined)));
+  const View = $derived(VIEWS[page]);
+
+  async function begin() {
+    wrong = null;
+    try {
+      may = new Set((await session.call('api.contracts')).map((c) => c.verb));
+    } catch (e) {
+      wrong = e;
+    }
+  }
+
+  // Mail's own verbs answer nothing useful before it is set up, so its state is read first.
+  async function look() {
+    const asks = ASKS[page].filter(([verb]) => may.has(verb));
+    const mail = asks.filter(([verb]) => verb.startsWith('mail.') && verb !== 'mail.status');
+    await Promise.all(asks.filter((a) => !mail.includes(a)).map(([verb, param]) => reads.read(verb, param)));
+    if (reads.of('mail.status').value?.set_up) await Promise.all(mail.map(([verb, param]) => reads.read(verb, param)));
+  }
+
+  $effect(() => {
+    if (may && page) untrack(look);
+  });
+  $effect(() => session.onBack(() => (may ? look() : begin()))); // signed in again over the page
+  untrack(() => !user.must_change && begin());
+</script>
+
+<div class="page" hidden={over} inert={over}>
+  {#if user.must_change}
+    <NewPassphrase {session} {speech} {user} done={() => { changed(); begin(); }} {signOut} />
+  {:else}
+    <header class="adm">
+      <strong>AutoPanel</strong>
+      <nav aria-label={t('pages')}>
+        {#each pages as p (p)}<a href={pathOf(p)} onclick={router.click} aria-current={p === page ? 'page' : undefined}>{t(p)}</a>{/each}
+      </nav>
+      <span class="who">{user.name}</span>
+      <button class="quiet" onclick={signOut}>{t('sign_out')}</button>
+    </header>
+    <main class="wide adm">
+      {#if may}
+        <div class="top">
+          <h1>{t(page)}</h1>
+          <span class="when">
+            <span role="status">{#if busy}{t('reading')}{:else if at > 0 && Number.isFinite(at)}{t('read_at', { time: own.date(at) })}{/if}</span>
+            <button class="quiet" onclick={look} disabled={busy}>{t('refresh')}</button>
+          </span>
+        </div>
+        {#if error}<p class="bad" role="alert">{say(error)}{#if any}{' '}{t('older')}{/if}</p>{/if}
+        {#key page}<View speech={own} {router} {of} {may} />{/key}
+      {:else if wrong}
+        <p class="bad" role="alert">{say(wrong)}</p>
+        <button onclick={begin}>{t('again')}</button>
+      {:else}
+        <p class="still" aria-live="polite">{t('opening')}</p>
+      {/if}
+    </main>
+  {/if}
+</div>

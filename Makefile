@@ -54,7 +54,7 @@ dist-agent:
 
 # Every tarball a release publishes (the release workflow runs this with VERSION set to the tag).
 release:
-	test -f apps/dist/app/index.html # make apps, first: a release has its pages
+	test -f apps/dist/app/index.html && test -f apps/dist/admin/index.html # make apps, first: a release has its pages
 	$(MAKE) dist ARCH=amd64
 	$(MAKE) dist ARCH=arm64
 	$(MAKE) dist-agent ARCH=amd64

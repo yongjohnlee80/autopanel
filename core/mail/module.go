@@ -490,7 +490,7 @@ func adminChange(verb, param, doc string) module.Contract {
 
 func (m *Module) Verbs() []module.Verb {
 	return []module.Verb{
-		module.Handle(module.Contract{Verb: "mail.status", Discloses: module.Plain, Since: 6, Result: "{set_up, host, bootstrapped, stack, step, error, at, loopback, domains, records_not_ok: [{domain, count}], ports: [{key, verdict, why, needs, by, managed, commands}]}",
+		module.Handle(module.Contract{Verb: "mail.status", Session: true, Discloses: module.Plain, Since: 6, Result: "{set_up, host, bootstrapped, stack, step, error, at, loopback, domains, records_not_ok: [{domain, count}], ports: [{key, verdict, why, needs, by, managed, commands}]}",
 			Doc: "Whether mail is set up, how far the mail server's setting up got, the mail stack's state, the loopback rule's, and the mail domains."}, m.status),
 		module.Handle(adminChange("mail.setup", "{host, domain}",
 			"Answers the review of the mail stack (the mail server, pinned) for this host and first domain, and holds the answers until mail.setup.apply. It writes nothing: a setup left here leaves no trace, and may be asked again."), m.setup),
@@ -507,11 +507,11 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(module.Contract{Verb: "mail.domain.list", Discloses: module.Plain, Since: 6, Result: "[{name}]", Doc: "The domains that receive mail."}, m.domainList),
 		module.Handle(change("mail.domain.add", "{name}", "Has a registry domain receive mail."), m.domainAdd),
 		module.Handle(change("mail.domain.remove", "{name}", "Stops a domain receiving mail, and withdraws the DNS records AutoPanel published for it; refused while it has accounts, or aliases of accounts."), m.domainRemove),
-		module.Handle(module.Contract{Verb: "mail.account.list", Discloses: module.Plain, Since: 6, Param: "{domain?}", Result: "[{address, quota, used, aliases, disabled, forward?: {to, keep}, forward_other?, forward_max, join?, join_id?}]",
+		module.Handle(module.Contract{Verb: "mail.account.list", Session: true, Discloses: module.Plain, Since: 6, Param: "{domain?}", Result: "[{address, quota, used, aliases, disabled, forward?: {to, keep}, forward_other?, forward_max, join?, join_id?}]",
 			Doc: "The mail accounts, of one domain or of all. join is the state of an account's join to a user, when it has one, and join_id that join's id; whose it is, mail.account.joins says, by the same id."}, m.accountList),
 		module.Handle(change("mail.account.add", "{address, quota?}", "Makes a mail account. Its own password is generated and told to no one: mail apps sign in with its app passwords."), m.accountAdd),
 		module.Handle(change("mail.account.lock", "{address}", "Replaces an account's own password, typed under an older AutoPanel, with one no one knows: from then on only its app passwords sign in."), m.accountLock),
-		module.Handle(module.Contract{Verb: "mail.queue", Since: 12, Result: "{waiting, more, failing, oldest_at, sample: [{from, to, others, since, attempts, next_at, why}], read_at}",
+		module.Handle(module.Contract{Verb: "mail.queue", Session: true, Since: 12, Result: "{waiting, more, failing, oldest_at, sample: [{from, to, others, since, attempts, next_at, why}], read_at}",
 			Doc: "What waits to leave the mail server: how many messages (at most 200 are counted; more says there are more), how many of them a recipient's last attempt failed for, when the oldest was queued, and the failing ones, oldest first, each with its sender, a recipient, its attempts and the server's reason. The server is asked at most every 30 seconds (read_at). It names senders and recipients, so the read-only role does not see it."}, m.queue),
 		module.Handle(module.Contract{Verb: "mail.apppassword.list", Discloses: module.Plain, Since: 6, Param: "{address}", Result: "[{id, description, created_at, pending, expires_at}]",
 			Doc: "An account's app passwords, never their secrets. A pending one stops at expires_at unless kept."}, m.appPasswordList),
@@ -536,7 +536,7 @@ func (m *Module) Verbs() []module.Verb {
 			c.Since = 14
 			return c
 		}(), m.unjoin),
-		module.Handle(module.Contract{Verb: "mail.account.joins", Area: "mail.admin", Since: 14, Result: "[{id, address, user, state, now?, gone?, checked}]",
+		module.Handle(module.Contract{Verb: "mail.account.joins", Session: true, Area: "mail.admin", Since: 14, Result: "[{id, address, user, state, now?, gone?, checked}]",
 			Doc: "The joins of users to mail accounts, from AutoPanel's own record: each with its user, the address it was made at and its state. When the mail server answers (checked), a join whose account it no longer lists is marked gone, and one whose account has another address has that address (now). It answers with the mail server down, so a join can always be found and ended."}, m.joins),
 		module.Handle(module.Contract{Verb: "mail.records", Discloses: module.Plain, Since: 6, Param: "{domain}", Result: "{at, records: [{name, type, value, found, state, why, error?}], dkim: [{selector, step, since}]}",
 			Doc: "The records a mail domain (or the mail host) needs, and each one's state as the last pass found it: ok, publishing, different (a record AutoPanel did not write holds its place), manual (no DNS token), failed."}, m.records),

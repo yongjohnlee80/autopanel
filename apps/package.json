@@ -2,9 +2,9 @@
   "name": "autopanel-apps",
   "private": true,
   "type": "module",
-  "description": "AutoPanel's browser applications: the pages served on the application host.",
+  "description": "AutoPanel's browser applications: the pages served on the application host and on the admin host.",
   "scripts": {
-    "build": "vite build && node check.mjs dist/app",
+    "build": "vite build && node check.mjs dist/app && vite build -c vite.admin.config.js && node check.mjs dist/admin",
     "test": "node --test"
   },
   "devDependencies": {

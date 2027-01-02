@@ -297,13 +297,20 @@ func TestYourSessions(t *testing.T) {
 }
 
 // TestSessionVerbs: the self-service verbs are the session's, and nothing
-// that manages others is.
+// that manages others is. The list of the users is the admin host's alone, to
+// look at, and changes nothing.
 func TestSessionVerbs(t *testing.T) {
 	f := newFixture(t)
 	want := map[string]bool{"auth.whoami": true, "auth.passphrase.change": true, "auth.totp.begin": true, "auth.totp.confirm": true,
 		"auth.totp.disable": true, "auth.token.list": true, "auth.token.create": true, "auth.token.revoke": true,
 		"auth.session.list": true, "auth.session.end": true}
 	for _, v := range f.m.Verbs() {
+		if v.Verb == "auth.user.list" {
+			if !v.Session || v.App || v.Mutates {
+				t.Errorf("%s: session = %v, on the app host %v, mutates %v", v.Verb, v.Session, v.App, v.Mutates)
+			}
+			continue
+		}
 		if v.Session != want[v.Verb] {
 			t.Errorf("%s: session = %v", v.Verb, v.Session)
 		}

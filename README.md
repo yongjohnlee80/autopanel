@@ -823,8 +823,8 @@ panel says so, waits for the daemon and asks for the login again.
 ### Signing in from a browser: the application hosts
 
 The browser applications are served on host names of their own, off until you name them: the
-drive (below) and [mail](MAIL.md#mail-in-a-browser). The admin application is still to come. The sign-in is at `/v1/session`
-on those hosts.
+drive (below) and [mail](MAIL.md#mail-in-a-browser) on one, and the admin application on another. Each signs
+you in on its first page.
 
 The name's domain is registered first, as for a site (**Routes → Domains**, or the first line here),
 and its DNS points at this host; the certificate is obtained the same way.
@@ -841,7 +841,8 @@ A set without `admin_host` turns the admin host off, so name every host you want
 
 Signing in on the admin host takes an administrator or an operator with two-factor that was turned on, or
 vouched for, on this server itself ([above](#users-two-factor-and-api-tokens)). Without it the answer
-is that of a wrong passphrase; the audit log says why.
+is that of a wrong passphrase; the audit log says why. Its pages show what needs you, the routes and their
+certificates, the stacks, mail, the users and the audit log. They change nothing: that is done in the panel.
 
 A browser sign-in never opens the vault, is limited to 5 a minute from an address, and counts its
 failures apart from the console's, so nobody on the internet can lock you out at the host.

@@ -755,6 +755,30 @@ func TestWhichHostServesASessionVerb(t *testing.T) {
 	}
 }
 
+// TestTheAdminPagesOnlyLook: each verb of the admin host's pages changes
+// nothing, is no verb at all on the app host, whoever asks, and is an
+// administrator's and, but for the users and the newest release, an
+// operator's. No role below them signs in there.
+func TestTheAdminPagesOnlyLook(t *testing.T) {
+	m := &apiModule{}
+	if err := m.serve(contractModules()...); err != nil {
+		t.Fatal(err)
+	}
+	for verb, operator := range map[string]bool{"auth.user.list": false, "certs.list": true, "gate.route.list": true, "mail.account.joins": true, "mail.account.list": true,
+		"mail.queue": true, "mail.status": true, "services.list": true, "sys.audit.list": true, "sys.checks": true, "sys.metrics": true, "sys.status": true, "sys.update.get": false} {
+		v, ok := m.sessionSet(hostgate.HostAdmin)[verb]
+		if !ok || v.Mutates || v.Privileged {
+			t.Errorf("%s on the admin host: there %v, %+v", verb, ok, v.Contract)
+		}
+		if _, ok := m.sessionSet(hostgate.HostApp)[verb]; ok {
+			t.Errorf("%s is a verb of the app host's", verb)
+		}
+		if !auth.Allows(auth.RoleAdmin, v.Contract) || auth.Allows(auth.RoleOperator, v.Contract) != operator {
+			t.Errorf("%s: an operator may call it is %v, want %v", verb, !operator, operator)
+		}
+	}
+}
+
 // loneVerb is a module of one verb that does nothing.
 type loneVerb struct{ c module.Contract }
 
@@ -831,14 +855,16 @@ func TestTheSessionVerbsAreExactlyThese(t *testing.T) {
 	if err := m.serve(append(mods, m)...); err != nil {
 		t.Fatal(err)
 	}
-	want := "auth.passphrase.change auth.session.end auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.whoami" +
-		" drive.bucket.get drive.device.add drive.device.list drive.device.revoke drive.folder.add drive.get drive.list drive.member.device.revoke drive.member.devices drive.node.move drive.node.previous.list drive.node.previous.restore drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.quota.set drive.remove drive.set drive.share.list drive.share.set drive.sweep.get drive.upload.begin drive.upload.cancel drive.upload.get drive.usage"
+	want := "auth.passphrase.change auth.session.end auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.user.list auth.whoami" +
+		" certs.list" +
+		" drive.bucket.get drive.device.add drive.device.list drive.device.revoke drive.folder.add drive.get drive.list drive.member.device.revoke drive.member.devices drive.node.move drive.node.previous.list drive.node.previous.restore drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.quota.set drive.remove drive.set drive.share.list drive.share.set drive.sweep.get drive.upload.begin drive.upload.cancel drive.upload.get drive.usage" +
+		" gate.route.list mail.account.joins mail.account.list mail.queue mail.status services.list sys.audit.list sys.checks sys.metrics sys.status sys.update.get"
 	// Those the members' app host serves too: a person's own account and their
 	// own drive. Every other is the admin host's alone.
 	app := "auth.passphrase.change auth.session.end auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.whoami" +
 		" drive.device.add drive.device.list drive.device.revoke drive.folder.add drive.list drive.node.move drive.node.previous.list drive.node.previous.restore drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.share.list drive.share.set drive.upload.begin drive.upload.cancel drive.upload.get"
 	// Those a token may call too.
-	both := ""
+	both := "certs.list gate.route.list services.list sys.checks sys.status"
 	// Those that never are a browser's, and why: docs/decisions/auth.md#what-a-browser-never-does.
 	never := []string{
 		"auth.login", "auth.token.login", "auth.totp.attest", // the way in at the host itself

@@ -4,7 +4,8 @@
   import { Session } from './lib/session.js';
   import { Speech, pick } from './lib/speech.js';
   import SignIn from './SignIn.svelte';
-  import Page from './Page.svelte';
+
+  let { Page } = $props(); // what a signed-in person sees: the members' pages, or the admin host's
 
   const session = new Session();
   const router = new Router();

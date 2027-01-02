@@ -289,6 +289,26 @@ that can be first enrolled in a browser is the phone of whoever knows the passph
 **In the code:** `internal/auth/adminhost.go` (`Refuses`, `Admits`), `internal/auth/browser.go`,
 `internal/auth/verbs.go` (`enrolsHere`, `totpAttest`), `app/apphost.go` (`resolve`).
 
+### The admin application's first pages
+
+**Decided:** the admin host's pages look, and change nothing yet: an overview, the routes and their
+certificates, the stacks, mail, the users and the audit log. Each of their verbs is a read that the panel
+gives the same role, by the same handler: `sys.status`, `sys.metrics`, `sys.checks`, `sys.update.get`,
+`gate.route.list`, `certs.list`, `services.list`, `mail.status`, `mail.queue`, `mail.account.list`,
+`mail.account.joins`, `auth.user.list`, `sys.audit.list`. None takes a param that names a thing of the
+host, and none is the app host's.
+
+- **The page asks what its person may ask** (`/v1/contracts`) and shows those pages alone: an operator has
+  no Users. That is for the menu; each verb checks for itself.
+- **Nothing is read by itself.** A page reads when it is opened and when its person asks it to. Each read is
+  a call, and one on a timer would keep a screen somebody left signed in past its 15 idle minutes.
+- **What could not be read is said,** and never shown as well: a failed read keeps the last answer, with
+  its time and the failure beside it, and "nothing needs you" needs both the checks and the stacks read.
+- The host's checks are said in the panel's own words; a test holds the two alike.
+
+**In the code:** `apps/src/admin` (`look.js`: what is shown, from what the core answers),
+`app/apphost_test.go` (`TestTheAdminPagesOnlyLook`), `internal/ui/browserwords_test.go`.
+
 ### What a browser never does
 
 **Decided:** these verbs are never marked for a browser; the test that lists the session verbs holds them
