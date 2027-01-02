@@ -118,11 +118,12 @@ func TestAComponentFillsNoTable(t *testing.T) {
 				f.Ends = append(f.Ends, memory.Ended{Component: "a", Invocation: id, End: 7200})
 			}
 			f.Kills = append(f.Kills, memory.Kill{Component: "b", At: 7200, Entry: "b"}, memory.Kill{Component: "a", At: 10800, Entry: "next hour"})
+			f.Ends = append(f.Ends, memory.Ended{Component: "a", Invocation: "for memory", End: 7201, Result: memory.ForMemory})
 			if err := m.Journal(ctx, 1, f); err != nil {
 				t.Fatal(err)
 			}
 			h, err := m.History(ctx, "", 0)
-			if err != nil || len(h.Kills) != memory.Most+2 || len(h.Ends) != memory.Most {
+			if err != nil || len(h.Kills) != memory.Most+2 || len(h.Ends) != memory.Most+1 || h.Ends[memory.Most].Result != memory.ForMemory {
 				t.Errorf("%d kills, %d ends, %v", len(h.Kills), len(h.Ends), err)
 			}
 		})

@@ -22,6 +22,7 @@ it signed exactly those bytes, and it reads nothing of the file before that.
 - **A pre-release has no notice.** Hosts are not told of one.
 - **The news is `release/news.json`,** newest first. A test refuses a file no release could publish, and
   the release stops, before anything of it is published, when its newest item names another version.
+  The title has the version as a word of its own: "AutoPanel v1.2.3 is out".
 
 **Why not trust the connection alone,** as the installer does: what a notice says is shown to an
 administrator in a panel that is often run as root, once a day, without being asked for. Who holds

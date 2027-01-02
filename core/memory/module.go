@@ -27,7 +27,7 @@ type Module struct {
 	sees   func(ctx context.Context) bool                       // whether the caller may read the stacks
 	now    func() time.Time
 
-	watched atomic.Int64 // since when this core makes the rounds; 0 when it makes none
+	watched atomic.Pointer[time.Time] // since when this core makes the rounds; nil when it makes none
 }
 
 // NewModule is the history of st. All three are nil for the list of contracts.
@@ -37,7 +37,10 @@ func NewModule(st Store, stacks func(context.Context) (map[string]string, error)
 
 // Watched says that this core makes the rounds from now on: from then on it is
 // a finding when they, or the journal's reads, do not come.
-func (m *Module) Watched() { m.watched.Store(m.now().Unix()) }
+func (m *Module) Watched() {
+	now := m.now()
+	m.watched.Store(&now)
+}
 
 // Name is the module's.
 func (m *Module) Name() string { return "memory" }
@@ -278,7 +281,9 @@ func (m *Module) Findings(ctx context.Context) ([]Finding, error) {
 // time is more than two rounds ago. A core that began since is given as long.
 func (m *Module) blind(ctx context.Context, now int64) (said []string, err error) {
 	began := m.watched.Load()
-	if began == 0 {
+	const late = 2*every + time.Minute
+	// How long it has run is not read off the host's clock, which may be put.
+	if began == nil || m.now().Sub(*began) <= late {
 		return nil, nil
 	}
 	_, round, err := m.st.Bases(ctx)
@@ -293,7 +298,8 @@ func (m *Module) blind(ctx context.Context, now int64) (said []string, err error
 		what string
 		at   int64
 	}{{"units", round}, {"journal", read}} {
-		if now-max(v.at, began) <= int64(2*every/time.Second)+60 {
+		ago := time.Duration(now-v.at) * time.Second
+		if v.at > 0 && ago <= late && ago >= -late { // one from far ahead is from before the clock was put back
 			continue
 		}
 		since := "–"

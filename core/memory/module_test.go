@@ -176,6 +176,7 @@ func TestBlindnessIsSaid(t *testing.T) {
 		"nothing is":                   {at(3, 0, 0), now - 661, 0, "units (2027-01-09 12:18 UTC), journal (–)"},
 		"the core has just begun":      {at(12, 25, 0), at(3, 0, 0), 0, ""},
 		"begun a while ago, and blind": {at(12, 0, 0), at(3, 0, 0), 0, "units (2027-01-09 03:00 UTC), journal (–)"},
+		"the clock was put back since": {at(3, 0, 0), at(20, 0, 0), now + 660, "units (2027-01-09 20:00 UTC)"},
 	} {
 		m, st := historyModule(History{})
 		st.last, st.read = tc.round, tc.read
@@ -194,6 +195,8 @@ func TestBlindnessIsSaid(t *testing.T) {
 	}
 	m, st := historyModule(History{})
 	m.Watched()
+	began := m.now()
+	m.now = func() time.Time { return began.Add(time.Hour) }
 	st.cursorErr = errors.New("the store is away")
 	if _, err := m.Findings(ctx); !errors.Is(err, st.cursorErr) {
 		t.Errorf("%v", err)
