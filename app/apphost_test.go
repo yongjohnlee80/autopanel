@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yongjohnlee80/golib/auth/totp"
 	"github.com/yongjohnlee80/golib/dao"
 
 	"github.com/yongjohnlee80/autopanel/core/gate"
@@ -959,6 +960,12 @@ func TestAMailboxsChangesAreTheAdminHosts(t *testing.T) {
 		}
 	}
 }
+// thisVerb is a module of the verb given.
+type thisVerb struct{ v module.Verb }
+
+func (thisVerb) Name() string                 { return "one" }
+func (thisVerb) Errors() []module.PublicError { return nil }
+func (o thisVerb) Verbs() []module.Verb       { return []module.Verb{o.v} }
 
 // loneVerb is a module of one verb that does nothing.
 type loneVerb struct{ c module.Contract }
@@ -1134,6 +1141,81 @@ func TestAFreshCodeIsAskedByTheCore(t *testing.T) {
 		if err := (&apiModule{}).serve(loneVerb{c}); err == nil {
 			t.Errorf("the mark was taken on a verb that is %s", what)
 		}
+	}
+	for _, key := range []string{"", "Forward", "forwards", "to"} { // one that the param hasn't got would never ask
+		v := verbs.Verbs()[1]
+		v.FreshFor = []string{"forward", key}
+		if err := (&apiModule{}).serve(thisVerb{v}); err == nil {
+			t.Errorf("a code for the key %q was taken, which the param hasn't got", key)
+		}
+		v = verbs.Verbs()[1]
+		v.Carries = []string{key}
+		if err := (&apiModule{}).serve(thisVerb{v}); err == nil {
+			t.Errorf("the key %q was to be on record, which the param hasn't got", key)
+		}
+	}
+}
+
+// TestACodeIsGivenAndAVerbRuns goes the whole way by a page's calls: a marked
+// verb refused, a code given by auth.session.fresh, the verb run, and refused
+// again when the 15 minutes are over.
+func TestACodeIsGivenAndAVerbRuns(t *testing.T) {
+	ctx := context.Background()
+	f, verbs, vault := newAppCore(t), &freshVerbs{}, &keyslot.Vault{}
+	mk, _ := keyslot.NewMasterKey()
+	if err := vault.Unlock(mk); err != nil {
+		t.Fatal(err)
+	}
+	am, err := auth.New(f.st.Users(), f.st, f.st, vault, nil, keyslot.Params{Time: 1, MemKiB: 64, Threads: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	am.SetSessions(f.m.sessions)
+	f.m.errs = nil
+	if err := f.m.serve(am, f.m, verbs); err != nil {
+		t.Fatal(err)
+	}
+	f.drop(t, "neo") // the fixture's, whose seed only it can open
+	u, seed := f.user(t, "neo"), []byte("twenty bytes of seed")
+	_, pending := auth.FactorSecrets(u.ID)
+	if err := f.st.PutUserSecret(ctx, vault, u.ID, pending, seed); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.st.Users().ConfirmTOTP(ctx, vault, u.ID, u.TOTPGen, auth.TOTPTerminal, 0, seed, nil); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	cookie, csrf := f.signIn(t, hostgate.HostAdmin, "neo")
+	call := func(verb, param string) hostgate.APIAnswer {
+		t.Helper()
+		return f.ask(t, hostgate.APIAsk{Verb: verb, Host: hostgate.HostAdmin, Authority: adminHost, Session: cookie, CSRF: csrf,
+			Origin: "https://" + adminHost, FetchSite: "same-origin", Method: "POST", Param: []byte(param)})
+	}
+	refused := func(what string, a hostgate.APIAnswer, name string) {
+		t.Helper()
+		if a.Error == nil || a.Error.Name != name {
+			t.Errorf("%s: %s, %+v; want %s", what, a.Result, a.Error, name)
+		}
+	}
+	refused("before a code", call("mail.f.always", ""), "app.fresh_code")
+	code := totp.Code(seed, time.Now())
+	if a := call("auth.session.fresh", `{"code":"`+code+`"}`); a.Error != nil || !strings.Contains(string(a.Result), `"until":`) {
+		t.Fatalf("giving one: %s, %+v", a.Result, a.Error)
+	}
+	refused("the same again", call("auth.session.fresh", `{"code":"`+code+`"}`), "auth.code_used")
+	if a := call("mail.f.always", ""); a.Error != nil || len(verbs.ran) != 1 {
+		t.Errorf("after it: %+v, ran %v", a.Error, verbs.ran)
+	}
+	if got := strings.Join(f.aud.all(), "\n"); strings.Contains(got, code) {
+		t.Errorf("the code is on record: %s", got)
+	}
+	if ok, err := f.st.Sessions().MarkFresh(ctx, auth.SessionHash(cookie), f.user(t, "neo").TOTPGen, time.Now().Add(-auth.FreshTime).Unix()); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	refused("15 minutes on", call("mail.f.always", ""), "app.fresh_code")
+	refused("a wrong one", call("auth.session.fresh", `{"code":"no"}`), "auth.bad_code")
+	refused("a right one at once after it", call("auth.session.fresh", `{"code":"`+totp.Code(seed, time.Now().Add(30*time.Second))+`"}`), "auth.throttled")
+	if len(verbs.ran) != 1 {
+		t.Errorf("ran %v", verbs.ran)
 	}
 }
 

@@ -15,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -109,7 +111,37 @@ func (c Contract) AreaOf() string {
 // Verb is a Contract and its handler. A verb takes zero or one param, an object.
 type Verb struct {
 	Contract
-	Call func(ctx context.Context, params []any) (any, error)
+	Call  func(ctx context.Context, params []any) (any, error)
+	takes []string // the keys of its param, by Handle
+}
+
+// Takes reports whether the verb's param has a key of that name.
+func (v Verb) Takes(key string) bool { return key != "" && slices.Contains(v.takes, key) }
+
+// keysOf are the keys that a param of type t is decoded from, an embedded
+// struct's among them.
+func keysOf(t reflect.Type) []string {
+	if t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct {
+		return nil
+	}
+	var out []string
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		switch {
+		case name == "-", !f.IsExported() && !f.Anonymous:
+		case f.Anonymous && name == "":
+			out = append(out, keysOf(f.Type)...)
+		case name == "":
+			out = append(out, f.Name)
+		default:
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // Module is a feature's verbs and the public errors they may answer.
@@ -143,7 +175,7 @@ var ErrInvalidParams = errors.New("invalid params")
 // param (or its zero value when the verb takes none); the result is returned
 // as plain maps and slices, which every wire encodes.
 func Handle[P, R any](c Contract, fn func(context.Context, P) (R, error)) Verb {
-	return Verb{Contract: c, Call: func(ctx context.Context, params []any) (any, error) {
+	return Verb{Contract: c, takes: keysOf(reflect.TypeFor[P]()), Call: func(ctx context.Context, params []any) (any, error) {
 		var p P
 		switch {
 		case len(params) > 1:

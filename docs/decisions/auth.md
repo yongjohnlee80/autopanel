@@ -304,13 +304,13 @@ in that same session (`auth.session.fresh`).
 - **Each code is good once,** for a sign-in, a vouching or this. The one just used to sign in is said to be
   used, and the next is to be waited for. A recovery code is not taken: it is no proof of the app.
 - **A wrong code counts as a failed browser sign-in,** and the next one waits, so a session that somebody left
-  open can't be used to guess.
+  open can't be used to guess. A right one doesn't clear the count: only a whole sign-in does.
 - **The code goes to `auth.session.fresh` alone.** It is no param of the verb it allows, and is never on record.
 - **A verb can ask for one only when a call carries a certain key** (`FreshFor`), whatever the key holds: then
   what a value means needs no judging. The key is looked for as the decoder reads it, which takes any case and
   the last of several, so no spelling gets past the look.
 - **The mark is the admin host's.** The core refuses to start with it on a verb that a token or the members'
-  host can call. The control socket is asked nothing: who is there is root on the host.
+  host can call, and with a key that the verb's param hasn't got: it would ask for nothing, and not say so. The control socket is asked nothing: who is there is root on the host.
 
 **Why:** a session lasts for hours, and a screen is left. What gives lasting access to somebody's things, or
 changes the server, should need the person and the phone at that moment.

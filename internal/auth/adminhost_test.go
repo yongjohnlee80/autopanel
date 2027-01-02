@@ -450,6 +450,11 @@ func TestACodeGivenAgainInASession(t *testing.T) {
 	if stands(other) {
 		t.Error("a code used in one session stands in another")
 	}
+	*f.clock = f.clock.Add(-time.Second)
+	if stands(mine) {
+		t.Error("a mark of a time to come stands")
+	}
+	*f.clock = f.clock.Add(time.Second)
 	if _, err := f.onAdmin("ana", anaFirst, code); !errors.Is(err, auth.ErrBadLogin) {
 		t.Errorf("the same code to sign in with: %v", err)
 	}
@@ -461,6 +466,38 @@ func TestACodeGivenAgainInASession(t *testing.T) {
 	if stands(mine) {
 		t.Error("it stands after 15 minutes")
 	}
+
+	// The sign-in's own code, given at once, and then the next, with no wait.
+	code = f.code(ana)
+	if _, err := f.onAdmin("ana", anaFirst, code); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := give(in(), ana.principal, code); !errors.Is(err, auth.ErrCodeUsed) {
+		t.Errorf("the code just signed in with: %v", err)
+	}
+	*f.clock = f.clock.Add(30 * time.Second)
+	if _, err := give(in(), ana.principal, f.codeNow(ana)); err != nil {
+		t.Errorf("the next one: %v", err)
+	}
+
+	// Of wrong ones sent all at once, one is tried.
+	*f.clock = f.clock.Add(time.Minute)
+	sc, tried := in(), make(chan error, 5)
+	for range cap(tried) {
+		go func() { _, err := give(sc, ana.principal, "000000"); tried <- err }()
+	}
+	wrong := 0
+	for range cap(tried) {
+		if err := <-tried; errors.Is(err, auth.ErrBadCode) {
+			wrong++
+		} else if !errors.Is(err, auth.ErrThrottled) {
+			t.Error(err)
+		}
+	}
+	if wrong != 1 {
+		t.Errorf("%d of them were tried", wrong)
+	}
+	*f.clock = f.clock.Add(time.Hour)
 
 	// The factor it was of is another by now.
 	mine, other = in(), in()
