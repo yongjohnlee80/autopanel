@@ -71,7 +71,7 @@ func (m *Module) summary(ctx context.Context, _ struct{}) ([]Summary, error) {
 	if err != nil {
 		return nil, err
 	}
-	goes := now-last <= stale && last-now <= stale
+	goes := last <= now && now-last <= stale
 	at, fresh := map[string]int64{}, map[string]bool{}
 	for _, b := range bases {
 		if name, ok := shown(b.Component); ok {
@@ -80,7 +80,7 @@ func (m *Module) summary(ctx context.Context, _ struct{}) ([]Summary, error) {
 	}
 	// The month is what the chart shows: nothing of the days before it, and
 	// nothing ahead of now, which a clock that was put back leaves behind.
-	in := func(t int64) bool { return t >= first && t <= now+60 && t < today+day }
+	in := func(t int64) bool { return t >= first && t <= now }
 	limits := map[string]Limit{}
 	for _, l := range a.Limits {
 		limits[l.Component] = l

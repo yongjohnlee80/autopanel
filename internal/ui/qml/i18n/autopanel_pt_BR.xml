@@ -4019,9 +4019,9 @@
         <source>%1×, last %2</source>
         <translation>%1×, a última %2</translation>
     </message>
-    <message id="autopanel.value.memory.never">
-        <source>never</source>
-        <translation>nunca</translation>
+    <message id="autopanel.value.memory.none">
+        <source>none recorded</source>
+        <translation>nenhum registrado</translation>
     </message>
     <message id="autopanel.value.memory.noLimit">
         <source>none</source>

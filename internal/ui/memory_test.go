@@ -45,7 +45,7 @@ func TestAMonthOfMemoryIsShown(t *testing.T) {
 	s.WaitForText(t, "today last")
 	s.WaitForText(t, "looks every five minutes")
 	s.Keys(t, decltest.Rune('j'))
-	for _, fact := range [][2]string{{"Ended at", "none"}, {"Processes killed", "never"}, {"It ended itself", "never"}, {"Swap", "3.0 MiB"}} {
+	for _, fact := range [][2]string{{"Ended at", "none"}, {"Processes killed", "none recorded"}, {"It ended itself", "none recorded"}, {"Swap", "3.0 MiB"}} {
 		waitFact(t, s, fact[0], fact[1])
 	}
 	s.WaitForText(t, "mem_limit")
@@ -84,10 +84,10 @@ func TestEveryFactIsReachedOnASmallScreen(t *testing.T) {
 	signIn(t, s)
 	run(t, h, func() error { return h.setLanguage("es") })
 	run(t, h, func() error { return h.openMonitor("memory") })
-	s.WaitForText(t, "▂·▅█")
+	s.WaitForText(t, strings.Repeat("·", 20)) // the month's: the list has ten marks
 	s.WaitForText(t, "Una marca por")
 	s.Keys(t, tab)
-	for _, part := range []string{"Última lectura", "Procesos", "Terminó el", "7.0 MiB", "Crece cada", "cada cinco"} {
+	for _, part := range []string{"Última lectura", "Procesos", "Terminó el", "7.0 MiB", "Crece cada", "pudo ser mayor."} { // to the last words
 		for n := 0; !strings.Contains(s.String(), part); n++ {
 			if n == 60 {
 				t.Fatalf("%q is never seen; at last:\n%s", part, s)

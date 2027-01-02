@@ -22,7 +22,7 @@ func TestAMonthIsSummedARowEach(t *testing.T) {
 			{Component: "gate", Hour: h10, Peak: 30},
 			{Component: "core", Hour: at(11, 0, 0), Sampled: true}, // it ran, and was not read
 			{Component: Service("shop", "web", "id1"), Hour: h10, Peak: 1},
-			{Component: "core", Hour: at(14, 0, 0), Peak: 999, Killed: 9}, // of before the clock was put back
+			{Component: "core", Hour: at(13, 0, 0), Peak: 999, Killed: 9}, // of before the clock was put back
 			{Component: "gate", Hour: at(0, 0, 0) + day, Peak: 999},
 		},
 		Late: []Late{{Component: "core", Since: h10, Until: at(11, 30, 0), Killed: 3}, {Component: "core", Since: h10, Until: at(12, 0, 0), Held: 1},
@@ -52,15 +52,17 @@ func TestAMonthIsSummedARowEach(t *testing.T) {
 	if st.asked != at(0, 0, 0)-29*day {
 		t.Errorf("asked since %d", st.asked)
 	}
-	for _, last := range []int64{at(12, 18, 0), at(12, 42, 0)} { // the rounds stopped; or the clock was put back
+	for _, last := range []int64{at(12, 18, 0), at(12, 30, 1)} { // the rounds stopped; or the clock was put back
 		st.last = last
 		if got, err := m.summary(ctx, struct{}{}); err != nil || got[0].Fresh || got[0].Now != 40 {
 			t.Errorf("the last round at %d: %+v, %v", last, got[0], err)
 		}
 	}
-	m.now = func() time.Time { return time.Unix(at(0, 0, 0)+day-30, 0) } // tomorrow's hour is within the minute
-	if got, err := m.summary(ctx, struct{}{}); err != nil || got[1].Peak != 70 {
-		t.Errorf("just before midnight: %+v, %v", got, err)
+	for _, now := range []int64{at(12, 59, 30), at(0, 0, 0) + day - 30} { // the next hour, and the next day's, are within the minute
+		m.now = func() time.Time { return time.Unix(now, 0) }
+		if got, err := m.summary(ctx, struct{}{}); err != nil || got[1].Peak != 70 || now < at(13, 0, 0) && got[0].Peak != 40 {
+			t.Errorf("at %d: %+v, %v", now, got, err)
+		}
 	}
 	m.sees = func(context.Context) bool { return false }
 	if got, err := m.summary(ctx, struct{}{}); err != nil || len(got) != 2 {

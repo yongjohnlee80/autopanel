@@ -89,8 +89,8 @@ func memoryDetail(w wording, s memory.Summary) string {
 	rows = append(rows, [2]string{"autopanel.label.memory.ceiling", text("ceiling")})
 	// Two things: a process of it that was killed, while it may have gone on,
 	// and the component's own end.
-	never := w.tr("autopanel.value.memory.never")
-	killed, ended := never, never
+	none := w.tr("autopanel.value.memory.none") // and not "never": the journal may not have been read
+	killed, ended := none, none
 	if s.Killed > 0 {
 		killed = w.trf("autopanel.value.memory.killed", s.Killed, hourText(s.KilledAt))
 	}
