@@ -173,7 +173,7 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 	sees := m.sees == nil || m.sees(ctx)
 	names := func(list []string) string {
 		if !sees {
-			return ""
+			return "–"
 		}
 		return strings.Join(list, ", ")
 	}
@@ -233,8 +233,8 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 			which = append(which, p.Stack)
 		}
 		d := when(last.Ended)
-		if n := names(which); n != "" {
-			d += ": " + n
+		if sees && len(which) > 0 {
+			d += ": " + names(which)
 		}
 		add("backup-failed", true, d)
 	}
@@ -248,15 +248,17 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 	if key.Confirmed == 0 {
 		add("backup-recovery", true, "")
 	}
-	if care.Why != "" {
-		add("backup-unread", true, when(care.Checked))
-	} else if care.Since > 0 && t-max(care.Well, care.Since) > 15*24*3600 {
-		add("backup-unread", true, when(max(care.Well, care.Since)))
+	if care.Why != "" || care.Since > 0 && t-max(care.Well, care.Since) > 15*24*3600 {
+		d := "–"
+		if care.Well > 0 {
+			d = when(care.Well)
+		}
+		add("backup-unread", true, d)
 	}
 	if here, err := m.set.Here(ctx); err != nil {
 		return nil, err
 	} else if here != "" {
-		add("backup-here", false, here)
+		add("backup-here", false, names([]string{here}))
 	}
 	return out, nil
 }

@@ -4531,6 +4531,62 @@
         <source>The journal no longer had those entries when AutoPanel read it: AutoPanel was away, or the journal is kept small. A service may have been ended for memory in that time and not be counted.</source>
         <translation>AutoPanel 读取时，日志中已没有这些条目：AutoPanel 当时未运行，或日志保留得较少。在此期间可能有服务因内存被终止而未被计入。</translation>
     </message>
+    <message id="autopanel.value.check.backupOff">
+        <source>No backups are made</source>
+        <translation>没有进行备份</translation>
+    </message>
+    <message id="autopanel.notice.check.backupOff">
+        <source>Name a place for the copies at a terminal of this server: sudo autopanel --backups set. It is a bucket, or a folder on another disk.</source>
+        <translation>在本服务器的终端上指定副本的存放位置：sudo autopanel --backups set。可以是存储桶，或另一块磁盘上的文件夹。</translation>
+    </message>
+    <message id="autopanel.value.check.backupFailed">
+        <source>The last backup did not copy everything: %1</source>
+        <translation>上次备份没有复制全部内容：%1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupFailed">
+        <source>An administrator sees why at a terminal: sudo autopanel --call backup.status. The copies of the nights before are still there. Once it is mended, backup.run makes one at once.</source>
+        <translation>管理员可在终端查看原因：sudo autopanel --call backup.status。之前各晚的副本仍在。修复后，用 backup.run 可立即备份一次。</translation>
+    </message>
+    <message id="autopanel.value.check.backupLate">
+        <source>No whole backup for two days. The last one: %1</source>
+        <translation>已有两天没有完整的备份。上一次：%1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupLate">
+        <source>A backup begins by itself at its hour, when the server is up and the vault is unlocked. An administrator sees what keeps it at a terminal: sudo autopanel --call backup.status.</source>
+        <translation>服务器开机且保险库已解锁时，备份会在设定的时间自动开始。管理员可在终端查看受阻的原因：sudo autopanel --call backup.status。</translation>
+    </message>
+    <message id="autopanel.value.check.backupDown">
+        <source>Stopped for a backup, and not up again: %1</source>
+        <translation>为备份而停止，尚未恢复运行：%1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupDown">
+        <source>It did not start when AutoPanel asked. Look at its log under Services, and start it there. AutoPanel tries again when it starts itself, and before the next backup.</source>
+        <translation>AutoPanel 请求启动时它没有启动。请在“服务”中查看其日志并在那里启动。AutoPanel 会在自身启动时和下次备份前再试一次。</translation>
+    </message>
+    <message id="autopanel.value.check.backupRecovery">
+        <source>Nobody has confirmed that they have the recovery key of the backups</source>
+        <translation>还没有人确认自己持有备份的恢复密钥</translation>
+    </message>
+    <message id="autopanel.notice.check.backupRecovery">
+        <source>When this server is lost, nothing else opens the copies. If somebody has it, its last four letters confirm it: sudo autopanel --call backup.recovery.confirm '{"last":"…"}'. If nobody has, backup.recovery.new makes another.</source>
+        <translation>如果丢失本服务器，只有它能打开副本。若有人持有，用最后四个字母确认：sudo autopanel --call backup.recovery.confirm '{"last":"…"}'。若无人持有，用 backup.recovery.new 另做一个。</translation>
+    </message>
+    <message id="autopanel.value.check.backupUnread">
+        <source>It is not sure that the backups can be read. Last read back: %1</source>
+        <translation>无法确定备份是否可读。上次回读：%1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupUnread">
+        <source>Once a week a part of them is read back and the copy of AutoPanel's store opened. The last time that failed, or it was not done for 15 days. An administrator sees what was found at a terminal: sudo autopanel --call backup.status.</source>
+        <translation>每周会回读其中一部分，并打开 AutoPanel 存储的副本。上次失败了，或已有 15 天没有进行。管理员可在终端查看结果：sudo autopanel --call backup.status。</translation>
+    </message>
+    <message id="autopanel.value.check.backupHere">
+        <source>The backups are on a disk of this server: %1</source>
+        <translation>备份位于本服务器的磁盘上：%1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupHere">
+        <source>They help when something was deleted or changed, and not when the server is lost. A bucket somewhere else does: sudo autopanel --backups set.</source>
+        <translation>当内容被删除或更改时它们有用，但服务器丢失时则没有用。位于别处的存储桶可以：sudo autopanel --backups set。</translation>
+    </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
         <translation>转发(&amp;W)…</translation>

@@ -157,7 +157,7 @@ func TestWhatTheChecksSay(t *testing.T) {
 			m.sees = func(context.Context) bool { return false }
 			w.parts["r9 blog"] = Part{Run: "r9", Stack: "blog", Ran: []string{"web"}, Outcome: Failed}
 			w.told = append([]Told{{Run: Run{Ended: t0 - 60, Outcome: Partial}, Parts: []Part{{Stack: "shop", Outcome: Failed}}}}, w.told...)
-		}, []Finding{{"backup-down", true, ""}, {"backup-failed", true, "2027-01-15 07:59 UTC"}}},
+		}, []Finding{{"backup-down", true, "–"}, {"backup-failed", true, "2027-01-15 07:59 UTC"}}},
 	} {
 		w, s := good()
 		m := NewModule(s, func(context.Context) (*Runner, Keys, error) { return w.runner(), s, nil }, nil, nothing())

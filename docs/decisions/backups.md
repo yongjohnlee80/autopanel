@@ -46,6 +46,21 @@ is put back together on another host. A run of one stack makes a copy of it and 
 - **A stack's copy has a sheet too** (`stack.json`): the definition it ran by, what was copied, and the ids
   its files belong to, which another host gives otherwise.
 
+## Every night, and what stays of it
+
+**Decided:** a run at 03:30 by the server's clock, an hour that can be changed. Of each stack's copies the last
+of 7 days, 4 weeks and 6 months stay.
+
+- **A night that was missed waits for the next.** Made up when the host comes up, it would stop every service
+  by day. After 48 hours without a whole run a host check says so.
+- **The last copies of a stack that was removed stay,** for the rule counts days that have a copy.
+- **A copy of one stack, made by hand, is counted apart.** It would else take the place of the one that a
+  generation of the same day names.
+- **Once a week** the repository's lists are checked, a twelfth of its data read back, and the newest copy of
+  AutoPanel's store brought back and opened: a copy that nobody has read is a hope.
+- **The checks say what is wrong and not an error's words,** which can hold a path or an address; whoever may
+  not list the stacks is not told their names. `backup.status` has it all, for an administrator.
+
 ## restic runs in a unit that sees what it copies
 
 **Decided:** every command of restic's runs in `autopanel-backup.service`, a transient unit with an empty root.

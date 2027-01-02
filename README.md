@@ -953,9 +953,14 @@ sudo autopanel --call backup.status                            # where they go, 
 - **A stack is stopped for its copy,** for as long as it takes to read the files that changed since a first
   copy, which is made while it runs. After 30 minutes the copy is given up and the stack started.
 - **Not copied:** the drive's files, which are in their own bucket, and images.
-- **Not there yet:** copies made every night by themselves, old ones let go, and a stack put back by a verb.
-  Until then you put one back with restic itself and the recovery key
-  (`restic -r <the place> restore <snapshot> --target <folder>`), as root.
+- **Every night at 03:30,** by the server's clock; 7 days', 4 weeks' and 6 months' last copies stay. Change it
+  with `backup.set '{"at":"04:15","keep":{"daily":14,"weekly":8,"monthly":12}}'`. A night on which the server
+  was off waits for the next.
+- **Once a week** a part of the copies is read back, and the copy of AutoPanel's store opened. **Host checks
+  say** when a backup failed, is late, cannot be read, or a stopped service did not come back. They are read,
+  and nothing is sent: somebody has to look.
+- **Not there yet:** a stack put back by a verb. Until then you put one back with restic itself and the
+  recovery key (`restic -r <the place> restore <snapshot> --target <folder>`), as root.
 - **A host that cannot reach GitHub** is given restic as a file: download the one
   [published](https://github.com/restic/restic/releases/tag/v0.20.0) for its kind of machine (`.bz2`), then
   `sudo autopanel --backups set --restic <file>`.
