@@ -843,7 +843,9 @@ A set without `admin_host` turns the admin host off, so name every host you want
 Signing in on the admin host takes an administrator or an operator with two-factor that was turned on, or
 vouched for, on this server itself ([above](#users-two-factor-and-api-tokens)). Without it the answer
 is that of a wrong passphrase; the audit log says why. Its pages show what needs you, the routes and their
-certificates, the stacks, mail, the users and the audit log. They change nothing: that is done in the panel.
+certificates, the stacks, mail, the users and the audit log. A mailbox's daily changes are made there too: a
+new mailbox, its other addresses, forwarding, whose it is, its app passwords, and disabling it. Everything
+else is changed in the panel.
 
 A browser sign-in never opens the vault, is limited to 5 a minute from an address, and counts its
 failures apart from the console's, so nobody on the internet can lock you out at the host.

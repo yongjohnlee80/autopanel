@@ -480,6 +480,15 @@ func change(verb, param, doc string) module.Contract {
 	return module.Contract{Verb: verb, Since: 6, Param: param, Mutates: true, Privileged: true, Doc: doc}
 }
 
+// browsers marks a verb the admin application calls too, on the admin host: a
+// mailbox's daily changes, and the app passwords a page shows for them.
+//
+// Decision: docs/decisions/auth.md#a-mailboxs-daily-changes
+func browsers(c module.Contract) module.Contract {
+	c.Session = true
+	return c
+}
+
 // adminChange is a change that administers the host (it writes a stack, or
 // runs a recovery): the admin's and the operator's, never the mail role's.
 func adminChange(verb, param, doc string) module.Contract {
@@ -509,30 +518,30 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(change("mail.domain.remove", "{name}", "Stops a domain receiving mail, and withdraws the DNS records AutoPanel published for it; refused while it has accounts, or aliases of accounts."), m.domainRemove),
 		module.Handle(module.Contract{Verb: "mail.account.list", Session: true, Discloses: module.Plain, Since: 6, Param: "{domain?}", Result: "[{address, quota, used, aliases, disabled, forward?: {to, keep}, forward_other?, forward_max, join?, join_id?}]",
 			Doc: "The mail accounts, of one domain or of all. join is the state of an account's join to a user, when it has one, and join_id that join's id; whose it is, mail.account.joins says, by the same id."}, m.accountList),
-		module.Handle(change("mail.account.add", "{address, quota?}", "Makes a mail account. Its own password is generated and told to no one: mail apps sign in with its app passwords."), m.accountAdd),
+		module.Handle(browsers(change("mail.account.add", "{address, quota?}", "Makes a mail account. Its own password is generated and told to no one: mail apps sign in with its app passwords.")), m.accountAdd),
 		module.Handle(change("mail.account.lock", "{address}", "Replaces an account's own password, typed under an older AutoPanel, with one no one knows: from then on only its app passwords sign in."), m.accountLock),
 		module.Handle(module.Contract{Verb: "mail.queue", Session: true, Since: 12, Result: "{waiting, more, failing, oldest_at, sample: [{from, to, others, since, attempts, next_at, why}], read_at}",
 			Doc: "What waits to leave the mail server: how many messages (at most 200 are counted; more says there are more), how many of them a recipient's last attempt failed for, when the oldest was queued, and the failing ones, oldest first, each with its sender, a recipient, its attempts and the server's reason. The server is asked at most every 30 seconds (read_at). It names senders and recipients, so the read-only role does not see it."}, m.queue),
-		module.Handle(module.Contract{Verb: "mail.apppassword.list", Discloses: module.Plain, Since: 6, Param: "{address}", Result: "[{id, description, created_at, pending, expires_at}]",
+		module.Handle(module.Contract{Verb: "mail.apppassword.list", Session: true, Discloses: module.Plain, Since: 6, Param: "{address}", Result: "[{id, description, created_at, pending, expires_at}]",
 			Doc: "An account's app passwords, never their secrets. A pending one stops at expires_at unless kept."}, m.appPasswordList),
-		module.Handle(change("mail.apppassword.add", "{address, description}",
-			"Makes an app password for a device, and answers its secret, once, with the settings a mail app needs. It is pending: it stops working after ten minutes unless mail.apppassword.keep keeps it."), m.appPasswordAdd),
-		module.Handle(change("mail.apppassword.keep", "{address, id}", "Keeps a pending app password, once its device signs in: it works until revoked. One already expired is destroyed instead."), m.appPasswordKeep),
-		module.Handle(change("mail.apppassword.revoke", "{address, id}", "Revokes an app password: its device stops signing in at once."), m.appPasswordRevoke),
+		module.Handle(browsers(change("mail.apppassword.add", "{address, description}",
+			"Makes an app password for a device, and answers its secret, once, with the settings a mail app needs. It is pending: it stops working after ten minutes unless mail.apppassword.keep keeps it.")), m.appPasswordAdd),
+		module.Handle(browsers(change("mail.apppassword.keep", "{address, id}", "Keeps a pending app password, once its device signs in: it works until revoked. One already expired is destroyed instead.")), m.appPasswordKeep),
+		module.Handle(browsers(change("mail.apppassword.revoke", "{address, id}", "Revokes an app password: its device stops signing in at once.")), m.appPasswordRevoke),
 		module.Handle(change("mail.account.quota", "{address, quota}", "Sets an account's quota, in bytes."), m.accountQuota),
 		module.Handle(func() module.Contract {
-			c := change("mail.account.set", "{address, disabled?, aliases?: [address], forward?: {to: [address], keep}}", "Disables an account or enables it again (a disabled account signs nothing in and keeps its mail), replaces its aliases (addresses of mail's domains that deliver to it), or sets where its mail is sent on to: addresses outside mail's domains, with a copy kept in the mailbox when keep is true; an empty to turns forwarding off. Mail the server marks as spam is not sent on. The server sends to forward_max addresses (one, unless its administrator raised it). An account with a Sieve script of its own is not changed.")
+			c := browsers(change("mail.account.set", "{address, disabled?, aliases?: [address], forward?: {to: [address], keep}}", "Disables an account or enables it again (a disabled account signs nothing in and keeps its mail), replaces its aliases (addresses of mail's domains that deliver to it), or sets where its mail is sent on to: addresses outside mail's domains, with a copy kept in the mailbox when keep is true; an empty to turns forwarding off. Mail the server marks as spam is not sent on. The server sends to forward_max addresses (one, unless its administrator raised it). An account with a Sieve script of its own is not changed."))
 			c.Since = 11
 			return c
 		}(), m.accountSet),
 		module.Handle(change("mail.account.remove", "{address}", "Deletes a mail account and its mail. Refused while the account is joined to a user: end the join first."), m.accountRemove),
 		module.Handle(func() module.Contract {
-			c := adminChange("mail.account.join", "{address, user}", "Joins a user of AutoPanel to a mail account: the mailbox is that user's, and nobody else's, in the mail page. One mailbox a user, and one user a mailbox.")
+			c := browsers(adminChange("mail.account.join", "{address, user}", "Joins a user of AutoPanel to a mail account: the mailbox is that user's, and nobody else's, in the mail page. One mailbox a user, and one user a mailbox."))
 			c.Since, c.Result = 14, "{address, user, state}"
 			return c
 		}(), m.join),
 		module.Handle(func() module.Contract {
-			c := adminChange("mail.account.unjoin", "{id?, user?, address?}", "Ends a join of a mail account to a user. The account and its mail stay. The join's id names that join and no other, ever; the user's name names the user's one join. Neither needs anything of the mail server. An address alone names the join of the mailbox the mail server has there now, and nothing when that mailbox has none; with no mailbox there, the one join made at that address. It is refused when the mail server does not answer: name the user then.")
+			c := browsers(adminChange("mail.account.unjoin", "{id?, user?, address?}", "Ends a join of a mail account to a user. The account and its mail stay. The join's id names that join and no other, ever; the user's name names the user's one join. Neither needs anything of the mail server. An address alone names the join of the mailbox the mail server has there now, and nothing when that mailbox has none; with no mailbox there, the one join made at that address. It is refused when the mail server does not answer: name the user then."))
 			c.Since = 14
 			return c
 		}(), m.unjoin),

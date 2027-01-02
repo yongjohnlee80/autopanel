@@ -18,6 +18,8 @@ export function keepFocus(root = document) {
     if (!last.inside) page = last;
   };
   const pointed = (e) => {
+    const has = document.activeElement;
+    if (has && has !== document.body && has.contains(e.target)) return; // pressed where the focus is: no focusin will come
     last = null;
     if (!e.target.closest?.('dialog')) page = null;
   };

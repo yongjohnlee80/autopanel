@@ -18,6 +18,7 @@ import (
 	"github.com/yongjohnlee80/golib/dao"
 
 	"github.com/yongjohnlee80/autopanel/core/gate"
+	hostcontrol "github.com/yongjohnlee80/autopanel/host/control"
 	hostgate "github.com/yongjohnlee80/autopanel/host/gate"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
 	"github.com/yongjohnlee80/autopanel/internal/keyslot"
@@ -765,7 +766,7 @@ func TestTheAdminPagesOnlyLook(t *testing.T) {
 		t.Fatal(err)
 	}
 	for verb, operator := range map[string]bool{"auth.user.list": false, "certs.list": true, "gate.route.list": true, "mail.account.joins": true, "mail.account.list": true,
-		"mail.queue": true, "mail.status": true, "services.list": true, "sys.audit.list": true, "sys.checks": true, "sys.metrics": true, "sys.status": true, "sys.update.get": false} {
+		"mail.apppassword.list": true, "mail.queue": true, "mail.status": true, "services.list": true, "sys.audit.list": true, "sys.checks": true, "sys.metrics": true, "sys.status": true, "sys.update.get": false} {
 		v, ok := m.sessionSet(hostgate.HostAdmin)[verb]
 		if !ok || v.Mutates || v.Privileged {
 			t.Errorf("%s on the admin host: there %v, %+v", verb, ok, v.Contract)
@@ -775,6 +776,103 @@ func TestTheAdminPagesOnlyLook(t *testing.T) {
 		}
 		if !auth.Allows(auth.RoleAdmin, v.Contract) || auth.Allows(auth.RoleOperator, v.Contract) != operator {
 			t.Errorf("%s: an operator may call it is %v, want %v", verb, !operator, operator)
+		}
+	}
+}
+
+// mailboxChanges are the changes the admin host's pages make, each with a param
+// of its own, as the page sends it.
+var mailboxChanges = map[string]string{
+	"mail.account.add":        `{"address":"ana@example.com"}`,
+	"mail.account.set":        `{"address":"ana@example.com","forward":{"to":["ana@elsewhere.net"],"keep":true}}`,
+	"mail.account.join":       `{"address":"ana@example.com","user":"ana"}`,
+	"mail.account.unjoin":     `{"id":"j7"}`,
+	"mail.apppassword.add":    `{"address":"ana@example.com","description":"phone"}`,
+	"mail.apppassword.keep":   `{"address":"ana@example.com","id":"p1"}`,
+	"mail.apppassword.revoke": `{"address":"ana@example.com","id":"p1"}`,
+}
+
+// shown is a module's contracts with nothing behind them: each call is noted
+// and answered with a secret, which no record may hold.
+type shown struct {
+	module.Module
+	ran *[]string
+}
+
+const shownSecret = "the-secret-of-an-app-password"
+
+func (s shown) Verbs() []module.Verb {
+	vs := s.Module.Verbs()
+	for i, v := range vs {
+		vs[i].Call = func(context.Context, []any) (any, error) {
+			*s.ran = append(*s.ran, v.Verb)
+			return map[string]any{"secret": shownSecret}, nil
+		}
+	}
+	return vs
+}
+
+// TestAMailboxsChangesAreTheAdminHosts: the changes of a mailbox's things are
+// called on the admin host, by an administrator and an operator. On the app
+// host, whoever asks, each is no verb at all. Each is on record as the same
+// change made in the panel is, but for where it came from, and no secret is.
+func TestAMailboxsChangesAreTheAdminHosts(t *testing.T) {
+	f, ran := newAppCore(t), []string{}
+	var changes []string
+	for _, mod := range contractModules() {
+		if mod.Name() == "mail" {
+			f.m.errs = nil
+			if err := f.m.serve(f.verbs, f.m, shown{mod, &ran}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for verb, v := range f.m.sessionSet(hostgate.HostAdmin) {
+		if strings.HasPrefix(verb, "mail.") && !strings.HasPrefix(verb, "mail.s.") && v.Mutates {
+			changes = append(changes, verb)
+			if !v.Privileged || mailboxChanges[verb] == "" {
+				t.Errorf("%s: privileged %v, with the param %q", verb, v.Privileged, mailboxChanges[verb])
+			}
+		}
+	}
+	if len(changes) != len(mailboxChanges) {
+		t.Fatalf("the changes are %v", changes)
+	}
+	for _, name := range []string{"ada", "neo"} {
+		cookie, csrf := f.signIn(t, hostgate.HostAdmin, name)
+		web, webCSRF := f.signIn(t, hostgate.HostApp, name)
+		for verb, param := range mailboxChanges {
+			before, had := len(ran), len(f.aud.all())
+			a := f.ask(t, hostgate.APIAsk{Verb: verb, Host: hostgate.HostApp, Authority: webHost, Session: web, CSRF: webCSRF, Origin: webOrigin, FetchSite: "same-origin", Method: "POST", Param: []byte(param)})
+			if kindOf(a) != hostgate.APINotFound || len(ran) != before || len(f.aud.all()) != had {
+				t.Errorf("%s calls %s on the app host: %+v, and %d ran", name, verb, a.Error, len(ran)-before)
+			}
+			a = f.ask(t, hostgate.APIAsk{Verb: verb, Host: hostgate.HostAdmin, Authority: adminHost, Session: cookie, CSRF: csrf, Origin: "https://" + adminHost, FetchSite: "same-origin", Method: "POST", Param: []byte(param)})
+			if a.Error != nil || len(ran) != before+1 || !strings.Contains(string(a.Result), shownSecret) {
+				t.Fatalf("%s calls %s on the admin host: %+v, and %d ran", name, verb, a.Error, len(ran)-before)
+			}
+			a = f.ask(t, hostgate.APIAsk{Verb: verb, Host: hostgate.HostAdmin, Authority: adminHost, Session: cookie, Origin: "https://" + adminHost, FetchSite: "same-origin", Method: "POST", Param: []byte(param)})
+			if kindOf(a) != hostgate.APIForbidden || len(ran) != before+1 {
+				t.Errorf("%s without the page's token: %+v", verb, a.Error)
+			}
+			var p any
+			if err := json.Unmarshal([]byte(param), &p); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := hostcontrol.Invoke(context.Background(), f.m.sessionVerbs[verb], f.m.errs, f.m.log, f.aud, name, []any{p}); err != nil {
+				t.Fatal(err)
+			}
+			got := f.aud.all()[had:]
+			if len(got) != 2 {
+				t.Fatalf("%s is on record as %q", verb, got)
+			}
+			browser, panel := strings.SplitN(got[0], " | ", 2), strings.SplitN(got[1], " | ", 2)
+			if browser[1] != panel[1] || !strings.HasPrefix(browser[0], name+" (admin 203.0.113.9, session ") || panel[0] != name || !strings.HasSuffix(browser[1], " | ok") {
+				t.Errorf("%s from a browser is %q, and from the panel %q", verb, got[0], got[1])
+			}
+			if s := strings.Join(got, ""); strings.Contains(s, shownSecret) || strings.Contains(s, "elsewhere") {
+				t.Errorf("%s is on record as %s", verb, s)
+			}
 		}
 	}
 }
@@ -858,7 +956,7 @@ func TestTheSessionVerbsAreExactlyThese(t *testing.T) {
 	want := "auth.passphrase.change auth.session.end auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.user.list auth.whoami" +
 		" certs.list" +
 		" drive.bucket.get drive.device.add drive.device.list drive.device.revoke drive.folder.add drive.get drive.list drive.member.device.revoke drive.member.devices drive.node.move drive.node.previous.list drive.node.previous.restore drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.quota.set drive.remove drive.set drive.share.list drive.share.set drive.sweep.get drive.upload.begin drive.upload.cancel drive.upload.get drive.usage" +
-		" gate.route.list mail.account.joins mail.account.list mail.queue mail.status services.list sys.audit.list sys.checks sys.metrics sys.status sys.update.get"
+		" gate.route.list mail.account.add mail.account.join mail.account.joins mail.account.list mail.account.set mail.account.unjoin mail.apppassword.add mail.apppassword.keep mail.apppassword.list mail.apppassword.revoke mail.queue mail.status services.list sys.audit.list sys.checks sys.metrics sys.status sys.update.get"
 	// Those the members' app host serves too: a person's own account and their
 	// own drive. Every other is the admin host's alone.
 	app := "auth.passphrase.change auth.session.end auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.whoami" +
