@@ -13,7 +13,10 @@ package deployments
 
 import (
 	"embed"
+	"errors"
 	"io/fs"
+	"path"
+	"slices"
 
 	"github.com/yongjohnlee80/golib/dao"
 	"github.com/yongjohnlee80/golib/dao/deploy"
@@ -31,3 +34,12 @@ func FS() fs.FS { return files }
 
 // Runner applies the store's scripts.
 func Runner() *deploy.Runner { return deploy.New(files) }
+
+// Newest is the name of this binary's newest script, as a store's ledger has it.
+func Newest() (string, error) {
+	names, err := fs.Glob(files, "sqlite/*_update_*.sql")
+	if err != nil || len(names) == 0 {
+		return "", errors.Join(err, errors.New("deployments: there are no scripts"))
+	}
+	return path.Base(slices.Max(names)), nil
+}
