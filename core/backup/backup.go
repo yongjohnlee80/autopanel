@@ -1,0 +1,99 @@
+// Package backup copies each stack's data, and AutoPanel's own state, to one
+// restic repository off the host: once a night, a stack at a time.
+//
+// Decision: docs/decisions/backups.md
+package backup
+
+import "context"
+
+// The ends of a run and of its parts. "" is one that has not ended.
+const (
+	Whole       = "whole"       // everything was copied
+	Partial     = "partial"     // a part was not
+	Failed      = "failed"      // nothing of it can be put back
+	Interrupted = "interrupted" // the core stopped in the middle
+	Gone        = "gone"        // a stack that was removed meanwhile: no failure
+)
+
+// Host is the part that is AutoPanel itself. No stack has that name: a '.' is
+// in none.
+const Host = ".host"
+
+// Run is one night's work, or what somebody asked for.
+type Run struct {
+	ID      string `json:"id"`
+	Began   int64  `json:"began"`
+	Ended   int64  `json:"ended"`
+	Outcome string `json:"outcome"`
+	Why     string `json:"why,omitempty"`
+}
+
+// Part is one stack's, or Host's, in a run.
+type Part struct {
+	Run   string `json:"run"`
+	Stack string `json:"stack"`
+	// Ran are the services that were up, or were to be: written before they are
+	// stopped, and what has to be up again whatever becomes of the part. Nil
+	// while none was stopped.
+	Ran     []string `json:"ran,omitempty"`
+	Started bool     `json:"started"` // Ran is up again
+	Outcome string   `json:"outcome"`
+	Why     string   `json:"why,omitempty"`
+	Copy
+	Down int64 `json:"down"` // for how long it was stopped, in seconds
+}
+
+// Copy is one snapshot in the repository.
+type Copy struct {
+	Snapshot string `json:"snapshot,omitempty"`
+	At       int64  `json:"at"`
+	Bytes    int64  `json:"bytes"`
+	Files    int64  `json:"files"`
+}
+
+// Store keeps the runs. A row is written before what it tells of is done.
+type Store interface {
+	AddRun(ctx context.Context, r Run) error
+	EndRun(ctx context.Context, r Run) error
+	PutPart(ctx context.Context, p Part) error
+	// Open are the runs without an end, and every part whose services were
+	// stopped and not seen up again, of whatever run.
+	Open(ctx context.Context) ([]Run, []Part, error)
+}
+
+// Stacks is what a run asks of the stacks. Each call but Names is under the
+// stack's own lock.
+type Stacks interface {
+	// Names are the stacks that were applied, in the order of a run.
+	Names(ctx context.Context) ([]string, error)
+	// Hold keeps an apply, a deploy and a person's stop or start from the
+	// stack until release. It waits for one that runs, no longer than ctx.
+	Hold(ctx context.Context, name string) (release func(), err error)
+	// Wanted are the stack's services less those a person stopped; false for a
+	// stack that is there no more.
+	Wanted(ctx context.Context, name string) (services []string, there bool, err error)
+	// Stop stops them, those that need another first. It is not remembered as a
+	// person's stop is: a boot brings them up.
+	Stop(ctx context.Context, name string, services []string) error
+	// Start starts them and answers once they are up.
+	Start(ctx context.Context, name string, services []string) error
+}
+
+// Repository is the restic repository, and what is copied into it.
+type Repository interface {
+	// Ready clears a lock this host left and the live copies of earlier runs,
+	// and ends a copy that still runs.
+	Ready(ctx context.Context) error
+	// Live copies a stack while it runs, so that the kept copy has less to
+	// send. It is never listed and never put back.
+	Live(ctx context.Context, name, run string) error
+	// Keep copies a stopped stack.
+	Keep(ctx context.Context, name, run string) (Copy, error)
+	// Snapshot takes the copy of AutoPanel's store, which KeepHost sends.
+	Snapshot(ctx context.Context) error
+	// KeepHost copies AutoPanel's own state, and the list of what belongs to
+	// this run.
+	KeepHost(ctx context.Context, run string, parts []Part) (Copy, error)
+	// DropLive removes the stack's live copy.
+	DropLive(ctx context.Context, name string) error
+}
