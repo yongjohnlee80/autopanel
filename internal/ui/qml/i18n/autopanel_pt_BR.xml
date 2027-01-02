@@ -1159,10 +1159,6 @@
         <source>Ended at</source>
         <translation>Encerrado em</translation>
     </message>
-    <message id="autopanel.label.memory.component">
-        <source>Component</source>
-        <translation>Componente</translation>
-    </message>
     <message id="autopanel.label.memory.grows">
         <source>Grows day by day</source>
         <translation>Cresce a cada dia</translation>
@@ -1172,16 +1168,20 @@
         <translation>Freado em</translation>
     </message>
     <message id="autopanel.label.memory.killed">
-        <source>Ended for memory</source>
-        <translation>Encerrado por memória</translation>
+        <source>Processes killed</source>
+        <translation>Processos encerrados</translation>
     </message>
-    <message id="autopanel.label.memory.killedAt">
-        <source>Last ended</source>
-        <translation>Última vez</translation>
+    <message id="autopanel.label.memory.ended">
+        <source>It ended itself</source>
+        <translation>O serviço terminou</translation>
     </message>
     <message id="autopanel.label.memory.now">
         <source>Last hour's highest</source>
         <translation>Máximo da última hora</translation>
+    </message>
+    <message id="autopanel.label.memory.at">
+        <source>Last read</source>
+        <translation>Última leitura</translation>
     </message>
     <message id="autopanel.label.memory.peak">
         <source>Highest</source>
@@ -2476,12 +2476,12 @@
         <translation>O Stalwart criou uma senha de app com menos de 128 bits; ela não é entregue e deixa de entrar em dez minutos. Nenhuma é entregue até o Stalwart ser corrigido</translation>
     </message>
     <message id="autopanel.notice.memory.daysOfCeiling">
-        <source>Each mark is one day's highest, beside the limit; today is the last.</source>
-        <translation>Cada marca é o máximo de um dia em relação ao limite; hoje é a última.</translation>
+        <source>A mark a day (UTC), today last: its highest beside the limit. “·”: not read.</source>
+        <translation>Uma marca por dia (UTC), hoje por último: o máximo em relação ao limite. “·”: sem leitura.</translation>
     </message>
     <message id="autopanel.notice.memory.daysOfPeak">
-        <source>Each mark is one day's highest, beside the month's highest; today is the last.</source>
-        <translation>Cada marca é o máximo de um dia em relação ao máximo do mês; hoje é a última.</translation>
+        <source>A mark a day (UTC), today last: its highest beside the month's. “·”: not read.</source>
+        <translation>Uma marca por dia (UTC), hoje por último: o máximo em relação ao do mês. “·”: sem leitura.</translation>
     </message>
     <message id="autopanel.notice.memory.noLimit">
         <source>It has no limit: give the service a mem_limit in its stack's definition.</source>
@@ -4012,8 +4012,12 @@
         <translation>nenhum</translation>
     </message>
     <message id="autopanel.value.memory.killed">
-        <source>at least %1</source>
-        <translation>pelo menos %1</translation>
+        <source>at least %1, last about %2</source>
+        <translation>pelo menos %1, o último por volta de %2</translation>
+    </message>
+    <message id="autopanel.value.memory.ended">
+        <source>%1×, last %2</source>
+        <translation>%1×, a última %2</translation>
     </message>
     <message id="autopanel.value.memory.never">
         <source>never</source>
@@ -4027,9 +4031,9 @@
         <source>none</source>
         <translation>nenhum</translation>
     </message>
-    <message id="autopanel.value.memory.stopped">
-        <source>not running</source>
-        <translation>parado</translation>
+    <message id="autopanel.value.memory.notRead">
+        <source>not read</source>
+        <translation>sem leitura</translation>
     </message>
     <message id="autopanel.value.metrics.availableOf">
         <source>%1 available of %2</source>

@@ -15,9 +15,11 @@ import (
 //
 // Decision: docs/decisions/memory.md
 
-// dayMarks are a day's height, from the lowest. A day it was not read in has
-// none.
+// dayMarks are a day's height, from the lowest; notRead is a day it was not
+// read in.
 var dayMarks = []rune("▁▂▃▄▅▆▇█")
+
+const notRead = '·'
 
 // listDays is how many of them a row of the list has room for: the last ones,
 // for a list cuts what does not fit at its end, which is today.
@@ -34,7 +36,7 @@ func daysText(s memory.Summary, n int) string {
 	for _, d := range s.Days[max(0, len(s.Days)-n):] {
 		switch {
 		case d <= 0 || top <= 0:
-			b.WriteByte(' ')
+			b.WriteRune(notRead)
 		default:
 			i := int(d * int64(len(dayMarks)) / top)
 			b.WriteRune(dayMarks[max(0, min(i, len(dayMarks)-1))])
@@ -54,8 +56,8 @@ func most(s memory.Summary) string {
 }
 
 func memoryRow(w wording, s memory.Summary) tuidecl.Row {
-	now, ceiling := w.tr("autopanel.value.memory.stopped"), w.tr("autopanel.value.memory.noLimit")
-	if s.Running {
+	now, ceiling := w.tr("autopanel.value.memory.notRead"), w.tr("autopanel.value.memory.noLimit")
+	if s.Fresh {
 		now = heldText(s.Now)
 	}
 	if s.Ceiling > 0 {
@@ -64,12 +66,20 @@ func memoryRow(w wording, s memory.Summary) tuidecl.Row {
 	return tuidecl.Row{"key": s.Component, "component": plainLine(s.Component), "now": now, "peak": most(s), "ceiling": ceiling, "days": daysText(s, listDays)}
 }
 
+// memoryDetail has the month first: on a small screen the pane is short, and
+// what is below is scrolled to.
 func memoryDetail(w wording, s memory.Summary) string {
 	r := memoryRow(w, s)
 	text := func(k string) string { v, _ := r[k].(string); return v }
+	out := text("component") + "\n" + daysText(s, memory.Days) + "\n"
+	if s.Ceiling > 0 {
+		out += w.tr("autopanel.notice.memory.daysOfCeiling")
+	} else {
+		out += w.tr("autopanel.notice.memory.daysOfPeak")
+	}
 	rows := [][2]string{
-		{"autopanel.label.memory.component", text("component")},
 		{"autopanel.label.memory.now", text("now")},
+		{"autopanel.label.memory.at", hourText(s.At)},
 		{"autopanel.label.memory.peak", most(s)},
 		{"autopanel.label.memory.peakAt", hourText(s.PeakAt)},
 	}
@@ -77,11 +87,17 @@ func memoryDetail(w wording, s memory.Summary) string {
 		rows = append(rows, [2]string{"autopanel.label.memory.high", heldText(s.High)})
 	}
 	rows = append(rows, [2]string{"autopanel.label.memory.ceiling", text("ceiling")})
+	// Two things: a process of it that was killed, while it may have gone on,
+	// and the component's own end.
+	never := w.tr("autopanel.value.memory.never")
+	killed, ended := never, never
 	if s.Killed > 0 {
-		rows = append(rows, [2]string{"autopanel.label.memory.killed", w.trf("autopanel.value.memory.killed", s.Killed)}, [2]string{"autopanel.label.memory.killedAt", hourText(s.KilledAt)})
-	} else {
-		rows = append(rows, [2]string{"autopanel.label.memory.killed", w.tr("autopanel.value.memory.never")})
+		killed = w.trf("autopanel.value.memory.killed", s.Killed, hourText(s.KilledAt))
 	}
+	if s.Ended > 0 {
+		ended = w.trf("autopanel.value.memory.ended", s.Ended, hourText(s.EndedAt))
+	}
+	rows = append(rows, [2]string{"autopanel.label.memory.killed", killed}, [2]string{"autopanel.label.memory.ended", ended})
 	swap := w.tr("autopanel.value.memory.noSwap")
 	if s.Swap > 0 {
 		swap = heldText(s.Swap)
@@ -90,11 +106,9 @@ func memoryDetail(w wording, s memory.Summary) string {
 	if s.GrewTo > 0 {
 		rows = append(rows, [2]string{"autopanel.label.memory.grows", heldText(s.GrewFrom) + " → " + heldText(s.GrewTo)})
 	}
-	out := facts(w, rows...) + "\n\n" + daysText(s, memory.Days)
-	if s.Ceiling > 0 {
-		out += "\n" + w.tr("autopanel.notice.memory.daysOfCeiling")
-	} else {
-		out += "\n" + w.tr("autopanel.notice.memory.daysOfPeak") + "\n\n" + w.tr("autopanel.notice.memory.noLimit")
+	out += "\n\n" + facts(w, rows...)
+	if s.Ceiling <= 0 {
+		out += "\n\n" + w.tr("autopanel.notice.memory.noLimit")
 	}
 	if s.Sampled {
 		out += "\n\n" + w.tr("autopanel.notice.memory.sampled")

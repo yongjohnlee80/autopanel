@@ -1664,7 +1664,9 @@ Window {
                 }
                 Frame {
                     title: qsTrId("autopanel.title.pane.component")
-                    Text { text: App.memoryDetail; wrapMode: Tui.WordWrap }
+                    // an editor nobody writes in: Tab goes to it, and the keys and
+                    // the wheel reach what a small screen has no room for
+                    Editor { text: App.memoryDetail; readOnly: true; wrap: true; lineNumbers: false; commandLine: false }
                 }
             }
             Flex {
