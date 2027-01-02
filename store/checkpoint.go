@@ -149,12 +149,30 @@ func CanCheckpoint(ctx context.Context, cfg Config) error {
 	if _, err := Identity(ctx, cfg); err != nil {
 		return err // it could not be told from another when it is put back
 	}
+	if err := canGuard(ctx, cfg); err != nil {
+		return err
+	}
 	dir, err := os.MkdirTemp("", "autopanel-check")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
 	return dump(ctx, cfg, cfg.DSN, dir, "--schema-only")
+}
+
+// canGuard runs a block that does nothing, as the restore begins with one
+// (writeScript): a role that may not use plpgsql is told before an upgrade, and
+// not when it has to be taken back.
+func canGuard(ctx context.Context, cfg Config) error {
+	conn, err := postgres.OpenNamed(ctx, "autopanel-checkpoint", cfg.DSN)
+	if err != nil {
+		return fmt.Errorf("store: opening: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "DO $$ BEGIN END $$"); err != nil {
+		return fmt.Errorf("store: an upgrade could not be taken back: %w", err)
+	}
+	return nil
 }
 
 // Checkpoint writes the PostgreSQL store at cfg to dir, a folder only this
@@ -270,8 +288,16 @@ func writeScript(script, kept, schema, id string, tables []string, last string) 
 	}
 	defer func() { err = errors.Join(err, out.Close()) }()
 	w := bufio.NewWriter(out)
-	fmt.Fprintf(w, "DO $autopanel$ BEGIN IF (%s) IS DISTINCT FROM %s THEN RAISE EXCEPTION '%s'; END IF; END $autopanel$;\n",
+	// A server or a role may have it off, and a backslash in a name is then the
+	// beginning of something else.
+	w.WriteString("SET LOCAL standard_conforming_strings = on;\n")
+	block := fmt.Sprintf("BEGIN IF (%s) IS DISTINCT FROM %s THEN RAISE EXCEPTION '%s'; END IF; END",
 		identitySQL(quoteLiteral(schema)), quoteLiteral(id), saysAnother)
+	tag := "$autopanel$"
+	for strings.Contains(block, tag) { // a schema may be named anything
+		tag = tag[:len(tag)-1] + "x$"
+	}
+	fmt.Fprintf(w, "DO %s %s %s;\n", tag, block, tag)
 	if len(tables) > 0 {
 		// All of them in one statement, so that they may refer to each other;
 		// and not CASCADE: what somebody else built on one stops the restore.

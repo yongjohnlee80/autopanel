@@ -18,7 +18,7 @@ func TestAReleaseWritesANoticeAHostBelieves(t *testing.T) {
 	seed := base64.StdEncoding.EncodeToString(priv.Seed())
 	keys := []ed25519.PublicKey{pub}
 	now := time.Unix(1_800_000_000, 0)
-	const news = "../../release/news.json"
+	news := newsNaming(t, "v0.2.21")
 
 	dir := t.TempDir()
 	if err := write("v0.2.21", news, dir, seed+"\n", keys, now); err != nil {
@@ -50,7 +50,7 @@ func TestAReleaseWritesANoticeAHostBelieves(t *testing.T) {
 
 func TestAReleaseWithNoKeyCompiledInHasNoNotice(t *testing.T) {
 	dir := t.TempDir()
-	if err := write("v0.2.21", "../../release/news.json", dir, "", nil, time.Now()); err != nil {
+	if err := write("v0.2.21", newsNaming(t, "v0.2.21"), dir, "", nil, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if left, _ := os.ReadDir(dir); len(left) != 0 {
@@ -78,5 +78,48 @@ func TestTheNewsInTheTreeCanBePublished(t *testing.T) {
 		if i > 0 && it.At > items[i-1].At {
 			t.Errorf("item %d is newer than the one before it: the newest comes first", i)
 		}
+	}
+}
+
+// newsNaming is a file of news whose newest release is version.
+func newsNaming(t *testing.T, version string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "news.json")
+	if err := os.WriteFile(p, []byte(`[{"kind":"security","title":"A notice","body":["x"],"at":3},{"kind":"release","title":"AutoPanel `+version+` is out","body":["x"],"at":2},{"kind":"release","title":"AutoPanel v0.2.20 is out","body":["x"],"at":1}]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// TestAReleaseIsAnnouncedAsItself: with no item of its own it would go out as
+// the release before it.
+func TestAReleaseIsAnnouncedAsItself(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	seed := base64.StdEncoding.EncodeToString(priv.Seed())
+	for version, file := range map[string]string{
+		"v0.2.22": newsNaming(t, "v0.2.21"), // an older item names it not
+		"v0.2.20": newsNaming(t, "v0.2.21"), // nor does an older one do
+		"v0.2.2":  newsNaming(t, "v0.2.21"), // the beginning of another
+	} {
+		dir := t.TempDir()
+		if err := write(version, file, dir, seed, []ed25519.PublicKey{pub}, time.Unix(1_800_000_000, 0)); err == nil || !strings.Contains(err.Error(), version) {
+			t.Errorf("%s went out as another: %v", version, err)
+		}
+		if left, _ := os.ReadDir(dir); len(left) != 0 {
+			t.Errorf("%s left %v", version, left)
+		}
+	}
+	none := filepath.Join(t.TempDir(), "news.json")
+	if err := os.WriteFile(none, []byte("[]"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := newsOf("v0.2.21", none); err == nil {
+		t.Error("a release with no news went out")
+	}
+	if _, err := newsOf("v0.2.21", none+".not"); err == nil {
+		t.Error("a file that is not there was read")
+	}
+	if items, err := newsOf("v0.2.21", newsNaming(t, "v0.2.21")); err != nil || len(items) != 3 {
+		t.Errorf("its own: %v, %v", items, err)
 	}
 }

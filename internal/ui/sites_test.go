@@ -600,6 +600,7 @@ func TestDocumentsAsksForTheSiteWhenTheSitesAreNotListed(t *testing.T) {
 	run(t, h, func() error { return h.openSiteDocsAt(0) })
 	s.WaitForText(t, "No site is selected.")
 	s.Keys(t, decltest.Rune('q'))
+	gone(t, s, "No site yet.") // the menu is the main screen's: the panel is closed first
 
 	s.Keys(t, decltest.Alt('i'))
 	s.WaitForText(t, "Documents…")
@@ -611,6 +612,7 @@ func TestDocumentsAsksForTheSiteWhenTheSitesAreNotListed(t *testing.T) {
 	s.Keys(t, enter)
 	s.WaitForText(t, "blog.example.com · 5 · read at")
 	s.Keys(t, decltest.Rune('q'))
+	gone(t, s, "blog.example.com · 5 · read at") // else what follows finds the panel that was there
 
 	// The same site again without asking; another, which is none.
 	run(t, h, h.openSiteDocs)
