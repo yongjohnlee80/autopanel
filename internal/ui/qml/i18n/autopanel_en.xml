@@ -4336,8 +4336,56 @@
         <translation>It did not answer long enough to take them, so it may still be ended for using too much. No mail is lost by that. Mail → Server, Update… tries again.</translation>
     </message>
     <message id="autopanel.notice.check.memoryKilled">
-        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, Mail → Server, Update… gives it more where this AutoPanel has more for it.</source>
-        <translation>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, Mail → Server, Update… gives it more where this AutoPanel has more for it.</translation>
+        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, Mail → Server, Update… gives it more where this AutoPanel has more for it. “≥” means at least, “×” that the service itself ended for it, and “?” that it may have been before the last day.</source>
+        <translation>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, Mail → Server, Update… gives it more where this AutoPanel has more for it. “≥” means at least, “×” that the service itself ended for it, and “?” that it may have been before the last day.</translation>
+    </message>
+    <message id="autopanel.value.check.memoryBlind">
+        <source>Memory is not being watched, last read: %1</source>
+        <translation>Memory is not being watched, last read: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryBlind">
+        <source>“units” is what each service holds, and “journal” the system's log, which says what was ended for memory. Until it is read again, a service can be ended for memory without being said here. AutoPanel's own log says why: journalctl -u autopanel-core</source>
+        <translation>“units” is what each service holds, and “journal” the system's log, which says what was ended for memory. Until it is read again, a service can be ended for memory without being said here. AutoPanel's own log says why: journalctl -u autopanel-core</translation>
+    </message>
+    <message id="autopanel.value.check.memorySwap">
+        <source>Using swap: %1</source>
+        <translation>Using swap: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.memorySwap">
+        <source>A service that swaps is slow, and slows the others with it. AutoPanel's own processes never may. A stack's service does when its definition gives it no mem_limit: give it one, or the server more memory.</source>
+        <translation>A service that swaps is slow, and slows the others with it. AutoPanel's own processes never may. A stack's service does when its definition gives it no mem_limit: give it one, or the server more memory.</translation>
+    </message>
+    <message id="autopanel.value.check.memoryHeld">
+        <source>Slowed at its memory limit in the last day: %1</source>
+        <translation>Slowed at its memory limit in the last day: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryHeld">
+        <source>The system takes memory back from a service there, before it would have to end it. The service goes on, more slowly. That limit is AutoPanel's own: if it happens every day, please report it to the project.</source>
+        <translation>The system takes memory back from a service there, before it would have to end it. The service goes on, more slowly. That limit is AutoPanel's own: if it happens every day, please report it to the project.</translation>
+    </message>
+    <message id="autopanel.value.check.memoryNear">
+        <source>Came near its memory limit in the last day: %1</source>
+        <translation>Came near its memory limit in the last day: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryNear">
+        <source>It held more than nine tenths of it. Above the limit the system ends it. Give a stack of yours a higher mem_limit. AutoPanel looks every five minutes and can miss a short peak: no warning does not prove that there was none.</source>
+        <translation>It held more than nine tenths of it. Above the limit the system ends it. Give a stack of yours a higher mem_limit. AutoPanel looks every five minutes and can miss a short peak: no warning does not prove that there was none.</translation>
+    </message>
+    <message id="autopanel.value.check.memoryGrowing">
+        <source>Holds more memory each day: %1</source>
+        <translation>Holds more memory each day: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryGrowing">
+        <source>Its highest hour of each of the last three days is above that of each of the three days before. That may be a leak, which ends at the memory limit. Restart the service when it suits you, and tell whoever makes it.</source>
+        <translation>Its highest hour of each of the last three days is above that of each of the three days before. That may be a leak, which ends at the memory limit. Restart the service when it suits you, and tell whoever makes it.</translation>
+    </message>
+    <message id="autopanel.value.check.memoryGap">
+        <source>What the system wrote of services was not read for some time: %1</source>
+        <translation>What the system wrote of services was not read for some time: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryGap">
+        <source>The journal no longer had those entries when AutoPanel read it: AutoPanel was away, or the journal is kept small. A service may have been ended for memory in that time and not be counted.</source>
+        <translation>The journal no longer had those entries when AutoPanel read it: AutoPanel was away, or the journal is kept small. A service may have been ended for memory in that time and not be counted.</translation>
     </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
