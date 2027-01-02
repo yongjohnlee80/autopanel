@@ -475,6 +475,8 @@ func TestTheSubjectNamesWhatTheCallActsOn(t *testing.T) {
 		// Mail: the account and the domain, never the password.
 		{map[string]any{"address": "ana@example.com", "password": "hunter2-long-password"}, `address "ana@example.com"`},
 		{map[string]any{"host": "mail.example.com", "domain": "example.com"}, `host "mail.example.com" domain "example.com"`},
+		// A join: which mailbox, and whose it is from now on.
+		{map[string]any{"address": "ana@example.com", "user": "ana"}, `address "ana@example.com" user "ana"`},
 		// An app password: whose, which device, which one. Its secret is in no param.
 		{map[string]any{"address": "ana@example.com", "description": "phone"}, `address "ana@example.com" description "phone"`},
 		{map[string]any{"address": "ana@example.com", "id": "ap1"}, `address "ana@example.com" id "ap1"`},
@@ -482,6 +484,33 @@ func TestTheSubjectNamesWhatTheCallActsOn(t *testing.T) {
 		if got := subject([]any{c.param}); got != c.want {
 			t.Errorf("subject(%v) = %q; want %q", c.param, got, c.want)
 		}
+	}
+}
+
+// TestTheRecordSaysWhatAChangeCarried: which of the keys its contract names a
+// call had, never what they held; a key that was null or isn't named is not said.
+func TestTheRecordSaysWhatAChangeCarried(t *testing.T) {
+	v := module.Verb{Contract: module.Contract{Verb: "mail.account.set", Carries: []string{"disabled", "aliases", "forward"}}}
+	for _, c := range []struct {
+		param map[string]any
+		want  string
+	}{
+		{map[string]any{"address": "ana@example.com", "forward": map[string]any{"to": []any{"x@elsewhere.net"}}}, `address "ana@example.com" sets forward`},
+		{map[string]any{"address": "ana@example.com", "disabled": false, "aliases": []any{}}, `address "ana@example.com" sets disabled, aliases`},
+		{map[string]any{"address": "ana@example.com", "forward": nil}, `address "ana@example.com"`},
+		{map[string]any{"address": "ana@example.com", "sieve": "x"}, `address "ana@example.com"`},
+		{map[string]any{"aliases": []any{"b@example.com"}}, `sets aliases`},
+	} {
+		if got := named(v, []any{c.param}); got != c.want {
+			t.Errorf("named(%v) = %q; want %q", c.param, got, c.want)
+		}
+	}
+	v.Personal = true
+	if got := named(v, []any{map[string]any{"address": "ana@example.com", "forward": "x"}}); got != "" {
+		t.Errorf("a personal verb's record says %q", got)
+	}
+	if got := named(module.Verb{Contract: v.Contract}, nil); got != "" {
+		t.Errorf("a call with no param: %q", got)
 	}
 }
 

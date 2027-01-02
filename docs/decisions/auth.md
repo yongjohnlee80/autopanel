@@ -321,8 +321,9 @@ changes the server, should need the person and the phone at that moment.
 
 ### The admin application's first pages
 
-**Decided:** the admin host's pages look, and change nothing yet: an overview, the routes and their
-certificates, the stacks, mail, the users and the audit log. Each of their verbs is a read that the panel
+**Decided:** the admin host's pages look: an overview, the routes and their
+certificates, the stacks, mail, the users and the audit log. What they change is [a mailbox's own
+things](#a-mailboxs-daily-changes), and nothing else. Each of these verbs is a read that the panel
 gives the same role, by the same handler. None takes a param that names a thing of the host, and none is
 the app host's.
 
@@ -339,6 +340,7 @@ the app host's.
 | `mail.queue` | how much waits to leave, and a few of those that were refused: from, to, why | administrator, operator |
 | `mail.account.list` | each mailbox: its address, room, aliases and forwarding; no mail | administrator, operator |
 | `mail.account.joins` | which user each mailbox is joined to | administrator, operator |
+| `mail.apppassword.list` | a mailbox's app passwords: for which device, since when, until when; never a secret | administrator, operator |
 | `auth.user.list` | each user: the role, whether two-factor is on, the last sign-in, a lock | administrator |
 | `sys.audit.list` | the audit log | administrator, operator |
 
@@ -369,6 +371,36 @@ the app host's.
 
 **In the code:** `apps/src/admin` (`look.js`: what is shown, from what the core answers),
 `app/apphost_test.go` (`TestTheAdminPagesOnlyLook`), `internal/ui/browserwords_test.go`.
+
+### A mailbox's daily changes
+
+**Decided:** an administrator and an operator change a mailbox's own things from the admin host's Mail page,
+by the verbs the panel calls:
+
+| Verb | What it changes | What undoes it, on the same page |
+|---|---|---|
+| `mail.account.add` | a new, empty mailbox | disabling it. Removing one stays the panel's |
+| `mail.account.set` | whether it is disabled, its other addresses, where its mail is sent on to | the same |
+| `mail.account.join`, `mail.account.unjoin` | whose the mailbox is | the other of the two |
+| `mail.apppassword.add`, `keep`, `revoke` | the passwords its devices sign in with | revoking one |
+
+- **Their params name a mailbox, and what belongs to it.** None names a path, a port or a host of this server.
+  Each refuses an address that is not of mail's own domains, and the mail server's administrator.
+- **A disabled mailbox still receives, and goes on forwarding** (tried against Stalwart v1.1.0): what stops is
+  signing in. The question says so, since disabling is what is done when somebody leaves.
+- **Three ask for [a fresh code](#a-fresh-code):** `mail.apppassword.add`, `mail.account.join`, and
+  `mail.account.set` when it carries `forward`, to turn it off as well. Each lets somebody go on reading a
+  person's mail after the page is closed. The other changes ask for none, and taking a mailbox back is one of
+  them: a code for each would be typed without reading.
+- **An app password's secret is in one answer, once.** The page shows it and keeps it nowhere; the gate sends
+  every answer with `no-store`. It is pending, as in the panel: it stops after ten minutes unless the page is
+  told that the device signed in. So a page that is closed, or whose session ended, leaves no password behind.
+- **Each is on record as the panel's are,** with the address it came from and its session. A join names the
+  user it gives the mailbox to, and `mail.account.set` which of its parts was set: that forwarding was, not
+  where to. The audit log never has a secret, nor an address that mail is sent on to.
+
+**In the code:** `core/mail/module.go` (`browsers`), `app/apphost_test.go`
+(`TestAMailboxsChangesAreTheAdminHosts`).
 
 ### What a browser never does
 

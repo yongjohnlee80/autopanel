@@ -55,6 +55,10 @@ type Contract struct {
 	// Personal marks a verb whose param names a person's own data (a file's
 	// name): nothing of the param reaches the audit log, whoever reads it.
 	Personal bool `json:"personal,omitempty"`
+	// Carries are the keys of the param that the audit log notes the presence
+	// of, and never their values: what a change that sets one thing or another
+	// was about. Without it such a call is on record by its subject alone.
+	Carries []string `json:"-"`
 	// Open marks a verb callable before logging in: the login, and the link
 	// socket's verbs, whose only caller is the gate process (it has no
 	// passphrase; the kernel's record of its user is its identity).

@@ -39,6 +39,18 @@ test('no session is no error, and another failure is not taken for one', async (
   await assert.rejects(new Session(host().fetch).state(), { status: 0, name: 'app.no_answer' });
 });
 
+test('an answer that breaks off is no answer, and one that is null is an answer', async () => {
+  const answers = [[200, JSON.stringify({ csrf: 'T', user })], [200, '{"id": "1'], [502, '<h1>Bad gateway</h1>'], [200, 'null']];
+  const s = new Session(async () => {
+    const [status, body] = answers.shift();
+    return new Response(body, { status });
+  });
+  await s.state();
+  await assert.rejects(s.mine().call('a.change'), { status: 0, name: 'app.no_answer' });
+  await assert.rejects(s.mine().call('a.change'), { status: 502, name: 'app.failed' });
+  assert.equal(await s.mine().call('a.list'), null);
+});
+
 test('a sign-in sends the three fields and no older token', async () => {
   const h = host([200, { csrf: 'A', user, expires_at: 1 }], [200, { csrf: 'B', user, expires_at: 1 }], [200, {}]);
   const s = new Session(h.fetch);

@@ -4,9 +4,8 @@
   import { tick } from 'svelte';
   import { MARKS } from './look.js';
 
-  let { speech, rows, label, choose, details } = $props();
+  let { speech, rows, label, choose, details, on = $bindable(null) } = $props(); // on: the chosen row's id, for the row may be another object after a reading
   const { t } = $derived(speech);
-  let on = $state(null); // the chosen row's id: the row may be another object after a reading
   let list = $state();
   let box = $state();
   const row = $derived(rows.find((r) => r.id === on));

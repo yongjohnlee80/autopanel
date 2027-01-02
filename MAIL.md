@@ -300,7 +300,7 @@ and `in use` or `pending until …`.
 | `v` | Revoke… | stop the selected app password: that device no longer signs in |
 | `o` | Lock password… | for a mailbox made before v0.2.9: replace its typed password with one no one knows |
 | `r` | Remove… | delete the mailbox and all its mail. This cannot be undone |
-| `d` | Disable / Enable | stop every sign-in to the mailbox, or allow it again. Its mail, app passwords and aliases are kept |
+| `d` | Disable / Enable | stop every sign-in to the mailbox, or allow it again. Its mail, app passwords and aliases are kept. Mail still arrives in it, and is still forwarded if it was |
 | `i` | Aliases… | set the other addresses of mail's domains that deliver to the mailbox |
 | `w` | Forward… | send the mailbox's mail on to an address outside mail's domains; an empty line stops it |
 | `c` | Keep copy | keep a copy of forwarded mail in the mailbox, or stop keeping one (asks first) |

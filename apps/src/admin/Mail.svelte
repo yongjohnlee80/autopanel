@@ -1,15 +1,52 @@
 <script>
+  import { failure, freeUsers, makeMailbox, needsCode } from './change.js';
   import { accountRows, mailWord, recordsWords } from './look.js';
-  import Facts from './Facts.svelte';
+  import Ask from './Ask.svelte';
+  import Mailbox from './Mailbox.svelte';
   import Pair from './Pair.svelte';
+  import User from './User.svelte';
 
-  let { speech, of } = $props();
+  let { speech, of, may, session, again, fresh } = $props();
   const { t, size, date } = $derived(speech);
   const mail = $derived(of('mail.status').value);
   const queue = $derived(of('mail.queue').value);
   const records = $derived(mail ? recordsWords(mail).map(([word, n]) => t(word, { n })).join('; ') : '');
   const used = (a) => (a.quota ? t('of', { some: size(a.used), all: size(a.quota) }) : size(a.used));
   const rows = $derived(accountRows(of('mail.account.list').value, of('mail.account.joins').value).map((a) => ({ ...a, name: a.address, hint: used(a), end: a.disabled ? t('disabled') : a.user })));
+  const users = $derived(freeUsers(of('auth.user.list').value, of('mail.account.joins').value));
+
+  let on = $state(null); // the chosen mailbox's address
+  let told = $state.raw({ words: '', bad: false }); // what came of the last change
+  const tell = (words, bad = false) => (told = { words, bad });
+  const changed = () => again(['mail.account.list', 'mail.account.joins']);
+
+  let asking = $state(false); // for a new mailbox
+  let address = $state('');
+  let user = $state('');
+
+  function begin() {
+    tell('');
+    address = user = '';
+    asking = true;
+  }
+
+  async function make() {
+    const whose = user.trim();
+    let made;
+    try {
+      made = await makeMailbox((verb, param) => session.call(verb, param), address.trim(), whose);
+    } catch (e) {
+      changed();
+      throw e;
+    }
+    asking = false;
+    const { given } = made;
+    if (given.name === 'app.fresh_code') fresh.over(); // it ran out between the two
+    if (given instanceof Error) tell(t('made_not_given', { address: made.address, user: whose, why: failure(speech, given) }), true);
+    else tell(t(given ? 'made_given' : 'made', { address: made.address, user: given }));
+    await changed();
+    on = made.address;
+  }
 </script>
 
 {#if mail && !mail.set_up}
@@ -31,20 +68,25 @@
       {/each}
     </ul>
   {/if}
-  <h2 class="sec">{t('accounts')}</h2>
+  <div class="top sec">
+    <h2>{t('accounts')}</h2>
+    {#if may.has('mail.account.add') && of('mail.account.list').value}<span class="when"><button onclick={begin}>{t('new_box')}</button></span>{/if}
+  </div>
+  <p class={told.bad ? 'bad' : 'told'} role="status">{told.words}</p>
   {#if rows.length}
-    <Pair {speech} {rows} label={t('accounts')} choose={t('choose_account')}>
+    <Pair {speech} {rows} label={t('accounts')} choose={t('choose_account')} bind:on>
       {#snippet details(a)}
-        <Facts facts={[
-          [t('used'), a.hint],
-          [t('belongs_to'), a.user || (a.join ? '' : t('no_user'))],
-          [t('state'), a.disabled ? t('disabled') : a.join === 'broken' ? t('join_broken') : t('receives')],
-          [t('aliases'), (a.aliases ?? []).join(', ')],
-          [t('forwards'), a.forward_other ? t('forward_other') : a.forward ? [].concat(a.forward.to).join(', ') : ''],
-        ]} />
+        {#key a.address}<Mailbox {session} {fresh} {speech} box={a} {may} {users} {changed} {tell} />{/key}
       {/snippet}
     </Pair>
   {:else if of('mail.account.list').value}
     <p class="empty">{t('no_accounts')}</p>
   {/if}
+{/if}
+
+{#if asking}
+  <Ask {session} {speech} title={t('new_box')} act={t('make')} {fresh} needs={Boolean(user.trim()) && needsCode(may.get('mail.account.join'))} done={make} close={() => (asking = false)}>
+    <label>{t('address')}<input bind:value={address} required maxlength="254" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="name@{mail.domains[0] ?? 'example.com'}"></label>
+    {#if may.has('mail.account.join')}<User {speech} {users} none={t('nobody_yet')} bind:value={user} />{/if}
+  </Ask>
 {/if}

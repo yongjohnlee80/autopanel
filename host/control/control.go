@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/yongjohnlee80/golib/msgpack"
@@ -304,13 +305,32 @@ func named(v module.Verb, params []any) string {
 	if v.Personal {
 		return ""
 	}
-	return subject(params)
+	return strings.TrimSpace(subject(params) + carried(v.Carries, params))
+}
+
+// carried is which of keys the call's param has, as " sets aliases, forward":
+// the contract's own words, and nothing of what was sent.
+func carried(keys []string, params []any) string {
+	if len(params) == 0 {
+		return ""
+	}
+	var has []string
+	for _, k := range keys {
+		if module.Carried(params[0], k) != nil {
+			has = append(has, k)
+		}
+	}
+	if len(has) == 0 {
+		return ""
+	}
+	return " sets " + strings.Join(has, ", ")
 }
 
 // subject is what a privileged call names, for its audit entry: the "name" of
 // its one param, with the "service", the folder an import copies "from" and
-// the review it accepts when the call names them, and an app password's
-// device ("description") and "id", as the caller sent them. It is recorded before the verb
+// the review it accepts when the call names them, the "user" a mailbox is
+// given to, and an app password's device ("description") and "id", as the
+// caller sent them. It is recorded before the verb
 // has validated any of it, so each is quoted and cut short.
 func subject(params []any) string {
 	if len(params) == 0 {
@@ -319,7 +339,7 @@ func subject(params []any) string {
 	out := ""
 	// An allowlist: a key that holds a secret (mail's password) never reaches
 	// the audit log.
-	for _, k := range []string{"name", "service", "from", "accept", "host", "domain", "address", "description", "id"} {
+	for _, k := range []string{"name", "service", "from", "accept", "host", "domain", "address", "user", "description", "id"} {
 		if s, ok := module.Carried(params[0], k).(string); ok && s != "" {
 			limit := 64
 			if k == "from" {

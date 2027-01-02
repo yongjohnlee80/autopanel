@@ -1,5 +1,5 @@
 // WHAT THE ADMIN PAGES SHOW, made from what the core answers. Nothing here asks
-// anything or changes anything: these pages only look.
+// anything or changes anything: what can be changed is change.js's.
 
 /** The pages, in their order, each with the verb a person must have for it. */
 export const PAGES = [
