@@ -5,7 +5,7 @@
   // come to the end of its session.
   import { untrack } from 'svelte';
   import NewPassphrase from '../NewPassphrase.svelte';
-  import { PAGES, pageAt, pathOf, Reads } from './look.js';
+  import { failures, PAGES, pageAt, pathOf, readAt, Reads } from './look.js';
   import words from './words/index.js';
   import Overview from './Overview.svelte';
   import Routes from './Routes.svelte';
@@ -39,9 +39,8 @@
   const page = $derived(pageAt(path, pages));
   const asked = $derived(may ? ASKS[page].map(([verb]) => verb).filter((v) => may.has(v)) : []);
   const busy = $derived((seen, asked.some((v) => reads.of(v).busy)));
-  const error = $derived((seen, asked.map((v) => reads.of(v).error).find(Boolean)));
-  const at = $derived((seen, Math.min(...asked.map((v) => reads.of(v).at))));
-  const any = $derived((seen, asked.some((v) => reads.of(v).value !== undefined)));
+  const failed = $derived((seen, failures(asked, (v) => reads.of(v))));
+  const at = $derived((seen, readAt(asked.map((v) => reads.of(v)))));
   const View = $derived(VIEWS[page]);
 
   async function begin() {
@@ -64,7 +63,13 @@
   $effect(() => {
     if (may && page) untrack(look);
   });
-  $effect(() => session.onBack(() => (may ? look() : begin()))); // signed in again over the page
+  // Signed in again over the page: the person may have another role since, so what
+  // they have is asked anew, and nothing of before is shown.
+  $effect(() => session.onBack(() => {
+    may = null;
+    reads.clear();
+    begin();
+  }));
   untrack(() => !user.must_change && begin());
 </script>
 
@@ -85,11 +90,11 @@
         <div class="top">
           <h1>{t(page)}</h1>
           <span class="when">
-            <span role="status">{#if busy}{t('reading')}{:else if at > 0 && Number.isFinite(at)}{t('read_at', { time: own.date(at) })}{/if}</span>
+            <span role="status">{#if busy}{t('reading')}{:else if at}{t('read_at', { time: own.date(at) })}{/if}</span>
             <button class="quiet" onclick={look} disabled={busy}>{t('refresh')}</button>
           </span>
         </div>
-        {#if error}<p class="bad" role="alert">{say(error)}{#if any}{' '}{t('older')}{/if}</p>{/if}
+        {#each failed as f (f.parts[0])}<p class="bad" role="alert">{f.parts.map((p) => t(p)).join(', ')}{': '}{say(f.error)}{#if f.at}{' '}{t('older_from', { time: own.date(f.at) })}{/if}</p>{/each}
         {#key page}<View speech={own} {router} {of} {may} />{/key}
       {:else if wrong}
         <p class="bad" role="alert">{say(wrong)}</p>

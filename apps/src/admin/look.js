@@ -42,6 +42,14 @@ export class Reads {
     return this.#kept.get(verb) ?? { value: undefined, at: 0, error: null, busy: false };
   }
 
+  /** Forgets everything, also what is still on its way: the person may be another
+   *  role's since. */
+  clear() {
+    for (const [verb, turn] of this.#turn) this.#turn.set(verb, turn + 1);
+    this.#kept.clear();
+    this.#changed();
+  }
+
   async read(verb, param) {
     const turn = (this.#turn.get(verb) ?? 0) + 1;
     this.#turn.set(verb, turn);
@@ -57,6 +65,34 @@ export class Reads {
       put({ error });
     }
   }
+}
+
+/** What a verb reads, by the word the pages have for it. */
+const PARTS = {
+  'sys.checks': 'checks', 'sys.metrics': 'this_server', 'sys.status': 'version', 'sys.update.get': 'version', 'services.list': 'stacks', 'certs.list': 'certificates',
+  'gate.route.list': 'routes', 'mail.status': 'mail_server', 'mail.queue': 'waiting', 'mail.account.list': 'accounts', 'mail.account.joins': 'belongs_to',
+  'auth.user.list': 'users', 'sys.audit.list': 'log',
+};
+
+/** When the oldest of these reads was answered, 0 when none was: one that is not
+ *  asked, as mail's where there is no mail, has no time. */
+export function readAt(reads) {
+  const times = reads.map((r) => r.at).filter((at) => at > 0);
+  return times.length ? Math.min(...times) : 0;
+}
+
+/** The reads that failed, by what is wrong: {error, parts (their words), at}. at is
+ *  when the oldest of what is still shown of them was read, 0 for nothing shown. */
+export function failures(verbs, of) {
+  const out = new Map();
+  for (const verb of verbs) {
+    const { error } = of(verb);
+    if (!error) continue;
+    const key = JSON.stringify([error.name, error.message]);
+    if (!out.has(key)) out.set(key, { error, verbs: [] });
+    out.get(key).verbs.push(verb);
+  }
+  return [...out.values()].map((f) => ({ error: f.error, parts: [...new Set(f.verbs.map((v) => PARTS[v] ?? v))], at: readAt(f.verbs.map(of)) }));
 }
 
 /** A check's id ("unit-failed") as its words' key has it ("unitFailed"). */
@@ -78,14 +114,17 @@ export function wellness(c) {
   return c.active === 'active' && c.health !== 'unhealthy' ? 'well' : 'bad';
 }
 
-/** A stack's row: how many of its containers are not as they should be. A stack that
- *  is being changed is not judged. */
+/** A stack's row: how many of its containers are not as they should be, and of how many
+ *  the host could not say. A stack that is being changed is not judged. */
 export function stackState(s) {
   const all = s.containers ?? [];
   const bad = all.filter((c) => wellness(c) === 'bad').length;
   const stopped = all.filter((c) => c.stopped).length;
-  if (s.state !== 'deployed') return { mark: s.state === 'incomplete' ? 'bad' : '', word: s.state, bad, stopped, all: all.length };
-  return { mark: bad ? 'bad' : stopped ? '' : 'ok', word: bad ? 'not_well' : stopped === all.length && stopped ? 'stopped' : 'running', bad, stopped, all: all.length };
+  const unknown = all.filter((c) => wellness(c) === 'unknown').length;
+  if (s.state !== 'deployed') return { mark: s.state === 'incomplete' ? 'bad' : '', word: s.state, bad, stopped, unknown, all: all.length };
+  const mark = bad ? 'bad' : unknown ? 'warn' : stopped ? '' : 'ok';
+  const word = bad ? 'not_well' : unknown ? 'unknown' : stopped === all.length && stopped ? 'stopped' : 'running';
+  return { mark, word, bad, stopped, unknown, all: all.length };
 }
 
 /** The mail server's state in a word, by its stack: what mail.status says of it is
@@ -98,13 +137,24 @@ export function mailWord(status, stacks) {
   return is.every((w) => w === 'well') ? 'running' : is.includes('bad') ? 'down' : 'stopped_by';
 }
 
+/** What is known of mail's DNS records, in a word and a number: what the last pass
+ *  found wrong; that there was none, or that it had errors; those that are a person's
+ *  to publish, which no pass looks at; and only then that they are right. */
+export function recordsWord(status) {
+  const wrong = (status.records_not_ok ?? []).reduce((n, r) => n + r.count, 0);
+  if (wrong) return ['records_wrong', wrong];
+  if (!status.synced_at) return ['records_unchecked', 0];
+  if (status.sync_errors?.length) return ['records_trouble', 0];
+  return status.records_manual ? ['records_manual', status.records_manual] : ['records_ok', 0];
+}
+
 /** What needs somebody, the gravest first: the host's checks, the stacks that don't
- *  run, and mail that is refused. Each is {mark, kind, …, page}. */
+ *  run or can't be judged, and mail that is refused. Each is {mark, kind, …, page}. */
 export function attention({ checks, stacks, queue }) {
   const out = (checks ?? []).map((c) => ({ mark: c.severity === 'alert' ? 'bad' : 'warn', kind: 'check', key: camel(c.id), id: c.id, detail: c.detail, page: pageOfCheck(c.id) }));
   for (const s of stacks ?? []) {
     const is = stackState(s);
-    if (is.mark === 'bad') out.push({ mark: 'bad', kind: 'stack', name: s.name, n: is.bad, all: is.all, word: is.word, page: 'stacks' });
+    if (is.mark === 'bad' || is.mark === 'warn') out.push({ mark: is.mark, kind: 'stack', name: s.name, n: is.bad, all: is.all, word: is.word, page: 'stacks' });
   }
   if (queue?.failing) out.push({ mark: 'warn', kind: 'queue', n: queue.failing, why: queue.sample?.[0]?.why ?? '', page: 'mail' });
   return out.sort((a, b) => (a.mark === 'bad' ? 0 : 1) - (b.mark === 'bad' ? 0 : 1));

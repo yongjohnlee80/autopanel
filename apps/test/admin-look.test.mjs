@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountRows, attention, camel, ending, found, mailWord, pageAt, PAGES, pathOf, Reads, routeRows, stackState, wellness } from '../src/admin/look.js';
+import { accountRows, attention, camel, ending, failures, found, mailWord, pageAt, PAGES, pathOf, readAt, Reads, recordsWord, routeRows, stackState, wellness } from '../src/admin/look.js';
 
 const up = { active: 'active', health: 'healthy' };
 const held = () => {
@@ -51,13 +51,48 @@ test('an answer that comes after a later question is dropped, and so is its fail
   }
 });
 
+test('when a page was read is the oldest time there is; one that was not asked has none', () => {
+  assert.equal(readAt([{ at: 20 }, { at: 0 }, { at: 10 }]), 10);
+  assert.equal(readAt([{ at: 0 }, { at: 0 }]), 0);
+  assert.equal(readAt([]), 0);
+});
+
+test('each part that could not be read is named, with why, and when what is shown of it was read', () => {
+  const gone = new Error('no answer');
+  const kept = { 'certs.list': { error: gone, at: 30 }, 'gate.route.list': { error: new Error('no answer'), at: 20 }, 'sys.status': { error: new Error('broken'), at: 0 }, 'sys.update.get': { error: new Error('broken'), at: 0 }, 'sys.checks': { error: null, at: 9 } };
+  const list = failures(Object.keys(kept), (v) => kept[v]);
+  assert.deepEqual(list.map((f) => [f.error.message, f.parts, f.at]), [['no answer', ['certificates', 'routes'], 20], ['broken', ['version'], 0]]);
+  assert.deepEqual(failures(['sys.checks'], (v) => kept[v]), []);
+});
+
+test('after another sign-in nothing of before is kept, nor what comes late', async () => {
+  const { asked, reads } = held();
+  const a = reads.read('a');
+  asked[0].ok('one');
+  await a;
+  const late = reads.read('b');
+  reads.clear();
+  asked[1].ok('two');
+  await late;
+  assert.deepEqual([reads.of('a').value, reads.of('b').value, reads.of('b').busy], [undefined, undefined, false]);
+});
+
+test('mail\'s DNS records are called right only after a pass that looked at them all', () => {
+  const well = { synced_at: 5, sync_errors: [], records_not_ok: [], records_manual: 0 };
+  for (const [o, is] of [[{}, ['records_ok', 0]], [{ synced_at: 0 }, ['records_unchecked', 0]], [{ sync_errors: ['no answer'] }, ['records_trouble', 0]], [{ records_manual: 3 }, ['records_manual', 3]],
+    [{ records_not_ok: [{ count: 1 }, { count: 2 }], records_manual: 3, sync_errors: ['x'] }, ['records_wrong', 3]]]) assert.deepEqual(recordsWord({ ...well, ...o }), is);
+  assert.deepEqual(recordsWord({}), ['records_unchecked', 0]);
+});
+
 test('a container is well only when it runs and is not unhealthy; one that somebody stopped is no fault', () => {
   for (const [c, is] of [[up, 'well'], [{ active: 'active', health: '' }, 'well'], [{ active: 'active', health: 'starting' }, 'well'], [{ active: 'active', health: 'unhealthy' }, 'bad'],
     [{ active: 'failed' }, 'bad'], [{ active: 'inactive' }, 'bad'], [{ active: 'absent' }, 'bad'], [{ active: 'inactive', stopped: true }, 'stopped'], [{ active: 'unknown' }, 'unknown']]) assert.equal(wellness(c), is, JSON.stringify(c));
   const s = (state, ...containers) => stackState({ state, containers });
-  assert.deepEqual(s('deployed', up, { active: 'failed' }), { mark: 'bad', word: 'not_well', bad: 1, stopped: 0, all: 2 });
+  assert.deepEqual(s('deployed', up, { active: 'failed' }), { mark: 'bad', word: 'not_well', bad: 1, stopped: 0, unknown: 0, all: 2 });
   assert.equal(s('deployed', up, up).word, 'running');
   assert.deepEqual([s('deployed', { stopped: true }).word, s('deployed', { stopped: true }).mark], ['stopped', '']);
+  for (const others of [[], [up], [{ stopped: true }]]) assert.deepEqual([s('deployed', { active: 'unknown' }, ...others).mark, s('deployed', { active: 'unknown' }, ...others).word], ['warn', 'unknown']);
+  assert.equal(s('deployed', { active: 'unknown' }, { active: 'failed' }).mark, 'bad');
   assert.deepEqual([s('deploying', { active: 'inactive' }).mark, s('incomplete').mark], ['', 'bad']);
 });
 
@@ -71,6 +106,8 @@ test('what needs somebody: alerts first, then what may wait, each with its page;
   assert.deepEqual([list[0].key, list[1].name, list[1].n, list[3].why], ['certExpiring', 'shop', 1, 'try later']);
   assert.deepEqual(attention({ checks: [], stacks: [], queue: { failing: 0 } }), []);
   assert.deepEqual(attention({}), []);
+  const unsure = attention({ checks: [], stacks: [{ name: 'wiki', state: 'deployed', containers: [up, { active: 'unknown' }] }] });
+  assert.deepEqual(unsure.map((n) => [n.mark, n.kind, n.name, n.word, n.page]), [['warn', 'stack', 'wiki', 'unknown', 'stacks']]); // not "nothing needs you"
   assert.equal(camel('mail-port-25'), 'mailPort25');
 });
 

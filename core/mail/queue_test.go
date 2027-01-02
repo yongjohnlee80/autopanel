@@ -75,7 +75,7 @@ func TestTheQueueNeedsMailSetUp(t *testing.T) {
 
 // TestStatusCountsTheRecordsNotOK: mail.status says, for each domain, how
 // many of its records the last pass did not find as they should be; a record
-// left to the administrator (manual) is not one.
+// left to the administrator (manual) is not one, and is counted by itself.
 func TestStatusCountsTheRecordsNotOK(t *testing.T) {
 	m, _, _ := readyMail(t)
 	m.sync.mu.Lock()
@@ -92,5 +92,8 @@ func TestStatusCountsTheRecordsNotOK(t *testing.T) {
 	want := []RecordsCount{{"another.example", 1}, {"example.net", 3}}
 	if len(st.RecordsNotOK) != len(want) || st.RecordsNotOK[0] != want[0] || st.RecordsNotOK[1] != want[1] {
 		t.Fatalf("records not ok: %+v; want %+v", st.RecordsNotOK, want)
+	}
+	if st.RecordsManual != 2 {
+		t.Fatalf("%d records left to the administrator, want 2", st.RecordsManual)
 	}
 }

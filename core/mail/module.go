@@ -490,7 +490,7 @@ func adminChange(verb, param, doc string) module.Contract {
 
 func (m *Module) Verbs() []module.Verb {
 	return []module.Verb{
-		module.Handle(module.Contract{Verb: "mail.status", Session: true, Discloses: module.Plain, Since: 6, Result: "{set_up, host, bootstrapped, stack, step, error, at, loopback, domains, records_not_ok: [{domain, count}], ports: [{key, verdict, why, needs, by, managed, commands}]}",
+		module.Handle(module.Contract{Verb: "mail.status", Session: true, Discloses: module.Plain, Since: 6, Result: "{set_up, host, bootstrapped, stack, step, error, at, loopback, domains, records_not_ok: [{domain, count}], records_manual, ports: [{key, verdict, why, needs, by, managed, commands}]}",
 			Doc: "Whether mail is set up, how far the mail server's setting up got, the mail stack's state, the loopback rule's, and the mail domains."}, m.status),
 		module.Handle(adminChange("mail.setup", "{host, domain}",
 			"Answers the review of the mail stack (the mail server, pinned) for this host and first domain, and holds the answers until mail.setup.apply. It writes nothing: a setup left here leaves no trace, and may be asked again."), m.setup),
@@ -667,6 +667,9 @@ type Status struct {
 	// find as they should be, each with how many: neither ok nor left to the
 	// administrator (manual). The mail host's own records are under its name.
 	RecordsNotOK []RecordsCount `json:"records_not_ok"`
+	// RecordsManual is how many records the last pass left to the
+	// administrator to publish (manual): nobody looks whether they are there.
+	RecordsManual int `json:"records_manual"`
 	// Update is the last move of the mail server to another version, or the
 	// one that runs; nil when there was none.
 	Update *Update `json:"update,omitempty"`
@@ -717,7 +720,11 @@ func (m *Module) status(ctx context.Context, _ struct{}) (Status, error) {
 	for domain, records := range last.Records {
 		n := 0
 		for _, r := range records {
-			if r.State != "ok" && r.State != "manual" {
+			switch r.State {
+			case "ok":
+			case "manual":
+				out.RecordsManual++
+			default:
 				n++
 			}
 		}

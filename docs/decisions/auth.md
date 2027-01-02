@@ -293,13 +293,31 @@ that can be first enrolled in a browser is the phone of whoever knows the passph
 
 **Decided:** the admin host's pages look, and change nothing yet: an overview, the routes and their
 certificates, the stacks, mail, the users and the audit log. Each of their verbs is a read that the panel
-gives the same role, by the same handler: `sys.status`, `sys.metrics`, `sys.checks`, `sys.update.get`,
-`gate.route.list`, `certs.list`, `services.list`, `mail.status`, `mail.queue`, `mail.account.list`,
-`mail.account.joins`, `auth.user.list`, `sys.audit.list`. None takes a param that names a thing of the
-host, and none is the app host's.
+gives the same role, by the same handler. None takes a param that names a thing of the host, and none is
+the app host's.
 
-- **The page asks what its person may ask** (`/v1/contracts`) and shows those pages alone: an operator has
+| Verb | What it answers | To whom |
+|---|---|---|
+| `sys.status` | the version, how long the core runs, how many routes | administrator, operator |
+| `sys.metrics` | load, memory, disk, the gate, how many requests | administrator, operator |
+| `sys.checks` | what the host's checks found | administrator, operator |
+| `sys.update.get` | the version that runs, and the newest there is | administrator |
+| `gate.route.list` | each route: its name, path and where it leads | administrator, operator |
+| `certs.list` | each certificate: its name, state, dates, and why its last order failed | administrator, operator |
+| `services.list` | each stack: its state, user, folder and containers | administrator, operator |
+| `mail.status` | the mail server: its host, domains, ports, and how many DNS records are not right | administrator, operator |
+| `mail.queue` | how much waits to leave, and a few of those that were refused: from, to, why | administrator, operator |
+| `mail.account.list` | each mailbox: its address, room, aliases and forwarding; no mail | administrator, operator |
+| `mail.account.joins` | which user each mailbox is joined to | administrator, operator |
+| `auth.user.list` | each user: the role, whether two-factor is on, the last sign-in, a lock | administrator |
+| `sys.audit.list` | the audit log | administrator, operator |
+
+- **What could not be read is said, and never shown as well:** a container the host can't tell of, a pass
+  over the DNS records that failed or never ran, a part that gave no answer.
+- **The page asks what its person may ask** (`api.contracts`, which is `GET /v1/contracts` too) and shows those pages alone: an operator has
   no Users. That is for the menu; each verb checks for itself.
+- **After another sign-in over the page** that is asked anew, and what was read before is dropped: the person
+  may have another role since.
 - **Nothing is read by itself.** A page reads when it is opened and when its person asks it to. Each read is
   a call, and one on a timer would keep a screen somebody left signed in past its 15 idle minutes.
 - **What could not be read is said,** and never shown as well: a failed read keeps the last answer, with
