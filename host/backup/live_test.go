@@ -3,6 +3,7 @@ package backup
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -219,6 +220,56 @@ func TestResticInItsUnit(t *testing.T) {
 	if err := r.Check(ctx, 1, 12); err == nil {
 		t.Error("a copy that does not open is well")
 	}
+	// A stack put back: its files with the owners they have here, another's among
+	// them, its links, its modes; and what it had is kept.
+	sheet := filepath.Join(r.Runtime, "sheet")
+	from := backup.Owner{UID: 0, GID: 0, SubUID: backup.Range{First: 200000, Count: 65536}, SubGID: backup.Range{First: 200000, Count: 65536}}
+	here := from
+	here.UID, here.GID, here.SubUID.First, here.SubGID.First = 4001, 4002, 500000, 600000
+	b, err := json.Marshal(backup.StackSheet{Version: backup.SheetVersion, Stack: "shop", Home: home, Folders: folders, Owner: from, Applied: json.RawMessage("{}")})
+	must(errors.Join(err, os.MkdirAll(sheet, 0o700), os.WriteFile(filepath.Join(sheet, backup.StackSheetFile), b, 0o600)))
+	r.Stack = func(context.Context, string, string) (Stack, error) {
+		return Stack{Home: home, Folders: folders, Sheet: sheet}, nil
+	}
+	data := filepath.Join(home, "stack", "data")
+	for i := range 40 {
+		must(os.Remove(filepath.Join(data, "big"+string(rune('A'+i)))))
+	}
+	must(errors.Join(os.Symlink("/nowhere", filepath.Join(data, "link")), os.WriteFile(filepath.Join(data, "suid"), nil, 0o700), os.Chown(filepath.Join(data, "suid"), 200000, 200007), os.Chmod(filepath.Join(data, "suid"), 0o750|os.ModeSetuid)))
+	put, err := r.Keep(ctx, "shop", backup.Run{ID: "r8", Stack: "shop"})
+	must(err)
+	must(os.WriteFile(filepath.Join(data, "a"), []byte("written since"), 0o600))
+	shelf := &Shelf{Restic: r.Restic, Root: dir, Owner: func(string) (backup.Owner, error) { return here, nil }}
+	got, err := shelf.Sheet(ctx, put.Snapshot)
+	if err != nil || got.Home != home || got.Owner != from {
+		t.Fatalf("its sheet: %+v, %v", got, err)
+	}
+	back := backup.Restore{ID: "abc1", Stack: "shop", Snapshot: put.Snapshot, Files: put.Files, Paths: []backup.Path{{Path: "stack/data"}}}
+	must(shelf.Fetch(ctx, back))
+	must(shelf.Keep(ctx, back, "stack/data"))
+	must(shelf.Place(ctx, back, "stack/data"))
+	must(shelf.Drop(ctx, back))
+	for name, want := range map[string]string{"a": "two 500033:600033 600", "suid": " 500000:600007 4750"} {
+		text, err := os.ReadFile(filepath.Join(data, name))
+		must(err)
+		out, err := exec.Command("stat", "-c", "%u:%g %a", filepath.Join(data, name)).Output()
+		must(err)
+		if got := string(text) + " " + strings.TrimSpace(string(out)); got != want {
+			t.Errorf("%s is %q, want %q", name, got, want)
+		}
+	}
+	if to, err := os.Readlink(filepath.Join(data, "link")); err != nil || to != "/nowhere" {
+		t.Errorf("the link is %q, %v", to, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, ".kept/shop/abc1/stack/data/a")); err != nil || string(b) != "written since" {
+		t.Errorf("what it had: %q, %v", b, err)
+	}
+	here.SubUID.Count = 10 // and one that has no place here is refused before anything is touched
+	if err := shelf.Fetch(ctx, back); err == nil || !strings.Contains(err.Error(), "no place for") {
+		t.Errorf("an owner beyond this host's range: %v", err)
+	}
+	must(shelf.Drop(ctx, back))
+
 	// Data that is lost is found.
 	packs, _ := filepath.Glob(filepath.Join(repo, "data", "*", "*"))
 	for _, p := range packs {

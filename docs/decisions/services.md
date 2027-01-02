@@ -263,7 +263,8 @@ by an apply, is never made a managed file: a definition that would do so (the sa
 read-only, a read-only mount of a folder inside it) is refused. Otherwise one edit of a compose
 file would have an apply copy an old seed over a live database.
 
-**Putting data back** (a restore) is done by hand, as root, with the stack stopped. No verb
+**Putting data back** is a reviewed step that keeps what it replaces
+([Backups](backups.md#a-stack-is-put-back-by-a-reviewed-step-which-keeps-what-it-replaces)). No other verb
 overwrites data. `services.prepare` exists for the first time: it makes the stack's user, copies
 its definition and pulls its images, and starts nothing, so the data can be put in place before
 the first start.

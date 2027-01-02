@@ -76,6 +76,38 @@ of 7 days, 4 weeks and 6 months stay.
   not list the stacks is not told their names, nor the folder the copies are in. `backup.status` has it all,
   for an administrator.
 
+## A stack is put back by a reviewed step, which keeps what it replaces
+
+**Decided:** `backup.restore.check` says what would be done, and `backup.restore.apply` does it by that review's hash.
+The stack's data is replaced: what its services write, in its folder and in its named volumes. The definition
+that is applied now stays.
+
+- **Why the definition stays:** a restore that brought the copy's would take an image's update back without a
+  word, and pass by its review. So both must have the same data paths, or the review refuses and names them.
+  The review says which images are others now.
+- **The stack runs until the copy is there,** with the owners its files have on this host; then it is stopped for
+  some renames on one disk. What it writes until then is not in the copy.
+- **Each step is written down before it is done,** and a start of the core goes by the row and by what is there:
+
+| The row says | What a start does |
+| --- | --- |
+| nothing | The path is as it was |
+| `aside` | What is kept, if it got there, goes back |
+| `placing`, `placed` | What is in its place goes, once it is known to be the copy: what was there is kept, or nothing was there and the fetched copy is gone. Then what is kept goes back |
+| anything else | Nothing is moved, the stack stays stopped, and a host check says so |
+
+- **A stack that does not come up on the copy gets its own data back.** Waited for is what had not ended by itself
+  before: a service that was broken is what a restore may be for.
+- **What was replaced stays** under `.kept` in the stacks' folder, root's alone, until `backup.kept.remove`. Of a
+  restore that is stuck it cannot be removed: it may be the only whole data there is.
+- **Every folder on the way is opened through no link,** and a rename goes over nothing: a stack's user can put a
+  link to another stack's data in the place of a folder at any time.
+- **Owners are moved each by its own range:** the user, its group, and its sub-ids. An id outside them, or beyond
+  how many this host gave the stack, is refused before the stack is stopped. Moving an owner takes the set-uid
+  bit away, and it is set again; a file's capabilities are not.
+- **restic gets more memory for it,** by the number of files, and is slowed before it is ended
+  ([limits](limits.md#every-process-has-a-budget)). The review refuses when the host has less.
+
 ## restic runs in a unit that sees what it copies
 
 **Decided:** every command of restic's runs in `autopanel-backup.service`, a transient unit with an empty root.

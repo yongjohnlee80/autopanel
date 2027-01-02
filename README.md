@@ -959,8 +959,19 @@ sudo autopanel --call backup.status                            # where they go, 
 - **Once a week** a part of the copies is read back, and the copy of AutoPanel's store opened. **Host checks
   say** when a backup failed, is late, cannot be read, or a stopped service did not come back. They are read,
   and nothing is sent: somebody has to look.
-- **Not there yet:** a stack put back by a verb. Until then you put one back with restic itself and the
-  recovery key (`restic -r <the place> restore <snapshot> --target <folder>`), as root.
+- **Put a stack back** in two steps, a review and its `accept`:
+
+  ```sh
+  sudo autopanel --call backup.list '{"stack":"shop"}'                                       # the copies there are
+  sudo autopanel --call backup.restore.check '{"stack":"shop","snapshot":"<snapshot>"}'      # what it would do
+  sudo autopanel --call backup.restore.apply '{"stack":"shop","snapshot":"<snapshot>","accept":"<sha256>"}'
+  ```
+
+  The stack's data is replaced, and its definition stays as it is now. What was replaced is kept until
+  `backup.kept.remove '{"stack":"shop","restore":"<id>"}'`; if the stack doesn't come up on the copy, it gets its
+  own data back.
+- **Not there yet:** a whole host put back by the installer. Until then it is done by hand, with restic itself
+  and the recovery key.
 - **A host that cannot reach GitHub** is given restic as a file: download the one
   [published](https://github.com/restic/restic/releases/tag/v0.20.0) for its kind of machine (`.bz2`), then
   `sudo autopanel --backups set --restic <file>`.
