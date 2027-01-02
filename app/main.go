@@ -196,7 +196,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 // store: a contract is data, and listing one runs nothing.
 func contractModules() []module.Module {
 	return append(controlModules(&auth.Module{}, gate.NewModule(nil, nil, nil), forward.NewModule(nil, nil, nil, nil), coretunnel.NewModule(nil, nil, nil), &certsModule{}, &sysModule{}, firewallModule{},
-		servicesModule{services.NewModule(nil, nil)}, &mail.Module{}, &apiModule{}, coresite.NewModule(nil, nil), coredrive.NewModule(nil, nil, nil), memory.NewModule(nil, nil, nil), backup.NewModule(nil, nil, nil)),
+		servicesModule{services.NewModule(nil, nil)}, &mail.Module{}, &apiModule{}, coresite.NewModule(nil, nil), coredrive.NewModule(nil, nil, nil), memory.NewModule(nil, nil, nil), backup.NewModule(nil, nil, nil, nil)),
 		&linkModule{}, apiLink{&apiModule{}})
 }
 

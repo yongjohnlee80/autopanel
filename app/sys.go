@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"github.com/yongjohnlee80/autopanel/core/backup"
 	"github.com/yongjohnlee80/autopanel/core/mail"
 	"github.com/yongjohnlee80/autopanel/core/memory"
 	"log/slog"
@@ -65,6 +66,7 @@ type sysModule struct {
 	driveChecks func(ctx context.Context) []Check
 	// memoryFindings is what the memory history shows; nil when none is kept.
 	memoryFindings func(ctx context.Context) ([]memory.Finding, error)
+	backupFindings func(ctx context.Context) ([]backup.Finding, error)
 	// busyChecks is the check of what the gate refused at its limits.
 	busyChecks func(ctx context.Context) []Check
 	// certRows are the certificates' states, for their host checks; nil

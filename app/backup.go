@@ -21,10 +21,12 @@ import (
 	"github.com/yongjohnlee80/autopanel/store"
 )
 
-// Where the backups' settings are: two of them settings, two sealed.
+// Where the backups' settings are, and what is noted beside them; two are sealed.
 const (
 	backupPlace    = "backup.place"
 	backupRecovery = "backup.recovery"
+	backupPlan     = "backup.plan"
+	backupCare     = "backup.care"
 	backupKey      = "backup/key"
 	backupRemote   = "backup/remote"
 )
@@ -43,11 +45,8 @@ type backupSettings struct {
 
 // place is where the repository is; false when none was named.
 func (b backupSettings) place(ctx context.Context) (p hostbackup.Place, set bool, err error) {
-	v, set, err := b.st.Setting(ctx, backupPlace)
-	if err != nil || !set || v == "" {
-		return p, false, err
-	}
-	return p, true, json.Unmarshal([]byte(v), &p)
+	set, err = b.kept(ctx, backupPlace, &p)
+	return p, set, err
 }
 
 // holds reports whether the copies go to that bucket.
@@ -79,11 +78,8 @@ func (b backupSettings) Able(ctx context.Context) error {
 }
 
 func (b backupSettings) Recovery(ctx context.Context) (r backup.Recovery, err error) {
-	v, set, err := b.st.Setting(ctx, backupRecovery)
-	if err != nil || !set {
-		return r, err
-	}
-	return r, json.Unmarshal([]byte(v), &r)
+	_, err = b.kept(ctx, backupRecovery, &r)
+	return r, err
 }
 
 func (b backupSettings) SetRecovery(ctx context.Context, r backup.Recovery) error {
@@ -92,6 +88,50 @@ func (b backupSettings) SetRecovery(ctx context.Context, r backup.Recovery) erro
 		return err
 	}
 	return b.st.Keep(ctx, [2]string{backupRecovery, string(v)})
+}
+
+// kept reads a note of AutoPanel's own, or a setting, into to; false for none.
+func (b backupSettings) kept(ctx context.Context, name string, to any) (bool, error) {
+	v, set, err := b.st.Setting(ctx, name)
+	if err != nil || !set || v == "" {
+		return false, err
+	}
+	return true, json.Unmarshal([]byte(v), to)
+}
+
+func (b backupSettings) Plan(ctx context.Context) (backup.Plan, error) {
+	var p backup.Plan
+	set, err := b.kept(ctx, backupPlan, &p)
+	if err != nil || !set {
+		return backup.DefaultPlan(), err
+	}
+	return p, nil
+}
+
+func (b backupSettings) SetPlan(ctx context.Context, p backup.Plan) error {
+	v, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return b.st.PutSetting(ctx, backupPlan, string(v))
+}
+
+func (b backupSettings) Care(ctx context.Context) (c backup.Care, err error) {
+	_, err = b.kept(ctx, backupCare, &c)
+	return c, err
+}
+
+func (b backupSettings) SetCare(ctx context.Context, c backup.Care) error {
+	v, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	return b.st.Keep(ctx, [2]string{backupCare, string(v)})
+}
+
+func (b backupSettings) Here(ctx context.Context) (string, error) {
+	p, _, err := b.place(ctx)
+	return p.Folder, err
 }
 
 // secrets are the repository's key, and a bucket's credential where there is one.
@@ -125,7 +165,7 @@ func runID() string {
 
 // backupsOf is the backups of this core: what runs them is made by the settings
 // as they are then.
-func backupsOf(cfg Config, st *store.Store, vault *keyslot.Vault, svcs *services.Module, log *slog.Logger) *backup.Module {
+func backupsOf(cfg Config, st *store.Store, vault *keyslot.Vault, svcs *services.Module, sees func(context.Context) bool, log *slog.Logger) *backup.Module {
 	set := backupSettings{st: st, vault: vault}
 	return backup.NewModule(set, func(ctx context.Context) (*backup.Runner, backup.Keys, error) {
 		p, _, err := set.place(ctx)
@@ -136,12 +176,13 @@ func backupsOf(cfg Config, st *store.Store, vault *keyslot.Vault, svcs *services
 		repo := &hostbackup.Repository{Restic: r, Now: time.Now, Stack: copiedStack(cfg, st, backupRuntime),
 			Self: hostbackup.Self{Dir: filepath.Join(cfg.StateDir, "backup"), Paths: ownPaths(cfg),
 				Store: func(ctx context.Context, dir string) error { return st.CopyTo(ctx, storeConfig(cfg), dir) },
+				Look:  func(ctx context.Context, dir string) error { return store.LookAtCopy(ctx, storeConfig(cfg), dir) },
 				Sheet: func(ctx context.Context) (backup.HostSheet, error) {
 					head, err := store.Peek(ctx, storeConfig(cfg))
 					return backup.HostSheet{AutoPanel: Version, Engine: st.Engine(), Script: head}, err
 				}}}
 		return &backup.Runner{Store: st.Backups(), Stacks: svcs.Halts(), Repository: repo, Mail: mail.Stack, Now: time.Now, NewID: runID, Log: log}, r, nil
-	}, log)
+	}, sees, log)
 }
 
 // ownPaths are the settings' file and the stacks' definitions, as far as they

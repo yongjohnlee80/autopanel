@@ -90,7 +90,7 @@ func (r *Runner) parts(ctx context.Context, run Run) ([]Part, error) {
 		if !slices.Contains(names, run.Stack) {
 			return nil, ErrNoStack
 		}
-		p, _ := r.stack(ctx, run.ID, run.Stack)
+		p, _ := r.stack(ctx, run, run.Stack)
 		return []Part{p}, ctx.Err()
 	}
 	slices.SortStableFunc(names, func(a, b string) int { // the mail stack last
@@ -108,7 +108,7 @@ func (r *Runner) parts(ctx context.Context, run Run) ([]Part, error) {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		p, took := r.stack(ctx, run.ID, n)
+		p, took := r.stack(ctx, run, n)
 		stored = stored || took
 		out = append(out, p)
 	}
@@ -153,14 +153,14 @@ func (r *Runner) ended(ctx context.Context, p Part, err error) Part {
 
 // stack copies one stack: while it runs, then stopped. took reports whether
 // AutoPanel's store was copied meanwhile.
-func (r *Runner) stack(ctx context.Context, run, name string) (p Part, took bool) {
-	p = Part{Run: run, Stack: name}
+func (r *Runner) stack(ctx context.Context, run Run, name string) (p Part, took bool) {
+	p = Part{Run: run.ID, Stack: name}
 	if err := r.Store.PutPart(ctx, p); err != nil {
 		return r.ended(ctx, p, err), false
 	}
 	// The live copy is for speed alone: without it the stop is longer, and the
 	// kept copy as good.
-	if err := r.Repository.Live(ctx, name, run); err != nil && ctx.Err() == nil {
+	if err := r.Repository.Live(ctx, name, run.ID); err != nil && ctx.Err() == nil {
 		r.Log.Warn("backup: the copy made while it runs failed; the stop will be longer", "stack", name, "err", err)
 	}
 	defer func() {
@@ -183,14 +183,14 @@ func (r *Runner) stack(ctx context.Context, run, name string) (p Part, took bool
 		p.Outcome = Gone
 		return r.ended(ctx, p, nil), false
 	}
-	p, took, err = r.stopped(ctx, p, ran)
+	p, took, err = r.stopped(ctx, p, run, ran)
 	return r.ended(ctx, p, err), took
 }
 
 // stopped is the part of a run in which the stack is down. Whatever happens in
 // it, ran is started at its end: that is told by the row before the stop, for
 // the next start of the core, and done here with a time of its own.
-func (r *Runner) stopped(ctx context.Context, in Part, ran []string) (p Part, took bool, err error) {
+func (r *Runner) stopped(ctx context.Context, in Part, run Run, ran []string) (p Part, took bool, err error) {
 	p = in // the one that is answered: what is noted at the end is noted on it
 	if p.Ran = ran; len(ran) > 0 {
 		if err := r.Store.PutPart(ctx, p); err != nil {
@@ -224,7 +224,7 @@ func (r *Runner) stopped(ctx context.Context, in Part, ran []string) (p Part, to
 			took = true
 		}
 	}
-	p.Copy, err = r.Repository.Keep(down, p.Stack, p.Run)
+	p.Copy, err = r.Repository.Keep(down, p.Stack, run)
 	if err != nil && down.Err() != nil && ctx.Err() == nil {
 		err = fmt.Errorf("its copy was given up after %s, so that it is not down any longer: %w", limit, err)
 	}

@@ -1,0 +1,262 @@
+package backup
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+)
+
+// Plan is when the nights are, and what stays of them.
+type Plan struct {
+	At   string `json:"at"`   // "03:30", by the host's clock; "" for no nights
+	Stop int    `json:"stop"` // for how many minutes a stack may be down for its copy
+	Rule Rule   `json:"keep"`
+}
+
+// DefaultPlan is the plan of a host whose administrator set none.
+func DefaultPlan() Plan {
+	return Plan{At: "03:30", Stop: 30, Rule: Rule{Daily: 7, Weekly: 4, Monthly: 6}}
+}
+
+// ErrBadPlan is a plan that cannot be one.
+var ErrBadPlan = errors.New("backup: the plan")
+
+type badPlan string
+
+func (b badPlan) Error() string        { return ErrBadPlan.Error() + ": " + string(b) }
+func (b badPlan) Unwrap() error        { return ErrBadPlan }
+func (b badPlan) PublicDetail() string { return string(b) }
+
+// Check refuses a plan that cannot be one.
+func (p Plan) Check() error {
+	if p.At != "" {
+		if _, err := time.Parse("15:04", p.At); err != nil || len(p.At) != 5 {
+			return badPlan(`at is an hour such as "03:30", or "" for none`)
+		}
+	}
+	switch {
+	case p.Stop < 1 || p.Stop > 12*60:
+		return badPlan("stop is 1 to 720 minutes")
+	case p.Rule.Daily < 1 || p.Rule.Weekly < 0 || p.Rule.Monthly < 0 || p.Rule.Daily > 365 || p.Rule.Weekly > 520 || p.Rule.Monthly > 120:
+		return badPlan("keep is at least one day's copy, and at most 365 days, 520 weeks and 120 months")
+	}
+	return nil
+}
+
+// next is the plan's first night after t, by t's own clock; false for none.
+func (p Plan) next(t time.Time) (time.Time, bool) {
+	at, err := time.Parse("15:04", p.At)
+	if err != nil {
+		return time.Time{}, false
+	}
+	for d := range 3 { // an hour that a day of summer time has not is the day's after it
+		if n := time.Date(t.Year(), t.Month(), t.Day()+d, at.Hour(), at.Minute(), 0, 0, t.Location()); n.After(t) {
+			return n, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// Care is when the repository was last looked after.
+type Care struct {
+	Pruned  int64  `json:"pruned"`
+	Checked int64  `json:"checked"`       // when a check last ended
+	Well    int64  `json:"well"`          // when one last ended well
+	Why     string `json:"why,omitempty"` // what the last one found
+	Since   int64  `json:"since"`         // when there first was something to check
+}
+
+const (
+	week  = 7 * 24 * 3600
+	parts = 12 // a part of the data is read back each week: all of it in a quarter
+)
+
+// late is how long after its time a night still begins: a host that slept
+// through it waits for the next, and does not stop its services by day.
+const late = 30 * time.Minute
+
+// nights makes the runs of the plan until ctx ends.
+func (m *Module) nights(ctx context.Context) {
+	now := m.clock()
+	for {
+		from := now
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(m.look):
+		}
+		now = m.clock()
+		p, err := m.set.Plan(ctx)
+		if err != nil {
+			m.log.Warn("backup: the plan was not read", "err", err)
+			continue
+		}
+		at, any := p.next(from)
+		if !any || at.After(now) || now.Sub(at) > late {
+			continue
+		}
+		if err := m.set.Able(ctx); errors.Is(err, ErrNoPlace) {
+			continue
+		}
+		if _, err := m.begin(ctx, ""); err != nil {
+			m.log.Error("backup: tonight's run did not begin", "err", err)
+		}
+	}
+}
+
+// care lets old copies go after a run, and once a week gives their room back
+// and looks whether what is there can be read.
+func (m *Module) care(ctx context.Context, r *Runner) {
+	p, err := m.set.Plan(ctx)
+	if err == nil {
+		err = r.Repository.LetGo(ctx, p.Rule)
+	}
+	c, cerr := m.set.Care(ctx)
+	if err = errors.Join(err, cerr); err != nil {
+		m.log.Error("backup: old copies were not let go", "err", err)
+		return
+	}
+	now := r.Now().Unix()
+	if c.Since == 0 {
+		c.Since, c.Pruned = now, now
+	}
+	if now-c.Pruned >= week {
+		if err := r.Repository.Prune(ctx); err != nil {
+			m.log.Error("backup: the room of old copies was not given back", "err", err)
+		} else {
+			c.Pruned = now
+		}
+	}
+	if now-c.Checked >= week && ctx.Err() == nil {
+		err := r.Repository.Check(ctx, int(now/week%parts)+1, parts)
+		if ctx.Err() != nil {
+			return // it was ended, and found nothing
+		}
+		c.Checked, c.Why = r.Now().Unix(), ""
+		if err != nil {
+			c.Why = err.Error()
+			m.log.Error("backup: what is in the repository could not be read back", "err", err)
+		} else {
+			c.Well = c.Checked
+		}
+	}
+	if err := m.set.SetCare(ctx, c); err != nil {
+		m.log.Error("backup: when the repository was looked after was not kept", "err", err)
+	}
+}
+
+// Finding is one thing about the backups that an administrator should see.
+type Finding struct {
+	ID     string
+	Alert  bool
+	Detail string // names and times: no sentence, and no error's words
+}
+
+// Findings are what the host checks say of the backups. Whoever may not list
+// the stacks is not told their names, and nobody is told an error's words here:
+// backup.status, an administrator's, has them.
+func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
+	add := func(id string, alert bool, detail string) { out = append(out, Finding{id, alert, detail}) }
+	r, _, err := m.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Whatever is set now: a service that a run stopped is the first thing to say.
+	_, open, err := r.Store.Open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	now := m.now
+	m.mu.Unlock()
+	sees := m.sees == nil || m.sees(ctx)
+	names := func(list []string) string {
+		if !sees {
+			return ""
+		}
+		return strings.Join(list, ", ")
+	}
+	var down []string
+	for _, p := range open {
+		if len(p.Ran) > 0 && !p.Started && (now == nil || p.Run != now.ID) {
+			down = append(down, p.Stack+" ("+strings.Join(p.Ran, " ")+")")
+		}
+	}
+	if len(down) > 0 {
+		add("backup-down", true, names(down))
+	}
+	able := m.set.Able(ctx)
+	if errors.Is(able, ErrNoPlace) {
+		add("backup-off", false, "")
+		return out, nil
+	}
+	if able != nil && !errors.Is(able, ErrLocked) {
+		return nil, able
+	}
+	runs, err := r.Store.Last(ctx, 50)
+	if err != nil {
+		return nil, err
+	}
+	care, err := m.set.Care(ctx)
+	if err != nil {
+		return nil, err
+	}
+	key, err := m.set.Recovery(ctx)
+	if err != nil {
+		return nil, err
+	}
+	when := func(t int64) string { return time.Unix(t, 0).UTC().Format("2006-01-02 15:04") + " UTC" }
+	t := m.clock().Unix()
+	whole, last := int64(0), (*Told)(nil)
+	for i := range runs {
+		if runs[i].Ended == 0 || runs[i].Stack != "" {
+			continue
+		}
+		if last == nil {
+			last = &runs[i]
+		}
+		if runs[i].Outcome == Whole {
+			whole = runs[i].Ended
+			break
+		}
+	}
+	if last != nil && last.Outcome != Whole {
+		var which []string
+		for _, p := range last.Parts {
+			if p.Outcome == Whole || p.Outcome == Gone {
+				continue
+			}
+			if p.Stack == Host {
+				p.Stack = "AutoPanel"
+			}
+			which = append(which, p.Stack)
+		}
+		d := when(last.Ended)
+		if n := names(which); n != "" {
+			d += ": " + n
+		}
+		add("backup-failed", true, d)
+	}
+	if since := max(whole, key.Made); t-since > 48*3600 {
+		d := "–"
+		if whole > 0 {
+			d = when(whole)
+		}
+		add("backup-late", true, d)
+	}
+	if key.Confirmed == 0 {
+		add("backup-recovery", true, "")
+	}
+	if care.Why != "" {
+		add("backup-unread", true, when(care.Checked))
+	} else if care.Since > 0 && t-max(care.Well, care.Since) > 15*24*3600 {
+		add("backup-unread", true, when(max(care.Well, care.Since)))
+	}
+	if here, err := m.set.Here(ctx); err != nil {
+		return nil, err
+	} else if here != "" {
+		add("backup-here", false, here)
+	}
+	return out, nil
+}

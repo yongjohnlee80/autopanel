@@ -57,6 +57,14 @@ type Copy struct {
 	Files    int64  `json:"files"`
 }
 
+// Rule is how many kept copies stay: the last of each of so many days, weeks
+// and months that have one. So the last copies of a stack that was removed stay.
+type Rule struct {
+	Daily   int `json:"daily"`
+	Weekly  int `json:"weekly"`
+	Monthly int `json:"monthly"`
+}
+
 // Store keeps the runs. A row is written before what it tells of is done.
 type Store interface {
 	AddRun(ctx context.Context, r Run) error
@@ -108,12 +116,20 @@ type Repository interface {
 	// send. It is never listed and never put back.
 	Live(ctx context.Context, name, run string) error
 	// Keep copies a stopped stack.
-	Keep(ctx context.Context, name, run string) (Copy, error)
+	Keep(ctx context.Context, name string, run Run) (Copy, error)
 	// Snapshot takes the copy of AutoPanel's store, which KeepHost sends.
 	Snapshot(ctx context.Context) error
 	// KeepHost copies AutoPanel's own state, and the list of what belongs to
 	// this run.
 	KeepHost(ctx context.Context, run string, parts []Part) (Copy, error)
+	// LetGo removes the kept copies that the rule does not keep. Those of a run
+	// of everything are counted by themselves, apart from those of one stack.
+	LetGo(ctx context.Context, rule Rule) error
+	// Prune gives back the room that removed copies alone used.
+	Prune(ctx context.Context) error
+	// Check reads the repository's lists and a part of its data, part of parts,
+	// and opens the newest copy of AutoPanel's store.
+	Check(ctx context.Context, part, parts int) error
 	// DropLive removes the stack's live copy.
 	DropLive(ctx context.Context, name string) error
 }

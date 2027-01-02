@@ -465,7 +465,8 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	driveKeeper.follow(ctx) // after its socket is there to be asked
 	memMod := memoryOf(st.Memory(), st.Services(), am)
 	sys.memoryFindings = memMod.Findings
-	backupMod := backupsOf(cfg, st, vault, svcs, log)
+	backupMod := backupsOf(cfg, st, vault, svcs, seesStacks(am), log)
+	sys.backupFindings = backupMod.Findings
 	mods := controlModules(am, gm, fm, tm, &certsModule{sw: sw}, sys, firewallModule{fwm}, servicesModule{svcs}, mailMod, apiMod, siteMod, driveMod, memMod, backupMod)
 	if err := apiMod.serve(mods...); err != nil {
 		return err

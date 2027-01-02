@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/backup"
@@ -26,6 +27,11 @@ const (
 const (
 	live = "live"
 	kept = "kept"
+	// night is a kept copy of a run of everything, which its sheet names, and
+	// alone one of a run of one stack. They are let go by themselves: a copy
+	// made by day does not take the place of one that a generation needs.
+	night = "night"
+	alone = "alone"
 )
 
 // Stack is what of a stack is copied.
@@ -56,6 +62,8 @@ type Self struct {
 	Dir string
 	// Store writes the store's copy into a folder.
 	Store func(ctx context.Context, dir string) error
+	// Look opens a copy that Store wrote, in a folder, and is nil when it is one.
+	Look func(ctx context.Context, dir string) error
 	// Paths are the settings' file and the stacks' definitions. They are named
 	// one by one: the folder they are in has the keyfile, which is in no copy.
 	Paths []string
@@ -174,7 +182,7 @@ func (r *Repository) KeepHost(ctx context.Context, run string, parts []backup.Pa
 		return backup.Copy{}, err
 	}
 	paths := append([]string{r.Self.Dir}, r.Self.Paths...)
-	return r.copy(ctx, backup.Host, run, kept, paths, paths, long)
+	return r.copy(ctx, backup.Host, run, kept+","+night, paths, paths, long)
 }
 
 // Live copies a stack while it runs. A file that goes meanwhile is no failure.
@@ -188,8 +196,12 @@ func (r *Repository) Live(ctx context.Context, name, run string) error {
 
 // Keep copies a stopped stack. Nothing may write there: a file that cannot be
 // read fails it, and the copy that lacks it goes.
-func (r *Repository) Keep(ctx context.Context, name, run string) (backup.Copy, error) {
-	return r.stack(ctx, name, run, kept, long)
+func (r *Repository) Keep(ctx context.Context, name string, run backup.Run) (backup.Copy, error) {
+	by := night
+	if run.Stack != "" {
+		by = alone
+	}
+	return r.stack(ctx, name, run.ID, kept+","+by, long)
 }
 
 func (r *Repository) stack(ctx context.Context, name, run, mark string, most time.Duration) (backup.Copy, error) {
@@ -221,7 +233,7 @@ func (r *Repository) copy(ctx context.Context, name, run, mark string, see, path
 		"--tag", mark + ",run=" + run, "--"}, paths...)})
 	c, serr := summary(out, r.Now())
 	switch {
-	case errors.Is(err, errUnread) && mark == kept && serr == nil:
+	case errors.Is(err, errUnread) && mark != live && serr == nil:
 		if _, ferr := r.do(ctx, job{args: []string{"forget", "--", c.Snapshot}, most: quick}); ferr != nil {
 			err = errors.Join(err, fmt.Errorf("and the copy without them is still there: %w", ferr))
 		}
@@ -246,4 +258,52 @@ func summary(out []byte, now time.Time) (backup.Copy, error) {
 		}
 	}
 	return backup.Copy{}, errors.New("backup: restic did not say which copy it made")
+}
+
+// LetGo removes the kept copies that rule does not keep.
+func (r *Repository) LetGo(ctx context.Context, rule backup.Rule) error {
+	if rule.Daily < 1 {
+		return errors.New("backup: a rule that may keep no copy")
+	}
+	for _, by := range []string{night, alone} {
+		if _, err := r.do(ctx, job{most: quick, args: []string{"forget", "--tag", kept + "," + by, "--group-by", "host",
+			"--keep-daily", strconv.Itoa(rule.Daily), "--keep-weekly", strconv.Itoa(rule.Weekly), "--keep-monthly", strconv.Itoa(rule.Monthly)}}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Prune gives back the room of what was let go.
+func (r *Repository) Prune(ctx context.Context) error {
+	_, err := r.do(ctx, job{args: []string{"prune"}, most: long})
+	return err
+}
+
+// Check reads the repository's lists and one of parts of its data, and brings
+// the newest copy of AutoPanel's store back to see that it is one.
+func (r *Repository) Check(ctx context.Context, part, parts int) error {
+	if _, err := r.do(ctx, job{args: []string{"check", "--read-data-subset", strconv.Itoa(part) + "/" + strconv.Itoa(parts)}, most: long}); err != nil {
+		return err
+	}
+	copies, err := r.list(ctx, "--tag", kept+","+night, "--host", backup.Host)
+	if err != nil {
+		return err
+	}
+	if len(copies) == 0 {
+		return errors.New("backup: there is no copy of AutoPanel itself")
+	}
+	last := slices.MaxFunc(copies, func(a, b found) int { return a.At.Compare(b.At) })
+	to := filepath.Join(r.Self.Dir, "look")
+	if err := errors.Join(os.RemoveAll(r.Self.Dir), os.MkdirAll(to, 0o700)); err != nil {
+		return err
+	}
+	defer os.RemoveAll(r.Self.Dir)
+	if _, err := r.do(ctx, job{args: []string{"restore", last.ID, "--target", to, "--include", r.Self.Dir}, write: []string{to}, most: quick}); err != nil {
+		return err
+	}
+	if err := r.Self.Look(ctx, filepath.Join(to, r.Self.Dir)); err != nil {
+		return fmt.Errorf("the copy of AutoPanel's store does not open: %w", err)
+	}
+	return nil
 }

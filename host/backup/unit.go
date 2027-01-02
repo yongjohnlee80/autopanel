@@ -60,6 +60,8 @@ type Restic struct {
 type job struct {
 	args []string
 	see  []string // bound to be read, at their own paths
+	// write are bound to be written too.
+	write []string
 	// with are more secrets, by the file's name that in gives the path of.
 	with map[string][]byte
 	most time.Duration
@@ -146,7 +148,7 @@ func (r *Restic) unit(j job, secrets map[string][]byte) ([]string, error) {
 		// restic is ended by its signal and puts its lock away; the rest is not
 		// waited for.
 		"TimeoutStopSec=30")
-	see, write := append([]string{program}, j.see...), []string{r.Cache}
+	see, write := append([]string{program}, j.see...), append([]string{r.Cache}, j.write...)
 	if r.Place.Folder != "" {
 		props = append(props, "PrivateNetwork=yes", "RestrictAddressFamilies=AF_UNIX")
 		write = append(write, r.Place.Folder)

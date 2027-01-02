@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/yongjohnlee80/autopanel/internal/module"
 )
@@ -37,6 +38,14 @@ type Settings interface {
 	Able(ctx context.Context) error
 	Recovery(ctx context.Context) (Recovery, error)
 	SetRecovery(ctx context.Context, r Recovery) error
+	// Plan is what an administrator set, DefaultPlan before.
+	Plan(ctx context.Context) (Plan, error)
+	SetPlan(ctx context.Context, p Plan) error
+	Care(ctx context.Context) (Care, error)
+	SetCare(ctx context.Context, c Care) error
+	// Here is the folder the copies go to when it is on a disk of this host, ""
+	// otherwise.
+	Here(ctx context.Context) (string, error)
 }
 
 // Keys changes who can open the repository.
@@ -49,7 +58,11 @@ type Keys interface {
 type Module struct {
 	set  Settings
 	open func(ctx context.Context) (*Runner, Keys, error)
+	sees func(ctx context.Context) bool // whether the caller may read the stacks
 	log  *slog.Logger
+
+	clock func() time.Time
+	look  time.Duration // how often the nights look at the clock
 
 	one   sync.Mutex     // held while a run, or a change of the keys, goes on
 	going sync.WaitGroup // the runs
@@ -62,8 +75,8 @@ type Module struct {
 // NewModule is the backups of a host. open makes what runs them, by the
 // settings as they are then; it works without a place, for Settle. All are nil
 // for the list of contracts.
-func NewModule(set Settings, open func(context.Context) (*Runner, Keys, error), log *slog.Logger) *Module {
-	return &Module{set: set, open: open, log: log}
+func NewModule(set Settings, open func(context.Context) (*Runner, Keys, error), sees func(context.Context) bool, log *slog.Logger) *Module {
+	return &Module{set: set, open: open, sees: sees, log: log, clock: time.Now, look: 20 * time.Second}
 }
 
 // Serve settles what the last core left, and makes the runs until ctx ends.
@@ -80,7 +93,7 @@ func (m *Module) Serve(ctx context.Context) error {
 	m.mu.Lock()
 	m.life = ctx
 	m.mu.Unlock()
-	<-ctx.Done()
+	m.nights(ctx)
 	m.going.Wait() // it starts what it stopped
 	return nil
 }
@@ -121,6 +134,9 @@ func (m *Module) begin(ctx context.Context, only string) (string, error) {
 		case run.Outcome != Whole:
 			m.log.Error("backup: the run did not copy everything", "outcome", run.Outcome, "why", run.Why)
 		}
+		if only == "" && life.Err() == nil {
+			m.care(life, r)
+		}
 	})
 	return id, nil
 }
@@ -129,7 +145,13 @@ func (m *Module) ready(ctx context.Context) (*Runner, Keys, error) {
 	if err := m.set.Able(ctx); err != nil {
 		return nil, nil, err
 	}
-	return m.open(ctx)
+	r, keys, err := m.open(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := m.set.Plan(ctx)
+	r.StopLimit = time.Duration(p.Stop) * time.Minute
+	return r, keys, err
 }
 
 func (m *Module) tell(r *Run) {
@@ -153,9 +175,11 @@ func (m *Module) Verbs() []module.Verb {
 	}
 	change := func(c module.Contract) module.Contract { c.Mutates, c.Privileged = true, true; return c }
 	return []module.Verb{
-		module.Handle(c("backup.status", "", "{place, why, running?: {id, stack?, began}, recovery: {made, confirmed}, runs: [{id, stack?, began, ended, outcome, why?, parts: [{stack, ran?, started, outcome, why?, snapshot?, at, bytes, files, down}]}]}",
-			"Where the copies go, and how the last ten runs ended. why says why no run can begin: no-place, or locked. A part is a stack's, or AutoPanel's own, .host: when it was copied, and for how many seconds it was down. outcome is whole, partial, failed, interrupted or gone."), m.status),
+		module.Handle(c("backup.status", "", "{place, why, plan: {at, stop, keep: {daily, weekly, monthly}}, care: {pruned, checked, well, why?, since}, running?: {id, stack?, began}, recovery: {made, confirmed}, runs: [{id, stack?, began, ended, outcome, why?, parts: [{stack, ran?, started, outcome, why?, snapshot?, at, bytes, files, down}]}]}",
+			"Where the copies go, when, and how the last ten runs ended. care says when the room of old copies was last given back, and when what is there was last read back, and last well. why says why no run can begin: no-place, or locked. A part is a stack's, or AutoPanel's own, .host: when it was copied, and for how many seconds it was down. outcome is whole, partial, failed, interrupted or gone."), m.status),
 		module.Handle(change(c("backup.run", "{stack?}", "{id}", "Begins a run now: every stack, one after another, and AutoPanel itself; or one stack alone. Each stack is stopped for its copy. backup.status says how it goes.")), m.run),
+		module.Handle(change(c("backup.set", "{at?, stop?, keep?: {daily, weekly, monthly}}", "{at, stop, keep: {daily, weekly, monthly}}",
+			"Sets the plan, as much of it as is given: at is the hour of the night's run by the server's clock, such as 03:30, and \"\" for none; stop is for how many minutes a stack may be down for its copy; keep is how many days', weeks' and months' last copies stay.")), m.plan),
 		module.Handle(change(c("backup.recovery.new", "", "{key}", "Makes a recovery key, which opens the copies when this host is gone, and answers it, once. The one before no longer opens them.")), m.newRecovery),
 		module.Handle(change(c("backup.recovery.confirm", "{last}", "", "Says that somebody kept the recovery key: last is its last group of letters.")), m.confirm),
 	}
@@ -168,6 +192,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrLocked, Code: -32441, Name: "backup.locked", Message: "the vault is locked, and the key of the copies is in it: root logs in once"},
 		{Err: ErrBusy, Code: -32442, Name: "backup.busy", Message: "a run is going on, or AutoPanel is just starting"},
 		{Err: ErrNoStack, Code: -32443, Name: "backup.no_stack", Message: "there is no such stack, or it was never applied"},
+		{Err: ErrBadPlan, Code: -32445, Name: "backup.bad_plan", Message: "the plan can't be used"},
 		{Err: ErrNotTheKey, Code: -32444, Name: "backup.not_the_key", Message: "that is not the last group of the recovery key"},
 	}
 }
@@ -176,6 +201,8 @@ func (m *Module) Errors() []module.PublicError {
 type Status struct {
 	Place    string `json:"place"`
 	Why      string `json:"why"` // why no run can begin: "", "no-place" or "locked"
+	Plan     Plan   `json:"plan"`
+	Care     Care   `json:"care"`
 	Running  *Run   `json:"running,omitempty"`
 	Recovery struct {
 		Made      int64 `json:"made"`
@@ -201,6 +228,12 @@ func (m *Module) status(ctx context.Context, _ struct{}) (s Status, err error) {
 		return Status{}, err
 	}
 	s.Recovery.Made, s.Recovery.Confirmed = k.Made, k.Confirmed
+	if s.Plan, err = m.set.Plan(ctx); err != nil {
+		return Status{}, err
+	}
+	if s.Care, err = m.set.Care(ctx); err != nil {
+		return Status{}, err
+	}
 	r, _, err := m.open(ctx)
 	if err != nil {
 		return Status{}, err
@@ -215,6 +248,33 @@ func (m *Module) status(ctx context.Context, _ struct{}) (s Status, err error) {
 		s.Running = &now
 	}
 	return s, nil
+}
+
+// PlanAsk is backup.set's param: what is not given stays.
+type PlanAsk struct {
+	At   *string `json:"at,omitempty"`
+	Stop *int    `json:"stop,omitempty"`
+	Keep *Rule   `json:"keep,omitempty"`
+}
+
+func (m *Module) plan(ctx context.Context, a PlanAsk) (Plan, error) {
+	p, err := m.set.Plan(ctx)
+	if err != nil {
+		return Plan{}, err
+	}
+	if a.At != nil {
+		p.At = *a.At
+	}
+	if a.Stop != nil {
+		p.Stop = *a.Stop
+	}
+	if a.Keep != nil {
+		p.Rule = *a.Keep
+	}
+	if err := p.Check(); err != nil {
+		return Plan{}, err
+	}
+	return p, m.set.SetPlan(ctx, p)
 }
 
 // RunAsk is backup.run's param.

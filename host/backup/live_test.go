@@ -65,7 +65,7 @@ func TestResticInItsUnit(t *testing.T) {
 	must(r.Ready(ctx))
 	must(r.Live(ctx, "shop", "r1"))
 	must(os.WriteFile(filepath.Join(home, "stack", "data", "a"), []byte("two"), 0o600))
-	c, err := r.Keep(ctx, "shop", "r1")
+	c, err := r.Keep(ctx, "shop", backup.Run{ID: "r1"})
 	must(err)
 	if c.Files != 2 || c.Bytes != 3+1<<20 || c.Snapshot == "" {
 		t.Errorf("the kept copy: %+v", c)
@@ -94,10 +94,10 @@ func TestResticInItsUnit(t *testing.T) {
 	must(os.RemoveAll(filepath.Join(home, "v")))
 	must(os.MkdirAll(filepath.Join(home, "v"), 0o700))
 	must(os.Symlink(secret, filepath.Join(home, "v", "_data")))
-	if _, err := r.Keep(ctx, "shop", "r2"); !errors.Is(err, ErrLink) {
+	if _, err := r.Keep(ctx, "shop", backup.Run{ID: "r2"}); !errors.Is(err, ErrLink) {
 		t.Errorf("a link is in the way: %v", err)
 	}
-	late, err := r.copy(ctx, "shop", "r2", kept, []string{home}, []string{filepath.Join(home, "stack"), filepath.Join(home, "v/_data")}, time.Minute)
+	late, err := r.copy(ctx, "shop", "r2", kept+","+night, []string{home}, []string{filepath.Join(home, "stack"), filepath.Join(home, "v/_data")}, time.Minute)
 	must(err)
 	must(os.Mkdir(filepath.Join(dir, "back"), 0o700))
 	restic("restore", late.Snapshot, "--target", filepath.Join(dir, "back"))
@@ -144,7 +144,7 @@ func TestResticInItsUnit(t *testing.T) {
 	}
 	short, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	began := time.Now()
-	_, err = r.Keep(short, "shop", "r3")
+	_, err = r.Keep(short, "shop", backup.Run{ID: "r3"})
 	cancel()
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > 40*time.Second {
 		t.Errorf("given up: %v after %s", err, time.Since(began))
@@ -156,7 +156,7 @@ func TestResticInItsUnit(t *testing.T) {
 		t.Errorf("the secrets are left: %v", err)
 	}
 	must(r.Ready(ctx))
-	if c, err := r.Keep(ctx, "shop", "r4"); err != nil || c.Files != 41 {
+	if c, err := r.Keep(ctx, "shop", backup.Run{ID: "r4"}); err != nil || c.Files != 41 {
 		t.Errorf("the next one: %+v, %v", c, err)
 	}
 	restic("check", "--read-data")

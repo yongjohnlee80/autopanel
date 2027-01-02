@@ -34,7 +34,10 @@ func (k *keeps) Ready(context.Context) error                { return nil }
 func (k *keeps) Live(context.Context, string, string) error { return nil }
 func (k *keeps) DropLive(context.Context, string) error     { return nil }
 func (k *keeps) Snapshot(context.Context) error             { return nil }
-func (k *keeps) Keep(context.Context, string, string) (backup.Copy, error) {
+func (k *keeps) LetGo(context.Context, backup.Rule) error   { return nil }
+func (k *keeps) Prune(context.Context) error                { return nil }
+func (k *keeps) Check(context.Context, int, int) error      { return nil }
+func (k *keeps) Keep(context.Context, string, backup.Run) (backup.Copy, error) {
 	k.down = append(k.down, !k.up())
 	if k.dies {
 		panic(errStopped)

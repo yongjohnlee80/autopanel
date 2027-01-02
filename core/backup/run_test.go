@@ -36,7 +36,9 @@ type world struct {
 	held    map[string]bool
 	live    map[string]bool
 	kept    map[string]string // by snapshot: the stack, and whether it was down
-	stored  []string          // what was down when AutoPanel's store was copied
+	rule    Rule
+	told    []Told
+	stored  []string // what was down when AutoPanel's store was copied
 }
 
 func newWorld(t *testing.T) *world {
@@ -100,7 +102,7 @@ func (w *world) Open(ctx context.Context) (runs []Run, parts []Part, err error) 
 		return nil
 	})
 }
-func (w *world) Last(context.Context, int) ([]Told, error) { return nil, nil }
+func (w *world) Last(context.Context, int) ([]Told, error) { return w.told, nil }
 func (w *world) Names(ctx context.Context) (out []string, err error) {
 	return slices.Sorted(maps.Keys(w.applied)), w.do(ctx, "Names", nil)
 }
@@ -180,7 +182,14 @@ func (w *world) Live(ctx context.Context, name, run string) error {
 func (w *world) DropLive(ctx context.Context, name string) error {
 	return w.do(ctx, "DropLive "+name, func() error { delete(w.live, name); return nil })
 }
-func (w *world) Keep(ctx context.Context, name, run string) (c Copy, err error) {
+func (w *world) LetGo(ctx context.Context, rule Rule) error {
+	return w.do(ctx, "LetGo", func() error { w.rule = rule; return nil })
+}
+func (w *world) Prune(ctx context.Context) error { return w.do(ctx, "Prune", nil) }
+func (w *world) Check(ctx context.Context, part, parts int) error {
+	return w.do(ctx, fmt.Sprintf("Check %d of %d", part, parts), nil)
+}
+func (w *world) Keep(ctx context.Context, name string, _ Run) (c Copy, err error) {
 	return c, w.do(ctx, "Keep "+name, func() error {
 		if len(w.applied[name]) > 0 && len(w.down(name)) == 0 {
 			w.t.Errorf("%s is copied while it runs", name)
@@ -423,7 +432,7 @@ type ends struct {
 	cancel func()
 }
 
-func (e ends) Keep(ctx context.Context, name, run string) (Copy, error) {
+func (e ends) Keep(ctx context.Context, name string, run Run) (Copy, error) {
 	e.cancel()
 	return e.world.Keep(ctx, name, run)
 }

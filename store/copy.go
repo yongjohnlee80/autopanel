@@ -1,12 +1,17 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
 	"github.com/yongjohnlee80/golib/dao"
+	"github.com/yongjohnlee80/golib/dao/deploy"
+
+	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
 )
 
 // CopyFile is a SQLite store's copy, in the folder CopyTo is given. PostgreSQL's
@@ -28,4 +33,33 @@ func (s *Store) CopyTo(ctx context.Context, cfg Config, dir string) error {
 		return err
 	}
 	return os.Chmod(to, 0o600)
+}
+
+// LookAtCopy is nil when dir holds a copy that CopyTo wrote of a store of that
+// engine, and it can be read.
+func LookAtCopy(ctx context.Context, cfg Config, dir string) error {
+	if cfg.Engine == dao.DialectPostgres {
+		out, err := hostcmd.Run(ctx, hostcmd.PgRestore, "--list", filepath.Join(dir, checkpointFile))
+		if err == nil && !bytes.Contains(out, []byte(deploy.DefaultLedger)) {
+			err = errors.New("store: the dump has no ledger of scripts")
+		}
+		return err
+	}
+	conn, err := openAsIs(ctx, Config{Path: filepath.Join(dir, CopyFile)})
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if said, err := column(ctx, tx, "PRAGMA quick_check(1)"); err != nil || len(said) != 1 || said[0] != "ok" {
+		return errors.Join(err, fmt.Errorf("store: the copy is not whole: %q", said))
+	}
+	if head, err := column(ctx, tx, "SELECT script FROM "+deploy.DefaultLedger+" ORDER BY script DESC LIMIT 1"); err != nil || len(head) != 1 {
+		return errors.Join(err, errors.New("store: the copy has no ledger of scripts"))
+	}
+	return nil
 }

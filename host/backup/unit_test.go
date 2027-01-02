@@ -84,12 +84,12 @@ func TestTheUnitSeesWhatItCopies(t *testing.T) {
 	for _, place := range []Place{{Folder: "/mnt/disk/backups"}, {Endpoint: "https://s3.example.com", Bucket: "copies", Prefix: "host-a", Region: "eu-1"}} {
 		f := newFake(t, place)
 		f.on = func(string) ([]byte, error) { return []byte(done), nil }
-		c, err := f.r.Keep(ctx, "shop", "r1")
+		c, err := f.r.Keep(ctx, "shop", backup.Run{ID: "r1"})
 		if err != nil || c != (backup.Copy{Snapshot: "abc", At: 1000, Bytes: 9, Files: 3}) {
 			t.Fatalf("%+v, %v", c, err)
 		}
 		home := filepath.Dir(f.r.Runtime) + "/shop"
-		if want := "systemd-run backup --host shop --group-by host --tag kept,run=r1 -- " + home + "/stack"; !slices.Equal(f.calls, []string{want}) {
+		if want := "systemd-run backup --host shop --group-by host --tag kept,night,run=r1 -- " + home + "/stack"; !slices.Equal(f.calls, []string{want}) {
 			t.Errorf("it ran %q", f.calls)
 		}
 		var bound []string
@@ -142,7 +142,7 @@ func TestALiveCopyIsMarkedAndGoes(t *testing.T) {
 		t.Errorf("a live copy: %q, %v", f.calls, err)
 	}
 	f.calls = nil
-	if _, err := f.r.Keep(ctx, "shop", "r1"); !errors.Is(err, errUnread) || !strings.Contains(err.Error(), "permission denied") || f.calls[1] != "systemd-run forget -- abc" {
+	if _, err := f.r.Keep(ctx, "shop", backup.Run{ID: "r1"}); !errors.Is(err, errUnread) || !strings.Contains(err.Error(), "permission denied") || f.calls[1] != "systemd-run forget -- abc" {
 		t.Errorf("a kept copy that lacks a file: %q, %v", f.calls, err)
 	}
 	f.calls = nil
@@ -182,7 +182,7 @@ func TestALinkInTheWayIsNoCopy(t *testing.T) {
 	f.r.Stack = func(context.Context, string, string) (Stack, error) {
 		return Stack{Home: home, Folders: []string{"etc"}}, nil
 	}
-	if _, err := f.r.Keep(context.Background(), "shop", "r"); !errors.Is(err, ErrLink) || len(f.calls) != 0 {
+	if _, err := f.r.Keep(context.Background(), "shop", backup.Run{ID: "r"}); !errors.Is(err, ErrLink) || len(f.calls) != 0 {
 		t.Errorf("%v, after %q", err, f.calls)
 	}
 }
@@ -213,7 +213,7 @@ func TestWhatResticSaysIsSaid(t *testing.T) {
 	if err := f.r.DropLive(ctx, "shop"); err == nil {
 		t.Error("a list that is none is read")
 	}
-	if _, err := f.r.Keep(ctx, "shop", "r"); err == nil {
+	if _, err := f.r.Keep(ctx, "shop", backup.Run{ID: "r"}); err == nil {
 		t.Error("a copy with no name is taken")
 	}
 
@@ -250,7 +250,7 @@ func TestACopyThatIsGivenUpIsEnded(t *testing.T) {
 		cancel()
 		return []byte(done), nil
 	}
-	if _, err := f.r.Keep(ctx, "shop", "r"); !errors.Is(err, context.Canceled) || f.calls[1] != "systemctl stop -- "+Unit {
+	if _, err := f.r.Keep(ctx, "shop", backup.Run{ID: "r"}); !errors.Is(err, context.Canceled) || f.calls[1] != "systemctl stop -- "+Unit {
 		t.Errorf("%v, %q", err, f.calls)
 	}
 	for code, ok := range map[string]bool{"5": true, "1": false} {
@@ -295,7 +295,7 @@ func TestNothingRunsOnWhatCannotBeGiven(t *testing.T) {
 	} {
 		f := newFake(t, bucket)
 		spoil(f)
-		if _, err := f.r.Keep(ctx, "shop", "r"); err == nil || len(f.calls) != 0 {
+		if _, err := f.r.Keep(ctx, "shop", backup.Run{ID: "r"}); err == nil || len(f.calls) != 0 {
 			t.Errorf("%s: %v, %q", what, err, f.calls)
 		}
 	}

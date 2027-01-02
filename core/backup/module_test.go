@@ -19,12 +19,20 @@ type settled struct {
 	key   Recovery
 	opens []string // the recovery keys
 	fail  error
+	plan  Plan
+	care  Care
+	here  string
 }
 
 func (s *settled) Place(context.Context) (string, error)           { return s.place, nil }
 func (s *settled) Able(context.Context) error                      { return s.able }
 func (s *settled) Recovery(context.Context) (Recovery, error)      { return s.key, nil }
 func (s *settled) SetRecovery(_ context.Context, r Recovery) error { s.key = r; return nil }
+func (s *settled) Plan(context.Context) (Plan, error)              { return s.plan, nil }
+func (s *settled) SetPlan(_ context.Context, p Plan) error         { s.plan = p; return nil }
+func (s *settled) Care(context.Context) (Care, error)              { return s.care, nil }
+func (s *settled) SetCare(_ context.Context, c Care) error         { s.care = c; return nil }
+func (s *settled) Here(context.Context) (string, error)            { return s.here, nil }
 func (s *settled) NewRecovery(_ context.Context, secret []byte) error {
 	if s.fail == nil {
 		s.opens = []string{string(secret)}
@@ -34,8 +42,8 @@ func (s *settled) NewRecovery(_ context.Context, secret []byte) error {
 
 func served(t *testing.T) (*Module, *world, *settled, func()) {
 	t.Helper()
-	w, s := newWorld(t), &settled{place: "/mnt/b"}
-	m := NewModule(s, func(context.Context) (*Runner, Keys, error) { return w.runner(), s, nil }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	w, s := newWorld(t), &settled{place: "/mnt/b", plan: DefaultPlan()}
+	m := NewModule(s, func(context.Context) (*Runner, Keys, error) { return w.runner(), s, nil }, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); _ = m.Serve(ctx) }()
@@ -118,7 +126,7 @@ func TestARunIsBegunAndTold(t *testing.T) {
 			t.Errorf("%s is served beside an administrator's terminal", c.Verb)
 		}
 	}
-	if len(m.Errors()) != 5 || m.Name() != "backup" {
+	if len(m.Errors()) != 6 || m.Name() != "backup" {
 		t.Error("its errors")
 	}
 }
