@@ -7,7 +7,7 @@
   import Once from './Once.svelte';
   import User from './User.svelte';
   import { addresses, changes, failure, needsCode, settle } from './change.js';
-  import { Reads } from './look.js';
+  import { forwards, Reads } from './look.js';
 
   let { session, fresh, speech, box: a, may, users, changed, tell } = $props();
   const { t, say, date } = $derived(speech);
@@ -54,10 +54,11 @@
 
   const DO = {
     also: () => set({ aliases: addresses(typed) }, t('also_set', { address })),
-    to: () => set({ forward: { to: addresses(typed), keep } }, t(typed.trim() ? 'to_set' : 'to_none', { address, to: addresses(typed).join(', ') })),
+    to: () => set({ forward: { to: addresses(typed), keep } }, t(!typed.trim() ? 'to_none' : a.disabled ? 'to_set_off' : 'to_set', { address, to: addresses(typed).join(', ') })),
     give: () => make('mail.account.join', { address, user: typed.trim() }, t('given', { address, user: typed.trim() })),
     take: () => make('mail.account.unjoin', { id: ask.id }, t('taken', { address })),
     disable: () => set({ disabled: true }, t('now_disabled', { address })),
+    stop: () => set({ disabled: true }, t('now_stopped', { address })), // the same again, which stops what goes on
     app: async () => {
       const device = typed.trim();
       try {
@@ -106,8 +107,8 @@
   const SENDS = { app: ['mail.apppassword.add'], also: ['mail.account.set', { aliases: [] }], to: ['mail.account.set', { forward: {} }], give: ['mail.account.join'] };
   const needs = (act) => act in SENDS && needsCode(may.get(SENDS[act][0]), SENDS[act][1]);
 
-  const TITLE = { app: 'app_new_for', also: 'also_of', to: 'to_from', give: 'give_whose', take: 'take_sure', disable: 'disable_sure', revoke: 'revoke_sure' };
-  const ACT = { app: 'make', also: 'save', to: 'save', give: 'give_it', take: 'take_yes', disable: 'disable_yes', revoke: 'revoke_yes' };
+  const TITLE = { app: 'app_new_for', also: 'also_of', to: 'to_from', give: 'give_whose', take: 'take_sure', disable: 'disable_sure', stop: 'stop_sure', revoke: 'revoke_sure' };
+  const ACT = { app: 'make', also: 'save', to: 'save', give: 'give_it', take: 'take_yes', disable: 'disable_yes', stop: 'stop_yes', revoke: 'revoke_yes' };
   const until = (p) => (p.pending ? t('app_pending', { time: date(p.expires_at) }) : p.expires_at ? t('app_until', { time: date(p.expires_at) }) : t('since', { time: date(p.created_at) }));
 </script>
 
@@ -116,7 +117,7 @@
   [t('belongs_to'), a.user || (a.join ? '' : t('no_user'))],
   [t('state'), a.disabled ? t('disabled') : a.join === 'broken' ? t('join_broken') : t('receives')],
   [t('aliases'), (a.aliases ?? []).join(', ')],
-  [t('forwards'), a.forward_other ? t('forward_other') : a.forward ? `${[].concat(a.forward.to).join(', ')} (${t(a.forward.keep ? 'copy_kept' : 'copy_not')})` : ''],
+  [t('forwards'), forwards(a, t)],
 ]} />
 {#if may.has(LIST)}
   <h3>{t('apps')}</h3>
@@ -146,7 +147,7 @@
 
 {#if ask}
   {#key ask}
-    <Ask {session} {speech} title={t(TITLE[ask.act], { address, name: ask.app?.description ?? '' })} act={t(ACT[ask.act])} yes={['take', 'disable', 'revoke'].includes(ask.act)}
+    <Ask {session} {speech} title={t(TITLE[ask.act], { address, name: ask.app?.description ?? '' })} act={t(ACT[ask.act])} yes={['take', 'disable', 'stop', 'revoke'].includes(ask.act)}
       {fresh} needs={needs(ask.act)} done={DO[ask.act]} close={() => (ask = null)}>
       {#if ask.act === 'app'}
         <label>{t('device')}<input bind:value={typed} required maxlength="64" autocomplete="off" spellcheck="false"></label>
@@ -162,7 +163,7 @@
       {:else if ask.act === 'give'}
         <User {speech} {users} bind:value={typed} />
       {:else}
-        <p>{t({ take: 'take_why', disable: 'disable_why', revoke: 'revoke_why' }[ask.act])}</p>
+        <p>{t({ take: 'take_why', disable: a.forward_other ? 'disable_why_other' : 'disable_why', stop: a.forward_other ? 'stop_why_other' : 'stop_why', revoke: 'revoke_why' }[ask.act])}</p>
       {/if}
     </Ask>
   {/key}

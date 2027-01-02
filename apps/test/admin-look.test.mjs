@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountRows, attention, camel, ending, failures, found, mailWord, pageAt, PAGES, pathOf, readAt, Reads, recordsWords, routeRows, stackState, wellness } from '../src/admin/look.js';
+import { accountRows, attention, camel, ending, failures, forwards, found, mailWord, pageAt, PAGES, pathOf, readAt, Reads, recordsWords, routeRows, stackState, wellness } from '../src/admin/look.js';
 
 const up = { active: 'active', health: 'healthy' };
 const held = () => {
@@ -148,4 +148,17 @@ test('a search finds every word, in any part and any case', () => {
   assert.deepEqual(found(log, 'shop ops').length, 0);
   assert.equal(found(log, '  ').length, 2);
   assert.deepEqual(found(undefined, 'x'), []);
+});
+
+test('where a mailbox sends its mail on to, and whether it does so while it is disabled', () => {
+  const t = (k, v) => (v ? `${k}[${v.what}]` : k);
+  const forward = { to: ['ana@elsewhere.net'], keep: true };
+  for (const [a, want] of [[{}, ''], [{ disabled: true, forward_paused: true }, ''], [{ forward }, 'ana@elsewhere.net (copy_kept)'],
+    [{ forward: { to: ['a@x', 'b@y'], keep: false } }, 'a@x, b@y (copy_not)'], [{ forward_other: true }, 'forward_other'],
+    [{ disabled: true, forward, forward_paused: true }, 'forward_paused[ana@elsewhere.net (copy_kept)]'],
+    [{ disabled: true, forward, forward_still: true }, 'forward_still[ana@elsewhere.net (copy_kept)]'],
+    [{ disabled: true, forward_other: true, forward_paused: true }, 'forward_paused[forward_other]'],
+    [{ disabled: true, forward_other: true, forward_still: true }, 'forward_still[forward_other]']]) {
+    assert.equal(forwards(a, t), want, JSON.stringify(a));
+  }
 });

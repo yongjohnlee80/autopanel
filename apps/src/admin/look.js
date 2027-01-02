@@ -182,6 +182,14 @@ export function accountRows(accounts, joins) {
   return (accounts ?? []).map((a) => ({ ...a, id: a.address, user: a.join_id ? (of.get(a.join_id)?.user ?? '') : '', mark: a.disabled || a.join === 'broken' ? 'warn' : '' }));
 }
 
+/** Where a mailbox's mail is sent on to, or that it has rules of its own, and whether that is
+ *  so while it is disabled. '' for a mailbox that sends nothing on. */
+export function forwards(a, t) {
+  const what = a.forward_other ? t('forward_other') : a.forward ? `${[].concat(a.forward.to).join(', ')} (${t(a.forward.keep ? 'copy_kept' : 'copy_not')})` : '';
+  if (!what) return '';
+  return a.forward_paused ? t('forward_paused', { what }) : a.forward_still ? t('forward_still', { what }) : what;
+}
+
 /** How a log's entry ended: what it says itself, and whether that is a failure. */
 export function ending(e) {
   const said = e.outcome || e.detail || '';

@@ -22,6 +22,7 @@ test('a mailbox has the changes that apply to it, and no other', () => {
   assert.deepEqual(changes(box, all), ['app', 'also', 'to', 'give', 'disable']);
   assert.deepEqual(changes({ ...box, join_id: 'j1' }, all), ['app', 'also', 'to', 'take', 'disable']);
   assert.deepEqual(changes({ ...box, disabled: true }, all), ['also', 'to', 'give', 'enable']);
+  assert.deepEqual(changes({ ...box, disabled: true, forward_still: true }, all), ['also', 'to', 'give', 'enable', 'stop']);
   assert.deepEqual(changes({ ...box, forward_other: true }, all), ['app', 'also', 'give', 'disable']);
   assert.deepEqual(changes({ ...box, forward_max: 0 }, all), ['app', 'also', 'give', 'disable']);
   assert.deepEqual(changes(box, all, []), ['app', 'also', 'to', 'disable']);
