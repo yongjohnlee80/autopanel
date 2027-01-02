@@ -358,3 +358,13 @@ func TestAMemberReachesNothingOfTheServer(t *testing.T) {
 		t.Fatal("a viewer's token of a demoted owner's is more than a member")
 	}
 }
+
+// TestHowLongASessionLastsWithoutACall: what a page is told to cover itself by is the
+// limit the session is held to.
+func TestHowLongASessionLastsWithoutACall(t *testing.T) {
+	for host, want := range map[string]int64{auth.HostApp: 1800, auth.HostAdmin: 900, "another": 0} {
+		if got := auth.IdleFor(host); got != want {
+			t.Errorf("%s: %d seconds, want %d", host, got, want)
+		}
+	}
+}

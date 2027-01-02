@@ -27,9 +27,43 @@ export class Session {
   #back = new Set();
   #out = new Set();
 
-  constructor(fetcher = (...a) => fetch(...a), newRequest = () => new XMLHttpRequest()) {
+  #clock;
+  #covers = false;
+  #idle = 0; // how long the session lasts without a call, in ms; 0 when the host didn't say
+  #until = 0; // when that is over, by this page's last call
+  #waits = null;
+
+  constructor(fetcher = (...a) => fetch(...a), newRequest = () => new XMLHttpRequest(), clock = { now: () => Date.now(), after: (ms, fn) => setTimeout(fn, ms), cancel: (t) => clearTimeout(t) }) {
     this.#fetch = fetcher;
     this.#newRequest = newRequest;
+    this.#clock = clock;
+  }
+
+  /** From now on the session's end is told (onLost) as soon as it has been idle for too
+   *  long, with no call for it: what a page shows must not outlive it on the screen. */
+  coverWhenIdle() {
+    this.#covers = true;
+  }
+
+  /** Looks whether the session has been idle for too long. It is looked at by itself when
+   *  that is over; a computer that slept meanwhile asks as it wakes. */
+  lookIdle() {
+    if (this.#waits !== null) this.#clock.cancel(this.#waits);
+    this.#waits = null;
+    if (!this.#covers || !this.#idle || !this.#csrf) return;
+    const left = this.#until - this.#clock.now();
+    if (left > 0) {
+      this.#waits = this.#clock.after(left, () => this.lookIdle());
+      return;
+    }
+    this.#csrf = '';
+    this.#lost();
+  }
+
+  // used notes a call of the session that was sent at sent and answered.
+  #used(sent) {
+    this.#until = Math.max(this.#until, sent + this.#idle);
+    this.lookIdle();
   }
 
   /** fn is run when a call finds that the session has ended. */
@@ -128,6 +162,7 @@ export class Session {
 
   /** Who is signed in, with the applications they have (user.apps), or null. */
   async state() {
+    const sent = this.#clock.now();
     let s;
     try {
       s = await this.#ask('POST', '/v1/session/csrf', {}); // the token and whose it is, in one answer
@@ -136,20 +171,24 @@ export class Session {
       throw e;
     }
     this.#csrf = s.csrf;
-    return this.#is(s);
+    return this.#is(s, sent);
   }
 
-  #is(s) {
+  #is(s, sent) {
     this.#who = s.user.id;
+    this.#idle = (s.idle_for ?? 0) * 1000;
+    this.#until = 0;
+    this.#used(sent);
     return { ...s.user, apps: s.apps ?? [] };
   }
 
   async signIn(name, passphrase, code) {
     const before = this.#who;
     this.#csrf = '';
+    const sent = this.#clock.now();
     const s = await this.#ask('POST', '/v1/session', { name, passphrase, code });
     this.#csrf = s.csrf;
-    const user = this.#is(s);
+    const user = this.#is(s, sent);
     if (before && before === user.id && !user.must_change) for (const fn of [...this.#back]) fn();
     else { // the work was another person's, or its page gives way to a new passphrase
       this.#back.clear();
@@ -172,10 +211,14 @@ export class Session {
   async #post(path, param) {
     if (!path.startsWith('/v1/')) throw new TypeError('post: a path of the API');
     const token = this.#csrf;
+    const sent = this.#clock.now();
     try {
-      return await this.#ask('POST', path, param);
+      const answer = await this.#ask('POST', path, param);
+      if (token === this.#csrf) this.#used(sent);
+      return answer;
     } catch (e) {
       this.#over(e, token);
+      if (e.status && token === this.#csrf) this.#used(sent); // refused, and the session goes on
       throw e;
     }
   }

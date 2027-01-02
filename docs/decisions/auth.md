@@ -219,8 +219,8 @@ administrator's session.
 
 | Request | Answer |
 | --- | --- |
-| `POST /v1/session` `{name, passphrase, code}` | `200 {csrf, user: {id, name, role, must_change}, apps, expires_at}` and the cookie; every failure the same `401` |
-| `GET /v1/session` | `200 {user, expires_at}` for a live session; `401` otherwise |
+| `POST /v1/session` `{name, passphrase, code}` | `200 {csrf, user: {id, name, role, must_change}, apps, expires_at, idle_for}` and the cookie; every failure the same `401` |
+| `GET /v1/session` | `200 {user, expires_at, idle_for}` for a live session; `401` otherwise |
 | `POST /v1/session/csrf` | `200`, as the sign-in's: the second token again and whose it is, in one answer, for a reload or another tab; nothing is written |
 | `DELETE /v1/session` | `204`; the cookie is cleared |
 | `POST /v1/call/<verb>`, `GET /v1/contracts` | as on the API's host, with the session in place of a token |
@@ -320,6 +320,11 @@ the app host's.
   may have another role since.
 - **Nothing is read by itself.** A page reads when it is opened and when its person asks it to. Each read is
   a call, and one on a timer would keep a screen somebody left signed in past its 15 idle minutes.
+- **The page covers itself when those are over,** with the sign-in over it, and asks the host nothing for it:
+  what it had read, the users and the audit log among it, is no longer on the screen. The host says how long
+  that is as a person signs in (`idle_for`), and the page reckons from its own last call. A computer that
+  slept is looked at as it wakes. Calls of another tab are not seen: this one is covered all the same, and a
+  sign-in brings it back. The members' pages don't do it yet.
 - **What could not be read is said,** and never shown as well: a failed read keeps the last answer, with
   its time and the failure beside it, and "nothing needs you" needs both the checks and the stacks read.
 - The host's checks are said in the panel's own words; a test holds the two alike.

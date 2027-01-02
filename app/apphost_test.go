@@ -452,7 +452,7 @@ func TestASignIn(t *testing.T) {
 	}
 	var o SessionOpened
 	_ = json.Unmarshal(a.Result, &o)
-	if o.User.Name != "vera" || o.User.Role != auth.RoleViewer || o.ExpiresAt == 0 || strings.Contains(string(a.Result), a.Cookie) {
+	if o.User.Name != "vera" || o.User.Role != auth.RoleViewer || o.ExpiresAt == 0 || o.IdleFor != 1800 || strings.Contains(string(a.Result), a.Cookie) {
 		t.Fatalf("the answer: %s", a.Result)
 	}
 	if !strings.Contains(strings.Join(f.aud.all(), "\n"), "vera (browser 203.0.113.9) | auth.session.open | app | session ") {
@@ -562,7 +562,7 @@ func TestASessionsStateTokenAndSignOut(t *testing.T) {
 	cookie, csrf := f.signIn(t, hostgate.HostApp, "vera")
 	a := f.session(t, hostgate.SessionAsk{Op: hostgate.SessionGet, Host: hostgate.HostApp, Session: cookie, Method: "GET"})
 	var st SessionState
-	if a.Error != nil || json.Unmarshal(a.Result, &st) != nil || st.User.Name != "vera" || st.User.ID != f.ids["vera"] || st.User.ID == 0 {
+	if a.Error != nil || json.Unmarshal(a.Result, &st) != nil || st.User.Name != "vera" || st.User.ID != f.ids["vera"] || st.User.ID == 0 || st.IdleFor != 1800 {
 		t.Fatalf("its state: %s %+v", a.Result, a.Error)
 	}
 	if a := f.session(t, hostgate.SessionAsk{Op: hostgate.SessionCSRF, Host: hostgate.HostApp, Session: cookie, Authority: webHost, Origin: "https://evil.example.net"}); a.Error == nil {
@@ -570,7 +570,7 @@ func TestASessionsStateTokenAndSignOut(t *testing.T) {
 	}
 	a = f.session(t, hostgate.SessionAsk{Op: hostgate.SessionCSRF, Host: hostgate.HostApp, Session: cookie, Authority: webHost, Origin: webOrigin})
 	var again SessionOpened
-	if a.Error == nil && (json.Unmarshal(a.Result, &again) != nil || again.User != st.User || again.ExpiresAt != st.ExpiresAt || again.Apps == nil) {
+	if a.Error == nil && (json.Unmarshal(a.Result, &again) != nil || again.User != st.User || again.ExpiresAt != st.ExpiresAt || again.IdleFor != st.IdleFor || again.Apps == nil) {
 		t.Fatalf("the token again comes with %s; want whose it is, as the session's state has it: %+v", a.Result, st)
 	}
 	if a.Error != nil || !strings.Contains(string(a.Result), `"csrf":"`+csrf+`"`) {

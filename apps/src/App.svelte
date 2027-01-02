@@ -5,9 +5,13 @@
   import { Speech, pick } from './lib/speech.js';
   import SignIn from './SignIn.svelte';
 
-  let { Page } = $props(); // what a signed-in person sees: the members' pages, or the admin host's
+  // What a signed-in person sees: the members' pages, or the admin host's; and whether it is
+  // covered as soon as the session has been idle for too long.
+  let { Page, covers = false } = $props();
 
   const session = new Session();
+  // svelte-ignore state_referenced_locally (a page is the one or the other for good)
+  if (covers) session.coverWhenIdle();
   const router = new Router();
   const speech = new Speech(pick(navigator.languages));
   const { t, say } = speech;
@@ -115,6 +119,8 @@
 
   start();
 </script>
+
+<svelte:document onvisibilitychange={() => document.visibilityState === 'visible' && session.lookIdle()} />
 
 {#if view === 'starting'}
   <p class="still" aria-live="polite">{t('opening')}</p>
