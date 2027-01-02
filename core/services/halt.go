@@ -122,14 +122,46 @@ func (h Halts) Stop(ctx context.Context, name string, names []string) error {
 	return h.m.host.Stop(ctx, name, units)
 }
 
-// Start starts them, and answers once every one is up: seen so twice, a look
-// apart, for one that ends at once is up for a moment.
+// Seen is each service's state: "active" when it is up and nothing of it is
+// still to be done, and otherwise what systemd calls it.
+func (h Halts) Seen(ctx context.Context, name string, names []string) (map[string]string, error) {
+	s, err := h.m.store.Get(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	units, err := h.units(ctx, name, names)
+	if err != nil {
+		return nil, err
+	}
+	run, err := h.m.host.Running(ctx, name, units)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, u := range s.Applied.Units {
+		if r, is := run[u.systemdName()]; is && u.Kind == KindContainer && slices.Contains(names, u.Service) {
+			if out[u.Service] = r.Active; r.Queued {
+				out[u.Service] = "activating"
+			}
+		}
+	}
+	return out, nil
+}
+
+// Start has them started, and does not wait for them.
 func (h Halts) Start(ctx context.Context, name string, names []string) error {
 	units, err := h.units(ctx, name, names)
 	if err != nil || len(units) == 0 {
 		return err
 	}
-	if err := h.m.host.Start(ctx, name, units); err != nil {
+	return h.m.host.Start(ctx, name, units)
+}
+
+// Await answers once every one is up: seen so twice, a look apart, for one that
+// ends at once is up for a moment.
+func (h Halts) Await(ctx context.Context, name string, names []string) error {
+	units, err := h.units(ctx, name, names)
+	if err != nil || len(units) == 0 {
 		return err
 	}
 	for seen := 0; ; {

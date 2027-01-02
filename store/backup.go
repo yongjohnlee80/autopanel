@@ -31,16 +31,16 @@ func (b backups) EndRun(ctx context.Context, r backup.Run) error {
 		}
 		// One that still tells of a service that is down is kept until it is up.
 		_, err := tx.ExecContext(ctx, s.q(`DELETE FROM backup_run WHERE began < ? AND ended > 0
-AND NOT EXISTS (SELECT 1 FROM backup_part p WHERE p.run = backup_run.id AND p.ran <> '' AND p.started = 0)`), r.Ended-keptRuns)
+AND NOT EXISTS (SELECT 1 FROM backup_part p WHERE p.run = backup_run.id AND `+stillDown+")"), r.Ended-keptRuns)
 		return err
 	})
 }
 
 func (b backups) PutPart(ctx context.Context, p backup.Part) error {
-	_, err := b.s.conn.ExecContext(ctx, b.s.q(`INSERT INTO backup_part(run, stack, ran, started, outcome, why, snapshot, at, bytes, files, down) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (run, stack) DO UPDATE SET ran = excluded.ran, started = excluded.started, outcome = excluded.outcome, why = excluded.why,
+	_, err := b.s.conn.ExecContext(ctx, b.s.q(`INSERT INTO backup_part(run, stack, ran, was, left_why, started, outcome, why, snapshot, at, bytes, files, down) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (run, stack) DO UPDATE SET ran = excluded.ran, was = excluded.was, left_why = excluded.left_why, started = excluded.started, outcome = excluded.outcome, why = excluded.why,
 	snapshot = excluded.snapshot, at = excluded.at, bytes = excluded.bytes, files = excluded.files, down = excluded.down`),
-		p.Run, p.Stack, strings.Join(p.Ran, " "), flag(p.Started), p.Outcome, p.Why, p.Snapshot, p.At, p.Bytes, p.Files, p.Down)
+		p.Run, p.Stack, strings.Join(p.Ran, " "), strings.Join(p.Was, " "), p.Left, flag(p.Started), p.Outcome, p.Why, p.Snapshot, p.At, p.Bytes, p.Files, p.Down)
 	return err
 }
 
@@ -48,7 +48,7 @@ func (b backups) Open(ctx context.Context) (runs []backup.Run, parts []backup.Pa
 	if runs, err = queryAll(ctx, b.s, scanRun, runColumns+" WHERE ended = 0 ORDER BY began, id"); err != nil {
 		return nil, nil, err
 	}
-	parts, err = queryAll(ctx, b.s, scanPart, partColumns+" WHERE outcome = '' OR ran <> '' AND started = 0 ORDER BY run, stack")
+	parts, err = queryAll(ctx, b.s, scanPart, partColumns+" p WHERE outcome = '' OR "+stillDown+" ORDER BY (SELECT began FROM backup_run r WHERE r.id = p.run) DESC, run DESC, stack")
 	return runs, parts, err
 }
 
@@ -67,9 +67,14 @@ func (b backups) Last(ctx context.Context, n int) ([]backup.Told, error) {
 	return out, nil
 }
 
+// stillDown is a part p whose services were stopped and not seen up again, and
+// whose stack no later run stopped: that one's row says what is to be up.
+const stillDown = `p.ran <> '' AND p.started = 0 AND NOT EXISTS (SELECT 1 FROM backup_part q JOIN backup_run s ON s.id = q.run
+WHERE q.stack = p.stack AND q.ran <> '' AND s.began > (SELECT began FROM backup_run r WHERE r.id = p.run))`
+
 const (
 	runColumns  = "SELECT id, stack, began, ended, outcome, why FROM backup_run"
-	partColumns = "SELECT run, stack, ran, started, outcome, why, snapshot, at, bytes, files, down FROM backup_part"
+	partColumns = "SELECT run, stack, ran, was, left_why, started, outcome, why, snapshot, at, bytes, files, down FROM backup_part"
 )
 
 func scanRun(rows dao.Rows) (r backup.Run, err error) {
@@ -78,11 +83,14 @@ func scanRun(rows dao.Rows) (r backup.Run, err error) {
 }
 
 func scanPart(rows dao.Rows) (p backup.Part, err error) {
-	var ran string
+	var ran, was string
 	var started int64
-	err = rows.Scan(&p.Run, &p.Stack, &ran, &started, &p.Outcome, &p.Why, &p.Snapshot, &p.At, &p.Bytes, &p.Files, &p.Down)
+	err = rows.Scan(&p.Run, &p.Stack, &ran, &was, &p.Left, &started, &p.Outcome, &p.Why, &p.Snapshot, &p.At, &p.Bytes, &p.Files, &p.Down)
 	if ran != "" {
 		p.Ran = strings.Split(ran, " ")
+	}
+	if was != "" {
+		p.Was = strings.Split(was, " ")
 	}
 	p.Started = started != 0
 	return p, err

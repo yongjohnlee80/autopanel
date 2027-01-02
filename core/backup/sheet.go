@@ -21,6 +21,7 @@ type StackSheet struct {
 	// Applied is the definition it ran by: the stacks' own record, with its
 	// manifest, its units, which have each image by its digest, and its data.
 	Applied json.RawMessage `json:"applied"`
+	Home    string          `json:"home"` // its user's, on the host it was copied on
 	// Folders are what was copied, by their paths from its user's home.
 	Folders []string `json:"folders"`
 	Owner   Owner    `json:"owner"`

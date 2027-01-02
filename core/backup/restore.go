@@ -38,12 +38,15 @@ type Restore struct {
 	ID       string `json:"id"`
 	Stack    string `json:"stack"`
 	Snapshot string `json:"snapshot"`
+	Files    int64  `json:"files"` // in the copy: by them goes the memory it may use
 	Began    int64  `json:"began"`
 	Ended    int64  `json:"ended"`
 	Outcome  string `json:"outcome"`
 	Why      string `json:"why,omitempty"`
 	// Ran are the services that are to be up again; written before the stop.
-	Ran     []string `json:"ran,omitempty"`
+	Ran []string `json:"ran,omitempty"`
+	// Was are those of them that are waited for: all but what had ended by itself.
+	Was     []string `json:"was,omitempty"`
 	Stopped bool     `json:"stopped"` // they were stopped for it: from here on a start settles the paths
 	Up      bool     `json:"up"`      // the stack was seen up on the copy
 	Paths   []Path   `json:"paths"`
@@ -120,6 +123,11 @@ func (p *Restorer) swap(ctx context.Context, r *Restore) error {
 	if !there {
 		return ErrNoStack
 	}
+	seen, err := p.Stacks.Seen(ctx, r.Stack, ran)
+	if err != nil {
+		return err
+	}
+	r.Was = slices.DeleteFunc(slices.Clone(ran), func(s string) bool { return seen[s] == "inactive" })
 	r.Ran, r.Stopped = ran, true
 	if err := p.Store.PutRestore(ctx, *r); err != nil {
 		r.Stopped = false // nothing was
@@ -183,7 +191,14 @@ func (p *Restorer) place(ctx, own context.Context, r *Restore) error {
 	}
 	up, cancel := context.WithTimeout(own, startWait)
 	defer cancel()
-	return p.Stacks.Start(up, r.Stack, r.Ran)
+	return p.up(up, r)
+}
+
+func (p *Restorer) up(ctx context.Context, r *Restore) error {
+	if err := p.Stacks.Start(ctx, r.Stack, r.Ran); err != nil {
+		return err
+	}
+	return p.Stacks.Await(ctx, r.Stack, r.Was)
 }
 
 func (p *Restorer) to(ctx context.Context, r *Restore, i int, state string) error {
@@ -217,7 +232,7 @@ func (p *Restorer) back(ctx context.Context, r *Restore, why error) error {
 	r.Kept = false
 	up, cancel := context.WithTimeout(ctx, startWait)
 	defer cancel()
-	if err := p.Stacks.Start(up, r.Stack, r.Ran); err != nil {
+	if err := p.up(up, r); err != nil {
 		return stuck(fmt.Errorf("it is on its own data again, and did not start: %w", err))
 	}
 	r.Outcome = Back

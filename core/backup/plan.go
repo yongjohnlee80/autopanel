@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -179,8 +180,22 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 	}
 	var down []string
 	for _, p := range open {
-		if len(p.Ran) > 0 && !p.Started && (now == nil || p.Run != now.ID) {
-			down = append(down, p.Stack+" ("+strings.Join(p.Ran, " ")+")")
+		if len(p.Ran) == 0 || p.Started || now != nil && p.Run == now.ID {
+			continue
+		}
+		// Somebody may have started it since, or stopped it for good.
+		want, there, err := r.Stacks.Wanted(ctx, p.Stack)
+		if err != nil {
+			return nil, err
+		}
+		if was := both(p.Was, want); there && len(was) > 0 {
+			seen, err := r.Stacks.Seen(ctx, p.Stack, was)
+			if err != nil {
+				return nil, err
+			}
+			if was = slices.DeleteFunc(was, func(s string) bool { return seen[s] == "active" }); len(was) > 0 {
+				down = append(down, p.Stack+" ("+strings.Join(was, " ")+")")
+			}
 		}
 	}
 	if len(down) > 0 {

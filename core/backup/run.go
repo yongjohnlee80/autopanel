@@ -13,6 +13,11 @@ const (
 	holdWait  = 10 * time.Minute // for an apply or a deploy that runs
 	stopLimit = 30 * time.Minute // how long a stack may be down for its copy, unless set
 	startWait = 5 * time.Minute
+	// A start of the core waits for no stack's lock longer than this, and for no
+	// stack before it has started the others.
+	settleHold  = time.Minute
+	settleStart = 30 * time.Second
+	dropWait    = 2 * time.Minute
 )
 
 // Runner makes the runs. One at a time: its caller sees to that.
@@ -111,6 +116,13 @@ func (r *Runner) parts(ctx context.Context, run Run) ([]Part, error) {
 		p, took := r.stack(ctx, run, n)
 		stored = stored || took
 		out = append(out, p)
+		// When it is the place that fails, no stack after this one is stopped for
+		// a copy that cannot be sent either.
+		if p.Outcome == Failed {
+			if err := r.Repository.Answers(ctx); err != nil && ctx.Err() == nil {
+				return out, fmt.Errorf("the place of the copies does not answer, and the run ends with it: %w", err)
+			}
+		}
 	}
 	if ctx.Err() != nil {
 		return out, ctx.Err()
@@ -158,16 +170,20 @@ func (r *Runner) stack(ctx context.Context, run Run, name string) (p Part, took 
 	if err := r.Store.PutPart(ctx, p); err != nil {
 		return r.ended(ctx, p, err), false
 	}
-	// The live copy is for speed alone: without it the stop is longer, and the
-	// kept copy as good.
-	if err := r.Repository.Live(ctx, name, run.ID); err != nil && ctx.Err() == nil {
-		r.Log.Warn("backup: the copy made while it runs failed; the stop will be longer", "stack", name, "err", err)
-	}
 	defer func() {
-		if err := r.Repository.DropLive(context.WithoutCancel(ctx), name); err != nil {
+		if ctx.Err() != nil { // the next run does it: the core's stop does not wait for it
+			return
+		}
+		drop, cancel := context.WithTimeout(ctx, dropWait)
+		defer cancel()
+		if err := r.Repository.DropLive(drop, name); err != nil {
 			r.Log.Warn("backup: a live copy was not removed; the next run does it", "stack", name, "err", err)
 		}
 	}()
+	// What did not get through while it runs would not while it is down either.
+	if err := r.Repository.Live(ctx, name, run.ID); err != nil {
+		return r.ended(ctx, p, fmt.Errorf("the copy made while it runs failed, and it was not stopped for another: %w", err)), false
+	}
 	wait, cancel := context.WithTimeout(ctx, holdWait)
 	release, err := r.Stacks.Hold(wait, name)
 	cancel()
@@ -193,19 +209,21 @@ func (r *Runner) stack(ctx context.Context, run Run, name string) (p Part, took 
 func (r *Runner) stopped(ctx context.Context, in Part, run Run, ran []string) (p Part, took bool, err error) {
 	p = in // the one that is answered: what is noted at the end is noted on it
 	if p.Ran = ran; len(ran) > 0 {
-		if err := r.Store.PutPart(ctx, p); err != nil {
-			p.Ran = nil // nothing was stopped
+		seen, err := r.Stacks.Seen(ctx, p.Stack, ran)
+		if err == nil {
+			p.Was = slices.DeleteFunc(slices.Clone(ran), func(s string) bool { return seen[s] != "active" })
+			err = r.Store.PutPart(ctx, p)
+		}
+		if err != nil {
+			p.Ran, p.Was = nil, nil // nothing was stopped
 			return p, false, err
 		}
 		began := r.Now()
 		defer func() {
 			up, cancel := context.WithTimeout(context.WithoutCancel(ctx), startWait)
 			defer cancel()
-			serr := r.Stacks.Start(up, p.Stack, ran)
-			p.Started, p.Down = serr == nil, int64(r.Now().Sub(began)/time.Second)
-			if serr != nil {
-				err = errors.Join(err, fmt.Errorf("its services did not start again: %w", serr))
-			}
+			r.up(up, &p, p.Ran, p.Was)
+			p.Down = int64(r.Now().Sub(began) / time.Second)
 		}()
 		if err := r.Stacks.Stop(ctx, p.Stack, ran); err != nil {
 			return p, false, err
@@ -231,9 +249,25 @@ func (r *Runner) stopped(ctx context.Context, in Part, run Run, ran []string) (p
 	return p, took, err
 }
 
+// up starts ran, and notes on p whether was is up again.
+func (r *Runner) up(ctx context.Context, p *Part, ran, was []string) {
+	err := r.Stacks.Start(ctx, p.Stack, ran)
+	if err == nil {
+		err = r.Stacks.Await(ctx, p.Stack, was)
+	}
+	p.note(err)
+}
+
+func (p *Part) note(err error) {
+	if p.Started, p.Left = err == nil, ""; err != nil {
+		p.Left = err.Error()
+	}
+}
+
 // Settle is for a start of the core: a run that did not end was interrupted,
-// and what it had stopped is started again. What does not start stays told of
-// by its row, and the next Settle tries it again.
+// and what it had stopped is started again: every stack first, and then they
+// are waited for, so that none is kept down by another. What does not come up
+// stays told of by its row, and the next Settle tries it again.
 func (r *Runner) Settle(ctx context.Context) error {
 	runs, parts, err := r.Store.Open(ctx)
 	if err != nil || len(runs)+len(parts) == 0 {
@@ -241,10 +275,34 @@ func (r *Runner) Settle(ctx context.Context) error {
 	}
 	// A copy that outlived the core reads a stack that is about to start.
 	errs := []error{r.Repository.End(ctx)}
+	type started struct {
+		Part
+		was []string
+	}
+	var wait []started
 	for _, p := range parts {
-		if err := r.again(ctx, p); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", p.Stack, err))
+		if p.Outcome == "" {
+			p.Outcome = Interrupted
 		}
+		if len(p.Ran) > 0 && !p.Started {
+			was, err := r.again(ctx, p)
+			if err == nil {
+				wait = append(wait, started{p, was})
+				continue
+			}
+			errs = append(errs, fmt.Errorf("%s: %w", p.Stack, err))
+			p.note(err)
+		}
+		errs = append(errs, r.Store.PutPart(ctx, p))
+	}
+	up, cancel := context.WithTimeout(ctx, startWait) // for all of them together
+	defer cancel()
+	for _, w := range wait {
+		err := r.Stacks.Await(up, w.Stack, w.was)
+		if w.note(err); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", w.Stack, err))
+		}
+		errs = append(errs, r.Store.PutPart(ctx, w.Part))
 	}
 	for _, run := range runs {
 		run.Ended, run.Outcome = r.Now().Unix(), Interrupted
@@ -253,30 +311,26 @@ func (r *Runner) Settle(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-func (r *Runner) again(ctx context.Context, p Part) error {
-	if p.Outcome == "" {
-		p.Outcome = Interrupted
+// again has what p names started, and answers which of it is to be waited for.
+// What a person stopped since, or a later apply took away, stays so.
+func (r *Runner) again(ctx context.Context, p Part) (was []string, err error) {
+	hold, cancel := context.WithTimeout(ctx, settleHold)
+	release, err := r.Stacks.Hold(hold, p.Stack)
+	cancel()
+	if err != nil {
+		return nil, err
 	}
-	if len(p.Ran) > 0 && !p.Started {
-		release, err := r.Stacks.Hold(ctx, p.Stack)
-		if err != nil {
-			return err
-		}
-		defer release()
-		// What a person stopped since, or a later apply took away, stays so.
-		now, there, err := r.Stacks.Wanted(ctx, p.Stack)
-		if err != nil {
-			return err
-		}
-		if there {
-			ran := slices.DeleteFunc(slices.Clone(p.Ran), func(s string) bool { return !slices.Contains(now, s) })
-			up, cancel := context.WithTimeout(ctx, startWait)
-			defer cancel()
-			if err := r.Stacks.Start(up, p.Stack, ran); err != nil {
-				return errors.Join(err, r.Store.PutPart(ctx, p))
-			}
-		}
-		p.Started = true
+	defer release()
+	now, there, err := r.Stacks.Wanted(ctx, p.Stack)
+	if err != nil || !there {
+		return nil, err
 	}
-	return r.Store.PutPart(ctx, p)
+	start, cancel := context.WithTimeout(ctx, settleStart)
+	defer cancel()
+	return both(p.Was, now), r.Stacks.Start(start, p.Stack, both(p.Ran, now))
+}
+
+// both are a's that are also in b.
+func both(a, b []string) []string {
+	return slices.DeleteFunc(slices.Clone(a), func(s string) bool { return !slices.Contains(b, s) })
 }

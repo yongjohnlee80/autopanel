@@ -38,7 +38,7 @@ func TestRunsAreKept(t *testing.T) {
 			web := backup.Part{Run: "r1", Stack: "shop"}
 			must(b.PutPart(ctx, web))
 			open([]backup.Run{one}, []backup.Part{web})
-			web.Ran = []string{"db", "web"}
+			web.Ran, web.Was, web.Left = []string{"db", "web"}, []string{"db"}, "not up again"
 			must(b.PutPart(ctx, web))
 			web.Outcome, web.Why, web.Down, web.Copy = backup.Failed, "no", 9, backup.Copy{Snapshot: "abc", At: 5, Bytes: 1 << 40, Files: 7}
 			must(b.PutPart(ctx, web))
@@ -60,11 +60,17 @@ func TestRunsAreKept(t *testing.T) {
 			if got, err := b.Last(ctx, 1); err != nil || len(got) != 1 || got[0].ID != "r2" {
 				t.Errorf("the last one: %+v, %v", got, err)
 			}
-			web.Started = true
-			must(b.PutPart(ctx, web))
+			// A later stop of the same stack says what is to be up, and the one
+			// before is asked for no more.
+			later := backup.Part{Run: "r2", Stack: "shop", Ran: []string{"web"}, Was: []string{"web"}, Outcome: backup.Whole}
+			must(b.PutPart(ctx, later))
+			open(nil, []backup.Part{later})
+			must(b.PutPart(ctx, backup.Part{Run: "r2", Stack: "blog", Outcome: backup.Whole}))
+			later.Started = true
+			must(b.PutPart(ctx, later))
 			open(nil, nil)
 			must(b.EndRun(ctx, two))
-			if got, err := b.Last(ctx, 5); err != nil || len(got) != 1 {
+			if got, err := b.Last(ctx, 5); err != nil || len(got) != 1 || len(got[0].Parts) != 2 {
 				t.Errorf("after %d seconds: %+v, %v", keptRuns, got, err)
 			}
 		})

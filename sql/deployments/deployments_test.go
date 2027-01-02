@@ -660,7 +660,7 @@ func checkBackups(t *testing.T, ctx context.Context, db dao.DataConn) {
 		}
 	}
 	part := func(run string) string {
-		return "INSERT INTO backup_part(run, stack, ran, started, outcome, why, snapshot, at, bytes, files, down) VALUES ('" + run + "', 'shop', 'db web', 0, '', '', '', 0, 0, 0, 0)"
+		return "INSERT INTO backup_part(run, stack, ran, was, left_why, started, outcome, why, snapshot, at, bytes, files, down) VALUES ('" + run + "', 'shop', 'db web', 'db', '', 0, '', '', '', 0, 0, 0, 0)"
 	}
 	must("INSERT INTO backup_run(id, stack, began, ended, outcome, why) VALUES ('r1', '', 1, 0, '', '')")
 	must(part("r1"))

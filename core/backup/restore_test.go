@@ -107,11 +107,8 @@ func (s stacks) Stop(ctx context.Context, name string, us []string) error {
 }
 func (s stacks) Start(ctx context.Context, name string, us []string) error {
 	return s.do(ctx, "Start "+name, func() error {
-		if s.sick && s.disk["live stack/db"] == "copy" {
-			return errors.New("it does not come up")
-		}
 		for _, u := range us {
-			s.up[name+"/"+u] = true
+			s.up[name+"/"+u] = !s.sick || s.disk["live stack/db"] != "copy"
 		}
 		return nil
 	})
@@ -149,7 +146,7 @@ func TestAStackIsPutBack(t *testing.T) {
 	s = newShelf(t)
 	s.sick = true
 	got, err = s.restorer().Run(context.Background(), wanted)
-	if err != nil || got.Outcome != Back || got.Kept || !strings.Contains(got.Why, "does not come up") || s.on() != "own" {
+	if err != nil || got.Outcome != Back || got.Kept || !strings.Contains(got.Why, "not up again") || s.on() != "own" {
 		t.Errorf("%+v, %v, on %s", got, err, s.on())
 	}
 	s.asBefore(t, "taken back")

@@ -6,8 +6,8 @@
 --
 -- backup_part: one stack's in a run; '.host' is AutoPanel itself.
 --   ran       the services that were stopped for the copy, with a space between,
---             written before they are; '' for none
---   started   1: they are up again
+--             written before they are; '' for none. was, those of them that were up
+--   started   1: ran was started, and was is up again; left_why, why it is not
 --   snapshot  the copy in the repository, '' for none; at, bytes and files are its
 --   down      for how many seconds the stack was stopped
 CREATE TABLE backup_run (
@@ -24,6 +24,8 @@ CREATE TABLE backup_part (
   run      TEXT NOT NULL REFERENCES backup_run(id) ON DELETE CASCADE,
   stack    TEXT NOT NULL,
   ran      TEXT NOT NULL,
+  was      TEXT NOT NULL,
+  left_why TEXT NOT NULL,
   started  INTEGER NOT NULL,
   outcome  TEXT NOT NULL,
   why      TEXT NOT NULL,

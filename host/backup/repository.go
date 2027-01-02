@@ -91,6 +91,12 @@ func (r *Restic) Make(ctx context.Context) (made bool, err error) {
 // End ends a unit that is left.
 func (r *Repository) End(ctx context.Context) error { return r.stop(ctx) }
 
+// Answers looks at the repository, for no longer than a person would wait.
+func (r *Repository) Answers(ctx context.Context) error {
+	_, err := r.do(ctx, job{args: []string{"cat", "config"}, most: setting})
+	return err
+}
+
 // Ready ends a unit that is left, clears the lock of a restic of this host that
 // is gone, and removes the live copies.
 func (r *Repository) Ready(ctx context.Context) error {
@@ -163,7 +169,7 @@ func (r *Repository) KeepHost(ctx context.Context, run string, parts []backup.Pa
 	}
 	before := map[string]backup.Copy{}
 	if slices.ContainsFunc(parts, func(p backup.Part) bool { return p.Outcome != backup.Whole && p.Outcome != backup.Gone }) {
-		all, err := r.list(ctx, "--tag", kept)
+		all, err := r.list(ctx, "--tag", kept+","+night) // one made by hand is let go by another count
 		if err != nil {
 			return backup.Copy{}, err
 		}

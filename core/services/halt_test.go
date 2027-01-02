@@ -45,7 +45,7 @@ func TestAHaltIsNoStopOfAPersons(t *testing.T) {
 	f.h.calls("")
 	got, _, err := h.Wanted(ctx, "shop")
 	if err == nil {
-		err = errors.Join(h.Stop(ctx, "shop", got), h.Start(ctx, "shop", got), h.Stop(ctx, "shop", nil), h.Start(ctx, "shop", nil))
+		err = errors.Join(h.Stop(ctx, "shop", got), h.Start(ctx, "shop", got), h.Stop(ctx, "shop", nil), h.Start(ctx, "shop", nil), h.Await(ctx, "shop", nil))
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +146,7 @@ func TestAHaltEndsWhenTheServicesAreUp(t *testing.T) {
 		host := &comes{Host: f.h, up: c.up}
 		f.m.host = host
 		wait, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-		err := f.m.Halts().Start(wait, "shop", []string{"db", "web"})
+		err := f.m.Halts().Await(wait, "shop", []string{"db", "web"})
 		cancel()
 		switch {
 		case c.looks == 0 && (err == nil || !strings.Contains(err.Error(), "shop-web.service")):
@@ -159,5 +159,24 @@ func TestAHaltEndsWhenTheServicesAreUp(t *testing.T) {
 	f.h.fail = map[string]error{"start": errors.New("no")}
 	if err := f.m.Halts().Start(ctx, "shop", []string{"db"}); err == nil {
 		t.Error("a start that fails is not said")
+	}
+}
+
+// TestWhatIsUpIsToldByService, and one that is on its way is not.
+func TestWhatIsUpIsToldByService(t *testing.T) {
+	ctx := context.Background()
+	f := setup(t)
+	f.add("shop")
+	f.m.host = &comes{Host: f.h, up: func(_ int, u string) Running {
+		return map[bool]Running{true: {Active: "active"}, false: {Active: "active", Queued: true}}[u == "shop-db.service"]
+	}}
+	if got, err := f.m.Halts().Seen(ctx, "shop", []string{"db", "web"}); err != nil || !reflect.DeepEqual(got, map[string]string{"db": "active", "web": "activating"}) {
+		t.Errorf("%v, %v", got, err)
+	}
+	if got, err := f.m.Halts().Seen(ctx, "shop", []string{"db"}); err != nil || !reflect.DeepEqual(got, map[string]string{"db": "active"}) {
+		t.Errorf("one alone: %v, %v", got, err)
+	}
+	if _, err := f.m.Halts().Seen(ctx, "gone", []string{"db"}); err == nil {
+		t.Error("a stack that is not there is seen")
 	}
 }

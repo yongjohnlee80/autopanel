@@ -147,15 +147,23 @@ func TestWhatTheChecksSay(t *testing.T) {
 		"unreadable":        {func(_ *world, s *settled, _ *Module) { s.care.Why = "secret words" }, []Finding{{"backup-unread", true, "2027-01-12 08:00 UTC"}}},
 		"not read for long": {func(_ *world, s *settled, _ *Module) { s.care.Well = t0 - 16*day }, []Finding{{"backup-unread", true, "2026-12-30 08:00 UTC"}}},
 		"a service is down": {func(w *world, _ *settled, _ *Module) {
-			w.parts["r9 blog"] = Part{Run: "r9", Stack: "blog", Ran: []string{"web", "db"}, Outcome: Failed}
-		}, []Finding{{"backup-down", true, "blog (web db)"}}},
+			w.parts["r9 blog"] = Part{Run: "r9", Stack: "blog", Ran: []string{"web", "db"}, Was: []string{"web", "db"}, Outcome: Whole}
+			w.up["blog/web"] = false
+		}, []Finding{{"backup-down", true, "blog (web)"}}},
+		"somebody started it since": {func(w *world, _ *settled, _ *Module) {
+			w.parts["r9 blog"] = Part{Run: "r9", Stack: "blog", Ran: []string{"web"}, Was: []string{"web"}, Outcome: Whole}
+		}, nil},
+		"somebody stopped it for good": {func(w *world, _ *settled, _ *Module) {
+			w.parts["r9 blog"] = Part{Run: "r9", Stack: "blog", Ran: []string{"cron"}, Was: []string{"cron"}, Outcome: Whole}
+		}, nil},
 		"it is down for the run that goes on": {func(w *world, _ *settled, m *Module) {
 			w.parts["r9 blog"] = Part{Run: "r9", Stack: "blog", Ran: []string{"web"}}
 			m.tell(&Run{ID: "r9"})
 		}, nil},
 		"to somebody who sees no stacks": {func(w *world, _ *settled, m *Module) {
 			m.sees = func(context.Context) bool { return false }
-			w.parts["r9 blog"] = Part{Run: "r9", Stack: "blog", Ran: []string{"web"}, Outcome: Failed}
+			w.parts["r9 blog"] = Part{Run: "r9", Stack: "blog", Ran: []string{"web"}, Was: []string{"web"}, Outcome: Failed}
+			w.up["blog/web"] = false
 			w.told = append([]Told{{Run: Run{Ended: t0 - 60, Outcome: Partial}, Parts: []Part{{Stack: "shop", Outcome: Failed}}}}, w.told...)
 		}, []Finding{{"backup-down", true, "–"}, {"backup-failed", true, "2027-01-15 07:59 UTC"}}},
 	} {

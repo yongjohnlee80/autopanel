@@ -30,6 +30,7 @@ type keeps struct {
 var errStopped = errors.New("the core stopped")
 
 func (k *keeps) End(context.Context) error                  { return nil }
+func (k *keeps) Answers(context.Context) error              { return nil }
 func (k *keeps) Ready(context.Context) error                { return nil }
 func (k *keeps) Live(context.Context, string, string) error { return nil }
 func (k *keeps) DropLive(context.Context, string) error     { return nil }

@@ -32,6 +32,7 @@ type world struct {
 	parts   map[string]Part // by run and stack
 	applied map[string][]string
 	byHand  map[string]bool // "stack/service": stopped by a person
+	broken  map[string]bool // one that does not come up
 	up      map[string]bool
 	held    map[string]bool
 	live    map[string]bool
@@ -43,7 +44,7 @@ type world struct {
 
 func newWorld(t *testing.T) *world {
 	w := &world{t: t, now: time.Unix(1_800_000_000, 0), killAt: -1, fail: map[string]error{}, runs: map[string]Run{}, parts: map[string]Part{}, up: map[string]bool{}, held: map[string]bool{},
-		live: map[string]bool{}, kept: map[string]string{}, byHand: map[string]bool{"blog/cron": true},
+		live: map[string]bool{}, kept: map[string]string{}, byHand: map[string]bool{"blog/cron": true}, broken: map[string]bool{},
 		applied: map[string][]string{"blog": {"web", "db", "cron"}, "mail": {"stalwart"}, "shop": {"web"}, "empty": nil}}
 	for s, us := range w.applied {
 		for _, u := range us {
@@ -94,10 +95,19 @@ func (w *world) Open(ctx context.Context) (runs []Run, parts []Part, err error) 
 				runs = append(runs, w.runs[k])
 			}
 		}
-		for _, k := range slices.Sorted(maps.Keys(w.parts)) {
-			if p := w.parts[k]; p.Outcome == "" || len(p.Ran) > 0 && !p.Started {
+		seen := map[string]bool{}
+		keys := slices.Sorted(maps.Keys(w.parts))
+		slices.Reverse(keys)
+		for _, k := range keys {
+			p := w.parts[k]
+			down := len(p.Ran) > 0 && !p.Started && !seen[p.Stack]
+			if p.Outcome == "" || down {
+				if !down {
+					p.Started = true
+				}
 				parts = append(parts, p)
 			}
+			seen[p.Stack] = seen[p.Stack] || len(p.Ran) > 0
 		}
 		return nil
 	})
@@ -142,11 +152,38 @@ func (w *world) Stop(ctx context.Context, name string, us []string) error {
 func (w *world) Start(ctx context.Context, name string, us []string) error {
 	return w.do(ctx, "Start "+name, func() error {
 		for _, u := range us {
-			w.up[name+"/"+u] = true
+			if !w.broken[name+"/"+u] {
+				w.up[name+"/"+u] = true
+			}
 		}
 		return nil
 	})
 }
+func (w *world) Seen(ctx context.Context, name string, us []string) (map[string]string, error) {
+	out := map[string]string{}
+	return out, w.do(ctx, "Seen "+name, func() error {
+		for _, u := range us {
+			if out[u] = "inactive"; w.up[name+"/"+u] {
+				out[u] = "active"
+			}
+		}
+		return nil
+	})
+}
+
+// Await is as long as it may be when one does not come up.
+func (w *world) Await(ctx context.Context, name string, us []string) error {
+	return w.do(ctx, "Await "+name, func() error {
+		for _, u := range us {
+			if !w.up[name+"/"+u] {
+				w.now = w.now.Add(startWait)
+				return errors.New("not up again: " + u)
+			}
+		}
+		return nil
+	})
+}
+func (w *world) Answers(ctx context.Context) error { return w.do(ctx, "Answers", nil) }
 
 // newest is the run that goes on.
 func (w *world) newest() (id string) {
@@ -320,14 +357,15 @@ func TestWhatFailsIsToldAndNothingStaysDown(t *testing.T) {
 	}{
 		"Ready":         {Failed, nil, ""},
 		"Names":         {Failed, nil, ""},
-		"Live blog":     {Whole, map[string]string{"blog": Whole}, ""},
+		"Live blog":     {Partial, map[string]string{"blog": Failed, "shop": Whole, Host: Whole}, ""},
+		"Seen blog":     {Partial, map[string]string{"blog": Failed, "shop": Whole, Host: Whole}, ""},
 		"DropLive blog": {Whole, map[string]string{"blog": Whole}, ""},
 		"Hold blog":     {Partial, map[string]string{"blog": Failed, "shop": Whole, Host: Whole}, ""},
 		"Wanted blog":   {Partial, map[string]string{"blog": Failed, "shop": Whole, Host: Whole}, ""},
 		"Stop blog":     {Partial, map[string]string{"blog": Failed, "shop": Whole, Host: Whole}, ""},
 		"Keep blog":     {Partial, map[string]string{"blog": Failed, "shop": Whole, Host: Whole}, ""},
 		"Keep mail":     {Partial, map[string]string{"mail": Failed, Host: Whole}, ""},
-		"Start blog":    {Partial, map[string]string{"blog": Failed, "shop": Whole, Host: Whole}, "blog"},
+		"Start blog":    {Whole, map[string]string{"blog": Whole, "shop": Whole, Host: Whole}, "blog"},
 		"Snapshot":      {Failed, map[string]string{"mail": Whole, Host: Failed}, ""},
 		"KeepHost":      {Failed, map[string]string{"mail": Whole, Host: Failed}, ""},
 		"PutPart blog":  {Partial, map[string]string{"shop": Whole, Host: Whole}, ""},
@@ -451,5 +489,82 @@ func TestOneStackAlone(t *testing.T) {
 	}
 	if got, err := w.runner().Run(context.Background(), "none"); err != nil || got.Outcome != Failed || got.Why != ErrNoStack.Error() {
 		t.Errorf("one that is not there: %+v, %v", got, err)
+	}
+}
+
+// TestAServiceThatIsNotUpIsNoFailedCopy: one that does its work and ends, or was
+// broken before, is started and not waited for; one that was up and does not
+// come back is told of, and the copy is whole all the same.
+func TestAServiceThatIsNotUpIsNoFailedCopy(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	w.up["blog/db"], w.broken["blog/db"] = false, true // it was not up before
+	began := w.now
+	got, err := w.runner().Run(ctx, "")
+	p := w.rowOf("blog")
+	if err != nil || got.Outcome != Whole || !p.Started || !reflect.DeepEqual(p.Was, []string{"web"}) || !reflect.DeepEqual(p.Ran, []string{"web", "db"}) || w.now.Sub(began) >= startWait {
+		t.Errorf("%+v, %v, %+v after %s", got, err, p, w.now.Sub(began))
+	}
+
+	// It was up, and does not come back. Night after night one row tells of it,
+	// and a start of the core waits once.
+	w = newWorld(t)
+	w.broken["blog/web"] = true
+	for range 3 {
+		if got, err := w.runner().Run(ctx, ""); err != nil || got.Outcome != Whole {
+			t.Fatalf("%+v, %v", got, err)
+		}
+		w.up["blog/web"] = true // and somebody had it up by day
+	}
+	w.up["blog/web"] = false
+	if p := w.rowOf("blog"); p.Started || p.Outcome != Whole || !strings.Contains(p.Left, "web") {
+		t.Errorf("%+v", p)
+	}
+	began = w.now
+	if err := w.runner().Settle(ctx); err == nil || w.now.Sub(began) != startWait {
+		t.Errorf("a start of the core: %v after %s", err, w.now.Sub(began))
+	}
+}
+
+// TestNoStackIsKeptDownByAnother: a start of the core has every stack started
+// before it waits for one, the last run's first, and passes by one that is held.
+func TestNoStackIsKeptDownByAnother(t *testing.T) {
+	w := newWorld(t)
+	for run, stack := range map[string]string{"r1": "shop", "r2": "blog", "r3": "mail"} {
+		w.runs[run] = Run{ID: run, Began: 1}
+		w.parts[run+" "+stack] = Part{Run: run, Stack: stack, Ran: w.applied[stack][:1], Was: w.applied[stack][:1]}
+		w.up[stack+"/"+w.applied[stack][0]] = false
+	}
+	w.broken["blog/web"], w.fail["Hold shop"] = true, errors.New("a deploy holds it")
+	if err := w.runner().Settle(context.Background()); err == nil {
+		t.Error("nothing is said")
+	}
+	first := slices.IndexFunc(w.calls, func(c string) bool { return strings.HasPrefix(c, "Await") })
+	if i, j := slices.Index(w.calls, "Start mail"), slices.Index(w.calls, "Start blog"); i < 0 || j < i || first < j || !w.up["mail/stalwart"] {
+		t.Errorf("%q", w.calls)
+	}
+	if w.rowOf("shop").Started || w.rowOf("blog").Started || !w.rowOf("mail").Started || w.runs["r1"].Outcome != Interrupted {
+		t.Errorf("%+v, %+v", w.parts, w.runs)
+	}
+}
+
+// TestAPlaceThatIsAwayStopsNothing: the run ends at the first stack, which was
+// not stopped; and one that goes away in a stopped copy stops no stack after it.
+func TestAPlaceThatIsAwayStopsNothing(t *testing.T) {
+	no := errors.New("no route")
+	for at, stopped := range map[string]string{"Live blog": "", "Keep blog": "Stop blog"} {
+		w := newWorld(t)
+		w.fail[at], w.fail["Answers"] = no, no
+		got, err := w.runner().Run(context.Background(), "")
+		var stops []string
+		for _, c := range w.calls {
+			if strings.HasPrefix(c, "Stop") {
+				stops = append(stops, c)
+			}
+		}
+		if err != nil || got.Outcome != Failed || !strings.Contains(got.Why, "does not answer") || strings.Join(stops, " ") != stopped || slices.Contains(w.calls, "Live shop") {
+			t.Errorf("%s: %+v, %v, %q", at, got, err, w.calls)
+		}
+		w.asBefore(t, at)
 	}
 }

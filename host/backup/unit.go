@@ -65,6 +65,10 @@ type job struct {
 	// with are more secrets, by the file's name that in gives the path of.
 	with map[string][]byte
 	most time.Duration
+	// back is a copy that is put back: it may give files their owners and modes,
+	// and limits are what it may use of memory.
+	back   bool
+	limits budget.Process
 }
 
 // do runs j and answers what restic printed. The unit has ended when it returns,
@@ -139,9 +143,13 @@ func (r *Restic) unit(j job, secrets map[string][]byte) ([]string, error) {
 		"--description=AutoPanel: backups", "--setenv=LC_ALL=C",
 		"--setenv=RESTIC_REPOSITORY=" + r.Place.String(), "--setenv=RESTIC_PASSWORD_FILE=" + in + "key",
 		"--setenv=RESTIC_CACHE_DIR=" + r.Cache}
-	props := append(budget.Backup.Props(),
+	limits, may := budget.Backup, "CAP_DAC_READ_SEARCH" // to read every file, and nothing more
+	if j.back {
+		limits, may = j.limits, "CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER CAP_FSETID CAP_SETFCAP CAP_MKNOD"
+	}
+	props := append(limits.Props(),
 		"TemporaryFileSystem=/:ro", "PrivateTmp=yes", "PrivateDevices=yes", "NoNewPrivileges=yes",
-		"CapabilityBoundingSet=CAP_DAC_READ_SEARCH", // to read every file, and nothing more
+		"CapabilityBoundingSet="+may,
 		"ProtectProc=invisible", "ProtectKernelTunables=yes", "ProtectControlGroups=yes", "RestrictNamespaces=yes",
 		"RestrictRealtime=yes", "LockPersonality=yes", "MemoryDenyWriteExecute=yes", "SystemCallArchitectures=native",
 		"Nice=10", "IOSchedulingClass=idle",

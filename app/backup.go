@@ -209,7 +209,7 @@ func copiedStack(cfg Config, st *store.Store, runtime string) func(context.Conte
 		if err != nil {
 			return hostbackup.Stack{}, err
 		}
-		sheet := backup.StackSheet{Version: backup.SheetVersion, Run: run, Stack: name, At: time.Now().Unix(), Folders: folders}
+		sheet := backup.StackSheet{Version: backup.SheetVersion, Run: run, Stack: name, At: time.Now().Unix(), Home: home, Folders: folders}
 		if sheet.Owner, err = host.Owner(name); err != nil {
 			return hostbackup.Stack{}, err
 		}

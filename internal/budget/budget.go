@@ -51,12 +51,25 @@ var (
 	Backup = Process{Ceiling: 256 * mib, Heap: 150 * mib, Outside: 50 * mib, How: "measured to stay within it: a stack of 500,000 files, and 200 copies of 114,000"}
 )
 
+// restoreFiles is how many files a put back may have for each 256 MiB.
+const restoreFiles = 500_000
+
+// Restore is restic putting back a copy of so many files: it holds what it does
+// not know yet of each. It is slowed first, and ended at twice that: a ceiling
+// alone ends it before Go's runtime has given memory back, and a lower bound to
+// be slowed at makes it stand still.
+func Restore(files int64) Process {
+	high := (max(files, 1) + restoreFiles - 1) / restoreFiles * 256 * mib
+	return Process{Ceiling: 2 * high, High: high, Heap: high / 256 * 150, Outside: high / 256 * 100, Seen: high,
+		How: "measured with 500,000 files: it goes to where it is slowed, and 15 MiB over it; for more files, arithmetic"}
+}
+
 // Units are the processes with a unit of their own in deploy/.
 func Units() []Process { return []Process{Core, Gate, Site, Drive, Mail, Agent} }
 
 // Transients are the ones the code starts, by the name a test calls them.
 func Transients() map[string]Process {
-	return map[string]Process{"the bucket's try": DriveCheck, "a site's build": Build, "a pull": Pull, "the namespace": Namespace, "a firewall change": Firewall, "a backup": Backup}
+	return map[string]Process{"the bucket's try": DriveCheck, "a site's build": Build, "a pull": Pull, "the namespace": Namespace, "a firewall change": Firewall, "a backup": Backup, "a put back": Restore(restoreFiles)}
 }
 
 // Props are the properties a transient unit is started with (systemd-run -p).

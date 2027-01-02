@@ -39,12 +39,18 @@ type Part struct {
 	Run   string `json:"run"`
 	Stack string `json:"stack"`
 	// Ran are the services that were up, or were to be: written before they are
-	// stopped, and what has to be up again whatever becomes of the part. Nil
-	// while none was stopped.
+	// stopped, and what is started again whatever becomes of the part. Nil while
+	// none was stopped. Was are those of them that were up at that moment: they
+	// alone are waited for. One that does its work and ends, or that was broken
+	// before, is never up, and is no failure of a backup.
 	Ran     []string `json:"ran,omitempty"`
-	Started bool     `json:"started"` // Ran is up again
-	Outcome string   `json:"outcome"`
-	Why     string   `json:"why,omitempty"`
+	Was     []string `json:"was,omitempty"`
+	Started bool     `json:"started"`        // Ran was started, and Was is up again
+	Left    string   `json:"left,omitempty"` // why it is not
+	// Outcome is the copy's alone. A service that did not come up again does not
+	// make a whole copy a failed one.
+	Outcome string `json:"outcome"`
+	Why     string `json:"why,omitempty"`
 	Copy
 	Down int64 `json:"down"` // for how long it was stopped, in seconds
 }
@@ -70,8 +76,9 @@ type Store interface {
 	AddRun(ctx context.Context, r Run) error
 	EndRun(ctx context.Context, r Run) error
 	PutPart(ctx context.Context, p Part) error
-	// Open are the runs without an end, and every part whose services were
-	// stopped and not seen up again, of whatever run.
+	// Open are the runs without an end, and the parts without an outcome or whose
+	// services were stopped and not seen up again: of each stack the last such
+	// alone, for a later stop names what is to be up. The newest run's come first.
 	Open(ctx context.Context) ([]Run, []Part, error)
 	// Last are the newest runs, the newest first, each with its parts by stack;
 	// at most n of them.
@@ -101,8 +108,13 @@ type Stacks interface {
 	// Stop stops them, those that need another first. It is not remembered as a
 	// person's stop is: a boot brings them up.
 	Stop(ctx context.Context, name string, services []string) error
-	// Start starts them and answers once they are up.
+	// Seen is each one's state: "active" when it is up, "inactive" when it ended
+	// by itself or never began, and another for one that fails or is on its way.
+	Seen(ctx context.Context, name string, services []string) (map[string]string, error)
+	// Start has them started, and does not wait.
 	Start(ctx context.Context, name string, services []string) error
+	// Await answers once they are up.
+	Await(ctx context.Context, name string, services []string) error
 }
 
 // Repository is the restic repository, and what is copied into it.
@@ -112,6 +124,8 @@ type Repository interface {
 	// Ready is End, and clears a lock this host left and the live copies of
 	// earlier runs.
 	Ready(ctx context.Context) error
+	// Answers is nil when the place can be reached and has the repository.
+	Answers(ctx context.Context) error
 	// Live copies a stack while it runs, so that the kept copy has less to
 	// send. It is never listed and never put back.
 	Live(ctx context.Context, name, run string) error
