@@ -4423,6 +4423,22 @@
         <source>The mail server's recovery administrator is still in place: %1</source>
         <translation>O administrador de recuperação do servidor de e-mail continua ativo: %1</translation>
     </message>
+    <message id="autopanel.value.check.mailSender">
+        <source>The mail server lets a mailbox send under another address: %1</source>
+        <translation>O servidor de e-mail permite que uma caixa envie com outro endereço: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.mailSender">
+        <source>AutoPanel gives the mail server a rule by which a mailbox sends under its own addresses alone, and could not do so. It tries again each hour. If this stays, Mail → Server, Repair access… finds out whether AutoPanel can still manage the mail server.</source>
+        <translation>O AutoPanel dá ao servidor de e-mail uma regra pela qual uma caixa envia apenas com os próprios endereços, e não conseguiu. Ele tenta de novo a cada hora. Se continuar, E-mail → Servidor, Reparar acesso… descobre se o AutoPanel ainda consegue administrar o servidor de e-mail.</translation>
+    </message>
+    <message id="autopanel.value.check.mailSenderRule">
+        <source>A mailbox can send under another address, unless your own rule on the mail server prevents it</source>
+        <translation>Uma caixa pode enviar com outro endereço, a menos que a sua própria regra no servidor de e-mail impeça isso</translation>
+    </message>
+    <message id="autopanel.notice.check.mailSenderRule">
+        <source>AutoPanel leaves it, and so has not put its own there, by which a mailbox sends under its own addresses alone. See in your rule that the From header of who is signed in is held to the address they send from.</source>
+        <translation>O AutoPanel a respeita, e por isso não colocou a dele, pela qual uma caixa envia apenas com os próprios endereços. Veja se a sua regra exige que o cabeçalho From de quem está conectado seja o endereço de onde envia.</translation>
+    </message>
     <message id="autopanel.value.check.mailUpdate">
         <source>The mail server is older than this AutoPanel's</source>
         <translation>O servidor de e-mail é mais antigo que o deste AutoPanel</translation>

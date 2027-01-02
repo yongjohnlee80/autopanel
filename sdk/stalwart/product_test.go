@@ -135,6 +135,7 @@ type fakeBootstrap struct {
 	listeners map[string]any
 	keys      int
 	lazy      bool // the permanent administrator signs in from the next start on
+	sender    senderFake
 	domains   []string
 }
 
@@ -173,6 +174,8 @@ func (s *fakeBootstrap) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case method == "x:NetworkListener/set":
 		s.listeners = args
 		answer(map[string]any{})
+	case s.sender.takes(method):
+		answer(s.sender.answer(method, args))
 	case method == "x:Search/set" || method == "x:SystemSettings/set":
 		if s.tuned == nil {
 			s.tuned = map[string]any{}

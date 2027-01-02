@@ -4423,6 +4423,22 @@
         <source>The mail server's recovery administrator is still in place: %1</source>
         <translation>邮件服务器的恢复管理员仍然存在：%1</translation>
     </message>
+    <message id="autopanel.value.check.mailSender">
+        <source>The mail server lets a mailbox send under another address: %1</source>
+        <translation>邮件服务器允许邮箱以其他地址发信：%1</translation>
+    </message>
+    <message id="autopanel.notice.check.mailSender">
+        <source>AutoPanel gives the mail server a rule by which a mailbox sends under its own addresses alone, and could not do so. It tries again each hour. If this stays, Mail → Server, Repair access… finds out whether AutoPanel can still manage the mail server.</source>
+        <translation>AutoPanel 会为邮件服务器设置一条规则，使邮箱只能以自己的地址发信，但未能做到。它每小时重试一次。如果持续如此，邮件 → 服务器 中的“修复访问…”可查明 AutoPanel 是否仍能管理邮件服务器。</translation>
+    </message>
+    <message id="autopanel.value.check.mailSenderRule">
+        <source>A mailbox can send under another address, unless your own rule on the mail server prevents it</source>
+        <translation>邮箱可以以其他地址发信，除非您在邮件服务器上的规则阻止这样做</translation>
+    </message>
+    <message id="autopanel.notice.check.mailSenderRule">
+        <source>AutoPanel leaves it, and so has not put its own there, by which a mailbox sends under its own addresses alone. See in your rule that the From header of who is signed in is held to the address they send from.</source>
+        <translation>AutoPanel 会保留它，因此没有设置自己的规则（使邮箱只能以自己的地址发信）。请确认您的规则要求已登录者的 From 标头与其发信地址一致。</translation>
+    </message>
     <message id="autopanel.value.check.mailUpdate">
         <source>The mail server is older than this AutoPanel's</source>
         <translation>邮件服务器的版本早于此 AutoPanel 所带的版本</translation>

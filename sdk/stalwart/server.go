@@ -330,6 +330,13 @@ func (s server) ServeCertificate(ctx context.Context, id, chainPEM, keyPEM strin
 	return false, refused(s.c.ReloadTLS(ctx))
 }
 
+func (s server) HoldSender(ctx context.Context) error { return refused(s.c.HoldSender(ctx)) }
+
+func (s server) SenderHeld(ctx context.Context) (bool, error) {
+	ok, err := s.c.SenderHeld(ctx)
+	return ok, refused(err)
+}
+
 func (s server) Tune(ctx context.Context) error { return refused(s.c.Tune(ctx)) }
 
 func (s server) Tuned(ctx context.Context) (bool, error) {

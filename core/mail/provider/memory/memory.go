@@ -64,6 +64,9 @@ type Server struct {
 	certs    map[string]*provider.Certificate
 	calls    []string
 	tuned    bool
+	sender   bool // HoldSender's rule
+	// SenderRule is a rule of the administrator's own in its place.
+	SenderRule bool
 }
 
 type account struct {
@@ -879,6 +882,9 @@ func (p *Product) Bootstrap(ctx context.Context, env provider.Env) error {
 		if err := p.Server.Tune(ctx); err != nil {
 			return err
 		}
+		if err := p.Server.HoldSender(ctx); err != nil {
+			return err
+		}
 	}
 	return env.Restart(ctx)
 }
@@ -1148,6 +1154,47 @@ func (p *Product) RecoverySignsIn(_ context.Context, _ string, recovery []byte) 
 		return nil
 	}
 	return provider.ErrUnauthorized
+}
+
+// HoldSender and SenderHeld: the rule is one switch too. SenderRule is a rule
+// of the administrator's own.
+func (s *Server) HoldSender(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.enter("HoldSender"); err != nil {
+		return err
+	}
+	if s.SenderRule {
+		return provider.ErrSenderRule
+	}
+	s.sender = true
+	return nil
+}
+
+func (s *Server) SenderHeld(context.Context) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.enter("SenderHeld"); err != nil {
+		return false, err
+	}
+	if s.SenderRule {
+		return false, provider.ErrSenderRule
+	}
+	return s.sender, nil
+}
+
+func (k keyed) HoldSender(ctx context.Context) error {
+	if err := k.check(ctx); err != nil {
+		return err
+	}
+	return k.s.HoldSender(ctx)
+}
+
+func (k keyed) SenderHeld(ctx context.Context) (bool, error) {
+	if err := k.check(ctx); err != nil {
+		return false, err
+	}
+	return k.s.SenderHeld(ctx)
 }
 
 // Tune and Tuned: the settings are one switch.

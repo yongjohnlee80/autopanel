@@ -47,6 +47,10 @@ type Sync struct {
 	// Port25 is whether a connection out to port 25 got through: "ok",
 	// "blocked", or "" before the first try.
 	Port25 string `json:"port25"`
+	// Sender is whether who is signed in is held to their own address in what
+	// they send: "held", "theirs" where the server's administrator has a rule
+	// of their own, or why it is not; "" while the server was not asked.
+	Sender string `json:"sender"`
 }
 
 // port25Every is how often the way out to port 25 is tried once it works: a
@@ -191,6 +195,9 @@ func (m *Module) syncFor(ctx context.Context, st State, began uint64) Sync {
 	m.withdrawRemoved(ctx, st.Host, fail)
 	m.syncReachability(ctx, &out, ip)
 
+	if out.Sender = holdSender(ctx, c); out.Sender != "" && out.Sender != senderHeld && out.Sender != senderTheirs {
+		fail("the rule on senders", errors.New(out.Sender))
+	}
 	if err := m.sweepAppPasswords(ctx, c); err != nil {
 		fail("expired app passwords", err)
 	}
@@ -352,6 +359,33 @@ func (m *Module) setForward(ctx context.Context, c provider.Server, id string, f
 		return err
 	}
 	return m.stopsWithIt(ctx, id)
+}
+
+// What Sync.Sender says beside a failure.
+const (
+	senderHeld   = "held"
+	senderTheirs = "theirs"
+)
+
+// holdSender has the mail server hold who is signed in to their own address,
+// where it does not yet: each pass looks, so a server of an earlier AutoPanel,
+// one that was moved and one whose rule was taken away get it again.
+//
+// Decision: docs/decisions/mail.md#who-is-signed-in-sends-under-their-own-address
+func holdSender(ctx context.Context, c provider.Server) string {
+	held, err := c.SenderHeld(ctx)
+	if err == nil && !held {
+		err = c.HoldSender(ctx)
+	}
+	switch {
+	case err == nil:
+		return senderHeld
+	case errors.Is(err, provider.ErrSenderRule):
+		return senderTheirs
+	case lostKey(err), errors.Is(err, ErrLocked): // told by mail-access, and by the vault
+		return ""
+	}
+	return oneLine(err.Error())
 }
 
 // withdrawRemoved withdraws the records AutoPanel published for a domain that
@@ -570,6 +604,9 @@ type Finding struct {
 //   - mail-port-25: no connection out to port 25 gets through.
 //   - mail-proxy-trust: the mail server greets the gate without waiting for
 //     the header that names the client, so it no longer knows who connects.
+//   - mail-sender: who is signed in is not held to their own address in what
+//     they send; mail-sender-rule: a rule of the administrator's own is where
+//     AutoPanel's would be, and may not do so either. Both are alerts.
 //   - mail-access: the API key no longer signs in (Mail → Repair access).
 //   - mail-update: the mail server is older than this AutoPanel's (an alert),
 //     or a move of it is not at its end.
@@ -610,6 +647,13 @@ func (m *Module) Findings(ctx context.Context) []Finding {
 	}
 	if last.Port25 == "blocked" {
 		out = append(out, Finding{ID: "mail-port-25", Alert: true})
+	}
+	switch last.Sender {
+	case "", senderHeld:
+	case senderTheirs:
+		out = append(out, Finding{ID: "mail-sender-rule", Alert: true})
+	default:
+		out = append(out, Finding{ID: "mail-sender", Alert: true, Detail: last.Sender})
 	}
 	if m.proxyProbe != nil {
 		if ports, at := m.proxyProbe(); at != 0 && len(ports) > 0 {

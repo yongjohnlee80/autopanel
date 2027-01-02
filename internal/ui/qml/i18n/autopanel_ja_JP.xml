@@ -4423,6 +4423,22 @@
         <source>The mail server's recovery administrator is still in place: %1</source>
         <translation>メールサーバーの復旧用管理者がまだ残っています: %1</translation>
     </message>
+    <message id="autopanel.value.check.mailSender">
+        <source>The mail server lets a mailbox send under another address: %1</source>
+        <translation>メールサーバーは、メールボックスが別のアドレスで送信するのを許しています: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.mailSender">
+        <source>AutoPanel gives the mail server a rule by which a mailbox sends under its own addresses alone, and could not do so. It tries again each hour. If this stays, Mail → Server, Repair access… finds out whether AutoPanel can still manage the mail server.</source>
+        <translation>AutoPanel は、メールボックスが自分のアドレスだけで送信する規則をメールサーバーに設定しますが、できませんでした。1 時間ごとに再試行します。続く場合は、メール → サーバー の「アクセスの修復…」で、AutoPanel がまだメールサーバーを管理できるか確認できます。</translation>
+    </message>
+    <message id="autopanel.value.check.mailSenderRule">
+        <source>A mailbox can send under another address, unless your own rule on the mail server prevents it</source>
+        <translation>メールサーバー上のご自身の規則が防いでいない限り、メールボックスは別のアドレスで送信できます</translation>
+    </message>
+    <message id="autopanel.notice.check.mailSenderRule">
+        <source>AutoPanel leaves it, and so has not put its own there, by which a mailbox sends under its own addresses alone. See in your rule that the From header of who is signed in is held to the address they send from.</source>
+        <translation>AutoPanel はそれを残すため、メールボックスが自分のアドレスだけで送信する規則を設定していません。サインインした人の From ヘッダーが送信元のアドレスと同じになるよう、ご自身の規則を確認してください。</translation>
+    </message>
     <message id="autopanel.value.check.mailUpdate">
         <source>The mail server is older than this AutoPanel's</source>
         <translation>メールサーバーがこの AutoPanel のものより古いバージョンです</translation>

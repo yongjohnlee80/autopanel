@@ -4423,6 +4423,22 @@
         <source>The mail server's recovery administrator is still in place: %1</source>
         <translation>메일 서버의 복구 관리자가 아직 남아 있습니다: %1</translation>
     </message>
+    <message id="autopanel.value.check.mailSender">
+        <source>The mail server lets a mailbox send under another address: %1</source>
+        <translation>메일 서버가 메일함이 다른 주소로 보내는 것을 허용하고 있습니다: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.mailSender">
+        <source>AutoPanel gives the mail server a rule by which a mailbox sends under its own addresses alone, and could not do so. It tries again each hour. If this stays, Mail → Server, Repair access… finds out whether AutoPanel can still manage the mail server.</source>
+        <translation>AutoPanel은 메일함이 자기 주소로만 보내도록 하는 규칙을 메일 서버에 넣는데, 넣지 못했습니다. 한 시간마다 다시 시도합니다. 계속되면 메일 → 서버의 접근 복구…에서 AutoPanel이 아직 메일 서버를 관리할 수 있는지 알아볼 수 있습니다.</translation>
+    </message>
+    <message id="autopanel.value.check.mailSenderRule">
+        <source>A mailbox can send under another address, unless your own rule on the mail server prevents it</source>
+        <translation>메일 서버에 있는 사용자 규칙이 막지 않으면, 메일함이 다른 주소로 보낼 수 있습니다</translation>
+    </message>
+    <message id="autopanel.notice.check.mailSenderRule">
+        <source>AutoPanel leaves it, and so has not put its own there, by which a mailbox sends under its own addresses alone. See in your rule that the From header of who is signed in is held to the address they send from.</source>
+        <translation>AutoPanel은 그 규칙을 그대로 두므로, 메일함이 자기 주소로만 보내게 하는 규칙을 넣지 않았습니다. 로그인한 사람의 From 헤더가 보내는 주소와 같도록 사용자 규칙에서 확인하세요.</translation>
+    </message>
     <message id="autopanel.value.check.mailUpdate">
         <source>The mail server is older than this AutoPanel's</source>
         <translation>메일 서버가 이 AutoPanel의 버전보다 오래되었습니다</translation>

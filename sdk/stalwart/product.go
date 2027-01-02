@@ -217,6 +217,11 @@ func (Product) Bootstrap(ctx context.Context, env provider.Env) error {
 	if err := c.Tune(ctx); err != nil {
 		return fmt.Errorf("the settings for memory: %w", err)
 	}
+	if id, err := c.placeSender(ctx); err != nil {
+		return fmt.Errorf("the rule on senders: %w", err)
+	} else if err := c.senderTaken(ctx, id); err != nil { // by the restart below, without which this is done again
+		return fmt.Errorf("the rule on senders: %w", err)
+	}
 	if has, err := hasKey(ctx, env); err != nil {
 		return fmt.Errorf("the API key: %w", err)
 	} else if !has {
@@ -228,7 +233,7 @@ func (Product) Bootstrap(ctx context.Context, env provider.Env) error {
 			return fmt.Errorf("sealing the API key: %w", err)
 		}
 	}
-	return env.Restart(ctx) // the listeners and the settings for memory apply at a start
+	return env.Restart(ctx) // the listeners, the settings for memory and the rule on senders apply at a start
 }
 
 // hasKey reports whether an API key is sealed and is this server's: one that
