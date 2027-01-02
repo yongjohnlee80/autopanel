@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -193,7 +194,8 @@ type fakeEnv struct {
 	restarts int
 	sealed   map[string][]byte
 	printed  bool
-	noWay    int // how often Forwarder fails
+	noWay    int   // how often Forwarder fails
+	unread   error // what FirstCredential fails with, when the journal cannot be read
 }
 
 func (e *fakeEnv) Base() string { return e.base }
@@ -201,8 +203,11 @@ func (e *fakeEnv) Settings() provider.Settings {
 	return provider.Settings{Host: "mail.example.net", FirstDomain: "example.net"}
 }
 func (e *fakeEnv) FirstCredential(context.Context) (string, error) {
+	if e.unread != nil {
+		return "", e.unread
+	}
 	if !e.printed {
-		return "", errors.New("nothing printed")
+		return "", fmt.Errorf("%w: nothing printed", provider.ErrNoCredential)
 	}
 	return "once-printed", nil
 }
@@ -306,8 +311,14 @@ func TestAServerOfAnothersIsLeftAlone(t *testing.T) {
 	defer srv.Close()
 	env.base = srv.URL
 	err := (Product{}).Bootstrap(context.Background(), env)
-	if !errors.Is(err, ErrUnauthorized) || !strings.Contains(err.Error(), "nothing printed") {
+	if !errors.Is(err, ErrUnauthorized) || !strings.Contains(err.Error(), "nothing printed") || !strings.Contains(err.Error(), "it is not a new server") {
 		t.Errorf("%v; want the refusal, and why it is not taken for a new one", err)
+	}
+	// A journal that cannot be read says neither.
+	env.unread = errors.New("no journal")
+	err = (Product{}).Bootstrap(context.Background(), env)
+	if !errors.Is(err, ErrUnauthorized) || !errors.Is(err, env.unread) || strings.Contains(err.Error(), "it is not a new server") {
+		t.Errorf("%v; want the refusal, and that the journal was not read", err)
 	}
 	if env.restarts != 0 || fake.keys != 0 || string(env.sealed[sealedAdmin]) != string(old) {
 		t.Errorf("it was changed: %d restarts, %d keys, %q", env.restarts, fake.keys, env.sealed[sealedAdmin])

@@ -38,6 +38,10 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+      # Before anything is published: a pre-release has no news.
+      - name: the news is this release's
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: go run ./cmd/autopanel-notice -version "$TAG" -news release/news.json -dry-run
       - name: vet and test before anything is published
         run: |
           go vet ./...

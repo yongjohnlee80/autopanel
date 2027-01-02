@@ -20,7 +20,8 @@ it signed exactly those bytes, and it reads nothing of the file before that.
   compiled into that release, and checks what it wrote as a host does.
 - **With no key compiled in** a release publishes no notice, and a host asks for none.
 - **A pre-release has no notice.** Hosts are not told of one.
-- **The news is `release/news.json`,** newest first. A test refuses a file no release could publish.
+- **The news is `release/news.json`,** newest first. A test refuses a file no release could publish, and
+  the release stops, before anything of it is published, when its newest item names another version.
 
 **Why not trust the connection alone,** as the installer does: what a notice says is shown to an
 administrator in a panel that is often run as root, once a day, without being asked for. Who holds
