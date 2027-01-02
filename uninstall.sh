@@ -32,6 +32,8 @@ MAIL_UNIT=$UNIT_DIR/autopanel-mail.service
 MAIL_USER=autopanel-mail
 SITE_DIR=/var/lib/autopanel-site
 SHARE_DIR=/usr/local/share/autopanel   # the release's own files, nothing of the host's
+LIB_DIR=/usr/local/lib/autopanel       # restic, when backups were set
+CACHE_DIR=/var/cache/autopanel         # and what it keeps to be quicker
 OLD_UNIT=$UNIT_DIR/autopanel.service   # the one service of v0.1.4 and earlier
 BIN=/usr/local/bin/autopanel
 SELF=/usr/local/sbin/autopanel-uninstall
@@ -192,6 +194,7 @@ systemctl stop autopanel-site >/dev/null 2>&1 || true
 systemctl stop autopanel-drive >/dev/null 2>&1 || true
 systemctl stop autopanel-mail >/dev/null 2>&1 || true
 systemctl disable --now autopanel-core >/dev/null 2>&1 || true
+systemctl stop autopanel-backup >/dev/null 2>&1 || true
 systemctl disable --now autopanel >/dev/null 2>&1 || true
 rm -f "$CORE_UNIT" "$GATE_UNIT" "$SITE_UNIT" "$DRIVE_UNIT" "$MAIL_UNIT" "$OLD_UNIT"
 for u in autopanel-core autopanel-gate autopanel-site autopanel-drive autopanel-mail autopanel; do
@@ -200,7 +203,7 @@ done
 systemctl daemon-reload
 rm -f "${STATE_DIR:?}/upgrade.journal" "${STATE_DIR:?}/upgrade.fence"
 rm -f "${BIN:?}" "${BIN:?}.previous" "${BIN:?}.upgrade"
-rm -rf "$SHARE_DIR"
+rm -rf "$SHARE_DIR" "$LIB_DIR" "$CACHE_DIR"
 info "removed the services and $BIN"
 
 # --- data, configuration, keys, user (--purge) ---------------------------------

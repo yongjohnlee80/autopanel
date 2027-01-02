@@ -1,0 +1,105 @@
+# Backups
+
+A copy of each stack and of AutoPanel itself, off the host. Made with [restic](https://restic.net), into
+one repository.
+
+## What is promised
+
+- **A service that ran before a backup runs after it,** however the backup ended, and after a restart of the
+  core or the host in the middle of one.
+- **A run that did not copy everything is never shown as a whole one.**
+- **Not promised: a moment.** Stacks are copied one after another. The mail stack's copy and AutoPanel's own
+  store are of the same moment; the others are minutes apart.
+- **Not promised: a copy safe from whoever has root on the host.** The host must be able to remove old
+  copies. A bucket that keeps removed versions protects against that.
+- **Not copied:** the drive's files, which are in their own bucket; images, which are pulled again by their
+  digest; the keyfile.
+
+## Each stack is stopped for its copy
+
+**Decided:** two copies. The first is made while the stack runs, and is thrown away; then the stack is
+stopped and copied again, which sends only what changed since. So it is down for as long as it takes to
+read the files that changed.
+
+- **Why it is stopped at all:** a database's files copied while it writes may not open again.
+- **What ran is written down before the stop** (`backup_part.ran`), and is what was applied less what a person
+  stopped, not what is up at that moment: a service that waits to be started again would else stay down.
+  The core's next start brings up what its row names, whatever the run had come to.
+- **The stop is not remembered as a person's is:** a restart of the host brings the stack up.
+- **After 30 minutes a stopped copy is given up** and the stack started. That night has no copy of it, and
+  the run says so.
+- **An apply or a deploy that is running is waited for,** ten minutes; then the stack is skipped, and the run
+  says so. While a stack is copied, an apply waits.
+- **A live copy is marked and can never be put back.** It may lack files that went while it was read. A kept
+  copy that lacks one is removed again, and is a failure.
+
+## A run makes a generation
+
+**Decided:** each run has an id. AutoPanel's own copy is the last of it, and holds a sheet (`host.json`) that
+names each stack's copy of this run; where one failed, the newest before it, marked as older. That is what
+is put back together on another host. A run of one stack makes a copy of it and no generation.
+
+- **AutoPanel's own copy:** its store, by the store's own means while it is in use (`VACUUM INTO`, or a dump
+  of PostgreSQL), copied while the mail stack is stopped; its settings' file; the stacks' definitions.
+- **The keyfile is in no copy,** and the unit that copies does not see it: the two paths beside it are named
+  one by one. The copied store opens with the master passphrase.
+- **A stack's copy has a sheet too** (`stack.json`): the definition it ran by, what was copied, and the ids
+  its files belong to, which another host gives otherwise.
+
+## restic runs in a unit that sees what it copies
+
+**Decided:** every command of restic's runs in `autopanel-backup.service`, a transient unit with an empty root.
+In it are restic, the one stack's home to read, its cache, and the repository or the way to a bucket.
+
+- **The stack's home is bound whole,** and not the folders in it: a stack's user owns everything in its home,
+  and can put a link in the place of a folder at any time. systemd follows a link in what it binds, as root,
+  in the host's own tree, and a file of the host's would be in the copy. The home's parent is root's.
+  Inside, restic is given the folders by name and follows none; and each is opened through no link first, so
+  that a copy never holds a link where the data should be without a word.
+- **It may read every file, and nothing more:** one capability.
+- **The key and the bucket's credential reach it as files of its own** (systemd credentials). They are on no
+  command line and in no environment.
+- **A folder needs no network,** and gets none. A bucket gets the host's resolver and the certificates it
+  trusts.
+- **Its memory is a row of the [budget](limits.md#every-process-has-a-budget).**
+- **The name is fixed,** so that two cannot run at once, and one that outlived the core is ended by it.
+
+## Two keys open the repository
+
+**Decided:** this host's own, sealed in the vault, and a recovery key that AutoPanel makes, shows once and
+keeps nowhere. Of the recovery key a hash of its last four letters is kept, so that somebody can show that
+they have it (`backup.recovery.confirm`).
+
+- **Why not the master passphrase:** a person chose it, and whoever gets at the bucket can guess at it for as
+  long as they like, for every stack's data.
+- **A new recovery key opens the repository before the old one is removed.**
+
+| Lost | The host is there | The host is gone |
+| --- | --- | --- |
+| The recovery key | Nothing: make another | Every copy |
+| The master passphrase | The panel's root sign-in | Each stack's data can be put back; the vault's secrets cannot: mail's keys, the drive's files |
+
+## The place is named at a terminal
+
+**Decided:** `autopanel --backups set`, as root. No verb takes a path of the host or a credential, as with the
+store. It makes the repository and the recovery key, and only then names the place.
+
+- **A bucket the drive uses is refused:** losing it would lose both.
+- **A folder must be there, and be root's alone.** A disk that isn't mounted would look the same as a folder
+  that isn't made yet.
+- **A repository that this host's key does not open is refused.**
+
+## restic is fetched when backups are set
+
+**Decided:** one version, with the published file's SHA-256 in AutoPanel's source. It is fetched by
+`--backups set`, or taken from a file (`--restic <file>`) held to the same sum. One that the distribution
+has is not used.
+
+- **Why not in the release:** it would nearly double the download of every host, also of those without
+  backups.
+- **Why not the distribution's:** each has another version, and a host that copies are put back on may have
+  an older one than made them.
+- **What it costs:** a hole in restic is a release of AutoPanel's.
+
+**In the code:** `core/backup` (the run, the settling, the verbs), `core/services/halt.go` (a stack stopped and
+started), `host/backup` (restic and its unit), `app/backup.go` and `app/backupset.go`, `store/backup.go`.

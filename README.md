@@ -936,6 +936,32 @@ off for everyone and removes nothing.
 **Not yet:** a link for someone who has no login, showing a
 file in the browser.
 
+### Back up
+
+Each stack's data and AutoPanel's own state are copied to one place off the host, encrypted before they
+leave it. The place is a bucket (S3), or a folder on another disk, which does not help when the host is lost.
+
+```sh
+sudo autopanel --backups set                                   # names the place, and shows the recovery key once
+sudo autopanel --call backup.run                               # makes a copy of everything now
+sudo autopanel --call backup.run '{"stack":"shop"}'            # or of one stack
+sudo autopanel --call backup.status                            # where they go, and how the last ten went
+```
+
+- **Keep the recovery key somewhere else than on this host.** When the host is lost, nothing else opens the
+  copies. `backup.recovery.new` makes another, and the one before then opens nothing.
+- **A stack is stopped for its copy,** for as long as it takes to read the files that changed since a first
+  copy, which is made while it runs. After 30 minutes the copy is given up and the stack started.
+- **Not copied:** the drive's files, which are in their own bucket, and images.
+- **Not there yet:** copies made every night by themselves, old ones let go, and a stack put back by a verb.
+  Until then you put one back with restic itself and the recovery key
+  (`restic -r <the place> restore <snapshot> --target <folder>`), as root.
+- **A host that cannot reach GitHub** is given restic as a file: download the one
+  [published](https://github.com/restic/restic/releases/tag/v0.20.0) for its kind of machine (`.bz2`), then
+  `sudo autopanel --backups set --restic <file>`.
+
+Why it is built this way: [docs/decisions/backups.md](docs/decisions/backups.md).
+
 ### Calling AutoPanel from another machine: the HTTPS API
 
 A script elsewhere (a monitor, a CI job) calls AutoPanel over HTTPS with an API token. The API is
