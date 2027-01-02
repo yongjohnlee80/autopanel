@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -158,6 +159,21 @@ func TestResticInItsUnit(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(r.Runtime, "secrets")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the secrets are left: %v", err)
+	}
+	// And one that waits for a place that answers nobody: restic would try for a
+	// quarter of an hour.
+	deaf, err := net.Listen("tcp", "127.0.0.1:0")
+	must(err)
+	far := *r.Restic
+	far.Place = Place{Endpoint: "https://" + deaf.Addr().String(), Bucket: "copies"}
+	far.Secrets = func(context.Context) ([]byte, Remote, error) { return key, Remote{KeyID: "a", Secret: "b"}, nil }
+	short, cancel = context.WithTimeout(ctx, 3*time.Second)
+	began = time.Now()
+	_, err = far.do(short, job{args: []string{"cat", "config"}, most: time.Minute})
+	cancel()
+	must(deaf.Close())
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(began) > 45*time.Second {
+		t.Errorf("a place that answers nobody: %v after %s", err, time.Since(began))
 	}
 	must(r.Ready(ctx))
 	if c, err := r.Keep(ctx, "shop", backup.Run{ID: "r4"}); err != nil || c.Files != 41 {

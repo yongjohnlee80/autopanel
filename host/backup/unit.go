@@ -124,12 +124,34 @@ func (r *Restic) do(ctx context.Context, j job) ([]byte, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, j.most)
 	defer cancel()
-	out, err := run(ctx, hostcmd.SystemdRun, args...)
-	if ctx.Err() != nil { // systemd-run was ended, and its unit was not
-		if serr := r.stop(ctx); serr != nil {
-			return nil, errors.Join(ctx.Err(), serr)
+	// The unit is ended, and systemd-run with it, not the other way round: restic
+	// has systemd-run's own output, and a systemd-run that is killed is waited for
+	// until restic has closed it, however long that is.
+	own, end := context.WithTimeout(context.WithoutCancel(ctx), j.most+10*time.Minute)
+	defer end()
+	done, stopped := make(chan struct{}), make(chan error, 1)
+	go func() {
+		var err error
+		defer func() { stopped <- err }()
+		select {
+		case <-done:
+			return
+		case <-ctx.Done():
 		}
-		return nil, errors.Join(ctx.Err(), said(err))
+		for { // again, for the unit may just have been about to start
+			err = r.stop(ctx)
+			select {
+			case <-done:
+				return
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}()
+	out, err := run(own, hostcmd.SystemdRun, args...)
+	close(done)
+	serr := <-stopped
+	if ctx.Err() != nil {
+		return nil, errors.Join(ctx.Err(), serr, said(err))
 	}
 	return out, said(err)
 }

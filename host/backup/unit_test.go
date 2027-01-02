@@ -239,23 +239,32 @@ func TestWhatResticSaysIsSaid(t *testing.T) {
 	}
 }
 
-// TestACopyThatIsGivenUpIsEnded: systemd-run's end is not its unit's.
+// TestACopyThatIsGivenUpIsEnded: by ending its unit, for systemd-run does not
+// return before restic has closed what it was given; and a unit that had not
+// begun at the first stop is ended by another.
 func TestACopyThatIsGivenUpIsEnded(t *testing.T) {
 	f := newFake(t, Place{Folder: "/mnt/b"})
 	ctx, cancel := context.WithCancel(context.Background())
-	stop := error(nil)
-	f.on = func(words string) ([]byte, error) {
-		if strings.HasPrefix(words, "stop") {
-			return nil, stop
+	unit, stops := make(chan struct{}), 0
+	f.r.run = func(own context.Context, tool hostcmd.Tool, args ...string) ([]byte, error) {
+		if tool == hostcmd.Systemctl {
+			if stops++; stops == 2 {
+				close(unit)
+			}
+			return nil, nil
 		}
 		cancel()
+		<-unit // it is there until its unit ends
+		if own.Err() != nil {
+			t.Error("systemd-run is ended, and its unit is not")
+		}
 		return []byte(done), nil
 	}
-	if _, err := f.r.Keep(ctx, "shop", backup.Run{ID: "r"}); !errors.Is(err, context.Canceled) || f.calls[1] != "systemctl stop -- "+Unit {
-		t.Errorf("%v, %q", err, f.calls)
+	if _, err := f.r.Keep(ctx, "shop", backup.Run{ID: "r"}); !errors.Is(err, context.Canceled) || stops != 2 {
+		t.Errorf("%v after %d stops", err, stops)
 	}
 	for code, ok := range map[string]bool{"5": true, "1": false} {
-		stop = exit(t, code, "")
+		f.r.run = func(context.Context, hostcmd.Tool, ...string) ([]byte, error) { return nil, exit(t, code, "") }
 		if err := f.r.stop(context.Background()); (err == nil) != ok {
 			t.Errorf("systemctl's %s: %v", code, err)
 		}
