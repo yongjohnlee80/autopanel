@@ -1297,10 +1297,7 @@ func countRows(ctx context.Context, db dao.DataConn, table string) (int64, error
 // TestTheNewestScriptIsTheLedgersLast, as a store that is brought up to date has
 // it.
 func TestTheNewestScriptIsTheLedgersLast(t *testing.T) {
-	got, err := deployments.Newest()
-	if err != nil {
-		t.Fatal(err)
-	}
+	got := deployments.Newest()
 	names, err := fs.Glob(deployments.FS(), "postgres/*_update_*.sql")
 	if err != nil || len(names) == 0 || path.Base(slices.Max(names)) != got {
 		t.Errorf("%q, and PostgreSQL's last of %d, %v", got, len(names), err)

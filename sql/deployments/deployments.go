@@ -13,7 +13,6 @@ package deployments
 
 import (
 	"embed"
-	"errors"
 	"io/fs"
 	"path"
 	"slices"
@@ -36,10 +35,9 @@ func FS() fs.FS { return files }
 func Runner() *deploy.Runner { return deploy.New(files) }
 
 // Newest is the name of this binary's newest script, as a store's ledger has it.
-func Newest() (string, error) {
-	names, err := fs.Glob(files, "sqlite/*_update_*.sql")
-	if err != nil || len(names) == 0 {
-		return "", errors.Join(err, errors.New("deployments: there are no scripts"))
-	}
-	return path.Base(slices.Max(names)), nil
+// The pattern is a good one and the build refuses a tree with no scripts, so
+// there is always one.
+func Newest() string {
+	names, _ := fs.Glob(files, "sqlite/*_update_*.sql")
+	return path.Base(slices.Max(names))
 }

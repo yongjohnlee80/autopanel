@@ -125,8 +125,8 @@ func setBackups(file string) error {
 	if err != nil {
 		return err
 	}
-	if newest, err := deployments.Newest(); err != nil || head != newest {
-		return errors.Join(err, errors.New("the store is another version's: restart AutoPanel first"))
+	if head != deployments.Newest() {
+		return errors.New("the store is another version's: restart AutoPanel first")
 	}
 	st, err := store.Open(ctx, storeConfig(cfg))
 	if err != nil {
