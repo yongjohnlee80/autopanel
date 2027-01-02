@@ -34,7 +34,9 @@ read the files that changed.
 - **When the first copy does not get through, the stack is not stopped for a second,** and when it is the place
   that does not answer, the run ends there.
 - **A named volume that was made and is not there fails the copy:** the disk it is on may be away. One that no
-  service has used yet is left out, and the sheet and the run say so.
+  service has used yet is left out, and the sheet and the run say so. After a restart of the host systemd has
+  nothing as made, and the two look the same: a host check says when a copy lacks a volume that an earlier
+  one had.
 - **After 30 minutes a stopped copy is given up** and the stack started. That night has no copy of it, and
   the run says so.
 - **An apply or a deploy that is running is waited for,** ten minutes; then the stack is skipped, and the run

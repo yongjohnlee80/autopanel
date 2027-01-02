@@ -4587,6 +4587,14 @@
         <source>They help when something was deleted or changed, and not when the server is lost. A bucket somewhere else does: sudo autopanel --backups set.</source>
         <translation>Eles ajudam quando algo foi apagado ou mudou, e não quando o servidor é perdido. Um bucket em outro lugar ajuda: sudo autopanel --backups set.</translation>
     </message>
+    <message id="autopanel.value.check.backupLacks">
+        <source>The last backup lacks a volume that an earlier one had: %1</source>
+        <translation>Falta ao último backup um volume que um anterior tinha: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupLacks">
+        <source>It was not where it should be when the copy was made. Is the disk it is on there? Each night without it takes the place of an older copy that has it: until this is clear, have more days kept with backup.set.</source>
+        <translation>Ele não estava no lugar quando a cópia foi feita. O disco em que ele está está lá? Cada noite sem ele toma o lugar de uma cópia mais antiga que o tem: até esclarecer, guarde mais dias com backup.set.</translation>
+    </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
         <translation>Encaminhar (&amp;W)…</translation>

@@ -124,10 +124,9 @@ func TestTheRepositoryIsLookedAfter(t *testing.T) {
 		t.Errorf("a week later: %q", got)
 	}
 	w.fail["LetGo"] = errors.New("no")
-	before := s.care
 	w.now = w.now.Add(8 * 24 * time.Hour)
-	if got := care(); len(got) != 1 || s.care != before {
-		t.Errorf("a repository that is away: %q, %+v", got, s.care)
+	if got := care(); !strings.HasPrefix(got[len(got)-1], "Check") || s.care.Checked != w.now.Unix() {
+		t.Errorf("old copies that cannot be let go keep the look from being made: %q, %+v", got, s.care)
 	}
 }
 
@@ -162,6 +161,12 @@ func TestWhatTheChecksSay(t *testing.T) {
 		"the vault locked":          {func(_ *world, s *settled, _ *Module) { s.able = ErrLocked }, nil},
 		"unreadable":                {func(_ *world, s *settled, _ *Module) { s.care.Why = "secret words" }, []Finding{{"backup-unread", true, "2027-01-12 08:00 UTC"}}},
 		"not read for long":         {func(_ *world, s *settled, _ *Module) { s.care.Well = t0 - 16*day }, []Finding{{"backup-unread", true, "2026-12-30 08:00 UTC"}}},
+		"a volume is gone": {func(w *world, _ *settled, _ *Module) {
+			night := func(ended int64, without string) Told {
+				return Told{Run: Run{Ended: ended, Outcome: Whole}, Parts: []Part{{Stack: "shop", Outcome: Whole, Copy: Copy{Without: without}}}}
+			}
+			w.told = []Told{night(t0-60, "shop-db shop-new"), night(t0-day, "shop-db shop-new"), night(t0-2*day, "shop-new")}
+		}, []Finding{{"backup-lacks", true, "shop-db"}}},
 		"a service is down": {func(w *world, _ *settled, _ *Module) {
 			w.parts["r9 blog"] = Part{Run: "r9", Stack: "blog", Ran: []string{"web", "db"}, Was: []string{"web", "db"}, Outcome: Whole}
 			w.up["blog/web"] = false

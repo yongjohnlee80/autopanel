@@ -4587,6 +4587,14 @@
         <source>They help when something was deleted or changed, and not when the server is lost. A bucket somewhere else does: sudo autopanel --backups set.</source>
         <translation>当内容被删除或更改时它们有用，但服务器丢失时则没有用。位于别处的存储桶可以：sudo autopanel --backups set。</translation>
     </message>
+    <message id="autopanel.value.check.backupLacks">
+        <source>The last backup lacks a volume that an earlier one had: %1</source>
+        <translation>上次备份缺少以前备份中有的卷：%1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupLacks">
+        <source>It was not where it should be when the copy was made. Is the disk it is on there? Each night without it takes the place of an older copy that has it: until this is clear, have more days kept with backup.set.</source>
+        <translation>制作副本时它不在应有的位置。它所在的磁盘还在吗？每过一晚，没有它的副本就会取代含有它的旧副本：在弄清之前，请用 backup.set 保留更多天数。</translation>
+    </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
         <translation>转发(&amp;W)…</translation>

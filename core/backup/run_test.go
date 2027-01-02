@@ -516,9 +516,11 @@ func TestAServiceThatIsNotUpIsNoFailedCopy(t *testing.T) {
 		if got, err := w.runner().Run(ctx, ""); err != nil || got.Outcome != Whole {
 			t.Fatalf("%+v, %v", got, err)
 		}
-		w.up["blog/web"] = true // and somebody had it up by day
+		// Nobody had it up by day, and every night's row tells of it.
+		if p := w.rowOf("blog"); p.Started || !slices.Contains(p.Was, "web") {
+			t.Fatalf("%+v", p)
+		}
 	}
-	w.up["blog/web"] = false
 	if p := w.rowOf("blog"); p.Started || p.Outcome != Whole || !strings.Contains(p.Left, "web") {
 		t.Errorf("%+v", p)
 	}

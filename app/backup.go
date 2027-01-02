@@ -277,10 +277,6 @@ func copiedStack(cfg Config, st *store.Store, below string) func(context.Context
 		if err := errors.Join(os.RemoveAll(dir), os.MkdirAll(dir, 0o700)); err != nil {
 			return hostbackup.Stack{}, err
 		}
-		without := ""
-		if len(left) > 0 {
-			without = "not made yet: " + strings.Join(left, ", ")
-		}
-		return hostbackup.Stack{Home: home, Folders: folders, Sheet: dir, Without: without}, os.WriteFile(filepath.Join(dir, backup.StackSheetFile), b, 0o600)
+		return hostbackup.Stack{Home: home, Folders: folders, Sheet: dir, Without: strings.Join(left, " ")}, os.WriteFile(filepath.Join(dir, backup.StackSheetFile), b, 0o600)
 	}
 }

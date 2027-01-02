@@ -209,9 +209,8 @@ func (r *Runner) stack(ctx context.Context, run Run, name string) (p Part, took 
 func (r *Runner) stopped(ctx context.Context, in Part, run Run, ran []string) (p Part, took bool, err error) {
 	p = in // the one that is answered: what is noted at the end is noted on it
 	if p.Ran = ran; len(ran) > 0 {
-		seen, err := r.Stacks.Seen(ctx, p.Stack, ran)
+		p.Was, err = r.was(ctx, p.Stack, ran)
 		if err == nil {
-			p.Was = slices.DeleteFunc(slices.Clone(ran), func(s string) bool { return seen[s] != "active" })
 			err = r.Store.PutPart(ctx, p)
 		}
 		if err != nil {
@@ -247,6 +246,28 @@ func (r *Runner) stopped(ctx context.Context, in Part, run Run, ran []string) (p
 		err = fmt.Errorf("its copy was given up after %s, so that it is not down any longer: %w", limit, err)
 	}
 	return p, took, err
+}
+
+// was are the services of ran that are up now, and those that an earlier backup
+// stopped and that have not come up since: the row that says so is this one's
+// from now on.
+func (r *Runner) was(ctx context.Context, stack string, ran []string) ([]string, error) {
+	seen, err := r.Stacks.Seen(ctx, stack, ran)
+	if err != nil {
+		return nil, err
+	}
+	_, open, err := r.Store.Open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range open {
+		if p.Stack == stack && len(p.Ran) > 0 && !p.Started {
+			for _, s := range p.Was {
+				seen[s] = "active"
+			}
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(ran), func(s string) bool { return seen[s] != "active" }), nil
 }
 
 // up starts ran, and notes on p whether was is up again.

@@ -111,14 +111,17 @@ func (m *Module) nights(ctx context.Context) {
 // care lets old copies go after a run, and once a week gives their room back
 // and looks whether what is there can be read.
 func (m *Module) care(ctx context.Context, r *Runner) {
+	c, err := m.set.Care(ctx)
+	if err != nil {
+		m.log.Error("backup: when the repository was looked after was not read", "err", err)
+		return
+	}
 	p, err := m.set.Plan(ctx)
 	if err == nil {
 		err = r.Repository.LetGo(ctx, p.Rule)
 	}
-	c, cerr := m.set.Care(ctx)
-	if err = errors.Join(err, cerr); err != nil {
+	if err != nil { // and the week's look is made all the same
 		m.log.Error("backup: old copies were not let go", "err", err)
-		return
 	}
 	now := r.Now().Unix()
 	if c.Since == 0 {
@@ -240,6 +243,9 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 			break
 		}
 	}
+	if l := lacks(runs); len(l) > 0 {
+		add("backup-lacks", true, names(l))
+	}
 	if last != nil && last.Outcome != Whole {
 		var which []string
 		for _, p := range last.Parts {
@@ -284,4 +290,29 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 		add("backup-here", false, names([]string{here}))
 	}
 	return out, nil
+}
+
+// lacks are the volumes that the last copy of a stack is without, and that an
+// earlier one had: the disk they are on may be away, and night after night a
+// copy without them takes the place of one that has them.
+func lacks(runs []Told) (out []string) {
+	last, had := map[string][]string{}, map[string]bool{}
+	for _, r := range runs { // the newest first
+		for _, p := range r.Parts {
+			if p.Outcome != Whole {
+				continue
+			}
+			without, seen := last[p.Stack]
+			if !seen {
+				last[p.Stack] = strings.Fields(p.Without)
+				continue
+			}
+			for _, v := range without {
+				if !had[v] && !slices.Contains(strings.Fields(p.Without), v) {
+					had[v], out = true, append(out, v)
+				}
+			}
+		}
+	}
+	return out
 }

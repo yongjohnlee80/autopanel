@@ -61,8 +61,8 @@ type Copy struct {
 	At       int64  `json:"at"`
 	Bytes    int64  `json:"bytes"`
 	Files    int64  `json:"files"`
-	// Without is what of the stack was not there to be copied: a volume that no
-	// service has used yet.
+	// Without are the named volumes that were not there to be copied, with a
+	// space between: no service has used them yet, or their disk is away.
 	Without string `json:"without,omitempty"`
 }
 

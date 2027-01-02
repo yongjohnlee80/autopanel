@@ -43,7 +43,7 @@ type Stack struct {
 	Folders []string
 	// Sheet is a folder of root's with what a restore needs to know, "" for none.
 	Sheet string
-	// Without is what of the stack is not there to be copied, for people.
+	// Without are the named volumes that are not there, with a space between.
 	Without string
 }
 

@@ -4587,6 +4587,14 @@
         <source>They help when something was deleted or changed, and not when the server is lost. A bucket somewhere else does: sudo autopanel --backups set.</source>
         <translation>무언가 지워지거나 바뀌었을 때는 도움이 되지만, 서버를 잃었을 때는 아닙니다. 다른 곳의 버킷은 도움이 됩니다: sudo autopanel --backups set.</translation>
     </message>
+    <message id="autopanel.value.check.backupLacks">
+        <source>The last backup lacks a volume that an earlier one had: %1</source>
+        <translation>마지막 백업에 이전에는 있던 볼륨이 없습니다: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupLacks">
+        <source>It was not where it should be when the copy was made. Is the disk it is on there? Each night without it takes the place of an older copy that has it: until this is clear, have more days kept with backup.set.</source>
+        <translation>사본을 만들 때 있어야 할 곳에 없었습니다. 그 디스크가 연결되어 있습니까? 그것 없이 지나는 밤마다 그것이 있는 예전 사본이 밀려납니다. 분명해질 때까지 backup.set으로 더 많은 날을 보관하세요.</translation>
+    </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
         <translation>전달(&amp;W)…</translation>
