@@ -201,7 +201,7 @@ export default {
   now_disabled: '{address} está desactivado.',
   now_enabled: '{address} está activado.',
   stop_sure: '¿Detener el reenvío de {address}?',
-  stop_why: 'El correo nuevo se queda entonces en el buzón. El reenvío continúa cuando se active el buzón.',
+  stop_why: 'El correo nuevo se queda entonces en el buzón. El reenvío vuelve a empezar cuando se active el buzón.',
   stop_why_other: 'Su propia regla en el servidor de correo se desactiva, sin cambiarla. El correo nuevo se queda entonces en el buzón. La regla vuelve a funcionar cuando se active el buzón.',
   stop_yes: 'Sí, detenerlo',
   now_stopped: '{address} ya no reenvía nada.',

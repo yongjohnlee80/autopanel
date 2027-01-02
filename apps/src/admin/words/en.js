@@ -201,7 +201,7 @@ export default {
   now_disabled: '{address} is disabled.',
   now_enabled: '{address} is enabled.',
   stop_sure: 'Stop forwarding from {address}?',
-  stop_why: 'New mail then stays in the mailbox. The forwarding goes on when the mailbox is enabled.',
+  stop_why: 'New mail then stays in the mailbox. The forwarding starts again when the mailbox is enabled.',
   stop_why_other: 'Its own rule in the mail server is switched off, and not changed. New mail then stays in the mailbox. The rule runs again when the mailbox is enabled.',
   stop_yes: 'Yes, stop it',
   now_stopped: '{address} sends nothing on any more.',

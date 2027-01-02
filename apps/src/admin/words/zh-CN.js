@@ -201,7 +201,7 @@ export default {
   now_disabled: '{address} 已停用。',
   now_enabled: '{address} 已启用。',
   stop_sure: '停止从 {address} 转发？',
-  stop_why: '此后新邮件会留在邮箱中。启用邮箱后，转发会继续。',
+  stop_why: '此后新邮件会留在邮箱中。启用邮箱后，转发会重新开始。',
   stop_why_other: '它在邮件服务器中自己的规则会被关闭，但不作更改。此后新邮件会留在邮箱中。启用邮箱后，该规则会重新生效。',
   stop_yes: '是，停止',
   now_stopped: '{address} 不再转发邮件。',

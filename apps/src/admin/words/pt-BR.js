@@ -201,7 +201,7 @@ export default {
   now_disabled: '{address} foi desativada.',
   now_enabled: '{address} foi ativada.',
   stop_sure: 'Parar o encaminhamento de {address}?',
-  stop_why: 'Os e-mails novos ficam então na caixa. O encaminhamento continua quando ela for ativada.',
+  stop_why: 'Os e-mails novos ficam então na caixa. O encaminhamento recomeça quando ela for ativada.',
   stop_why_other: 'A regra própria dela no servidor de e-mail é desligada, sem ser alterada. Os e-mails novos ficam então na caixa. A regra volta a funcionar quando ela for ativada.',
   stop_yes: 'Sim, parar',
   now_stopped: '{address} não encaminha mais nada.',

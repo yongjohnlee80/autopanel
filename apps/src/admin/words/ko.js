@@ -201,7 +201,7 @@ export default {
   now_disabled: '{address} 메일함을 사용 중지했습니다.',
   now_enabled: '{address} 메일함을 다시 사용합니다.',
   stop_sure: '{address} 메일함의 전달을 멈출까요?',
-  stop_why: '이제 새 메일은 메일함에 남습니다. 메일함을 다시 사용하면 전달이 이어집니다.',
+  stop_why: '이제 새 메일은 메일함에 남습니다. 메일함을 다시 사용하면 전달이 다시 시작됩니다.',
   stop_why_other: '메일 서버에 있는 자체 규칙을 바꾸지 않고 끕니다. 이제 새 메일은 메일함에 남습니다. 메일함을 다시 사용하면 규칙이 다시 작동합니다.',
   stop_yes: '예, 멈춥니다',
   now_stopped: '{address} 메일함은 더 이상 메일을 전달하지 않습니다.',
