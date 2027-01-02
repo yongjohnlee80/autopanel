@@ -100,6 +100,7 @@ func (w *world) Open(ctx context.Context) (runs []Run, parts []Part, err error) 
 		return nil
 	})
 }
+func (w *world) Last(context.Context, int) ([]Told, error) { return nil, nil }
 func (w *world) Names(ctx context.Context) (out []string, err error) {
 	return slices.Sorted(maps.Keys(w.applied)), w.do(ctx, "Names", nil)
 }
@@ -351,7 +352,7 @@ func TestWhatFailsIsToldAndNothingStaysDown(t *testing.T) {
 	}
 	w := newWorld(t)
 	w.fail["AddRun"] = no
-	if _, err := w.runner().Run(context.Background()); err == nil || len(w.calls) != 1 {
+	if _, err := w.runner().Run(context.Background()); err == nil || !slices.Equal(w.calls, []string{"Open", "AddRun"}) {
 		t.Errorf("a run that cannot be written down goes on: %v, %q", err, w.calls)
 	}
 }

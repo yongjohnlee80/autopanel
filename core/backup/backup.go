@@ -59,6 +59,15 @@ type Store interface {
 	// Open are the runs without an end, and every part whose services were
 	// stopped and not seen up again, of whatever run.
 	Open(ctx context.Context) ([]Run, []Part, error)
+	// Last are the newest runs, the newest first, each with its parts by stack;
+	// at most n of them.
+	Last(ctx context.Context, n int) ([]Told, error)
+}
+
+// Told is a run with its parts.
+type Told struct {
+	Run
+	Parts []Part `json:"parts"`
 }
 
 // Stacks is what a run asks of the stacks. Each call but Names is under the

@@ -30,6 +30,11 @@ type Runner struct {
 // Run copies every stack, and AutoPanel itself. It answers how the run ended;
 // an error is one that kept it from beginning or from being recorded.
 func (r *Runner) Run(ctx context.Context) (Run, error) {
+	// What an earlier one left is put right first. What stays down stays told of
+	// by its row, and keeps no stack from its copy.
+	if err := r.Settle(ctx); err != nil {
+		r.Log.Error("backup: an earlier run is not settled", "err", err)
+	}
 	run := Run{ID: r.NewID(), Began: r.Now().Unix()}
 	if err := r.Store.AddRun(ctx, run); err != nil {
 		return run, err

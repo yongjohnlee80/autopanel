@@ -1,0 +1,70 @@
+package store
+
+import (
+	"context"
+	"reflect"
+	"testing"
+
+	"github.com/yongjohnlee80/autopanel/core/backup"
+)
+
+// TestRunsAreKept, on both engines: what is open is told until it is not, and
+// an old run goes, but for one that tells of a service that is down.
+func TestRunsAreKept(t *testing.T) {
+	for engine, s := range engines(t) {
+		t.Run(engine, func(t *testing.T) {
+			ctx, b := context.Background(), s.Backups()
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			open := func(runs []backup.Run, parts []backup.Part) {
+				t.Helper()
+				r, p, err := b.Open(ctx)
+				if err != nil || !reflect.DeepEqual(r, runs) || !reflect.DeepEqual(p, parts) {
+					t.Fatalf("open: %+v, %+v, %v\nwant %+v, %+v", r, p, err, runs, parts)
+				}
+			}
+			open(nil, nil)
+			one := backup.Run{ID: "r1", Began: 100}
+			must(b.AddRun(ctx, one))
+			if b.AddRun(ctx, one) == nil {
+				t.Error("a run is added twice")
+			}
+			web := backup.Part{Run: "r1", Stack: "shop"}
+			must(b.PutPart(ctx, web))
+			open([]backup.Run{one}, []backup.Part{web})
+			web.Ran = []string{"db", "web"}
+			must(b.PutPart(ctx, web))
+			web.Outcome, web.Why, web.Down, web.Copy = backup.Failed, "no", 9, backup.Copy{Snapshot: "abc", At: 5, Bytes: 1 << 40, Files: 7}
+			must(b.PutPart(ctx, web))
+			host := backup.Part{Run: "r1", Stack: backup.Host, Outcome: backup.Whole}
+			must(b.PutPart(ctx, host))
+			one.Ended, one.Outcome, one.Why = 200, backup.Partial, "shop: no"
+			must(b.EndRun(ctx, one))
+			open(nil, []backup.Part{web}) // its services are down
+
+			// A later one: the old one stays while it tells of them, and then goes.
+			two := backup.Run{ID: "r2", Began: keptRuns + 1000}
+			must(b.AddRun(ctx, two))
+			two.Ended, two.Outcome = two.Began+1, backup.Whole
+			must(b.EndRun(ctx, two))
+			want := []backup.Told{{Run: two}, {Run: one, Parts: []backup.Part{host, web}}}
+			if got, err := b.Last(ctx, 5); err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("the last runs: %+v, %v\nwant %+v", got, err, want)
+			}
+			if got, err := b.Last(ctx, 1); err != nil || len(got) != 1 || got[0].ID != "r2" {
+				t.Errorf("the last one: %+v, %v", got, err)
+			}
+			web.Started = true
+			must(b.PutPart(ctx, web))
+			open(nil, nil)
+			must(b.EndRun(ctx, two))
+			if got, err := b.Last(ctx, 5); err != nil || len(got) != 1 {
+				t.Errorf("after %d seconds: %+v, %v", keptRuns, got, err)
+			}
+		})
+	}
+}

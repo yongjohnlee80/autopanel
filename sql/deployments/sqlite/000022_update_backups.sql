@@ -1,0 +1,34 @@
+-- 000022: the backups' runs, and each stack's part in them.
+--
+-- backup_run: one night's, or one that somebody asked for. ended 0 and outcome
+--   '' while it goes on, or when the core stopped in it.
+--
+-- backup_part: one stack's in a run; '.host' is AutoPanel itself.
+--   ran       the services that were stopped for the copy, with a space between,
+--             written before they are; '' for none
+--   started   1: they are up again
+--   snapshot  the copy in the repository, '' for none; at, bytes and files are its
+--   down      for how many seconds the stack was stopped
+CREATE TABLE backup_run (
+  id      TEXT PRIMARY KEY,
+  began   INTEGER NOT NULL,
+  ended   INTEGER NOT NULL,
+  outcome TEXT NOT NULL,
+  why     TEXT NOT NULL
+);
+CREATE INDEX backup_run_began ON backup_run(began);
+
+CREATE TABLE backup_part (
+  run      TEXT NOT NULL REFERENCES backup_run(id) ON DELETE CASCADE,
+  stack    TEXT NOT NULL,
+  ran      TEXT NOT NULL,
+  started  INTEGER NOT NULL,
+  outcome  TEXT NOT NULL,
+  why      TEXT NOT NULL,
+  snapshot TEXT NOT NULL,
+  at       INTEGER NOT NULL,
+  bytes    INTEGER NOT NULL,
+  files    INTEGER NOT NULL,
+  down     INTEGER NOT NULL,
+  PRIMARY KEY (run, stack)
+);

@@ -477,6 +477,7 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	checkDrive(t, ctx, db)
 	checkMailBox(t, ctx, db)
 	checkDevices(t, ctx, db)
+	checkBackups(t, ctx, db)
 	checkFreshCodes(t, ctx, db)
 	checkFactors(t, ctx, db)
 	checkMemory(t, ctx, db)
@@ -639,6 +640,50 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	}
 }
 
+// undoBackups reverts 000022, which is on top.
+func undoBackups(t *testing.T, ctx context.Context, db dao.DataConn) {
+	t.Helper()
+	if name, err := deployments.Runner().Revert(ctx, db, 22); err != nil {
+		t.Fatalf("reverting 000022 = %q, %v", name, err)
+	}
+}
+
+// checkBackups checks 000022, there and back: a part is there once in a run,
+// belongs to one, and goes with it.
+func checkBackups(t *testing.T, ctx context.Context, db dao.DataConn) {
+	t.Helper()
+	exec := func(q string) error { _, err := db.ExecContext(ctx, q); return err }
+	must := func(q string) {
+		t.Helper()
+		if err := exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	part := func(run string) string {
+		return "INSERT INTO backup_part(run, stack, ran, started, outcome, why, snapshot, at, bytes, files, down) VALUES ('" + run + "', 'shop', 'db web', 0, '', '', '', 0, 0, 0, 0)"
+	}
+	must("INSERT INTO backup_run(id, began, ended, outcome, why) VALUES ('r1', 1, 0, '', '')")
+	must(part("r1"))
+	for what, q := range map[string]string{"a stack twice in a run": part("r1"), "a part of no run": part("r2")} {
+		if exec(q) == nil {
+			t.Errorf("the store takes %s", what)
+		}
+	}
+	must("DELETE FROM backup_run WHERE id = 'r1'")
+	if n, err := countRows(ctx, db, "backup_part"); err != nil || n != 0 {
+		t.Errorf("%d parts outlived their run, %v", n, err)
+	}
+	undoBackups(t, ctx, db)
+	for _, table := range []string{"backup_run", "backup_part"} {
+		if exec("SELECT * FROM "+table) == nil {
+			t.Fatalf("%s outlived the revert", table)
+		}
+	}
+	if _, err := deployments.Runner().Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // checkFreshCodes checks 000021, there and back: a session older than it has
 // given no code, and the revert leaves the session.
 func checkFreshCodes(t *testing.T, ctx context.Context, db dao.DataConn) {
@@ -649,6 +694,7 @@ func checkFreshCodes(t *testing.T, ctx context.Context, db dao.DataConn) {
 			t.Fatalf("%s: %v", q, err)
 		}
 	}
+	undoBackups(t, ctx, db)
 	if name, err := deployments.Runner().Revert(ctx, db, 21); err != nil {
 		t.Fatalf("reverting 000021 = %q, %v", name, err)
 	}
@@ -688,6 +734,7 @@ func checkFactors(t *testing.T, ctx context.Context, db dao.DataConn) {
 	}
 	revert := func() {
 		t.Helper()
+		undoBackups(t, ctx, db)
 		if name, err := deployments.Runner().Revert(ctx, db, 21); err != nil { // on top of it
 			t.Fatalf("reverting 000021 = %q, %v", name, err)
 		}
@@ -934,6 +981,7 @@ func checkStackIDs(t *testing.T, ctx context.Context, db dao.DataConn) {
 		t.Fatalf("%d rows that refer to a stack outlived it: %v", n, err)
 	}
 	must("DROP TABLE refers")
+	undoBackups(t, ctx, db)
 	if name, err := deployments.Runner().Revert(ctx, db, 21); err != nil { // applied again above
 		t.Fatalf("reverting 000021 = %q, %v", name, err)
 	}

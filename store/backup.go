@@ -1,0 +1,89 @@
+package store
+
+import (
+	"context"
+	"strings"
+
+	"github.com/yongjohnlee80/golib/dao"
+
+	"github.com/yongjohnlee80/autopanel/core/backup"
+)
+
+// Backups is the backups' Store on the store.
+func (s *Store) Backups() backup.Store { return backups{s} }
+
+type backups struct{ s *Store }
+
+// keptRuns is how long a run's rows are kept, in seconds: longer than any copy
+// by the rule there is for copies.
+const keptRuns = 400 * 24 * 3600
+
+func (b backups) AddRun(ctx context.Context, r backup.Run) error {
+	_, err := b.s.conn.ExecContext(ctx, b.s.q("INSERT INTO backup_run(id, began, ended, outcome, why) VALUES (?, ?, ?, ?, ?)"), r.ID, r.Began, r.Ended, r.Outcome, r.Why)
+	return err
+}
+
+func (b backups) EndRun(ctx context.Context, r backup.Run) error {
+	s := b.s
+	return s.tx(ctx, func(tx dao.TxConn) error {
+		if _, err := tx.ExecContext(ctx, s.q("UPDATE backup_run SET ended = ?, outcome = ?, why = ? WHERE id = ?"), r.Ended, r.Outcome, r.Why, r.ID); err != nil {
+			return err
+		}
+		// One that still tells of a service that is down is kept until it is up.
+		_, err := tx.ExecContext(ctx, s.q(`DELETE FROM backup_run WHERE began < ? AND ended > 0
+AND NOT EXISTS (SELECT 1 FROM backup_part p WHERE p.run = backup_run.id AND p.ran <> '' AND p.started = 0)`), r.Ended-keptRuns)
+		return err
+	})
+}
+
+func (b backups) PutPart(ctx context.Context, p backup.Part) error {
+	_, err := b.s.conn.ExecContext(ctx, b.s.q(`INSERT INTO backup_part(run, stack, ran, started, outcome, why, snapshot, at, bytes, files, down) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (run, stack) DO UPDATE SET ran = excluded.ran, started = excluded.started, outcome = excluded.outcome, why = excluded.why,
+	snapshot = excluded.snapshot, at = excluded.at, bytes = excluded.bytes, files = excluded.files, down = excluded.down`),
+		p.Run, p.Stack, strings.Join(p.Ran, " "), flag(p.Started), p.Outcome, p.Why, p.Snapshot, p.At, p.Bytes, p.Files, p.Down)
+	return err
+}
+
+func (b backups) Open(ctx context.Context) (runs []backup.Run, parts []backup.Part, err error) {
+	if runs, err = queryAll(ctx, b.s, scanRun, runColumns+" WHERE ended = 0 ORDER BY began, id"); err != nil {
+		return nil, nil, err
+	}
+	parts, err = queryAll(ctx, b.s, scanPart, partColumns+" WHERE outcome = '' OR ran <> '' AND started = 0 ORDER BY run, stack")
+	return runs, parts, err
+}
+
+func (b backups) Last(ctx context.Context, n int) ([]backup.Told, error) {
+	runs, err := queryAll(ctx, b.s, scanRun, runColumns+" ORDER BY began DESC, id DESC LIMIT ?", n)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]backup.Told, len(runs))
+	for i, r := range runs {
+		out[i].Run = r
+		if out[i].Parts, err = queryAll(ctx, b.s, scanPart, partColumns+" WHERE run = ? ORDER BY stack", r.ID); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+const (
+	runColumns  = "SELECT id, began, ended, outcome, why FROM backup_run"
+	partColumns = "SELECT run, stack, ran, started, outcome, why, snapshot, at, bytes, files, down FROM backup_part"
+)
+
+func scanRun(rows dao.Rows) (r backup.Run, err error) {
+	err = rows.Scan(&r.ID, &r.Began, &r.Ended, &r.Outcome, &r.Why)
+	return r, err
+}
+
+func scanPart(rows dao.Rows) (p backup.Part, err error) {
+	var ran string
+	var started int64
+	err = rows.Scan(&p.Run, &p.Stack, &ran, &started, &p.Outcome, &p.Why, &p.Snapshot, &p.At, &p.Bytes, &p.Files, &p.Down)
+	if ran != "" {
+		p.Ran = strings.Split(ran, " ")
+	}
+	p.Started = started != 0
+	return p, err
+}
