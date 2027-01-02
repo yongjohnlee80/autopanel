@@ -10,6 +10,7 @@
 --   started   1: ran was started, and was is up again; left_why, why it is not
 --   snapshot  the copy in the repository, '' for none; at, bytes and files are its
 --   down      for how many seconds the stack was stopped
+--   without   what of the stack was not there to be copied, for people
 CREATE TABLE backup_run (
   id      text COLLATE "C" PRIMARY KEY,
   stack   text COLLATE "C" NOT NULL,
@@ -34,5 +35,6 @@ CREATE TABLE backup_part (
   bytes    bigint NOT NULL,
   files    bigint NOT NULL,
   down     bigint NOT NULL,
+  without  text NOT NULL,
   PRIMARY KEY (run, stack)
 );

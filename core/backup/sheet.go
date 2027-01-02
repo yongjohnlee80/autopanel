@@ -24,6 +24,8 @@ type StackSheet struct {
 	Home    string          `json:"home"` // its user's, on the host it was copied on
 	// Folders are what was copied, by their paths from its user's home.
 	Folders []string `json:"folders"`
+	// LeftOut are the named volumes that were not there.
+	LeftOut []string `json:"left_out,omitempty"`
 	Owner   Owner    `json:"owner"`
 }
 

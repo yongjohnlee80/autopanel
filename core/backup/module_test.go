@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,8 @@ type settled struct {
 	place string
 	able  error
 	key   Recovery
-	opens []string // the recovery keys
+	opens []string // the recovery keys, each its own id
+	since int64
 	fail  error
 	plan  Plan
 	care  Care
@@ -33,17 +35,26 @@ func (s *settled) SetPlan(_ context.Context, p Plan) error         { s.plan = p;
 func (s *settled) Care(context.Context) (Care, error)              { return s.care, nil }
 func (s *settled) SetCare(_ context.Context, c Care) error         { s.care = c; return nil }
 func (s *settled) Here(context.Context) (string, error)            { return s.here, nil }
-func (s *settled) NewRecovery(_ context.Context, secret []byte) error {
+func (s *settled) Since(context.Context) (int64, error)            { return s.since, nil }
+func (s *settled) AddRecovery(_ context.Context, secret []byte) (string, error) {
 	if s.fail == nil {
-		s.opens = []string{string(secret)}
+		s.opens = append(s.opens, string(secret))
+	}
+	return string(secret), s.fail
+}
+func (s *settled) OnlyRecovery(_ context.Context, id string) error {
+	if s.fail == nil {
+		s.opens = []string{id}
 	}
 	return s.fail
 }
 
+func unlocked() (func(), error) { return func() {}, nil }
+
 func served(t *testing.T) (*Module, *world, *settled, func()) {
 	t.Helper()
 	w, s := newWorld(t), &settled{place: "/mnt/b", plan: DefaultPlan()}
-	m := NewModule(s, func(context.Context) (*Runner, Keys, error) { return w.runner(), s, nil }, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	m := NewModule(s, func(context.Context) (*Runner, Keys, error) { return w.runner(), s, nil }, unlocked, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); _ = m.Serve(ctx) }()
@@ -138,20 +149,45 @@ func TestTheRecoveryKeyIsToldOnceAndConfirmed(t *testing.T) {
 	if _, err := call[struct{}](t, m, "backup.recovery.confirm", map[string]any{"last": "abcd"}); !errors.Is(err, ErrNotTheKey) {
 		t.Errorf("before there is one: %v", err)
 	}
-	got, err := call[Made](t, m, "backup.recovery.new", nil)
-	if err != nil || len(s.opens) != 1 || s.opens[0] != got.Key || s.key.Confirmed != 0 || s.key.Made == 0 || strings.Contains(s.key.Last, got.Key[len(got.Key)-4:]+"-") {
+	first, err := call[Made](t, m, "backup.recovery.new", nil)
+	if err != nil || !slices.Equal(s.opens, []string{first.Key}) || s.key.Confirmed != 0 || s.key.Made == 0 || strings.Contains(s.key.Last, first.Key[len(first.Key)-4:]+"-") {
 		t.Fatalf("%v, %+v", err, s.key)
 	}
-	for _, last := range []string{"", " ", got.Key[:4] + "x"} {
+	for _, last := range []string{"", " ", first.Key[:4] + "x"} {
 		if _, err := call[struct{}](t, m, "backup.recovery.confirm", map[string]any{"last": last}); !errors.Is(err, ErrNotTheKey) {
 			t.Errorf("%q: %v", last, err)
 		}
 	}
-	if _, err := call[struct{}](t, m, "backup.recovery.confirm", map[string]any{"last": strings.ToUpper(got.Key[len(got.Key)-4:])}); err != nil || s.key.Confirmed == 0 {
+	if _, err := call[struct{}](t, m, "backup.recovery.confirm", map[string]any{"last": strings.ToUpper(first.Key[len(first.Key)-4:])}); err != nil || s.key.Confirmed == 0 {
 		t.Errorf("%v, %+v", err, s.key)
 	}
+	// Another: the first opens the copies until somebody has shown the second.
+	second, err := call[Made](t, m, "backup.recovery.new", nil)
+	if err != nil || !slices.Equal(s.opens, []string{first.Key, second.Key}) || s.key.Confirmed != 0 {
+		t.Fatalf("%v, %q, %+v", err, s.opens, s.key)
+	}
 	s.fail = errors.New("no")
-	if got, err := call[Made](t, m, "backup.recovery.new", nil); err == nil || got.Key != "" || s.key.Confirmed != 0 {
+	if _, err := call[struct{}](t, m, "backup.recovery.confirm", map[string]any{"last": second.Key[len(second.Key)-4:]}); err == nil || s.key.Confirmed != 0 {
+		t.Errorf("confirmed while the first still opens them: %v, %+v", err, s.key)
+	}
+	kept := s.key
+	if got, err := call[Made](t, m, "backup.recovery.new", nil); err == nil || got.Key != "" || s.key != kept {
 		t.Errorf("one that does not open it is told: %v, %+v", err, s.key)
+	}
+	s.fail = nil
+	if _, err := call[struct{}](t, m, "backup.recovery.confirm", map[string]any{"last": second.Key[len(second.Key)-4:]}); err != nil || !slices.Equal(s.opens, []string{second.Key}) || s.key.Confirmed == 0 {
+		t.Errorf("%v, %q", err, s.opens)
+	}
+	// While backups are set up at a terminal, nothing of it is done here.
+	m.lock = func() (func(), error) { return nil, ErrBusy }
+	if _, err := call[Made](t, m, "backup.recovery.new", nil); !errors.Is(err, ErrBusy) {
+		t.Errorf("a new key meanwhile: %v", err)
+	}
+	if _, err := call[Begun](t, m, "backup.run", nil); !errors.Is(err, ErrBusy) {
+		t.Errorf("a run meanwhile: %v", err)
+	}
+	m.lock = unlocked
+	if _, err := call[Begun](t, m, "backup.run", nil); err != nil {
+		t.Errorf("a run after it: %v", err)
 	}
 }

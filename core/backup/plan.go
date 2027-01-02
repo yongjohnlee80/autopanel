@@ -69,8 +69,8 @@ type Care struct {
 }
 
 const (
-	week  = 7 * 24 * 3600
-	parts = 12 // a part of the data is read back each week: all of it in a quarter
+	week  = 7*24*3600 - 6*3600 // with some hours less, or each would slip to the eighth night
+	parts = 12                 // a part of the data is read back each week: all of it in a quarter
 )
 
 // late is how long after its time a night still begins: a host that slept
@@ -79,7 +79,7 @@ const late = 30 * time.Minute
 
 // nights makes the runs of the plan until ctx ends.
 func (m *Module) nights(ctx context.Context) {
-	now := m.clock()
+	now, last := m.clock(), time.Time{}
 	for {
 		from := now
 		select {
@@ -94,9 +94,11 @@ func (m *Module) nights(ctx context.Context) {
 			continue
 		}
 		at, any := p.next(from)
-		if !any || at.After(now) || now.Sub(at) > late {
+		// A clock that was set back comes by the same night twice.
+		if !any || at.After(now) || now.Sub(at) > late || !at.After(last) {
 			continue
 		}
+		last = at
 		if err := m.set.Able(ctx); errors.Is(err, ErrNoPlace) {
 			continue
 		}
@@ -129,8 +131,10 @@ func (m *Module) care(ctx context.Context, r *Runner) {
 			c.Pruned = now
 		}
 	}
-	if now-c.Checked >= week && ctx.Err() == nil {
-		err := r.Repository.Check(ctx, int(now/week%parts)+1, parts)
+	// After a look that failed it looks again the next night: the place may have
+	// been away for a minute.
+	if (c.Why != "" || now-c.Checked >= week) && ctx.Err() == nil {
+		err := r.Repository.Check(ctx, int(now/(7*24*3600)%parts)+1, parts)
 		if ctx.Err() != nil {
 			return // it was ended, and found nothing
 		}
@@ -209,7 +213,7 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 	if able != nil && !errors.Is(able, ErrLocked) {
 		return nil, able
 	}
-	runs, err := r.Store.Last(ctx, 50)
+	runs, err := r.Store.Last(ctx, 50, true)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +229,7 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 	t := m.clock().Unix()
 	whole, last := int64(0), (*Told)(nil)
 	for i := range runs {
-		if runs[i].Ended == 0 || runs[i].Stack != "" {
+		if runs[i].Ended == 0 {
 			continue
 		}
 		if last == nil {
@@ -253,7 +257,11 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 		}
 		add("backup-failed", true, d)
 	}
-	if since := max(whole, key.Made); t-since > 48*3600 {
+	set, err := m.set.Since(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if since := max(whole, set); t-since > 48*3600 {
 		d := "–"
 		if whole > 0 {
 			d = when(whole)

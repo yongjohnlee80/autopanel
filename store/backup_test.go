@@ -40,7 +40,7 @@ func TestRunsAreKept(t *testing.T) {
 			open([]backup.Run{one}, []backup.Part{web})
 			web.Ran, web.Was, web.Left = []string{"db", "web"}, []string{"db"}, "not up again"
 			must(b.PutPart(ctx, web))
-			web.Outcome, web.Why, web.Down, web.Copy = backup.Failed, "no", 9, backup.Copy{Snapshot: "abc", At: 5, Bytes: 1 << 40, Files: 7}
+			web.Outcome, web.Why, web.Down, web.Copy = backup.Failed, "no", 9, backup.Copy{Snapshot: "abc", At: 5, Bytes: 1 << 40, Files: 7, Without: "volume x"}
 			must(b.PutPart(ctx, web))
 			host := backup.Part{Run: "r1", Stack: backup.Host, Outcome: backup.Whole}
 			must(b.PutPart(ctx, host))
@@ -54,10 +54,13 @@ func TestRunsAreKept(t *testing.T) {
 			two.Ended, two.Outcome = two.Began+1, backup.Whole
 			must(b.EndRun(ctx, two))
 			want := []backup.Told{{Run: two}, {Run: one, Parts: []backup.Part{host, web}}}
-			if got, err := b.Last(ctx, 5); err != nil || !reflect.DeepEqual(got, want) {
+			if got, err := b.Last(ctx, 5, false); err != nil || !reflect.DeepEqual(got, want) {
 				t.Errorf("the last runs: %+v, %v\nwant %+v", got, err, want)
 			}
-			if got, err := b.Last(ctx, 1); err != nil || len(got) != 1 || got[0].ID != "r2" {
+			if got, err := b.Last(ctx, 1, true); err != nil || len(got) != 1 || got[0].ID != "r1" {
+				t.Errorf("the last of everything: %+v, %v", got, err)
+			}
+			if got, err := b.Last(ctx, 1, false); err != nil || len(got) != 1 || got[0].ID != "r2" {
 				t.Errorf("the last one: %+v, %v", got, err)
 			}
 			// A later stop of the same stack says what is to be up, and the one
@@ -70,7 +73,7 @@ func TestRunsAreKept(t *testing.T) {
 			must(b.PutPart(ctx, later))
 			open(nil, nil)
 			must(b.EndRun(ctx, two))
-			if got, err := b.Last(ctx, 5); err != nil || len(got) != 1 || len(got[0].Parts) != 2 {
+			if got, err := b.Last(ctx, 5, false); err != nil || len(got) != 1 || len(got[0].Parts) != 2 {
 				t.Errorf("after %d seconds: %+v, %v", keptRuns, got, err)
 			}
 		})

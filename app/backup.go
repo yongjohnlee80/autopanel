@@ -7,8 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/backup"
@@ -23,17 +26,17 @@ import (
 
 // Where the backups' settings are, and what is noted beside them; two are sealed.
 const (
-	backupPlace    = "backup.place"
-	backupRecovery = "backup.recovery"
-	backupPlan     = "backup.plan"
-	backupCare     = "backup.care"
-	backupKey      = "backup/key"
-	backupRemote   = "backup/remote"
+	backupPlace  = "backup.place" // with its credential's name and its recovery key: one setting, set at once
+	backupPlan   = "backup.plan"
+	backupCare   = "backup.care"
+	backupKey    = "backup/key"
+	backupRemote = "backup/remote/" // and a number: each setting up keeps its own, and the last one's goes after
 )
 
 const (
 	backupCache   = "/var/cache/autopanel/restic"
 	backupRuntime = systemRuntime + "/backup"
+	backupLock    = "/run/autopanel-backup.lock"
 	coreEnvFile   = "/etc/autopanel/autopanel.env"
 )
 
@@ -43,16 +46,33 @@ type backupSettings struct {
 	vault *keyslot.Vault
 }
 
+// placed is the place with what belongs to it. It is one setting, so that a
+// place never has another's credential or recovery key.
+type placed struct {
+	hostbackup.Place
+	Remote   string          `json:"remote,omitempty"` // the sealed credential's name
+	Recovery backup.Recovery `json:"recovery"`
+	Since    int64           `json:"since"`
+}
+
 // place is where the repository is; false when none was named.
-func (b backupSettings) place(ctx context.Context) (p hostbackup.Place, set bool, err error) {
+func (b backupSettings) place(ctx context.Context) (p placed, set bool, err error) {
 	set, err = b.kept(ctx, backupPlace, &p)
 	return p, set, err
+}
+
+func (b backupSettings) setPlace(ctx context.Context, p placed) error {
+	v, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	return b.st.PutSetting(ctx, backupPlace, string(v))
 }
 
 // holds reports whether the copies go to that bucket.
 func (b backupSettings) holds(ctx context.Context, d coredrive.Bucket) (bool, error) {
 	p, set, err := b.place(ctx)
-	return set && sameBucket(p, d), err
+	return set && sameBucket(p.Place, d), err
 }
 
 func sameBucket(p hostbackup.Place, d coredrive.Bucket) bool {
@@ -67,6 +87,11 @@ func (b backupSettings) Place(ctx context.Context) (string, error) {
 	return p.String(), nil
 }
 
+func (b backupSettings) Since(ctx context.Context) (int64, error) {
+	p, _, err := b.place(ctx)
+	return p.Since, err
+}
+
 func (b backupSettings) Able(ctx context.Context) error {
 	if _, set, err := b.place(ctx); err != nil || !set {
 		return errors.Join(err, backup.ErrNoPlace)
@@ -77,17 +102,18 @@ func (b backupSettings) Able(ctx context.Context) error {
 	return nil
 }
 
-func (b backupSettings) Recovery(ctx context.Context) (r backup.Recovery, err error) {
-	_, err = b.kept(ctx, backupRecovery, &r)
-	return r, err
+func (b backupSettings) Recovery(ctx context.Context) (backup.Recovery, error) {
+	p, _, err := b.place(ctx)
+	return p.Recovery, err
 }
 
 func (b backupSettings) SetRecovery(ctx context.Context, r backup.Recovery) error {
-	v, err := json.Marshal(r)
-	if err != nil {
-		return err
+	p, set, err := b.place(ctx)
+	if err != nil || !set {
+		return errors.Join(err, backup.ErrNoPlace)
 	}
-	return b.st.Keep(ctx, [2]string{backupRecovery, string(v)})
+	p.Recovery = r
+	return b.setPlace(ctx, p)
 }
 
 // kept reads a note of AutoPanel's own, or a setting, into to; false for none.
@@ -134,26 +160,53 @@ func (b backupSettings) Here(ctx context.Context) (string, error) {
 	return p.Folder, err
 }
 
-// secrets are the repository's key, and a bucket's credential where there is one.
-func (b backupSettings) secrets(ctx context.Context) (key []byte, remote hostbackup.Remote, err error) {
+// key is this host's own key to the repository.
+func (b backupSettings) key(ctx context.Context) ([]byte, error) {
 	if !b.vault.Unlocked() {
-		return nil, remote, backup.ErrLocked
+		return nil, backup.ErrLocked
 	}
-	if key, err = b.st.Secret(ctx, b.vault, backupKey); err != nil {
-		return nil, remote, err
-	}
-	v, err := b.st.Secret(ctx, b.vault, backupRemote)
-	if errors.Is(err, store.ErrNoSecret) {
-		return key, remote, nil
-	}
-	if err != nil {
-		return nil, remote, err
-	}
-	return key, remote, json.Unmarshal(v, &remote)
+	return b.st.Secret(ctx, b.vault, backupKey)
 }
 
-func (b backupSettings) restic(p hostbackup.Place) *hostbackup.Restic {
-	return &hostbackup.Restic{Place: p, Secrets: b.secrets, Runtime: backupRuntime, Cache: backupCache}
+// remote is the credential of that name; "" has none.
+func (b backupSettings) remote(ctx context.Context, name string) (r hostbackup.Remote, err error) {
+	if name == "" {
+		return r, nil
+	}
+	if !b.vault.Unlocked() {
+		return r, backup.ErrLocked
+	}
+	v, err := b.st.Secret(ctx, b.vault, name)
+	if err != nil {
+		return r, err
+	}
+	return r, json.Unmarshal(v, &r)
+}
+
+// restic is restic on that place, with the credential that remote answers.
+func (b backupSettings) restic(p hostbackup.Place, remote func(context.Context) (hostbackup.Remote, error)) *hostbackup.Restic {
+	return &hostbackup.Restic{Place: p, Runtime: backupRuntime, Cache: backupCache, Get: fetchRestic,
+		Secrets: func(ctx context.Context) ([]byte, hostbackup.Remote, error) {
+			key, err := b.key(ctx)
+			if err != nil {
+				return nil, hostbackup.Remote{}, err
+			}
+			r, err := remote(ctx)
+			return key, r, err
+		}}
+}
+
+func fetchRestic(ctx context.Context) error {
+	return hostbackup.Fetch(ctx, http.DefaultClient, runtime.GOARCH, hostbackup.Program)
+}
+
+// lockBackups keeps the core's runs and a setting up at a terminal apart.
+func lockBackups() (func(), error) {
+	release, err := hostbackup.Lock(backupLock)
+	if errors.Is(err, hostbackup.ErrBusy) {
+		return nil, backup.ErrBusy
+	}
+	return release, err
 }
 
 // runID names a run.
@@ -172,7 +225,7 @@ func backupsOf(cfg Config, st *store.Store, vault *keyslot.Vault, svcs *services
 		if err != nil {
 			return nil, nil, err
 		}
-		r := set.restic(p)
+		r := set.restic(p.Place, func(ctx context.Context) (hostbackup.Remote, error) { return set.remote(ctx, p.Remote) })
 		repo := &hostbackup.Repository{Restic: r, Now: time.Now, Stack: copiedStack(cfg, st, backupRuntime),
 			Self: hostbackup.Self{Dir: filepath.Join(cfg.StateDir, "backup"), Paths: ownPaths(cfg),
 				Store: func(ctx context.Context, dir string) error { return st.CopyTo(ctx, storeConfig(cfg), dir) },
@@ -182,7 +235,7 @@ func backupsOf(cfg Config, st *store.Store, vault *keyslot.Vault, svcs *services
 					return backup.HostSheet{AutoPanel: Version, Engine: st.Engine(), Script: head}, err
 				}}}
 		return &backup.Runner{Store: st.Backups(), Stacks: svcs.Halts(), Repository: repo, Mail: mail.Stack, Now: time.Now, NewID: runID, Log: log}, r, nil
-	}, sees, log)
+	}, lockBackups, sees, log)
 }
 
 // ownPaths are the settings' file and the stacks' definitions, as far as they
@@ -197,19 +250,19 @@ func ownPaths(cfg Config) (out []string) {
 }
 
 // copiedStack tells what of a stack is copied, and writes its sheet beside it,
-// below runtime.
-func copiedStack(cfg Config, st *store.Store, runtime string) func(context.Context, string, string) (hostbackup.Stack, error) {
+// in the folder below.
+func copiedStack(cfg Config, st *store.Store, below string) func(context.Context, string, string) (hostbackup.Stack, error) {
 	host := hostservices.New(cfg.Services, cfg.Stacks)
 	return func(ctx context.Context, name, run string) (hostbackup.Stack, error) {
 		s, err := st.Services().Get(ctx, name)
 		if err != nil {
 			return hostbackup.Stack{}, err
 		}
-		home, folders, err := host.Copied(name, s.Applied)
+		home, folders, left, err := host.Copied(ctx, name, s.Applied)
 		if err != nil {
 			return hostbackup.Stack{}, err
 		}
-		sheet := backup.StackSheet{Version: backup.SheetVersion, Run: run, Stack: name, At: time.Now().Unix(), Home: home, Folders: folders}
+		sheet := backup.StackSheet{Version: backup.SheetVersion, Run: run, Stack: name, At: time.Now().Unix(), Home: home, Folders: folders, LeftOut: left}
 		if sheet.Owner, err = host.Owner(name); err != nil {
 			return hostbackup.Stack{}, err
 		}
@@ -220,10 +273,14 @@ func copiedStack(cfg Config, st *store.Store, runtime string) func(context.Conte
 		if err != nil {
 			return hostbackup.Stack{}, err
 		}
-		dir := filepath.Join(runtime, "sheet")
+		dir := filepath.Join(below, "sheet")
 		if err := errors.Join(os.RemoveAll(dir), os.MkdirAll(dir, 0o700)); err != nil {
 			return hostbackup.Stack{}, err
 		}
-		return hostbackup.Stack{Home: home, Folders: folders, Sheet: dir}, os.WriteFile(filepath.Join(dir, backup.StackSheetFile), b, 0o600)
+		without := ""
+		if len(left) > 0 {
+			without = "not made yet: " + strings.Join(left, ", ")
+		}
+		return hostbackup.Stack{Home: home, Folders: folders, Sheet: dir, Without: without}, os.WriteFile(filepath.Join(dir, backup.StackSheetFile), b, 0o600)
 	}
 }

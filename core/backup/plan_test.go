@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -40,7 +41,7 @@ func TestAPlanSaysTheNextNight(t *testing.T) {
 func TestTheNightsRunByThemselves(t *testing.T) {
 	w, s := newWorld(t), &settled{plan: DefaultPlan()}
 	s.care = Care{Since: 1, Pruned: 1 << 40, Checked: 1 << 40}
-	m := NewModule(s, func(context.Context) (*Runner, Keys, error) { return w.runner(), s, nil }, nil, nothing())
+	m := NewModule(s, func(context.Context) (*Runner, Keys, error) { return w.runner(), s, nil }, unlocked, nil, nothing())
 	m.look = time.Microsecond
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -77,6 +78,9 @@ func TestTheNightsRunByThemselves(t *testing.T) {
 	if n := nights(2 * time.Hour); n != 0 {
 		t.Errorf("a night that was slept through: %d runs", n)
 	}
+	if n := nights(2*time.Minute, -time.Hour, 30*time.Minute, 31*time.Minute); n != 1 {
+		t.Errorf("a clock that was set back: %d runs", n)
+	}
 	s.able = ErrNoPlace
 	if n := nights(2 * time.Minute); n != 0 {
 		t.Errorf("with no place set: %d runs", n)
@@ -92,9 +96,9 @@ func TestTheNightsRunByThemselves(t *testing.T) {
 func TestTheRepositoryIsLookedAfter(t *testing.T) {
 	ctx := context.Background()
 	w, s := newWorld(t), &settled{plan: DefaultPlan()}
-	m := NewModule(s, nil, nil, nothing())
+	m := NewModule(s, nil, unlocked, nil, nothing())
 	care := func() []string { w.calls = nil; m.care(ctx, w.runner()); return w.calls }
-	part := int(w.now.Unix()/week%parts) + 1
+	part := int(w.now.Unix()/(7*24*3600)%parts) + 1
 	if got := care(); !reflect.DeepEqual(got, []string{"LetGo", checkOf(part)}) || w.rule != s.plan.Rule || s.care.Well != w.now.Unix() || s.care.Since != w.now.Unix() {
 		t.Errorf("the first time: %q, %+v, %+v", got, w.rule, s.care)
 	}
@@ -107,6 +111,17 @@ func TestTheRepositoryIsLookedAfter(t *testing.T) {
 	w.fail[checkOf(part%parts+1)] = errors.New("unreadable")
 	if got := care(); !reflect.DeepEqual(got, []string{"LetGo", "Prune", checkOf(part%parts + 1)}) || s.care.Well != well || s.care.Why != "unreadable" || s.care.Pruned != w.now.Unix() {
 		t.Errorf("a week later: %q, %+v", got, s.care)
+	}
+	// The next night, and not the next week, and well again.
+	w.now = w.now.Add(24 * time.Hour)
+	clear(w.fail)
+	if got := care(); len(got) != 2 || !strings.HasPrefix(got[1], "Check") || s.care.Why != "" || s.care.Well != w.now.Unix() {
+		t.Errorf("the night after a look that failed: %q, %+v", got, s.care)
+	}
+	// It ended some hours into the night, and comes again on the seventh.
+	w.now = w.now.Add(7*24*time.Hour - 5*time.Hour)
+	if got := care(); !strings.HasPrefix(got[len(got)-1], "Check") {
+		t.Errorf("a week later: %q", got)
 	}
 	w.fail["LetGo"] = errors.New("no")
 	before := s.care
@@ -140,12 +155,13 @@ func TestWhatTheChecksSay(t *testing.T) {
 		"one stack alone failed": {func(w *world, _ *settled, _ *Module) {
 			w.told = append([]Told{{Run: Run{Stack: "shop", Ended: t0 - 60, Outcome: Failed}}}, w.told...)
 		}, nil},
-		"two nights missed": {func(w *world, _ *settled, _ *Module) { w.told[0].Ended = t0 - 2*day - 1 }, []Finding{{"backup-late", true, "2027-01-13 07:59 UTC"}}},
-		"never one":         {func(w *world, _ *settled, _ *Module) { w.told = nil }, []Finding{{"backup-late", true, "–"}}},
-		"just set":          {func(w *world, s *settled, _ *Module) { w.told, s.key.Made, s.care = nil, t0-day, Care{} }, nil},
-		"the vault locked":  {func(_ *world, s *settled, _ *Module) { s.able = ErrLocked }, nil},
-		"unreadable":        {func(_ *world, s *settled, _ *Module) { s.care.Why = "secret words" }, []Finding{{"backup-unread", true, "2027-01-12 08:00 UTC"}}},
-		"not read for long": {func(_ *world, s *settled, _ *Module) { s.care.Well = t0 - 16*day }, []Finding{{"backup-unread", true, "2026-12-30 08:00 UTC"}}},
+		"two nights missed":         {func(w *world, _ *settled, _ *Module) { w.told[0].Ended = t0 - 2*day - 1 }, []Finding{{"backup-late", true, "2027-01-13 07:59 UTC"}}},
+		"never one":                 {func(w *world, _ *settled, _ *Module) { w.told = nil }, []Finding{{"backup-late", true, "–"}}},
+		"just set":                  {func(w *world, s *settled, _ *Module) { w.told, s.since, s.care = nil, t0-day, Care{} }, nil},
+		"a new key is no whole run": {func(w *world, s *settled, _ *Module) { w.told, s.key.Made = nil, t0 }, []Finding{{"backup-late", true, "–"}}},
+		"the vault locked":          {func(_ *world, s *settled, _ *Module) { s.able = ErrLocked }, nil},
+		"unreadable":                {func(_ *world, s *settled, _ *Module) { s.care.Why = "secret words" }, []Finding{{"backup-unread", true, "2027-01-12 08:00 UTC"}}},
+		"not read for long":         {func(_ *world, s *settled, _ *Module) { s.care.Well = t0 - 16*day }, []Finding{{"backup-unread", true, "2026-12-30 08:00 UTC"}}},
 		"a service is down": {func(w *world, _ *settled, _ *Module) {
 			w.parts["r9 blog"] = Part{Run: "r9", Stack: "blog", Ran: []string{"web", "db"}, Was: []string{"web", "db"}, Outcome: Whole}
 			w.up["blog/web"] = false
@@ -168,7 +184,7 @@ func TestWhatTheChecksSay(t *testing.T) {
 		}, []Finding{{"backup-down", true, "–"}, {"backup-failed", true, "2027-01-15 07:59 UTC"}}},
 	} {
 		w, s := good()
-		m := NewModule(s, func(context.Context) (*Runner, Keys, error) { return w.runner(), s, nil }, nil, nothing())
+		m := NewModule(s, func(context.Context) (*Runner, Keys, error) { return w.runner(), s, nil }, unlocked, nil, nothing())
 		m.clock = func() time.Time { return now }
 		c.spoil(w, s, m)
 		if got, err := m.Findings(context.Background()); err != nil || !slices.Equal(got, c.want) {

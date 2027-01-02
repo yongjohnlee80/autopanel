@@ -50,6 +50,7 @@ func newFake(t *testing.T, place Place) *fake {
 		},
 		Now: func() time.Time { return time.Unix(1000, 0) },
 	}
+	f.r.own = func(string) error { return nil }
 	f.r.run = func(_ context.Context, tool hostcmd.Tool, args ...string) ([]byte, error) {
 		words := strings.Join(args, " ")
 		if tool == hostcmd.SystemdRun {
@@ -358,42 +359,73 @@ func TestAutoPanelsOwnCopyIsAGeneration(t *testing.T) {
 	}
 }
 
-// TestTheRecoveryKeyIsReplaced: the new one is there before the old one goes.
+// TestTheRecoveryKeyIsReplaced: the new one is added, and the others go only
+// when that is asked for.
 func TestTheRecoveryKeyIsReplaced(t *testing.T) {
 	ctx := context.Background()
 	f := newFake(t, Place{Folder: "/mnt/b"})
-	lists := []string{`[{"id":"h1","hostName":"host","current":true},{"id":"old","hostName":"recovery"}]`, `[{"id":"h1","hostName":"host","current":true},{"id":"old","hostName":"recovery"},{"id":"new","hostName":"recovery"}]`}
-	n := 0
+	list := `[{"id":"h1","hostName":"host","current":true},{"id":"old","hostName":"recovery"}]`
+	adds := true
 	f.on = func(words string) ([]byte, error) {
 		switch {
 		case strings.HasPrefix(words, "key list"):
-			n++
-			return []byte(lists[min(n, len(lists))-1]), nil
+			return []byte(list), nil
 		case strings.HasPrefix(words, "key add"):
 			if b, err := os.ReadFile(filepath.Join(f.r.Runtime, "secrets", "new")); err != nil || string(b) != "secret" || strings.Contains(words, "secret ") {
 				t.Errorf("the new key's file: %q, %v; %q", b, err, words)
 			}
+			if adds {
+				list = strings.TrimSuffix(list, "]") + `,{"id":"new","hostName":"recovery"}]`
+			}
 		}
 		return nil, nil
 	}
-	if err := f.r.NewRecovery(ctx, []byte("secret")); err != nil || f.calls[len(f.calls)-1] != "systemd-run key remove old" {
+	if id, err := f.r.AddRecovery(ctx, []byte("secret")); err != nil || id != "new" || strings.Contains(strings.Join(f.calls, " "), "remove") {
+		t.Errorf("%q, %v, %q", id, err, f.calls)
+	}
+	if err := f.r.OnlyRecovery(ctx, "new"); err != nil || f.calls[len(f.calls)-1] != "systemd-run key remove old" || strings.Count(strings.Join(f.calls, " "), "remove") != 1 {
 		t.Errorf("%v, %q", err, f.calls)
 	}
-	n, lists[1], f.calls = 0, lists[0], nil
-	if err := f.r.NewRecovery(ctx, []byte("secret")); err == nil || strings.Contains(f.calls[len(f.calls)-1], "remove") {
-		t.Errorf("one that is not there after it: %v, %q", err, f.calls)
+	f.calls = nil
+	for _, id := range []string{"gone", "h1", ""} { // none may be left that opens it
+		if err := f.r.OnlyRecovery(ctx, id); err == nil || strings.Contains(strings.Join(f.calls, " "), "remove") {
+			t.Errorf("only %q: %v, %q", id, err, f.calls)
+		}
+	}
+	adds = false
+	if _, err := f.r.AddRecovery(ctx, []byte("secret")); err == nil {
+		t.Error("one that is not there after it is taken for one")
 	}
 }
 
 // TestTheRuleIsGivenToEachKind: nights and copies of one stack are counted by
-// themselves, and no rule lets everything go.
+// themselves; no copy goes that a sheet names which stays; and no rule lets
+// everything go.
 func TestTheRuleIsGivenToEachKind(t *testing.T) {
 	ctx := context.Background()
 	f := newFake(t, Place{Folder: "/mnt/b"})
-	if err := f.r.LetGo(ctx, backup.Rule{Daily: 7, Weekly: 4, Monthly: 6}); err != nil || !slices.Equal(f.calls, []string{
-		"systemd-run forget --tag kept,night --group-by host --keep-daily 7 --keep-weekly 4 --keep-monthly 6",
-		"systemd-run forget --tag kept,alone --group-by host --keep-daily 7 --keep-weekly 4 --keep-monthly 6"}) {
-		t.Errorf("%v, %q", err, f.calls)
+	f.r.Self.Dir = "/var/lib/autopanel/backup"
+	gone := `[{"remove":[{"id":"h0","hostname":".host"}]},{"remove":[{"id":"s1","hostname":"shop"},{"id":"s2","hostname":"shop"}]},{"remove":null}]`
+	f.on = func(w string) ([]byte, error) {
+		switch {
+		case strings.Contains(w, "--dry-run"):
+			return []byte(gone), nil
+		case strings.HasPrefix(w, "snapshots"):
+			return []byte(`[{"id":"h1","hostname":".host"}]`), nil
+		case strings.HasPrefix(w, "dump"):
+			return []byte(`{"stacks":[{"stack":"shop","snapshot":"s2"}]}`), nil
+		}
+		return nil, nil
+	}
+	const rule = "forget --group-by host --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --tag kept,"
+	want := []string{"systemd-run " + rule + "alone", "systemd-run " + rule + "night --host .host", "systemd-run " + rule + "night --dry-run",
+		"systemd-run snapshots --tag kept,night --host .host", "systemd-run dump -- h1 /var/lib/autopanel/backup/host.json", "systemd-run forget -- s1"}
+	if err := f.r.LetGo(ctx, backup.Rule{Daily: 7, Weekly: 4, Monthly: 6}); err != nil || !slices.Equal(f.calls, want) {
+		t.Errorf("%v\n%q\nwant\n%q", err, f.calls, want)
+	}
+	gone, f.calls = `[{"remove":[{"id":"s2","hostname":"shop"}]}]`, nil
+	if err := f.r.LetGo(ctx, backup.Rule{Daily: 7}); err != nil || strings.Contains(strings.Join(f.calls, " "), "forget -- ") {
+		t.Errorf("the one that is named goes: %v, %q", err, f.calls)
 	}
 	f.calls = nil
 	if err := f.r.LetGo(ctx, backup.Rule{}); err == nil || len(f.calls) != 0 {

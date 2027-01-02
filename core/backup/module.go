@@ -25,6 +25,7 @@ var (
 
 // Recovery is what AutoPanel keeps of the recovery key.
 type Recovery struct {
+	ID        string `json:"id"`   // what the repository calls it
 	Last      string `json:"last"` // LastGroup of it
 	Made      int64  `json:"made"`
 	Confirmed int64  `json:"confirmed"` // when somebody showed that they have it; 0 for never
@@ -34,6 +35,8 @@ type Recovery struct {
 type Settings interface {
 	// Place is where the copies go, for people: "" for nowhere.
 	Place(ctx context.Context) (string, error)
+	// Since is when it was named.
+	Since(ctx context.Context) (int64, error)
 	// Able is nil when a run could begin: ErrNoPlace, or ErrLocked.
 	Able(ctx context.Context) error
 	Recovery(ctx context.Context) (Recovery, error)
@@ -50,8 +53,10 @@ type Settings interface {
 
 // Keys changes who can open the repository.
 type Keys interface {
-	// NewRecovery has the recovery key open it, and none before it.
-	NewRecovery(ctx context.Context, secret []byte) error
+	// AddRecovery has another recovery key open it, and answers its id there.
+	AddRecovery(ctx context.Context, secret []byte) (id string, err error)
+	// OnlyRecovery removes every recovery key but that one.
+	OnlyRecovery(ctx context.Context, id string) error
 }
 
 // Module answers for the backups, and makes the runs.
@@ -60,6 +65,8 @@ type Module struct {
 	open func(ctx context.Context) (*Runner, Keys, error)
 	sees func(ctx context.Context) bool // whether the caller may read the stacks
 	log  *slog.Logger
+	// lock keeps the other processes of this host from the repository.
+	lock func() (release func(), err error)
 
 	clock func() time.Time
 	look  time.Duration // how often the nights look at the clock
@@ -75,17 +82,25 @@ type Module struct {
 // NewModule is the backups of a host. open makes what runs them, by the
 // settings as they are then; it works without a place, for Settle. All are nil
 // for the list of contracts.
-func NewModule(set Settings, open func(context.Context) (*Runner, Keys, error), sees func(context.Context) bool, log *slog.Logger) *Module {
-	return &Module{set: set, open: open, sees: sees, log: log, clock: time.Now, look: 20 * time.Second}
+func NewModule(set Settings, open func(context.Context) (*Runner, Keys, error), lock func() (func(), error), sees func(context.Context) bool, log *slog.Logger) *Module {
+	return &Module{set: set, open: open, lock: lock, sees: sees, log: log, clock: time.Now, look: 20 * time.Second}
 }
 
 // Serve settles what the last core left, and makes the runs until ctx ends.
 func (m *Module) Serve(ctx context.Context) error {
+	// A setting up at a terminal that goes on right now is not waited for: what
+	// is down is to be up, and it says that it was ended.
 	m.one.Lock()
+	release, err := m.lock()
+	if err != nil {
+		m.log.Warn("backup: backups are being set up while the core starts", "err", err)
+		release = func() {}
+	}
 	r, _, err := m.open(ctx)
 	if err == nil {
 		err = r.Settle(ctx)
 	}
+	release()
 	m.one.Unlock()
 	if err != nil && ctx.Err() == nil {
 		m.log.Error("backup: what the last core left is not settled; the next run tries again", "err", err)
@@ -98,17 +113,35 @@ func (m *Module) Serve(ctx context.Context) error {
 	return nil
 }
 
+// take has the repository for this caller alone, in this process and on this
+// host: ErrBusy when another has it.
+func (m *Module) take() (release func(), err error) {
+	if !m.one.TryLock() {
+		return nil, ErrBusy
+	}
+	free, err := m.lock()
+	if err != nil {
+		m.one.Unlock()
+		return nil, err
+	}
+	return func() { free(); m.one.Unlock() }, nil
+}
+
 // begin begins a run, which goes on when ctx ends, and answers its id.
 func (m *Module) begin(ctx context.Context, only string) (string, error) {
 	m.mu.Lock()
 	life := m.life
 	m.mu.Unlock()
-	if life == nil || life.Err() != nil || !m.one.TryLock() {
+	if life == nil || life.Err() != nil {
 		return "", ErrBusy
+	}
+	release, err := m.take()
+	if err != nil {
+		return "", err
 	}
 	r, _, err := m.ready(ctx)
 	if err != nil {
-		m.one.Unlock()
+		release()
 		return "", err
 	}
 	if only != "" { // said now, and not by a run that fails
@@ -117,7 +150,7 @@ func (m *Module) begin(ctx context.Context, only string) (string, error) {
 			err = ErrNoStack
 		}
 		if err != nil {
-			m.one.Unlock()
+			release()
 			return "", err
 		}
 	}
@@ -125,7 +158,7 @@ func (m *Module) begin(ctx context.Context, only string) (string, error) {
 	r.NewID = func() string { return id }
 	m.tell(&Run{ID: id, Stack: only, Began: r.Now().Unix()})
 	m.going.Go(func() {
-		defer m.one.Unlock()
+		defer release()
 		defer m.tell(nil)
 		run, err := r.Run(life, only)
 		switch {
@@ -180,8 +213,8 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(change(c("backup.run", "{stack?}", "{id}", "Begins a run now: every stack, one after another, and AutoPanel itself; or one stack alone. Each stack is stopped for its copy. backup.status says how it goes.")), m.run),
 		module.Handle(change(c("backup.set", "{at?, stop?, keep?: {daily, weekly, monthly}}", "{at, stop, keep: {daily, weekly, monthly}}",
 			"Sets the plan, as much of it as is given: at is the hour of the night's run by the server's clock, such as 03:30, and \"\" for none; stop is for how many minutes a stack may be down for its copy; keep is how many days', weeks' and months' last copies stay.")), m.plan),
-		module.Handle(change(c("backup.recovery.new", "", "{key}", "Makes a recovery key, which opens the copies when this host is gone, and answers it, once. The one before no longer opens them.")), m.newRecovery),
-		module.Handle(change(c("backup.recovery.confirm", "{last}", "", "Says that somebody kept the recovery key: last is its last group of letters.")), m.confirm),
+		module.Handle(change(c("backup.recovery.new", "", "{key}", "Makes a recovery key, which opens the copies when this host is gone, and answers it, once. The one before opens them too until backup.recovery.confirm confirms the new one.")), m.newRecovery),
+		module.Handle(change(c("backup.recovery.confirm", "{last}", "", "Says that somebody kept the recovery key: last is its last group of letters. No other recovery key opens the copies from then on.")), m.confirm),
 	}
 }
 
@@ -190,7 +223,7 @@ func (m *Module) Errors() []module.PublicError {
 	return []module.PublicError{
 		{Err: ErrNoPlace, Code: -32440, Name: "backup.no_place", Message: "no place for backups is set: run sudo autopanel --backups set on the server"},
 		{Err: ErrLocked, Code: -32441, Name: "backup.locked", Message: "the vault is locked, and the key of the copies is in it: root logs in once"},
-		{Err: ErrBusy, Code: -32442, Name: "backup.busy", Message: "a run is going on, or AutoPanel is just starting"},
+		{Err: ErrBusy, Code: -32442, Name: "backup.busy", Message: "a run is going on, backups are being set up at a terminal, or AutoPanel is just starting"},
 		{Err: ErrNoStack, Code: -32443, Name: "backup.no_stack", Message: "there is no such stack, or it was never applied"},
 		{Err: ErrBadPlan, Code: -32445, Name: "backup.bad_plan", Message: "the plan can't be used"},
 		{Err: ErrNotTheKey, Code: -32444, Name: "backup.not_the_key", Message: "that is not the last group of the recovery key"},
@@ -238,7 +271,7 @@ func (m *Module) status(ctx context.Context, _ struct{}) (s Status, err error) {
 	if err != nil {
 		return Status{}, err
 	}
-	if s.Runs, err = r.Store.Last(ctx, 10); err != nil {
+	if s.Runs, err = r.Store.Last(ctx, 10, false); err != nil {
 		return Status{}, err
 	}
 	m.mu.Lock()
@@ -298,31 +331,31 @@ type Made struct {
 }
 
 func (m *Module) newRecovery(ctx context.Context, _ struct{}) (Made, error) {
-	if !m.one.TryLock() {
-		return Made{}, ErrBusy
+	release, err := m.take()
+	if err != nil {
+		return Made{}, err
 	}
-	defer m.one.Unlock()
+	defer release()
 	r, keys, err := m.ready(ctx)
 	if err != nil {
 		return Made{}, err
 	}
-	key, err := ReplaceRecovery(ctx, m.set, keys, r.Now().Unix())
-	return Made{Key: key}, err
+	key, k, err := NewRecovery(ctx, keys, r.Now().Unix())
+	if err != nil {
+		return Made{}, err
+	}
+	return Made{Key: key}, m.set.SetRecovery(ctx, k)
 }
 
-// ReplaceRecovery makes a recovery key, and answers it once it opens the
-// repository and what shows it is kept.
-func ReplaceRecovery(ctx context.Context, set Settings, keys Keys, now int64) (string, error) {
+// NewRecovery makes a recovery key that opens the repository, and what is kept
+// of it. The ones before it open it until somebody confirms this one.
+func NewRecovery(ctx context.Context, keys Keys, now int64) (string, Recovery, error) {
 	key := NewKey()
-	// First what is kept: a key that opens it and that nobody can confirm
-	// would be told as one that somebody has.
-	if err := set.SetRecovery(ctx, Recovery{Last: LastGroup(key), Made: now}); err != nil {
-		return "", err
+	id, err := keys.AddRecovery(ctx, []byte(key))
+	if err != nil {
+		return "", Recovery{}, err
 	}
-	if err := keys.NewRecovery(ctx, []byte(key)); err != nil {
-		return "", err
-	}
-	return key, nil
+	return key, Recovery{ID: id, Last: LastGroup(key), Made: now}, nil
 }
 
 // ConfirmAsk is backup.recovery.confirm's param.
@@ -331,22 +364,39 @@ type ConfirmAsk struct {
 }
 
 func (m *Module) confirm(ctx context.Context, p ConfirmAsk) (struct{}, error) {
-	r, _, err := m.open(ctx)
+	k, err := m.set.Recovery(ctx)
 	if err != nil {
 		return struct{}{}, err
 	}
-	return struct{}{}, Confirm(ctx, m.set, p.Last, r.Now().Unix())
+	if !k.Is(p.Last) { // before the repository is asked, which may be far away
+		return struct{}{}, ErrNotTheKey
+	}
+	release, err := m.take()
+	if err != nil {
+		return struct{}{}, err
+	}
+	defer release()
+	r, keys, err := m.ready(ctx)
+	if err != nil {
+		return struct{}{}, err
+	}
+	if k, err = k.Confirm(ctx, keys, r.Now().Unix()); err != nil {
+		return struct{}{}, err
+	}
+	return struct{}{}, m.set.SetRecovery(ctx, k)
 }
 
-// Confirm notes that somebody showed the recovery key's last group.
-func Confirm(ctx context.Context, set Settings, last string, now int64) error {
-	k, err := set.Recovery(ctx)
-	if err != nil {
-		return err
-	}
-	if k.Last == "" || strings.TrimSpace(last) == "" || LastGroup(last) != k.Last {
-		return ErrNotTheKey
+// Is reports whether last is the key's last group.
+func (k Recovery) Is(last string) bool {
+	return k.Last != "" && strings.TrimSpace(last) != "" && LastGroup(last) == k.Last
+}
+
+// Confirm is for a key that somebody showed to have: no other recovery key opens
+// the repository from then on.
+func (k Recovery) Confirm(ctx context.Context, keys Keys, now int64) (Recovery, error) {
+	if err := keys.OnlyRecovery(ctx, k.ID); err != nil {
+		return k, err
 	}
 	k.Confirmed = now
-	return set.SetRecovery(ctx, k)
+	return k, nil
 }

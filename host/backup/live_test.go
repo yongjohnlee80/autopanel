@@ -115,11 +115,14 @@ func TestResticInItsUnit(t *testing.T) {
 		return cmd.Run() == nil
 	}
 	one, two := backup.NewKey(), backup.NewKey()
-	must(r.NewRecovery(ctx, []byte(one)))
-	if !opens(one) {
-		t.Error("the recovery key does not open it")
+	_, err = r.AddRecovery(ctx, []byte(one))
+	must(err)
+	id, err := r.AddRecovery(ctx, []byte(two))
+	must(err)
+	if !opens(one) || !opens(two) {
+		t.Error("a recovery key does not open it")
 	}
-	must(r.NewRecovery(ctx, []byte(two)))
+	must(r.OnlyRecovery(ctx, id))
 	if opens(one) || !opens(two) || !opens(string(key)) {
 		t.Errorf("after another: the first opens it %v, the second %v, this host's %v", opens(one), opens(two), opens(string(key)))
 	}
@@ -184,12 +187,26 @@ func TestResticInItsUnit(t *testing.T) {
 	}
 	count := func() int { return strings.Count(restic("snapshots", "--json"), `"short_id"`) }
 	before := count()
-	must(r.LetGo(ctx, backup.Rule{Daily: 7, Weekly: 4, Monthly: 6}))
+	rule := backup.Rule{Daily: 7, Weekly: 4, Monthly: 6}
+	must(r.LetGo(ctx, rule))
 	// One a day of each: the last night's of shop, the one of shop alone, and
 	// AutoPanel's; and the oldest of a kind, which restic keeps while there are
 	// fewer than the rule would keep.
 	if got := count(); before != 7 || got != 5 {
 		t.Errorf("%d copies, want 7, and %d once old ones were let go, want 5", before, got)
+	}
+	// A second run of the day that ends before AutoPanel's own copy: what the
+	// first one's sheet names stays, though the day's last is another.
+	first, err := r.Keep(ctx, "shop", backup.Run{ID: "r6"})
+	must(err)
+	must(r.Snapshot(ctx))
+	_, err = r.KeepHost(ctx, "r6", []backup.Part{{Stack: "shop", Outcome: backup.Whole, Copy: first}})
+	must(err)
+	_, err = r.Keep(ctx, "shop", backup.Run{ID: "r7"})
+	must(err)
+	must(r.LetGo(ctx, rule))
+	if !strings.Contains(restic("snapshots", "--json"), first.Snapshot) {
+		t.Error("a copy went that a sheet names")
 	}
 	must(r.Prune(ctx))
 	for part := 1; part <= 12; part++ {

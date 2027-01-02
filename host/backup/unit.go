@@ -50,7 +50,11 @@ type Restic struct {
 	// Cache is restic's.
 	Runtime, Cache string
 
+	// Get fetches restic when it is not there; nil leaves that to somebody else.
+	Get func(ctx context.Context) error
+
 	// Nil but in a test.
+	own     func(folder string) error
 	run     func(ctx context.Context, tool hostcmd.Tool, args ...string) ([]byte, error)
 	program string
 	roots   string // the certificates
@@ -79,6 +83,18 @@ func (r *Restic) do(ctx context.Context, j job) ([]byte, error) {
 		run = hostcmd.Run
 	}
 	if err := r.Place.Check(); err != nil {
+		return nil, err
+	}
+	if r.Place.Folder != "" {
+		own := r.own
+		if own == nil {
+			own = RootsOwn
+		}
+		if err := own(r.Place.Folder); err != nil {
+			return nil, err
+		}
+	}
+	if err := r.there(ctx); err != nil {
 		return nil, err
 	}
 	key, remote, err := r.Secrets(ctx)
@@ -133,12 +149,16 @@ func (r *Restic) stop(ctx context.Context) error {
 	return err
 }
 
+func (r *Restic) path() string {
+	if r.program != "" {
+		return r.program
+	}
+	return Program
+}
+
 // unit is systemd-run's command line for j.
 func (r *Restic) unit(j job, secrets map[string][]byte) ([]string, error) {
-	program := r.program
-	if program == "" {
-		program = Program
-	}
+	program := r.path()
 	args := []string{"--wait", "--pipe", "--collect", "--service-type=exec", "--unit=" + Unit,
 		"--description=AutoPanel: backups", "--setenv=LC_ALL=C",
 		"--setenv=RESTIC_REPOSITORY=" + r.Place.String(), "--setenv=RESTIC_PASSWORD_FILE=" + in + "key",

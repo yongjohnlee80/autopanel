@@ -26,6 +26,15 @@ read the files that changed.
   stopped, not what is up at that moment: a service that waits to be started again would else stay down.
   The core's next start brings up what its row names, whatever the run had come to.
 - **The stop is not remembered as a person's is:** a restart of the host brings the stack up.
+- **The copy's end and the services' are two things.** What was up before the stop is waited for; what had ended
+  by itself, or was broken before, is started and not waited for. A service that does not come back is said by a
+  host check, and makes no whole copy a failed one.
+- **A start of the core has every stack started before it waits for one,** the last run's first: one that does not
+  come up keeps no other down.
+- **When the first copy does not get through, the stack is not stopped for a second,** and when it is the place
+  that does not answer, the run ends there.
+- **A named volume that was made and is not there fails the copy:** the disk it is on may be away. One that no
+  service has used yet is left out, and the sheet and the run say so.
 - **After 30 minutes a stopped copy is given up** and the stack started. That night has no copy of it, and
   the run says so.
 - **An apply or a deploy that is running is waited for,** ten minutes; then the stack is skipped, and the run
@@ -55,12 +64,15 @@ of 7 days, 4 weeks and 6 months stay.
   by day. After 48 hours without a whole run a host check says so.
 - **The last copies of a stack that was removed stay,** for the rule counts days that have a copy. While there
   are fewer than the rule would keep, the oldest stays too.
-- **A copy of one stack, made by hand, is counted apart.** It would else take the place of the one that a
-  generation of the same day names.
+- **No copy goes that a sheet names which stays,** whatever the rule says of its day: a second run of a day that
+  ended before AutoPanel's own copy would else leave the first one's sheet and take its copies.
+- **A copy of one stack, made by hand, is counted apart,** and no generation names one.
 - **Once a week** the repository's lists are checked, a twelfth of its data read back, and the newest copy of
-  AutoPanel's store brought back and opened: a copy that nobody has read is a hope.
+  AutoPanel's store brought back and opened: a copy that nobody has read is a hope. After a look that failed
+  it looks again the next night.
 - **The checks say what is wrong and not an error's words,** which can hold a path or an address; whoever may
-  not list the stacks is not told their names. `backup.status` has it all, for an administrator.
+  not list the stacks is not told their names, nor the folder the copies are in. `backup.status` has it all,
+  for an administrator.
 
 ## restic runs in a unit that sees what it copies
 
@@ -88,7 +100,8 @@ they have it (`backup.recovery.confirm`).
 
 - **Why not the master passphrase:** a person chose it, and whoever gets at the bucket can guess at it for as
   long as they like, for every stack's data.
-- **A new recovery key opens the repository before the old one is removed.**
+- **The old recovery key opens the repository until the new one is confirmed.** A core that ended in between would
+  else leave somebody with a key that opens nothing.
 
 | Lost | The host is there | The host is gone |
 | --- | --- | --- |
@@ -98,11 +111,14 @@ they have it (`backup.recovery.confirm`).
 ## The place is named at a terminal
 
 **Decided:** `autopanel --backups set`, as root. No verb takes a path of the host or a credential, as with the
-store. It makes the repository and the recovery key, and only then names the place.
+store. It tries what was typed, makes the repository and the recovery key, and only then names the place, with its
+credential, in one step: until then the copies go where they went.
 
 - **A bucket the drive uses is refused,** and the drive is refused the backups': losing it would lose both.
-- **A folder must be there, and be root's alone.** A disk that isn't mounted would look the same as a folder
-  that isn't made yet.
+- **A folder must be there, and be root's alone, with every folder above it,** when it is named and before each
+  command. Who may write in one of them could put a link in the place of the next, and root's unit would write
+  where it leads. One that isn't there is not made: a disk that isn't mounted would look the same.
+- **A run and a setting up keep each other out,** by a lock on a file: they share the unit and its secrets.
 - **A repository that this host's key does not open is refused.**
 
 ## restic is fetched when backups are set
@@ -115,7 +131,7 @@ has is not used.
   backups.
 - **Why not the distribution's:** each has another version, and a host that copies are put back on may have
   an older one than made them.
-- **What it costs:** a hole in restic is a release of AutoPanel's.
+- **What it costs:** a hole in restic is a release of AutoPanel's. The first run after it fetches the new one.
 
 **In the code:** `core/backup` (the run, the settling, the verbs), `core/services/halt.go` (a stack stopped and
 started), `host/backup` (restic and its unit), `app/backup.go` and `app/backupset.go`, `store/backup.go`.

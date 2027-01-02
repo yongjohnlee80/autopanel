@@ -51,6 +51,8 @@ type aRepo struct {
 	there bool
 	err   error
 	key   string // the recovery key
+	only  int
+	with  hostbackup.Remote // what it was tried with
 	calls int
 }
 
@@ -63,7 +65,18 @@ func (r *aRepo) Make(context.Context) (bool, error) {
 	r.there = true
 	return made, nil
 }
-func (r *aRepo) NewRecovery(_ context.Context, s []byte) error { r.key = string(s); return nil }
+func (r *aRepo) AddRecovery(_ context.Context, s []byte) (string, error) {
+	r.key = string(s)
+	return "id", nil
+}
+func (r *aRepo) OnlyRecovery(context.Context, string) error { r.only++; return nil }
+
+func ownedByMe(folder string) error {
+	if fi, err := os.Lstat(folder); err != nil || !fi.IsDir() || fi.Mode().Perm()&0o022 != 0 {
+		return errors.New("it is not root's alone")
+	}
+	return nil
+}
 
 func newSetUp(t *testing.T, answers map[string][]string) (backupSetUp, *typist, *aRepo) {
 	t.Helper()
@@ -83,7 +96,8 @@ func newSetUp(t *testing.T, answers map[string][]string) (backupSetUp, *typist, 
 	}
 	a, r := &typist{t: t, answers: answers}, &aRepo{}
 	return backupSetUp{set: backupSettings{st: st, vault: vault}, ask: a, now: func() time.Time { return time.Unix(50, 0) },
-		fetch: func(context.Context) error { return nil }, repo: func(hostbackup.Place) repository { return r },
+		fetch: func(context.Context) error { return nil }, repo: func(_ hostbackup.Place, c hostbackup.Remote) repository { r.with = c; return r },
+		own: ownedByMe,
 		drive: func(context.Context) (coredrive.Bucket, bool, error) {
 			return coredrive.Bucket{Endpoint: "https://S3.example.com:443", Name: "files"}, true, nil
 		}}, a, r
@@ -105,7 +119,19 @@ func TestBackupsAreSetAtATerminal(t *testing.T) {
 	if said := a.said.String(); !strings.Contains(said, "https:// and its host") || !strings.Contains(said, "the drive keeps its files") || !strings.Contains(said, "not its last four") || strings.Contains(said, "sec\n") {
 		t.Errorf("it said\n%s", said)
 	}
-	key, remote, err := s.set.secrets(ctx)
+	secrets := func() ([]byte, hostbackup.Remote, error) {
+		p, _, err := s.set.place(ctx)
+		if err != nil {
+			return nil, hostbackup.Remote{}, err
+		}
+		key, err := s.set.key(ctx)
+		if err != nil {
+			return nil, hostbackup.Remote{}, err
+		}
+		remote, err := s.set.remote(ctx, p.Remote)
+		return key, remote, err
+	}
+	key, remote, err := secrets()
 	if err != nil || remote != (hostbackup.Remote{KeyID: "AK", Secret: "sec"}) || len(key) != 64 || string(key) == r.key {
 		t.Errorf("%d letters, %+v, %v", len(key), remote, err)
 	}
@@ -121,6 +147,23 @@ func TestBackupsAreSetAtATerminal(t *testing.T) {
 		t.Errorf("the drive may not use its own: %v, %v", taken, err)
 	}
 
+	// Another place that does not open, with another credential: the one there was
+	// stays as it is, and with its own.
+	if err := s.set.SetCare(ctx, backup.Care{Since: 7}); err != nil {
+		t.Fatal(err)
+	}
+	r.err, a.answers = errors.New("the secret is wrong"), map[string][]string{"1 or 2": {"1"}, "Its address": {"https://s3.example.com"}, "bucket's name": {"elsewhere"}, "A folder in it": {""}, "region": {""}, "key's id": {"AK9"}, "The secret": {"typo"}}
+	if err := s.run(ctx); err == nil || r.with.Secret != "typo" {
+		t.Errorf("a place that does not open is set: %v, tried with %+v", err, r.with)
+	}
+	if _, remote, err := secrets(); err != nil || remote.Secret != "sec" {
+		t.Errorf("the credential there was: %+v, %v", remote, err)
+	}
+	if got, _ := s.set.Place(ctx); got != "s3:https://s3.example.com/copies/host-a" {
+		t.Errorf("the place there was: %q", got)
+	}
+	r.err = nil
+
 	// Once more, to the same place: its copies stay, and the keys with them.
 	before := r.key
 	a.answers = map[string][]string{"1 or 2": {"1"}, "Its address": {"https://s3.example.com"}, "bucket's name": {"copies"}, "A folder in it": {"host-a"}, "region": {""}, "key's id": {"AK2"}, "The secret": {"new"}}
@@ -128,9 +171,33 @@ func TestBackupsAreSetAtATerminal(t *testing.T) {
 	if err := s.run(ctx); err != nil {
 		t.Fatal(err)
 	}
-	again, remote, err := s.set.secrets(ctx)
+	again, remote, err := secrets()
 	if err != nil || string(again) != string(key) || remote.Secret != "new" || r.key != before || !strings.Contains(a.said.String(), "already. They stay") {
 		t.Errorf("set again: %+v, %v\n%s", remote, err, &a.said)
+	}
+	if c, err := s.set.Care(ctx); err != nil || c.Since != 7 {
+		t.Errorf("when it was looked after: %+v, %v", c, err)
+	}
+
+	// And then to a folder: the bucket's credential goes, and the care begins anew.
+	was, _, _ := s.set.place(ctx)
+	dir := filepath.Join(t.TempDir(), "disk")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.there, a.answers = false, map[string][]string{"1 or 2": {"2"}, "The folder": {dir}, "last four": {"the key's"}}
+	a.said.Reset()
+	if err := s.run(ctx); err != nil {
+		t.Fatalf("%v\n%s", err, &a.said)
+	}
+	if _, err := s.set.remote(ctx, was.Remote); !errors.Is(err, store.ErrNoSecret) {
+		t.Errorf("the bucket's credential is left: %v", err)
+	}
+	if c, err := s.set.Care(ctx); err != nil || c != (backup.Care{}) {
+		t.Errorf("when the other was looked after: %+v, %v", c, err)
+	}
+	if got, _ := s.set.Here(ctx); got != dir {
+		t.Errorf("the place: %q", got)
 	}
 }
 
@@ -146,7 +213,7 @@ func TestNoPlaceIsSetThatCannotBeUsed(t *testing.T) {
 	if err := s.run(ctx); err != nil {
 		t.Fatalf("%v\n%s", err, &a.said)
 	}
-	for _, w := range []string{"an absolute path", "is not there", "can be written by others", "is no folder", "It is not confirmed"} {
+	for _, w := range []string{"an absolute path", "it is not root's alone", "It is not confirmed"} {
 		if !strings.Contains(a.said.String(), w) {
 			t.Errorf("it did not say %q:\n%s", w, &a.said)
 		}

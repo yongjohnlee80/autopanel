@@ -43,6 +43,8 @@ type Stack struct {
 	Folders []string
 	// Sheet is a folder of root's with what a restore needs to know, "" for none.
 	Sheet string
+	// Without is what of the stack is not there to be copied, for people.
+	Without string
 }
 
 // Repository is core/backup's, by restic.
@@ -88,8 +90,11 @@ func (r *Restic) Make(ctx context.Context) (made bool, err error) {
 	return false, err
 }
 
-// End ends a unit that is left.
-func (r *Repository) End(ctx context.Context) error { return r.stop(ctx) }
+// End ends a unit that is left, and removes the secrets that a core which was
+// killed left for it.
+func (r *Repository) End(ctx context.Context) error {
+	return errors.Join(r.stop(ctx), os.RemoveAll(filepath.Join(r.Runtime, "secrets")))
+}
 
 // Answers looks at the repository, for no longer than a person would wait.
 func (r *Repository) Answers(ctx context.Context) error {
@@ -225,7 +230,9 @@ func (r *Repository) stack(ctx context.Context, name, run, mark string, most tim
 	if s.Sheet != "" {
 		see, paths = append(see, s.Sheet), append(paths, s.Sheet)
 	}
-	return r.copy(ctx, name, run, mark, see, paths, most)
+	c, err := r.copy(ctx, name, run, mark, see, paths, most)
+	c.Without = s.Without
+	return c, err
 }
 
 // copy makes one copy. Its host is the stack's name: by it restic finds the one
@@ -266,18 +273,75 @@ func summary(out []byte, now time.Time) (backup.Copy, error) {
 	return backup.Copy{}, errors.New("backup: restic did not say which copy it made")
 }
 
-// LetGo removes the kept copies that rule does not keep.
+// LetGo removes the kept copies that rule does not keep. AutoPanel's own are
+// counted first, for the sheets that stay name copies of the stacks: none that
+// one of them names goes, whatever the rule says of its day.
 func (r *Repository) LetGo(ctx context.Context, rule backup.Rule) error {
 	if rule.Daily < 1 {
 		return errors.New("backup: a rule that may keep no copy")
 	}
-	for _, by := range []string{night, alone} {
-		if _, err := r.do(ctx, job{most: quick, args: []string{"forget", "--tag", kept + "," + by, "--group-by", "host",
-			"--keep-daily", strconv.Itoa(rule.Daily), "--keep-weekly", strconv.Itoa(rule.Weekly), "--keep-monthly", strconv.Itoa(rule.Monthly)}}); err != nil {
+	count := func(more ...string) job {
+		return job{most: quick, args: append([]string{"forget", "--group-by", "host",
+			"--keep-daily", strconv.Itoa(rule.Daily), "--keep-weekly", strconv.Itoa(rule.Weekly), "--keep-monthly", strconv.Itoa(rule.Monthly)}, more...)}
+	}
+	for _, which := range [][]string{{"--tag", kept + "," + alone}, {"--tag", kept + "," + night, "--host", backup.Host}} {
+		if _, err := r.do(ctx, count(which...)); err != nil {
 			return err
 		}
 	}
-	return nil
+	out, err := r.do(ctx, count("--tag", kept+","+night, "--dry-run"))
+	if err != nil {
+		return err
+	}
+	var groups []struct {
+		Remove []found `json:"remove"`
+	}
+	if err := json.Unmarshal(out, &groups); err != nil {
+		return fmt.Errorf("backup: which copies the rule lets go: %w", err)
+	}
+	var goes []string
+	for _, g := range groups {
+		for _, c := range g.Remove {
+			if c.Stack != backup.Host {
+				goes = append(goes, c.ID)
+			}
+		}
+	}
+	if len(goes) == 0 {
+		return nil
+	}
+	named, err := r.named(ctx)
+	if err != nil {
+		return err
+	}
+	if goes = slices.DeleteFunc(goes, func(id string) bool { return named[id] }); len(goes) == 0 {
+		return nil
+	}
+	_, err = r.do(ctx, job{args: append([]string{"forget", "--"}, goes...), most: quick})
+	return err
+}
+
+// named are the stacks' copies that a sheet names which is still there.
+func (r *Repository) named(ctx context.Context) (map[string]bool, error) {
+	all, err := r.list(ctx, "--tag", kept+","+night, "--host", backup.Host)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, c := range all {
+		b, err := r.do(ctx, job{args: []string{"dump", "--", c.ID, filepath.Join(r.Self.Dir, backup.HostSheetFile)}, most: quick})
+		if err != nil {
+			return nil, err
+		}
+		var sheet backup.HostSheet
+		if err := json.Unmarshal(b, &sheet); err != nil {
+			return nil, fmt.Errorf("backup: the sheet of %s: %w", c.ID, err)
+		}
+		for _, s := range sheet.Stacks {
+			out[s.Snapshot] = true
+		}
+	}
+	return out, nil
 }
 
 // Prune gives back the room of what was let go.

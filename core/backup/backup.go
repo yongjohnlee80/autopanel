@@ -61,6 +61,9 @@ type Copy struct {
 	At       int64  `json:"at"`
 	Bytes    int64  `json:"bytes"`
 	Files    int64  `json:"files"`
+	// Without is what of the stack was not there to be copied: a volume that no
+	// service has used yet.
+	Without string `json:"without,omitempty"`
 }
 
 // Rule is how many kept copies stay: the last of each of so many days, weeks
@@ -81,8 +84,8 @@ type Store interface {
 	// alone, for a later stop names what is to be up. The newest run's come first.
 	Open(ctx context.Context) ([]Run, []Part, error)
 	// Last are the newest runs, the newest first, each with its parts by stack;
-	// at most n of them.
-	Last(ctx context.Context, n int) ([]Told, error)
+	// at most n of them; with nights, only those of everything.
+	Last(ctx context.Context, n int, nights bool) ([]Told, error)
 }
 
 // ErrNoStack is a stack that is not there, or was never applied.

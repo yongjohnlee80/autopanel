@@ -60,8 +60,8 @@ const restoreFiles = 500_000
 // be slowed at makes it stand still.
 func Restore(files int64) Process {
 	high := (max(files, 1) + restoreFiles - 1) / restoreFiles * 256 * mib
-	return Process{Ceiling: 2 * high, High: high, Heap: high / 256 * 150, Outside: high / 256 * 100, Seen: high,
-		How: "measured with 500,000 files: it goes to where it is slowed, and 15 MiB over it; for more files, arithmetic"}
+	return Process{Ceiling: 2 * high, High: high, Heap: high / 256 * 150, Outside: high / 256 * 100,
+		How: "measured with 500,000 files: it goes to where it is slowed and 15 MiB over it, and ends well; for more files, arithmetic"}
 }
 
 // Units are the processes with a unit of their own in deploy/.

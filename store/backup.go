@@ -37,10 +37,10 @@ AND NOT EXISTS (SELECT 1 FROM backup_part p WHERE p.run = backup_run.id AND `+st
 }
 
 func (b backups) PutPart(ctx context.Context, p backup.Part) error {
-	_, err := b.s.conn.ExecContext(ctx, b.s.q(`INSERT INTO backup_part(run, stack, ran, was, left_why, started, outcome, why, snapshot, at, bytes, files, down) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := b.s.conn.ExecContext(ctx, b.s.q(`INSERT INTO backup_part(run, stack, ran, was, left_why, started, outcome, why, snapshot, at, bytes, files, down, without) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (run, stack) DO UPDATE SET ran = excluded.ran, was = excluded.was, left_why = excluded.left_why, started = excluded.started, outcome = excluded.outcome, why = excluded.why,
-	snapshot = excluded.snapshot, at = excluded.at, bytes = excluded.bytes, files = excluded.files, down = excluded.down`),
-		p.Run, p.Stack, strings.Join(p.Ran, " "), strings.Join(p.Was, " "), p.Left, flag(p.Started), p.Outcome, p.Why, p.Snapshot, p.At, p.Bytes, p.Files, p.Down)
+	snapshot = excluded.snapshot, at = excluded.at, bytes = excluded.bytes, files = excluded.files, down = excluded.down, without = excluded.without`),
+		p.Run, p.Stack, strings.Join(p.Ran, " "), strings.Join(p.Was, " "), p.Left, flag(p.Started), p.Outcome, p.Why, p.Snapshot, p.At, p.Bytes, p.Files, p.Down, p.Without)
 	return err
 }
 
@@ -52,8 +52,8 @@ func (b backups) Open(ctx context.Context) (runs []backup.Run, parts []backup.Pa
 	return runs, parts, err
 }
 
-func (b backups) Last(ctx context.Context, n int) ([]backup.Told, error) {
-	runs, err := queryAll(ctx, b.s, scanRun, runColumns+" ORDER BY began DESC, id DESC LIMIT ?", n)
+func (b backups) Last(ctx context.Context, n int, nights bool) ([]backup.Told, error) {
+	runs, err := queryAll(ctx, b.s, scanRun, runColumns+" WHERE ? = 0 OR stack = '' ORDER BY began DESC, id DESC LIMIT ?", flag(nights), n)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +74,7 @@ WHERE q.stack = p.stack AND q.ran <> '' AND s.began > (SELECT began FROM backup_
 
 const (
 	runColumns  = "SELECT id, stack, began, ended, outcome, why FROM backup_run"
-	partColumns = "SELECT run, stack, ran, was, left_why, started, outcome, why, snapshot, at, bytes, files, down FROM backup_part"
+	partColumns = "SELECT run, stack, ran, was, left_why, started, outcome, why, snapshot, at, bytes, files, down, without FROM backup_part"
 )
 
 func scanRun(rows dao.Rows) (r backup.Run, err error) {
@@ -85,7 +85,7 @@ func scanRun(rows dao.Rows) (r backup.Run, err error) {
 func scanPart(rows dao.Rows) (p backup.Part, err error) {
 	var ran, was string
 	var started int64
-	err = rows.Scan(&p.Run, &p.Stack, &ran, &was, &p.Left, &started, &p.Outcome, &p.Why, &p.Snapshot, &p.At, &p.Bytes, &p.Files, &p.Down)
+	err = rows.Scan(&p.Run, &p.Stack, &ran, &was, &p.Left, &started, &p.Outcome, &p.Why, &p.Snapshot, &p.At, &p.Bytes, &p.Files, &p.Down, &p.Without)
 	if ran != "" {
 		p.Ran = strings.Split(ran, " ")
 	}

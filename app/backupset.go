@@ -7,12 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 
 	"golang.org/x/term"
@@ -77,7 +75,9 @@ type backupSetUp struct {
 	ask asker
 	// fetch has restic there.
 	fetch func(ctx context.Context) error
-	repo  func(p hostbackup.Place) repository
+	repo  func(p hostbackup.Place, r hostbackup.Remote) repository
+	// own is nil for a folder that is root's alone, with those above it.
+	own func(folder string) error
 	// drive is the bucket the drive uses, when it has one.
 	drive func(ctx context.Context) (coredrive.Bucket, bool, error)
 	now   func() time.Time
@@ -133,13 +133,21 @@ func setBackups(file string) error {
 		return err
 	}
 	defer st.Close()
+	release, err := lockBackups()
+	if err != nil {
+		return err
+	}
+	defer release()
 	vault := &keyslot.Vault{}
 	if err := unlockWithKeyfile(ctx, cfg, st, vault); err != nil {
 		return fmt.Errorf("the vault does not open with this host's keyfile: %w", err)
 	}
 	set := backupSettings{st: st, vault: vault}
 	s := backupSetUp{set: set, ask: terminal{tty, bufio.NewReader(tty)}, now: time.Now,
-		repo: func(p hostbackup.Place) repository { return set.restic(p) },
+		repo: func(p hostbackup.Place, r hostbackup.Remote) repository {
+			return set.restic(p, func(context.Context) (hostbackup.Remote, error) { return r, nil })
+		},
+		own: hostbackup.RootsOwn,
 		fetch: func(ctx context.Context) error {
 			if file != "" {
 				return hostbackup.Take(file, runtime.GOARCH, hostbackup.Program)
@@ -147,7 +155,7 @@ func setBackups(file string) error {
 			if _, err := os.Stat(hostbackup.Program); err == nil {
 				return nil // only root writes there, and it was held to its sum
 			}
-			return hostbackup.Fetch(ctx, http.DefaultClient, runtime.GOARCH, hostbackup.Program)
+			return fetchRestic(ctx)
 		},
 		drive: func(ctx context.Context) (coredrive.Bucket, bool, error) {
 			b, err := coredrive.NewBuckets(driveVault{st: st, vault: vault}, st.Drives(), nil, driveSwitch{st}).Settings(ctx)
@@ -159,6 +167,8 @@ func setBackups(file string) error {
 	return s.run(ctx)
 }
 
+// run asks, tries what was answered, and keeps it in one step at its end: until
+// then the place there was, its credential and its recovery key stay as they are.
 func (s backupSetUp) run(ctx context.Context) error {
 	a := s.ask
 	old, had, err := s.set.place(ctx)
@@ -166,7 +176,7 @@ func (s backupSetUp) run(ctx context.Context) error {
 		return err
 	}
 	if had {
-		a.Say("The copies go to %s now.", old)
+		a.Say("The copies go to %s now, until this is done.", old)
 	}
 	p, remote, err := s.where(ctx)
 	if err != nil {
@@ -176,25 +186,16 @@ func (s backupSetUp) run(ctx context.Context) error {
 	if err := s.fetch(ctx); err != nil {
 		return fmt.Errorf("restic is not there: %w (a host with no way out is given the published file: --restic <file>)", err)
 	}
-	// What opens the repository is kept before there is one.
-	if _, err := s.set.st.Secret(ctx, s.set.vault, backupKey); errors.Is(err, store.ErrNoSecret) {
-		err = s.set.st.PutSecret(ctx, s.set.vault, backupKey, []byte(backup.NewKey()))
-		if err != nil {
+	// What opens the repository is kept before there is one. It is this host's,
+	// wherever its copies go.
+	if _, err := s.set.key(ctx); errors.Is(err, store.ErrNoSecret) {
+		if err := s.set.st.PutSecret(ctx, s.set.vault, backupKey, []byte(backup.NewKey())); err != nil {
 			return err
 		}
 	} else if err != nil {
 		return err
 	}
-	if p.Folder == "" {
-		b, err := json.Marshal(remote)
-		if err != nil {
-			return err
-		}
-		if err := s.set.st.PutSecret(ctx, s.set.vault, backupRemote, b); err != nil {
-			return err
-		}
-	}
-	repo := s.repo(p)
+	repo := s.repo(p, remote)
 	made, err := repo.Make(ctx)
 	switch {
 	case errors.Is(err, hostbackup.ErrKey):
@@ -206,22 +207,38 @@ func (s backupSetUp) run(ctx context.Context) error {
 	default:
 		a.Say("There are copies of this host in %s already. They stay, and new ones are added.", p)
 	}
-	v, err := json.Marshal(p)
-	if err != nil {
-		return err
+	next := placed{Place: p, Since: s.now().Unix()}
+	same := had && !made && old.String() == p.String()
+	if same {
+		next.Recovery, next.Since = old.Recovery, old.Since
 	}
-	// The recovery key first: a place is named once somebody can open it.
-	rec, err := s.set.Recovery(ctx)
-	if err != nil {
-		return err
-	}
-	if made || rec.Confirmed == 0 {
-		if err := s.recovery(ctx, repo); err != nil {
+	if next.Recovery.Confirmed == 0 {
+		if next.Recovery, err = s.recovery(ctx, repo); err != nil {
 			return err
 		}
 	}
-	if err := s.set.st.PutSetting(ctx, backupPlace, string(v)); err != nil {
+	if p.Folder == "" {
+		b, err := json.Marshal(remote)
+		if err != nil {
+			return err
+		}
+		next.Remote = backupRemote + runID()
+		if err := s.set.st.PutSecret(ctx, s.set.vault, next.Remote, b); err != nil {
+			return err
+		}
+	}
+	if err := s.set.setPlace(ctx, next); err != nil {
 		return err
+	}
+	if !same { // when it was looked after is told of the place, and this is another
+		if err := s.set.SetCare(ctx, backup.Care{}); err != nil {
+			return err
+		}
+	}
+	if old.Remote != "" {
+		if err := s.set.st.DeleteSecret(ctx, old.Remote); err != nil {
+			a.Say("The credential from before is still sealed in the vault, and of no use any more: %v", err)
+		}
 	}
 	a.Say("")
 	a.Say("Backups are set. Make the first one now: sudo autopanel --call backup.run")
@@ -264,18 +281,7 @@ func (s backupSetUp) folder() (p hostbackup.Place, err error) {
 	if err := p.Check(); err != nil {
 		return p, err
 	}
-	st, err := os.Lstat(p.Folder)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		return p, fmt.Errorf("%s is not there. Make it first: a disk that is not mounted would look the same", p.Folder)
-	case err != nil:
-		return p, err
-	case !st.IsDir():
-		return p, fmt.Errorf("%s is no folder", p.Folder)
-	case !ownedByRootAlone(st):
-		return p, fmt.Errorf("%s can be written by others than root: sudo chown root: %s && sudo chmod 700 %s", p.Folder, p.Folder, p.Folder)
-	}
-	return p, nil
+	return p, s.own(p.Folder)
 }
 
 func (s backupSetUp) bucket(ctx context.Context) (p hostbackup.Place, r hostbackup.Remote, err error) {
@@ -313,12 +319,6 @@ func (s backupSetUp) bucket(ctx context.Context) (p hostbackup.Place, r hostback
 	return p, r, nil
 }
 
-// ownedByRootAlone reports whether nobody but root can change what is in it.
-func ownedByRootAlone(fi os.FileInfo) bool {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	return ok && st.Uid == uint32(os.Getuid()) && fi.Mode().Perm()&0o022 == 0
-}
-
 func hostOf(address string) string {
 	u, err := url.Parse(address)
 	if err != nil {
@@ -328,10 +328,10 @@ func hostOf(address string) string {
 }
 
 // recovery makes the recovery key, shows it once, and has its end typed.
-func (s backupSetUp) recovery(ctx context.Context, repo repository) error {
-	key, err := backup.ReplaceRecovery(ctx, s.set, repo, s.now().Unix())
+func (s backupSetUp) recovery(ctx context.Context, repo repository) (backup.Recovery, error) {
+	key, k, err := backup.NewRecovery(ctx, repo, s.now().Unix())
 	if err != nil {
-		return err
+		return k, err
 	}
 	a := s.ask
 	a.Say("")
@@ -346,13 +346,11 @@ func (s backupSetUp) recovery(ctx context.Context, repo repository) error {
 		if err != nil {
 			break
 		}
-		if err := backup.Confirm(ctx, s.set, last, s.now().Unix()); err == nil {
-			return nil
-		} else if !errors.Is(err, backup.ErrNotTheKey) {
-			return err
+		if k.Is(last) {
+			return k.Confirm(ctx, repo, s.now().Unix())
 		}
 		a.Say("Those are not its last four.")
 	}
 	a.Say("It is not confirmed. Once you have it: sudo autopanel --call backup.recovery.confirm '{\"last\":\"…\"}'")
-	return nil
+	return k, nil
 }

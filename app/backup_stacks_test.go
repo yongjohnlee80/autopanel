@@ -96,7 +96,7 @@ func TestABackupStopsARealStack(t *testing.T) {
 	if err != nil || got.Outcome != backup.Whole || !reflect.DeepEqual(k.down, []bool{true}) || !up() {
 		t.Fatalf("%+v, %v; down at its copy %v, up after it %v", got, err, k.down, up())
 	}
-	last, err := st.Backups().Last(ctx, 1)
+	last, err := st.Backups().Last(ctx, 1, false)
 	if err != nil || len(last) != 1 || len(last[0].Parts) != 2 || !reflect.DeepEqual(last[0].Parts[1].Ran, []string{"web"}) || !last[0].Parts[1].Started {
 		t.Errorf("its rows: %+v, %v", last, err)
 	}

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,15 +15,15 @@ import (
 func TestWhatOfAStackIsCopied(t *testing.T) {
 	root := t.TempDir()
 	h := New(root, "")
-	made := filepath.Join(root, "shop", volumesDir, "shop-db", "_data")
+	made := filepath.Join(root, "nosuch9", volumesDir, "nosuch9-db", "_data")
 	if err := os.MkdirAll(made, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	a := services.Applied{Units: []services.UnitFile{{Path: "x/shop-web.container", Kind: services.KindContainer},
-		{Path: "x/shop-db.volume", Kind: services.KindVolume}, {Path: "x/shop-never.volume", Kind: services.KindVolume}}}
-	home, folders, err := h.Copied("shop", a)
-	if err != nil || home != filepath.Join(root, "shop") || !slices.Equal(folders, []string{"stack", volumesDir + "/shop-db/_data"}) {
-		t.Errorf("%s, %q, %v", home, folders, err)
+	a := services.Applied{Units: []services.UnitFile{{Path: "x/nosuch9-web.container", Kind: services.KindContainer},
+		{Path: "x/nosuch9-db.volume", Kind: services.KindVolume}, {Path: "x/nosuch9-never.volume", Kind: services.KindVolume}}}
+	home, folders, left, err := h.Copied(context.Background(), "nosuch9", a)
+	if err != nil || home != filepath.Join(root, "nosuch9") || !slices.Equal(folders, []string{"stack", volumesDir + "/nosuch9-db/_data"}) || !slices.Equal(left, []string{"nosuch9-never"}) {
+		t.Errorf("%s, %q, left out %q, %v", home, folders, left, err)
 	}
 }
 

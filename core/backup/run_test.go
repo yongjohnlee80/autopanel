@@ -112,7 +112,9 @@ func (w *world) Open(ctx context.Context) (runs []Run, parts []Part, err error) 
 		return nil
 	})
 }
-func (w *world) Last(context.Context, int) ([]Told, error) { return w.told, nil }
+func (w *world) Last(_ context.Context, _ int, nights bool) ([]Told, error) {
+	return slices.DeleteFunc(slices.Clone(w.told), func(r Told) bool { return nights && r.Stack != "" }), nil
+}
 func (w *world) Names(ctx context.Context) (out []string, err error) {
 	return slices.Sorted(maps.Keys(w.applied)), w.do(ctx, "Names", nil)
 }
