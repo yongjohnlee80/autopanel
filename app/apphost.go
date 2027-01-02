@@ -40,6 +40,7 @@ const (
 
 var (
 	errAppHostTaken = errors.New("app: a route, a site, the mail server or the API uses that host")
+	errFreshCode    = errors.New("app: the verb asks for a fresh code")
 	errAppSameHost  = errors.New("app: the app host, the admin host and the devices' host are names of their own")
 )
 
@@ -552,7 +553,15 @@ func (m *apiModule) sessionCall(ctx context.Context, ask hostgate.APIAsk) hostga
 	if u.MustChange && v.Verb != changePassphrase {
 		return m.declared(hostgate.APIForbidden, auth.ErrMustChange)
 	}
-	return m.run(ctx, v, principal, func(name string) string {
+	// What asks for a fresh code: the last look before the verb runs, at the
+	// session and the user as resolve read them for this call.
+	asks := func(params []any) error {
+		if v.NeedsFresh(params) && !m.sessions.Fresh(s, u) {
+			return errFreshCode
+		}
+		return nil
+	}
+	return m.run(ctx, v, principal, asks, func(name string) string {
 		return name + " (" + ask.Host + " " + client + ", session " + auth.ShortID(s) + ", request " + printable(ask.RequestID, 64) + ")"
 	}, ask.Param, signIn)
 }

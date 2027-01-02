@@ -289,6 +289,36 @@ that can be first enrolled in a browser is the phone of whoever knows the passph
 **In the code:** `internal/auth/adminhost.go` (`Refuses`, `Admits`), `internal/auth/browser.go`,
 `internal/auth/verbs.go` (`enrolsHere`, `totpAttest`), `app/apphost.go` (`resolve`).
 
+### A fresh code
+
+**Decided:** some of what a session of the admin host can do asks for a code of the second factor again, on
+top of the sign-in's. Such a verb is marked `Fresh`. It runs only for 15 minutes after the person gave a code
+in that same session (`auth.session.fresh`).
+
+- **The core asks, whatever the page shows.** It is the last look before the verb runs, at the session and the
+  user as they were read for that call. Without a code the answer is `app.fresh_code`, nothing runs, and the
+  refusal is on the audit log.
+- **A code is a mark on one session's row.** It allows nothing in another session of the same person, ends
+  with its 15 minutes, and ends when the factor is dropped, enrolled again or vouched for. It is written only
+  if the factor is still the one the code was checked against.
+- **Each code is good once,** for a sign-in, a vouching or this. The one just used to sign in is said to be
+  used, and the next is to be waited for. A recovery code is not taken: it is no proof of the app.
+- **A wrong code counts as a failed browser sign-in,** and the next one waits, so a session that somebody left
+  open can't be used to guess.
+- **The code goes to `auth.session.fresh` alone.** It is no param of the verb it allows, and is never on record.
+- **A verb can ask for one only when a call carries a certain key** (`FreshFor`), whatever the key holds: then
+  what a value means needs no judging. The key is looked for as the decoder reads it, which takes any case and
+  the last of several, so no spelling gets past the look.
+- **The mark is the admin host's.** The core refuses to start with it on a verb that a token or the members'
+  host can call. The control socket is asked nothing: who is there is root on the host.
+
+**Why:** a session lasts for hours, and a screen is left. What gives lasting access to somebody's things, or
+changes the server, should need the person and the phone at that moment.
+
+**In the code:** `internal/auth/verbs.go` (`sessionFresh`), `internal/auth/session.go` (`Fresh`, `Mark`),
+`internal/module/module.go` (`NeedsFresh`, `Carried`), `app/apphost.go` (`sessionCall`), `store/sessions.go`
+(`MarkFresh`), migration 000021.
+
 ### The admin application's first pages
 
 **Decided:** the admin host's pages look, and change nothing yet: an overview, the routes and their

@@ -477,6 +477,7 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	checkDrive(t, ctx, db)
 	checkMailBox(t, ctx, db)
 	checkDevices(t, ctx, db)
+	checkFreshCodes(t, ctx, db)
 	checkFactors(t, ctx, db)
 	checkMemory(t, ctx, db)
 	checkThemes(t, ctx, db)
@@ -638,6 +639,36 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	}
 }
 
+// checkFreshCodes checks 000021, there and back: a session older than it has
+// given no code, and the revert leaves the session.
+func checkFreshCodes(t *testing.T, ctx context.Context, db dao.DataConn) {
+	t.Helper()
+	must := func(q string) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if name, err := deployments.Runner().Revert(ctx, db, 21); err != nil {
+		t.Fatalf("reverting 000021 = %q, %v", name, err)
+	}
+	for _, q := range []string{"SELECT fresh_at FROM web_session", "SELECT fresh_gen FROM web_session"} {
+		if _, err := db.ExecContext(ctx, q); err == nil {
+			t.Fatalf("%s outlived the revert", q)
+		}
+	}
+	must("INSERT INTO app_user(name, created_at) VALUES ('fresh', 0)")
+	key := "'" + strings.Repeat("f", 32) + "'"
+	must("INSERT INTO web_session(id_hash, csrf_key, user_id, host, created_at, seen_at, totp_gen) SELECT " + key + ", " + key + ", id, 'admin', 10, 10, 1 FROM app_user WHERE name = 'fresh'")
+	if _, err := deployments.Runner().Apply(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := countRows(ctx, db, "web_session WHERE fresh_at = 0 AND fresh_gen = 0 AND totp_gen = 1"); err != nil || n != 1 {
+		t.Fatalf("%d sessions with no code given, %v", n, err)
+	}
+	must("DELETE FROM app_user WHERE name = 'fresh'")
+}
+
 // checkFactors checks 000020, there and back: a factor that an earlier core
 // enrolled gets generation 1 and no place, a user without one 0, a session 0;
 // and the revert leaves the users, their factors and their sessions.
@@ -657,6 +688,9 @@ func checkFactors(t *testing.T, ctx context.Context, db dao.DataConn) {
 	}
 	revert := func() {
 		t.Helper()
+		if name, err := deployments.Runner().Revert(ctx, db, 21); err != nil { // on top of it
+			t.Fatalf("reverting 000021 = %q, %v", name, err)
+		}
 		if name, err := deployments.Runner().Revert(ctx, db, 20); err != nil {
 			t.Fatalf("reverting 000020 = %q, %v", name, err)
 		}
@@ -900,6 +934,9 @@ func checkStackIDs(t *testing.T, ctx context.Context, db dao.DataConn) {
 		t.Fatalf("%d rows that refer to a stack outlived it: %v", n, err)
 	}
 	must("DROP TABLE refers")
+	if name, err := deployments.Runner().Revert(ctx, db, 21); err != nil { // applied again above
+		t.Fatalf("reverting 000021 = %q, %v", name, err)
+	}
 	if name, err := deployments.Runner().Revert(ctx, db, 20); err != nil { // applied again above
 		t.Fatalf("reverting 000020 = %q, %v", name, err)
 	}

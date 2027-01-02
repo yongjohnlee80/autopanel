@@ -51,6 +51,16 @@ func (m *memSessions) TouchSession(_ context.Context, h [32]byte, at int64) erro
 	return nil
 }
 
+func (m *memSessions) MarkFresh(_ context.Context, h [32]byte, gen, at int64) (bool, error) {
+	s, ok := m.rows[h]
+	if !ok || gen == 0 || s.TOTPGen != gen {
+		return false, nil
+	}
+	s.FreshAt, s.FreshGen = at, gen
+	m.rows[h] = s
+	return true, nil
+}
+
 func (m *memSessions) EndSession(_ context.Context, h [32]byte) error { delete(m.rows, h); return nil }
 
 func (m *memSessions) EndUserSessions(_ context.Context, user int64, except *[32]byte) (int, error) {

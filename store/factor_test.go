@@ -118,13 +118,62 @@ func TestASecondFactorIsOfOneGeneration(t *testing.T) {
 			}
 
 			// What a session signed in with is kept with it.
-			sess := auth.Session{UserID: ana.ID, Host: auth.HostAdmin, CreatedAt: 1, SeenAt: 1, TOTPGen: 7}
+			sess := auth.Session{UserID: ana.ID, Host: auth.HostAdmin, CreatedAt: 1, SeenAt: 1, TOTPGen: 7, FreshAt: 5, FreshGen: 6}
 			sess.IDHash[0], sess.CSRFKey[0] = 1, 1
 			if err := s.Sessions().PutSession(ctx, sess, 3, func(auth.Session) bool { return false }); err != nil {
 				t.Fatal(err)
 			}
 			if got, err := s.Sessions().Session(ctx, sess.IDHash); err != nil || got != sess {
 				t.Fatalf("the session read back: %+v, %v", got, err)
+			}
+
+			// A code is marked on its own session, and only while the session
+			// and the user are both of the generation that was verified.
+			now, err := us.UserByID(ctx, ana.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			of := func(n byte, gen int64) [32]byte {
+				x := auth.Session{UserID: ana.ID, Host: auth.HostAdmin, CreatedAt: 1, SeenAt: 1, TOTPGen: gen}
+				x.IDHash[0], x.CSRFKey[0] = n, n
+				if err := s.Sessions().PutSession(ctx, x, 9, func(auth.Session) bool { return false }); err != nil {
+					t.Fatal(err)
+				}
+				return x.IDHash
+			}
+			fresh := func(h [32]byte, at, gen int64) {
+				t.Helper()
+				if got, err := s.Sessions().Session(ctx, h); err != nil || got.FreshAt != at || got.FreshGen != gen {
+					t.Fatalf("its code was given at %d, of generation %d, %v; want %d and %d", got.FreshAt, got.FreshGen, err, at, gen)
+				}
+			}
+			mark := func(h [32]byte, gen, at int64) (bool, error) { return s.Sessions().MarkFresh(ctx, h, gen, at) }
+			mine, other, older, none := of(2, now.TOTPGen), of(3, now.TOTPGen), of(4, now.TOTPGen-1), of(5, 0)
+			ok, err = mark(mine, now.TOTPGen, 100)
+			yes("marking", ok, err)
+			fresh(mine, 100, now.TOTPGen)
+			fresh(other, 0, 0)
+			ok, err = mark(older, now.TOTPGen, 100)
+			no("a session of the factor before", ok, err)
+			ok, err = mark(older, now.TOTPGen-1, 100)
+			no("the same, by a code of its own factor", ok, err)
+			ok, err = mark(none, 0, 100)
+			no("a session with no factor", ok, err)
+			ok, err = mark([32]byte{9}, now.TOTPGen, 100)
+			no("a session that isn't there", ok, err)
+			bare, err := us.AddUser(ctx, "bare", auth.RoleOperator, nil, "v", false)
+			if err != nil || bare.TOTPGen != 0 {
+				t.Fatalf("a user with no factor: %+v, %v", bare, err)
+			}
+			b := auth.Session{UserID: bare.ID, Host: auth.HostAdmin, CreatedAt: 1, SeenAt: 1}
+			b.IDHash[0], b.CSRFKey[0] = 6, 6
+			if err := s.Sessions().PutSession(ctx, b, 9, func(auth.Session) bool { return false }); err != nil {
+				t.Fatal(err)
+			}
+			ok, err = mark(b.IDHash, 0, 100)
+			no("a session of a user with no factor", ok, err)
+			for _, h := range [][32]byte{older, none, b.IDHash} {
+				fresh(h, 0, 0)
 			}
 		})
 	}
