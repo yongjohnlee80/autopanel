@@ -386,8 +386,10 @@ by the verbs the panel calls:
 
 - **Their params name a mailbox, and what belongs to it.** None names a path, a port or a host of this server.
   Each refuses an address that is not of mail's own domains, and the mail server's administrator.
-- **A disabled mailbox still receives, and goes on forwarding** (tried against Stalwart v1.1.0): what stops is
-  signing in. The question says so, since disabling is what is done when somebody leaves.
+- **A disabled mailbox still receives, and sends nothing on** ([Mail](mail.md)). The question says so, since
+  disabling is what is done when somebody leaves, and says it of a rule of the owner's own too. One that was
+  disabled before v0.2.25 and still forwards is shown as such, with **Stop forwarding** beside it: that is the
+  same call again, and asks for no code, as it only takes away.
 - **Three ask for [a fresh code](#a-fresh-code):** `mail.apppassword.add`, `mail.account.join`, and
   `mail.account.set` when it carries `forward`, to turn it off as well. Each lets somebody go on reading a
   person's mail after the page is closed. The other changes ask for none, and taking a mailbox back is one of

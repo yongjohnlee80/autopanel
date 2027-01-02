@@ -14,7 +14,10 @@ export function changes(a, may, users = null) {
   if (a.join_id) {
     if (may.has('mail.account.unjoin')) out.push('take');
   } else if (may.has('mail.account.join') && users?.length !== 0) out.push('give');
-  if (may.has('mail.account.set')) out.push(a.disabled ? 'enable' : 'disable');
+  if (may.has('mail.account.set')) {
+    out.push(a.disabled ? 'enable' : 'disable');
+    if (a.forward_still) out.push('stop'); // disabled when that stopped no forwarding: disabling again does
+  }
   return out;
 }
 
