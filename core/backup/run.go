@@ -25,11 +25,14 @@ type Runner struct {
 	Store      Store
 	Stacks     Stacks
 	Repository Repository
-	Mail       string        // the mail stack's name: AutoPanel's store is copied while it is stopped
-	StopLimit  time.Duration // 0: thirty minutes
-	Now        func() time.Time
-	NewID      func() string
-	Log        *slog.Logger
+	Mail       string // the mail stack's name: AutoPanel's store is copied while it is stopped
+	// Stuck reports whether the stack's data is a restore's that could neither be
+	// finished nor taken back: it is not copied, and not started. Nil for never.
+	Stuck     func(ctx context.Context, name string) (bool, error)
+	StopLimit time.Duration // 0: thirty minutes
+	Now       func() time.Time
+	NewID     func() string
+	Log       *slog.Logger
 }
 
 // Run copies every stack, and AutoPanel itself; or one stack alone. It answers
@@ -169,6 +172,9 @@ func (r *Runner) stack(ctx context.Context, run Run, name string) (p Part, took 
 	p = Part{Run: run.ID, Stack: name}
 	if err := r.Store.PutPart(ctx, p); err != nil {
 		return r.ended(ctx, p, err), false
+	}
+	if stuck, err := r.stuck(ctx, name); err != nil || stuck {
+		return r.ended(ctx, p, errors.Join(err, errStuckData)), false
 	}
 	defer func() {
 		if ctx.Err() != nil { // the next run does it: the core's stop does not wait for it
@@ -332,9 +338,21 @@ func (r *Runner) Settle(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
+var errStuckData = errors.New("a restore of it could be neither finished nor taken back: its data is not copied, and it is not started, until that is settled")
+
+func (r *Runner) stuck(ctx context.Context, name string) (bool, error) {
+	if r.Stuck == nil {
+		return false, nil
+	}
+	return r.Stuck(ctx, name)
+}
+
 // again has what p names started, and answers which of it is to be waited for.
 // What a person stopped since, or a later apply took away, stays so.
 func (r *Runner) again(ctx context.Context, p Part) (was []string, err error) {
+	if stuck, err := r.stuck(ctx, p.Stack); err != nil || stuck {
+		return nil, errors.Join(err, errStuckData)
+	}
 	hold, cancel := context.WithTimeout(ctx, settleHold)
 	release, err := r.Stacks.Hold(hold, p.Stack)
 	cancel()

@@ -5,6 +5,8 @@
 --   was asked for, '' for all.
 --
 -- backup_restore: a stack put back from a copy. ended 0 while it goes on.
+--   stack_id  the stack's own id: one made again under the name is another
+--   down      why it did not come up, though it has its own data again
 --   ran, was  the services that are to be up again, and those that are waited for
 --   stopped   1: they were stopped for it, and a start of the core settles paths
 --   up        1: the stack was seen up on the copy
@@ -50,12 +52,14 @@ CREATE TABLE backup_part (
 CREATE TABLE backup_restore (
   id       TEXT PRIMARY KEY,
   stack    TEXT NOT NULL,
+  stack_id TEXT NOT NULL,
   snapshot TEXT NOT NULL,
   files    INTEGER NOT NULL,
   began    INTEGER NOT NULL,
   ended    INTEGER NOT NULL,
   outcome  TEXT NOT NULL,
   why      TEXT NOT NULL,
+  down     TEXT NOT NULL,
   ran      TEXT NOT NULL,
   was      TEXT NOT NULL,
   stopped  INTEGER NOT NULL,

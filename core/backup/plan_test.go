@@ -164,6 +164,10 @@ func TestWhatTheChecksSay(t *testing.T) {
 		"a restore is stuck": {func(w *world, s *settled, _ *Module) {
 			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", Began: 1, Ended: 2, Outcome: Stuck}}}
 		}, []Finding{{"backup-restore", true, "blog"}}},
+		"one that is down on its own data": {func(w *world, s *settled, _ *Module) {
+			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", Began: 1, Ended: 2, Outcome: Back, Down: "not up", Was: []string{"web", "db"}}}}
+			w.up["blog/db"] = false
+		}, []Finding{{"backup-down", true, "blog (db)"}}},
 		"a later one ended well": {func(w *world, s *settled, _ *Module) {
 			s.shelf = &shelf{world: w, rows: map[string]Restore{"1": {ID: "1", Stack: "blog", Began: 1, Ended: 2, Outcome: Stuck}, "2": {ID: "2", Stack: "blog", Began: 3, Ended: 4, Outcome: Done}}}
 		}, nil},

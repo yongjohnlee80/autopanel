@@ -23,6 +23,7 @@ const (
 	Done  = "done"
 	Back  = "back"  // the stack did not come up on the copy, and has its own data again
 	Stuck = "stuck" // neither could be finished: everything is left as it is
+	Left  = "left"  // it was stuck, and somebody said that the data is right as it is
 )
 
 // Path is one of a stack's data: a folder or a file, by its path from the home
@@ -35,14 +36,19 @@ type Path struct {
 
 // Restore is a stack put back from a copy.
 type Restore struct {
-	ID       string `json:"id"`
-	Stack    string `json:"stack"`
-	Snapshot string `json:"snapshot"`
-	Files    int64  `json:"files"` // in the copy: by them goes the memory it may use
-	Began    int64  `json:"began"`
-	Ended    int64  `json:"ended"`
-	Outcome  string `json:"outcome"`
-	Why      string `json:"why,omitempty"`
+	ID    string `json:"id"`
+	Stack string `json:"stack"`
+	// StackID is the stack's own: one made again under the name is another.
+	// Definition is a hash of the one that the review went by.
+	StackID    string `json:"-"`
+	Definition string `json:"-"`
+	Snapshot   string `json:"snapshot"`
+	Files      int64  `json:"files"` // in the copy: by them goes the memory it may use
+	Began      int64  `json:"began"`
+	Ended      int64  `json:"ended"`
+	Outcome    string `json:"outcome"`
+	Why        string `json:"why,omitempty"`
+	Down       string `json:"down,omitempty"` // it has its own data again, and did not come up on it: why
 	// Ran are the services that are to be up again; written before the stop.
 	Ran []string `json:"ran,omitempty"`
 	// Was are those of them that are waited for: all but what had ended by itself.
@@ -59,8 +65,9 @@ type Where struct{ Staged, Live, Kept bool }
 // Shelf moves a stack's data. Each move is a rename on one disk, below folders
 // that are root's, and through no link.
 type Shelf interface {
-	// Fetch writes the copy's paths to the restore's own folder, and gives them
-	// the owners they have on this host. Nothing of the stack is touched.
+	// Fetch writes the copy's paths to the restore's own folder, gives them the
+	// owners they have on this host, and has them on the disk before it answers.
+	// Nothing of the stack is touched.
 	Fetch(ctx context.Context, r Restore) error
 	Look(ctx context.Context, r Restore, path string) (Where, error)
 	// Keep moves what is in the path's place to what is kept.
@@ -83,6 +90,9 @@ type RestoreStore interface {
 	Restores(ctx context.Context, n int) ([]Restore, error)
 	// OpenRestores are those without an end.
 	OpenRestores(ctx context.Context) ([]Restore, error)
+	// StuckRestore reports whether the last restore of the stack of that id is
+	// stuck.
+	StuckRestore(ctx context.Context, stackID string) (bool, error)
 }
 
 // Rows are both stores, as one.
@@ -131,6 +141,12 @@ func (p *Restorer) swap(ctx context.Context, r *Restore) error {
 	if !there {
 		return ErrNoStack
 	}
+	// The fetch may have taken hours, and the stack was everybody's meanwhile.
+	if id, now, err := p.Stacks.Identity(ctx, r.Stack); err != nil {
+		return err
+	} else if id != r.StackID || now != r.Definition {
+		return ErrChanged
+	}
 	seen, err := p.Stacks.Seen(ctx, r.Stack, ran)
 	if err != nil {
 		return err
@@ -158,7 +174,9 @@ func (p *Restorer) swap(ctx context.Context, r *Restore) error {
 // place has the copy in every path's place, and the stack up on it. ctx is asked
 // before each path; what is begun is done under own.
 func (p *Restorer) place(ctx, own context.Context, r *Restore) error {
-	if err := p.Stacks.Stop(own, r.Stack, r.Ran); err != nil {
+	// Parked first: a host that loses its power in the middle would else start
+	// the stack on half of each.
+	if err := errors.Join(p.Stacks.Park(own, r.Stack), p.Stacks.Stop(own, r.Stack, r.Ran)); err != nil {
 		return err
 	}
 	for i := range r.Paths { // now, for until here the stack could make one
@@ -179,13 +197,13 @@ func (p *Restorer) place(ctx, own context.Context, r *Restore) error {
 			return err
 		}
 		if r.Paths[i].Had {
+			r.Kept = true // said before it is so, as the step is
 			if err := p.to(own, r, i, Aside); err != nil {
 				return err
 			}
 			if err := p.Shelf.Keep(own, *r, r.Paths[i].Path); err != nil {
 				return err
 			}
-			r.Kept = true
 		}
 		if err := p.to(own, r, i, Placing); err != nil {
 			return err
@@ -202,7 +220,11 @@ func (p *Restorer) place(ctx, own context.Context, r *Restore) error {
 	return p.up(up, r)
 }
 
+// up has the stack up on what is whole again, and a boot start it.
 func (p *Restorer) up(ctx context.Context, r *Restore) error {
+	if err := p.Stacks.Unpark(ctx, r.Stack); err != nil {
+		return err
+	}
 	if err := p.Stacks.Start(ctx, r.Stack, r.Ran); err != nil {
 		return err
 	}
@@ -228,8 +250,8 @@ func (p *Restorer) back(ctx context.Context, r *Restore, why error) error {
 		r.Outcome = Stuck
 		return errors.Join(why, fmt.Errorf("its own data could not be put back: %w", err))
 	}
-	// A restart of the host may have started it since.
-	if err := p.Stacks.Stop(ctx, r.Stack, r.Ran); err != nil {
+	// It may have been started since; and what does not come up is not stuck.
+	if err := errors.Join(p.Stacks.Park(ctx, r.Stack), p.Stacks.Stop(ctx, r.Stack, r.Ran)); err != nil {
 		return stuck(err)
 	}
 	for i := len(r.Paths) - 1; i >= 0; i-- {
@@ -237,13 +259,13 @@ func (p *Restorer) back(ctx context.Context, r *Restore, why error) error {
 			return stuck(fmt.Errorf("%s: %w", r.Paths[i].Path, err))
 		}
 	}
-	r.Kept = false
+	r.Kept, r.Outcome = false, Back
 	up, cancel := context.WithTimeout(ctx, startWait)
 	defer cancel()
-	if err := p.up(up, r); err != nil {
-		return stuck(fmt.Errorf("it is on its own data again, and did not start: %w", err))
+	if err := p.up(up, r); err != nil { // its data is whole: it may be started
+		r.Down = err.Error()
+		return errors.Join(why, fmt.Errorf("it is on its own data again, and did not come up: %w", err))
 	}
-	r.Outcome = Back
 	return why
 }
 

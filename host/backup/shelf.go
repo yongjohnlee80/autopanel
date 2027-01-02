@@ -32,6 +32,8 @@ type Shelf struct {
 	Root string
 	// Owner is who the stack's files belong to on this host.
 	Owner func(stack string) (backup.Owner, error)
+
+	synced func(root string) error // nil but in a test
 }
 
 const (
@@ -103,15 +105,72 @@ func (s *Shelf) Fetch(ctx context.Context, r backup.Restore) error {
 			return err
 		}
 	}
+	return s.sync()
+}
+
+// sync has all that was written below root on the disk: restic does not, and a
+// row that says it is in place must not outlive it.
+func (s *Shelf) sync() error {
+	if s.synced != nil {
+		return s.synced(s.Root)
+	}
+	fd, err := unix.Open(s.Root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return &fs.PathError{Op: "open", Path: s.Root, Err: err}
+	}
+	defer unix.Close(fd)
+	if err := unix.Syncfs(fd); err != nil {
+		return &fs.PathError{Op: "syncfs", Path: s.Root, Err: err}
+	}
 	return nil
 }
 
+// Elsewhere are those of the stack's paths that are there and lie on another
+// disk, or another subvolume, than root: a rename does not reach them.
+func (s *Shelf) Elsewhere(stack string, paths []string) (out []string, err error) {
+	var root unix.Stat_t
+	if err := unix.Stat(s.Root, &root); err != nil {
+		return nil, &fs.PathError{Op: "stat", Path: s.Root, Err: err}
+	}
+	for _, p := range paths {
+		dir, name, err := s.place(backup.Restore{ID: "x", Stack: stack}, "live", p)
+		if err != nil {
+			return nil, err
+		}
+		fd, err := open(s.Root, dir, false)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		var in, at unix.Stat_t
+		err = unix.Fstat(fd, &in)
+		if err == nil {
+			if err = unix.Fstatat(fd, name, &at, unix.AT_SYMLINK_NOFOLLOW); err == unix.ENOENT {
+				at, err = in, nil
+			}
+		}
+		unix.Close(fd)
+		if err != nil {
+			return nil, &fs.PathError{Op: "stat", Path: p, Err: err}
+		}
+		if in.Dev != root.Dev || at.Dev != root.Dev {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 // moveOwners gives what is below at the ids of to that it had of from. The
-// folder is root's alone, and nobody else changes it meanwhile.
+// folder is root's alone, and nobody else changes it meanwhile. A file with
+// several names is moved at the first: at the others its owner is this host's.
 func moveOwners(at string, from, to backup.Owner) error {
 	if from == to {
 		return nil
 	}
+	type file struct{ dev, ino uint64 }
+	done := map[file]bool{}
 	return filepath.WalkDir(at, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -119,6 +178,12 @@ func moveOwners(at string, from, to backup.Owner) error {
 		var st unix.Stat_t
 		if err := unix.Lstat(p, &st); err != nil {
 			return err
+		}
+		if f := (file{uint64(st.Dev), st.Ino}); st.Nlink > 1 && !d.IsDir() {
+			if done[f] {
+				return nil
+			}
+			done[f] = true
 		}
 		uid, ok := moved(int(st.Uid), from.UID, to.UID, from.SubUID, to.SubUID)
 		gid, okg := moved(int(st.Gid), from.GID, to.GID, from.SubGID, to.SubGID)

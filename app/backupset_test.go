@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +17,7 @@ import (
 	coredrive "github.com/yongjohnlee80/autopanel/core/drive"
 	hostbackup "github.com/yongjohnlee80/autopanel/host/backup"
 	"github.com/yongjohnlee80/autopanel/internal/keyslot"
+	"github.com/yongjohnlee80/autopanel/internal/sysinfo"
 	"github.com/yongjohnlee80/autopanel/store"
 )
 
@@ -244,6 +248,24 @@ func TestNoPlaceIsSetThatCannotBeUsed(t *testing.T) {
 	for _, args := range [][]string{{"--backups"}, {"--backups", "set", "x"}, {"--backups", "set", "--restic"}} {
 		if code := backups(args, &strings.Builder{}); code != 2 {
 			t.Errorf("%q: %d", args, code)
+		}
+	}
+}
+
+// TestTheHostChecksSayWhatTheBackupsDo: each with its weight, and the others are
+// told though the backups cannot be read.
+func TestTheHostChecksSayWhatTheBackupsDo(t *testing.T) {
+	fakeHostReads(t, nil, nil)
+	m := checkModule(sysinfo.Firewall{Manager: "ufw", Active: true, Default: "deny", Limits: []string{}}, nil, nil)
+	m.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	var away error
+	m.backupFindings = func(context.Context) ([]backup.Finding, error) {
+		return []backup.Finding{{ID: "backup-off"}, {ID: "backup-down", Alert: true, Detail: "blog (web)"}}, away
+	}
+	for _, away = range []error{nil, errors.New("the store is away")} {
+		got, err := m.checks(context.Background(), struct{}{})
+		if err != nil || !slices.Equal(ids(got), []string{"backup-down=blog (web)", "backup-off="}) && !slices.Equal(ids(got), []string{"backup-off=", "backup-down=blog (web)"}) {
+			t.Errorf("%q, %v", ids(got), err)
 		}
 	}
 }

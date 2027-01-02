@@ -241,7 +241,7 @@ func backupsOf(cfg Config, st *store.Store, vault *keyslot.Vault, svcs *services
 		host := hostservices.New(cfg.Services, cfg.Stacks)
 		shelf := &hostbackup.Shelf{Restic: r, Root: cfg.Services, Owner: host.Owner}
 		return &backup.Tools{Keys: r,
-			Runner:   &backup.Runner{Store: st.Backups(), Stacks: svcs.Halts(), Repository: repo, Mail: mail.Stack, Now: time.Now, NewID: runID, Log: log},
+			Runner:   &backup.Runner{Store: st.Backups(), Stacks: svcs.Halts(), Repository: repo, Mail: mail.Stack, Now: time.Now, NewID: runID, Log: log, Stuck: stuckData(st)},
 			Restorer: &backup.Restorer{Store: st.Backups(), Stacks: svcs.Halts(), Shelf: shelf, Now: time.Now, Log: log},
 			Copies:   copies{r, shelf, st.Services()},
 		}, nil
@@ -291,6 +291,20 @@ func copiedStack(cfg Config, st *store.Store, below string) func(context.Context
 	}
 }
 
+// stuckData reports whether a stack's data is that of a restore that is stuck.
+func stuckData(st *store.Store) func(context.Context, string) (bool, error) {
+	return func(ctx context.Context, name string) (bool, error) {
+		s, err := st.Services().Get(ctx, name)
+		if errors.Is(err, services.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return st.Backups().StuckRestore(ctx, s.ID)
+	}
+}
+
 // copies are core/backup's: the repository's list, and what a review needs of a
 // copy, of the stack's definition and of this host.
 type copies struct {
@@ -336,6 +350,10 @@ func (c copies) Facts(ctx context.Context, stack, snapshot string) (f backup.Fac
 		return f, err
 	}
 	f.Copy, f.LeftOut, f.Images, f.Files = list[i], hostservices.VolumePaths(sheet.LeftOut), imagesOf(then, s.Applied), then.Manifest.SHA256 != s.Applied.Manifest.SHA256
+	f.StackID, f.Definition = s.ID, s.Definition()
+	if f.Elsewhere, err = c.shelf.Elsewhere(stack, f.Now); err != nil {
+		return f, err
+	}
 	f.Needs = budget.Restore(f.Copy.Files).High
 	f.Disk, f.Memory, err = c.shelf.Room()
 	return f, err

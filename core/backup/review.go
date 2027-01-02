@@ -16,6 +16,8 @@ var (
 	ErrChanged = errors.New("backup: this is not what was reviewed")
 	// ErrRefused is a restore that its review refuses.
 	ErrRefused = errors.New("backup: the review refuses it")
+	// ErrNotStuck is a restore that is not stuck, or not the stack's last.
+	ErrNotStuck = errors.New("backup: this is no restore that is stuck")
 	// ErrNothingKept is a restore that kept nothing, or nothing any more.
 	ErrNothingKept = errors.New("backup: nothing that this restore replaced is there")
 )
@@ -36,40 +38,48 @@ type Image struct {
 
 // Facts are what a review goes by: the copy's sheet, and the host as it is.
 type Facts struct {
-	Copy    Kept
-	Then    []string // the data of the definition in the copy's sheet
-	Now     []string // the data of the definition that is applied
-	LeftOut []string // the volumes that the copy lacks, by their paths
-	Images  []Image
-	Files   bool  // the definition's own files are others now
-	Disk    int64 // free where the stacks are
-	Memory  int64 // for a program more
-	Needs   int64 // of memory
+	Copy Kept
+	// StackID and Definition are the stack's as it is now.
+	StackID    string
+	Definition string
+	Then       []string // the data of the definition in the copy's sheet
+	Now        []string // the data of the definition that is applied
+	LeftOut    []string // the volumes that the copy lacks, by their paths
+	Elsewhere  []string // the data that lies on another disk than the stacks' folder
+	Images     []Image
+	Files      bool  // the definition's own files are others now
+	Disk       int64 // free where the stacks are
+	Memory     int64 // for a program more
+	Needs      int64 // of memory
 }
 
 // RestoreReview is what a restore would do. Its hash is what an apply is given.
 type RestoreReview struct {
-	SHA256   string   `json:"sha256"`
-	Stack    string   `json:"stack"`
-	Copy     Kept     `json:"copy"`
-	Replaces []string `json:"replaces"` // the stack's data, by their paths from its user's home
-	Images   []Image  `json:"images"`
-	Files    bool     `json:"files_changed"`
+	SHA256 string `json:"sha256"`
+	Stack  string `json:"stack"`
+	// Definition is a hash of what is applied now: a restore is refused when it
+	// is another by then.
+	Definition string   `json:"definition"`
+	Copy       Kept     `json:"copy"`
+	Replaces   []string `json:"replaces"` // the stack's data, by their paths from its user's home
+	Images     []Image  `json:"images"`
+	Files      bool     `json:"files_changed"`
 	// What it needs, and what there is, in bytes.
 	DiskNeeds   int64 `json:"disk_needs"`
 	DiskFree    int64 `json:"disk_free"`
 	MemoryNeeds int64 `json:"memory_needs"`
 	MemoryFree  int64 `json:"memory_free"`
 	// Refused is why it can't be done: "only-now <path>" and "only-then <path>"
-	// for data that only the one definition has, "not-in-copy <path>", "no-data",
-	// "no-disk", "no-memory".
+	// for data that only the one definition has, "not-in-copy <path>",
+	// "elsewhere <path>" for what is a disk of its own, which no rename reaches,
+	// "no-data", "no-disk", "no-memory".
 	Refused []string `json:"refused"`
 }
 
 // Review judges f. The definition that is applied now stays; so it must have the
 // same data as the one that the copy was made of.
 func Review(f Facts) RestoreReview {
-	r := RestoreReview{Stack: f.Copy.Stack, Copy: f.Copy, Replaces: append([]string{}, f.Now...), Images: append([]Image{}, f.Images...), Files: f.Files,
+	r := RestoreReview{Stack: f.Copy.Stack, Definition: f.Definition, Copy: f.Copy, Replaces: append([]string{}, f.Now...), Images: append([]Image{}, f.Images...), Files: f.Files,
 		DiskNeeds: f.Copy.Bytes + f.Copy.Bytes/20 + 16<<20, DiskFree: f.Disk, MemoryNeeds: f.Needs, MemoryFree: f.Memory, Refused: []string{}}
 	refuse := func(why string) { r.Refused = append(r.Refused, why) }
 	for _, p := range f.Now {
@@ -83,6 +93,9 @@ func Review(f Facts) RestoreReview {
 		} else if slices.Contains(f.LeftOut, p) {
 			refuse("not-in-copy " + p)
 		}
+	}
+	for _, p := range f.Elsewhere {
+		refuse("elsewhere " + p)
 	}
 	if len(f.Now) == 0 {
 		refuse("no-data")
@@ -152,10 +165,6 @@ func (m *Module) checkRestore(ctx context.Context, p RestoreAsk) (RestoreReview,
 	if err != nil {
 		return RestoreReview{}, err
 	}
-	return review(ctx, t, p)
-}
-
-func review(ctx context.Context, t *Tools, p RestoreAsk) (RestoreReview, error) {
 	f, err := t.Copies.Facts(ctx, p.Stack, p.Snapshot)
 	if err != nil {
 		return RestoreReview{}, err
@@ -169,10 +178,11 @@ func (m *Module) applyRestore(ctx context.Context, p RestoreAsk) (Begun, error) 
 		return Begun{}, err
 	}
 	t, err := m.ready(ctx)
-	var got RestoreReview
+	var f Facts
 	if err == nil {
-		got, err = review(ctx, t, p)
+		f, err = t.Copies.Facts(ctx, p.Stack, p.Snapshot)
 	}
+	got := Review(f)
 	switch {
 	case err != nil:
 	case got.SHA256 != p.Accept:
@@ -184,7 +194,7 @@ func (m *Module) applyRestore(ctx context.Context, p RestoreAsk) (Begun, error) 
 		release()
 		return Begun{}, err
 	}
-	r := Restore{ID: t.Runner.NewID(), Stack: p.Stack, Snapshot: p.Snapshot, Files: got.Copy.Files, Paths: pathsOf(got.Replaces)}
+	r := Restore{ID: t.Runner.NewID(), Stack: p.Stack, StackID: f.StackID, Definition: f.Definition, Snapshot: p.Snapshot, Files: got.Copy.Files, Paths: pathsOf(got.Replaces)}
 	now := r
 	now.Began = t.Runner.Now().Unix()
 	m.tellRestore(&now)
@@ -217,12 +227,44 @@ func (m *Module) removeKept(ctx context.Context, p KeptAsk) (struct{}, error) {
 	}
 	i := slices.IndexFunc(all, func(r Restore) bool { return r.ID == p.Restore && r.Stack == p.Stack })
 	// Of one that is stuck what is kept may be the only whole data there is.
-	if i < 0 || !all[i].Kept || all[i].Outcome != Done {
+	if i < 0 || !all[i].Kept || all[i].Outcome != Done && all[i].Outcome != Left {
 		return struct{}{}, ErrNothingKept
 	}
 	if err := t.Copies.Forget(ctx, all[i]); err != nil {
 		return struct{}{}, err
 	}
 	all[i].Kept = false
+	return struct{}{}, t.Restorer.Store.PutRestore(ctx, all[i])
+}
+
+// leave is for a stuck restore whose stack somebody put right by hand, or whose
+// data is right as it is: from then on the stack is as any other.
+func (m *Module) leave(ctx context.Context, p KeptAsk) (struct{}, error) {
+	release, err := m.take()
+	if err != nil {
+		return struct{}{}, err
+	}
+	defer release()
+	t, err := m.open(ctx)
+	if err != nil {
+		return struct{}{}, err
+	}
+	all, err := t.Restorer.Store.Restores(ctx, 1000)
+	if err != nil {
+		return struct{}{}, err
+	}
+	i := slices.IndexFunc(all, func(r Restore) bool { return r.Stack == p.Stack })
+	if i < 0 || all[i].ID != p.Restore || all[i].Outcome != Stuck {
+		return struct{}{}, ErrNotStuck
+	}
+	hold, err := t.Restorer.Stacks.Hold(ctx, p.Stack)
+	if err != nil {
+		return struct{}{}, err
+	}
+	defer hold()
+	if err := t.Restorer.Stacks.Unpark(ctx, p.Stack); err != nil {
+		return struct{}{}, err
+	}
+	all[i].Outcome = Left
 	return struct{}{}, t.Restorer.Store.PutRestore(ctx, all[i])
 }

@@ -122,6 +122,51 @@ func TestABackupStopsARealStack(t *testing.T) {
 		t.Errorf("after the next start: %v, up %v", err, up())
 	}
 
+	// A restore of it that is stuck: no run copies it, and nobody starts it.
+	svc, err := st.Services().Get(ctx, "blog")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcs.SetBroken(st.Backups().StuckRestore)
+	stuck := backup.Restore{ID: "s1", Stack: "blog", StackID: svc.ID, Began: 5, Ended: 6, Outcome: backup.Stuck}
+	if err := errors.Join(st.Backups().PutRestore(ctx, stuck), svcs.Halts().Park(ctx, "blog"), svcs.Halts().Stop(ctx, "blog", []string{"web"})); err != nil {
+		t.Fatal(err)
+	}
+	k.dies, k.down = false, nil
+	r := runner()
+	r.Stuck = stuckData(st)
+	if got, err := r.Run(ctx, ""); err != nil || got.Outcome != backup.Partial || len(k.down) != 0 || up() {
+		t.Errorf("the night's run: %+v, %v; it was copied %v, and is up %v", got, err, k.down, up())
+	}
+	for _, v := range svcs.Verbs() {
+		if v.Contract.Verb == "services.start" || v.Contract.Verb == "services.restart" {
+			if _, err := v.Call(ctx, []any{map[string]any{"name": "blog"}}); !errors.Is(err, services.ErrBrokenData) || up() {
+				t.Errorf("%s: %v, up %v", v.Contract.Verb, err, up())
+			}
+		}
+	}
+	unit := func() string {
+		host.mu.Lock()
+		defer host.mu.Unlock()
+		for f, text := range host.units["blog"] {
+			if strings.HasSuffix(f, ".container") {
+				return text
+			}
+		}
+		return ""
+	}
+	if strings.Contains(unit(), "[Install]") {
+		t.Error("a boot starts it")
+	}
+	stuck.Outcome = backup.Left
+	if err := errors.Join(st.Backups().PutRestore(ctx, stuck), svcs.Halts().Unpark(ctx, "blog")); err != nil {
+		t.Fatal(err)
+	}
+	do("services.start", map[string]any{"name": "blog"}, nil)
+	if !up() || !strings.Contains(unit(), "[Install]") {
+		t.Errorf("once it is settled: up %v", up())
+	}
+
 	// What a copy is made of, and its sheet.
 	svcHome := filepath.Join(t.TempDir(), "services")
 	if _, err := copiedStack(Config{Services: svcHome, Stacks: stacks}, st, t.TempDir())(ctx, "none", "r"); err == nil {

@@ -134,7 +134,7 @@ func TestARestoreIsKeptStepByStep(t *testing.T) {
 	for engine, s := range engines(t) {
 		t.Run(engine, func(t *testing.T) {
 			ctx, b := context.Background(), s.Backups()
-			r := backup.Restore{ID: "x", Stack: "shop", Snapshot: "abc", Files: 9, Began: 5, Paths: []backup.Path{{Path: "stack/db"}}}
+			r := backup.Restore{ID: "x", Stack: "shop", StackID: "one", Snapshot: "abc", Files: 9, Began: 5, Paths: []backup.Path{{Path: "stack/db"}}}
 			for step, change := range []func(){func() {}, func() { r.Ran, r.Was, r.Stopped = []string{"db", "web"}, []string{"db"}, true },
 				func() { r.Paths[0].Had, r.Paths[0].State, r.Kept = true, backup.Aside, true }, func() { r.Up = true }} {
 				change()
@@ -145,7 +145,7 @@ func TestARestoreIsKeptStepByStep(t *testing.T) {
 					t.Fatalf("step %d: %+v, %v; want %+v", step, got, err, r)
 				}
 			}
-			r.Ended, r.Outcome, r.Why = 9, backup.Back, "no"
+			r.Ended, r.Outcome, r.Why, r.Down = 9, backup.Back, "no", "not up"
 			if err := b.PutRestore(ctx, r); err != nil {
 				t.Fatal(err)
 			}
@@ -155,6 +155,25 @@ func TestARestoreIsKeptStepByStep(t *testing.T) {
 			if got, err := b.Restores(ctx, 5); err != nil || !reflect.DeepEqual(got, []backup.Restore{r}) {
 				t.Errorf("%+v, %v", got, err)
 			}
+			// The last one of that stack says, and no other stack's of the name.
+			stuck := func(id string, want bool) {
+				t.Helper()
+				if got, err := b.StuckRestore(ctx, id); err != nil || got != want {
+					t.Errorf("%s is stuck: %v, %v; want %v", id, got, err, want)
+				}
+			}
+			stuck("one", false)
+			for _, next := range []backup.Restore{{ID: "y", Stack: "shop", StackID: "one", Began: 6, Ended: 7, Outcome: backup.Stuck}, {ID: "z", Stack: "shop", StackID: "two", Began: 8, Ended: 9, Outcome: backup.Done}} {
+				if err := b.PutRestore(ctx, next); err != nil {
+					t.Fatal(err)
+				}
+				stuck("one", true)
+			}
+			stuck("two", false)
+			if err := b.PutRestore(ctx, backup.Restore{ID: "zz", Stack: "shop", StackID: "one", Began: 9, Ended: 10, Outcome: backup.Done}); err != nil {
+				t.Fatal(err)
+			}
+			stuck("one", false)
 		})
 	}
 }

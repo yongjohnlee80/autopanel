@@ -84,7 +84,8 @@ that is applied now stays.
 
 - **Why the definition stays:** a restore that brought the copy's would take an image's update back without a
   word, and pass by its review. So both must have the same data paths, or the review refuses and names them.
-  The review says which images are others now.
+  The review says which images are others now. The fetch may take hours, and the stack is everybody's meanwhile:
+  before the stop it is asked once more whether stack and definition are the reviewed ones.
 - **The stack runs until the copy is there,** with the owners its files have on this host; then it is stopped for
   some renames on one disk. What it writes until then is not in the copy.
 - **Each step is written down before it is done,** and a start of the core goes by the row and by what is there:
@@ -94,7 +95,12 @@ that is applied now stays.
 | nothing | The path is as it was |
 | `aside` | What is kept, if it got there, goes back |
 | `placing`, `placed` | What is in its place goes, once it is known to be the copy: what was there is kept, or nothing was there and the fetched copy is gone. Then what is kept goes back |
-| anything else | Nothing is moved, the stack stays stopped, and a host check says so |
+| anything else | Nothing is moved, and the restore is stuck |
+
+- **A stack whose restore is stuck stays stopped:** no boot starts it, nobody's start, deploy or apply does, and
+  no run copies it, for a database would write on half of its own data and half of the copy's. A host check says
+  so. It ends with a restore that ends well, or with `backup.restore.leave`, by which somebody says that the data is
+  right as it is. Already while the paths are moved, a boot would not start it: a host may lose its power then.
 
 - **A stack that does not come up on the copy gets its own data back.** Waited for is what had not ended by itself
   before: a service that was broken is what a restore may be for.
@@ -104,7 +110,10 @@ that is applied now stays.
   link to another stack's data in the place of a folder at any time.
 - **Owners are moved each by its own range:** the user, its group, and its sub-ids. An id outside them, or beyond
   how many this host gave the stack, is refused before the stack is stopped. Moving an owner takes the set-uid
-  bit away, and it is set again; a file's capabilities are not.
+  bit away, and it is set again. A file's capabilities are not, and the ids in its access lists (POSIX ACLs)
+  stay those of the host it was copied on.
+- **What was fetched is on the disk before the stack is stopped** (`syncfs`), for restic does not see to that.
+- **Data on a disk or subvolume of its own is refused** by the review: a rename does not reach it.
 - **restic gets more memory for it,** by the number of files, and is slowed before it is ended
   ([limits](limits.md#every-process-has-a-budget)). The review refuses when the host has less.
 

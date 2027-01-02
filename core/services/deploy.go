@@ -189,7 +189,7 @@ func (m *Module) deploy(ctx context.Context, r DeployAsk) (DeployView, error) {
 	if err != nil {
 		return DeployView{}, err
 	}
-	if err := m.held(ctx, r.Name); err != nil { // after the limit: it tells a limited caller of its own stack alone
+	if err := m.mayChange(ctx, r.Name); err != nil { // after the limit: it tells a limited caller of its own stack alone
 		return DeployView{}, err
 	}
 	if svc, err = m.ready(svc, r.Ref); err != nil {
@@ -604,7 +604,7 @@ func (s Service) deployed() *DeployView {
 // with keep, by recording the units that are installed as the ones applied.
 func (m *Module) resolve(ctx context.Context, r ResolveAsk) (DeployView, error) {
 	defer m.lock(r.Name)()
-	if err := m.held(ctx, r.Name); err != nil {
+	if err := m.mayChange(ctx, r.Name); err != nil {
 		return DeployView{}, err
 	}
 	svc, err := m.known(ctx, r.Name)

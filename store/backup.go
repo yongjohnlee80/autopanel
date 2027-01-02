@@ -102,10 +102,10 @@ func (b backups) PutRestore(ctx context.Context, r backup.Restore) error {
 	if err != nil {
 		return err
 	}
-	_, err = b.s.conn.ExecContext(ctx, b.s.q(`INSERT INTO backup_restore(id, stack, snapshot, files, began, ended, outcome, why, ran, was, stopped, up, paths, kept) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (id) DO UPDATE SET ended = excluded.ended, outcome = excluded.outcome, why = excluded.why, ran = excluded.ran, was = excluded.was,
+	_, err = b.s.conn.ExecContext(ctx, b.s.q(`INSERT INTO backup_restore(id, stack, stack_id, snapshot, files, began, ended, outcome, why, down, ran, was, stopped, up, paths, kept) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT (id) DO UPDATE SET ended = excluded.ended, outcome = excluded.outcome, why = excluded.why, down = excluded.down, ran = excluded.ran, was = excluded.was,
 	stopped = excluded.stopped, up = excluded.up, paths = excluded.paths, kept = excluded.kept`),
-		r.ID, r.Stack, r.Snapshot, r.Files, r.Began, r.Ended, r.Outcome, r.Why, strings.Join(r.Ran, " "), strings.Join(r.Was, " "), flag(r.Stopped), flag(r.Up), string(paths), flag(r.Kept))
+		r.ID, r.Stack, r.StackID, r.Snapshot, r.Files, r.Began, r.Ended, r.Outcome, r.Why, r.Down, strings.Join(r.Ran, " "), strings.Join(r.Was, " "), flag(r.Stopped), flag(r.Up), string(paths), flag(r.Kept))
 	return err
 }
 
@@ -117,12 +117,17 @@ func (b backups) Restores(ctx context.Context, n int) ([]backup.Restore, error) 
 	return queryAll(ctx, b.s, scanRestore, restoreColumns+" ORDER BY began DESC, id DESC LIMIT ?", n)
 }
 
-const restoreColumns = "SELECT id, stack, snapshot, files, began, ended, outcome, why, ran, was, stopped, up, paths, kept FROM backup_restore"
+func (b backups) StuckRestore(ctx context.Context, stackID string) (bool, error) {
+	last, err := queryAll(ctx, b.s, scanRestore, restoreColumns+" WHERE stack_id = ? ORDER BY began DESC, id DESC LIMIT 1", stackID)
+	return len(last) == 1 && last[0].Outcome == backup.Stuck, err
+}
+
+const restoreColumns = "SELECT id, stack, stack_id, snapshot, files, began, ended, outcome, why, down, ran, was, stopped, up, paths, kept FROM backup_restore"
 
 func scanRestore(rows dao.Rows) (r backup.Restore, err error) {
 	var ran, was, paths string
 	var stopped, up, kept int64
-	if err := rows.Scan(&r.ID, &r.Stack, &r.Snapshot, &r.Files, &r.Began, &r.Ended, &r.Outcome, &r.Why, &ran, &was, &stopped, &up, &paths, &kept); err != nil {
+	if err := rows.Scan(&r.ID, &r.Stack, &r.StackID, &r.Snapshot, &r.Files, &r.Began, &r.Ended, &r.Outcome, &r.Why, &r.Down, &ran, &was, &stopped, &up, &paths, &kept); err != nil {
 		return r, err
 	}
 	if ran != "" {

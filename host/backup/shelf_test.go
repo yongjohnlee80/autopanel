@@ -3,10 +3,12 @@ package backup
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/yongjohnlee80/autopanel/core/backup"
@@ -189,6 +191,21 @@ func TestACopyIsFetchedByItsSheet(t *testing.T) {
 			t.Errorf("the unit lacks %s: %q", p, f.props)
 		}
 	}
+	// One whose files are this user's: on the disk before it is said to be there.
+	sheet = fmt.Sprintf(`{"version":1,"home":"/old/shop","owner":{"uid":%d,"gid":%d}}`, me.UID, me.GID)
+	there := false
+	s.synced = func(at string) error {
+		_, err := os.Stat(filepath.Join(root, ".restore/abc1/home/stack/db"))
+		there = at == root && err == nil
+		return err
+	}
+	if err := s.Fetch(ctx, r); err != nil || !there {
+		t.Errorf("fetched: %v, and on the disk %v", err, there)
+	}
+	s.synced = func(string) error { return errors.New("the disk is full") }
+	if err := s.Fetch(ctx, r); err == nil {
+		t.Error("what is not on the disk is there")
+	}
 	for what, spoil := range map[string]func(){"a sheet of another version": func() { sheet = `{"version":2,"home":"/old/shop"}` }, "no sheet": func() { sheet = "{" }, "a home that is none": func() { sheet = `{"version":1,"home":"../x"}` },
 		"another home than the copy's": func() { sheet = `{"version":1,"home":"/other"}` }, "a name that is an option": func() { r.Snapshot = "--x" }} {
 		spoil()
@@ -198,5 +215,40 @@ func TestACopyIsFetchedByItsSheet(t *testing.T) {
 	}
 	if disk, memory, err := s.Room(); err != nil || disk <= 0 || memory <= 0 {
 		t.Errorf("%d, %d, %v", disk, memory, err)
+	}
+}
+
+// TestWhatIsADiskOfItsOwnIsNamed: no rename reaches it.
+func TestWhatIsADiskOfItsOwnIsNamed(t *testing.T) {
+	s := &Shelf{Root: "/"}
+	if got, err := s.Elsewhere("proc", []string{"sys"}); err != nil || !slices.Equal(got, []string{"sys"}) {
+		t.Errorf("%q, %v", got, err)
+	}
+	if got, err := s.Elsewhere("usr", []string{"bin", "not-there/x"}); err != nil || len(got) != 0 {
+		t.Errorf("what is on the one disk: %q, %v", got, err)
+	}
+	if _, err := s.Elsewhere("usr", []string{"../etc"}); err == nil {
+		t.Error("a path out of it is looked at")
+	}
+}
+
+// TestAFileWithTwoNamesIsMovedOnce: at its second name its owner is this host's
+// already. Only root can give a file away.
+func TestAFileWithTwoNamesIsMovedOnce(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("only root gives files away")
+	}
+	dir := t.TempDir()
+	one := filepath.Join(dir, "one")
+	if err := errors.Join(os.WriteFile(one, nil, 0o600), os.Chown(one, 200005, 200006), os.Link(one, filepath.Join(dir, "two"))); err != nil {
+		t.Fatal(err)
+	}
+	from := backup.Owner{SubUID: backup.Range{First: 200000, Count: 100}, SubGID: backup.Range{First: 200000, Count: 100}}
+	to := backup.Owner{SubUID: backup.Range{First: 400000, Count: 100}, SubGID: backup.Range{First: 500000, Count: 100}}
+	if err := moveOwners(dir, from, to); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(one); err != nil || st.Sys().(*syscall.Stat_t).Uid != 400005 || st.Sys().(*syscall.Stat_t).Gid != 500006 {
+		t.Errorf("%+v, %v", st.Sys(), err)
 	}
 }

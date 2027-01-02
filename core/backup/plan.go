@@ -186,28 +186,24 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 		}
 		return strings.Join(list, ", ")
 	}
+	// A stack's services that were up before, are still wanted, and are not up.
 	var down []string
-	for _, p := range open {
-		if len(p.Ran) == 0 || p.Started || now != nil && p.Run == now.ID {
-			continue
+	look := func(stack string, was []string) error {
+		want, there, err := r.Stacks.Wanted(ctx, stack)
+		if err != nil || !there {
+			return err
 		}
-		// Somebody may have started it since, or stopped it for good.
-		want, there, err := r.Stacks.Wanted(ctx, p.Stack)
+		if was = both(was, want); len(was) == 0 {
+			return nil
+		}
+		seen, err := r.Stacks.Seen(ctx, stack, was)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if was := both(p.Was, want); there && len(was) > 0 {
-			seen, err := r.Stacks.Seen(ctx, p.Stack, was)
-			if err != nil {
-				return nil, err
-			}
-			if was = slices.DeleteFunc(was, func(s string) bool { return seen[s] == "active" }); len(was) > 0 {
-				down = append(down, p.Stack+" ("+strings.Join(was, " ")+")")
-			}
+		if was = slices.DeleteFunc(was, func(s string) bool { return seen[s] == "active" }); len(was) > 0 {
+			down = append(down, stack+" ("+strings.Join(was, " ")+")")
 		}
-	}
-	if len(down) > 0 {
-		add("backup-down", true, names(down))
+		return nil
 	}
 	restores, err := t.Restorer.Store.Restores(ctx, 50)
 	if err != nil {
@@ -216,10 +212,27 @@ func (m *Module) Findings(ctx context.Context) (out []Finding, err error) {
 	var stuck []string
 	later := map[string]bool{}
 	for _, b := range restores { // the newest first: a later one that ended well says that it is mended
-		if bad := b.Outcome == Stuck || b.Ended == 0 && (goes == nil || goes.ID != b.ID); bad && !later[b.Stack] {
-			stuck = append(stuck, b.Stack)
+		if !later[b.Stack] {
+			if b.Outcome == Stuck || b.Ended == 0 && (goes == nil || goes.ID != b.ID) {
+				stuck = append(stuck, b.Stack)
+			} else if b.Down != "" {
+				if err := look(b.Stack, b.Was); err != nil {
+					return nil, err
+				}
+			}
 		}
 		later[b.Stack] = true
+	}
+	for _, p := range open {
+		if len(p.Ran) == 0 || p.Started || now != nil && p.Run == now.ID || slices.Contains(stuck, p.Stack) {
+			continue
+		}
+		if err := look(p.Stack, p.Was); err != nil {
+			return nil, err
+		}
+	}
+	if len(down) > 0 {
+		add("backup-down", true, names(down))
 	}
 	if len(stuck) > 0 {
 		add("backup-restore", true, names(stuck))

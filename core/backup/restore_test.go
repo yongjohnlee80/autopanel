@@ -25,7 +25,7 @@ func newShelf(t *testing.T) *shelf {
 	return &shelf{world: w, rows: map[string]Restore{}, disk: map[string]string{"live stack/db": "own", "live stack/files": "own", "live volumes/v": "own"}}
 }
 
-var wanted = Restore{ID: "x", Stack: "blog", Snapshot: "s", Paths: pathsOf([]string{"stack/files", "stack/db", "stack/new", "volumes/v"})}
+var wanted = Restore{ID: "x", Stack: "blog", StackID: "id-blog", Snapshot: "s", Paths: pathsOf([]string{"stack/files", "stack/db", "stack/new", "volumes/v"})}
 
 func (s *shelf) PutRestore(ctx context.Context, r Restore) error {
 	r.Paths = slices.Clone(r.Paths)
@@ -48,6 +48,11 @@ func (s *shelf) OpenRestores(ctx context.Context) (out []Restore, err error) {
 		return nil
 	})
 }
+func (s *shelf) StuckRestore(_ context.Context, id string) (bool, error) {
+	all, _ := s.Restores(context.Background(), 0)
+	i := slices.IndexFunc(all, func(r Restore) bool { return r.StackID == id })
+	return i >= 0 && all[i].Outcome == Stuck, nil
+}
 func (s *shelf) Fetch(ctx context.Context, r Restore) error {
 	return s.do(ctx, "Fetch", func() error {
 		for _, p := range r.Paths {
@@ -64,8 +69,8 @@ func (s *shelf) Look(ctx context.Context, _ Restore, p string) (w Where, err err
 }
 func (s *shelf) move(ctx context.Context, name, p, from, to string) error {
 	return s.do(ctx, name+" "+p, func() error {
-		if len(s.down("blog")) == 0 {
-			s.t.Errorf("%s %s while the stack runs", name, p)
+		if len(s.down("blog")) == 0 || !s.parked["blog"] {
+			s.t.Errorf("%s %s while the stack runs, or a boot would start it", name, p)
 		}
 		if s.disk[from+" "+p] == "" || to != "" && s.disk[to+" "+p] != "" {
 			return fmt.Errorf("%s %s: from %q to %q", name, p, s.disk[from+" "+p], s.disk[to+" "+p])
@@ -178,7 +183,7 @@ func TestTheCoreKilledInARestore(t *testing.T) {
 					s.dead, s.n, s.killAt = false, 0, again
 					clear(s.held)
 					if again%3 == 0 { // the host was restarted, and started everything
-						s.up["blog/web"], s.up["blog/db"] = true, true
+						s.up["blog/web"], s.up["blog/db"] = !s.parked["blog"], !s.parked["blog"]
 					}
 					_ = s.restorer().Settle(ctx)
 					s.dead, s.killAt = false, -1
@@ -190,6 +195,9 @@ func TestTheCoreKilledInARestore(t *testing.T) {
 						t.Fatalf("%s: %s", when, on)
 					}
 					s.asBefore(t, when)
+					if s.parked["blog"] {
+						t.Fatalf("%s: a boot does not start it any more", when)
+					}
 					for _, r := range s.rows {
 						if r.Ended == 0 || r.Outcome == Stuck || (r.Outcome == Done) != (s.on() == "copy") || r.Kept != (s.on() == "copy") {
 							t.Fatalf("%s: %+v, on %s", when, r, s.on())
@@ -219,10 +227,13 @@ func TestWhatCannotBeToldApartIsLeft(t *testing.T) {
 	} {
 		s := newShelf(t)
 		s.disk = maps.Clone(c.disk)
-		s.rows["x"] = Restore{ID: "x", Stack: "blog", Ran: []string{"web", "db"}, Stopped: true, Paths: []Path{c.row}}
+		s.rows["x"] = Restore{ID: "x", Stack: "blog", StackID: "id-blog", Ran: []string{"web", "db"}, Stopped: true, Paths: []Path{c.row}}
 		delete(c.disk, "staged p") // the fetched copy is dropped
 		if err := s.restorer().Settle(ctx); err == nil || s.rows["x"].Outcome != Stuck || !reflect.DeepEqual(s.disk, c.disk) {
 			t.Errorf("%s: %v, %+v, %v", what, err, s.rows["x"], s.disk)
+		}
+		if up := s.up["blog/web"] || s.up["blog/db"]; up || !s.parked["blog"] {
+			t.Errorf("%s: it is up %v, and a boot starts it %v", what, up, !s.parked["blog"])
 		}
 	}
 }
@@ -263,3 +274,36 @@ func TestWhatFailsInARestore(t *testing.T) {
 		t.Errorf("one that cannot be written down: %v, on %s", err, s.on())
 	}
 }
+
+// TestWhatChangedDuringTheFetchIsNotReplaced: the stack was applied anew, or is
+// another of the same name. Nothing of it is touched.
+func TestWhatChangedDuringTheFetchIsNotReplaced(t *testing.T) {
+	for what, spoil := range map[string]func(*shelf, *Restore){
+		"another definition": func(s *shelf, _ *Restore) { s.defined["blog"] = "other" },
+		"another stack":      func(_ *shelf, r *Restore) { r.StackID = "id-of-the-one-before" },
+	} {
+		s, r := newShelf(t), wanted
+		spoil(s, &r)
+		got, err := s.restorer().Run(context.Background(), r)
+		if err != nil || got.Outcome != Failed || got.Why != ErrChanged.Error() || s.on() != "own" || slices.Contains(s.calls, "Stop blog") || s.parked["blog"] {
+			t.Errorf("%s: %+v, %v, on %s, %q", what, got, err, s.on(), s.calls)
+		}
+	}
+}
+
+// TestOneThatHasItsOwnDataAgainIsNotStuck, though it does not come up on it: it
+// may be started, and the row says why it is down.
+func TestOneThatHasItsOwnDataAgainIsNotStuck(t *testing.T) {
+	s := newShelf(t)
+	r := s.restorer()
+	r.Stacks = lame{stacks{s}}
+	got, err := r.Run(context.Background(), wanted)
+	if err != nil || got.Outcome != Back || got.Down == "" || s.on() != "own" || s.parked["blog"] {
+		t.Errorf("%+v, %v, on %s, parked %v", got, err, s.on(), s.parked["blog"])
+	}
+}
+
+// lame are stacks of which nothing comes up.
+type lame struct{ stacks }
+
+func (lame) Await(context.Context, string, []string) error { return errors.New("not up") }

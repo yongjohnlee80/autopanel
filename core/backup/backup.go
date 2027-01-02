@@ -111,6 +111,12 @@ type Stacks interface {
 	// Stop stops them, those that need another first. It is not remembered as a
 	// person's stop is: a boot brings them up.
 	Stop(ctx context.Context, name string, services []string) error
+	// Identity is the stack's id, which no other ever has, of the same name or
+	// another, and a hash of the definition applied now.
+	Identity(ctx context.Context, name string) (id, definition string, err error)
+	// Park keeps a boot of the host from starting the stack, until Unpark.
+	Park(ctx context.Context, name string) error
+	Unpark(ctx context.Context, name string) error
 	// Seen is each one's state: "active" when it is up, "inactive" when it ended
 	// by itself or never began, and another for one that fails or is on its way.
 	Seen(ctx context.Context, name string, services []string) (map[string]string, error)

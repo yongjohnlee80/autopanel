@@ -33,6 +33,8 @@ type world struct {
 	applied map[string][]string
 	byHand  map[string]bool // "stack/service": stopped by a person
 	broken  map[string]bool // one that does not come up
+	parked  map[string]bool // a stack that a boot does not start
+	defined map[string]string
 	up      map[string]bool
 	held    map[string]bool
 	live    map[string]bool
@@ -44,7 +46,7 @@ type world struct {
 
 func newWorld(t *testing.T) *world {
 	w := &world{t: t, now: time.Unix(1_800_000_000, 0), killAt: -1, fail: map[string]error{}, runs: map[string]Run{}, parts: map[string]Part{}, up: map[string]bool{}, held: map[string]bool{},
-		live: map[string]bool{}, kept: map[string]string{}, byHand: map[string]bool{"blog/cron": true}, broken: map[string]bool{},
+		live: map[string]bool{}, kept: map[string]string{}, byHand: map[string]bool{"blog/cron": true}, broken: map[string]bool{}, parked: map[string]bool{}, defined: map[string]string{},
 		applied: map[string][]string{"blog": {"web", "db", "cron"}, "mail": {"stalwart"}, "shop": {"web"}, "empty": nil}}
 	for s, us := range w.applied {
 		for _, u := range us {
@@ -160,6 +162,15 @@ func (w *world) Start(ctx context.Context, name string, us []string) error {
 		}
 		return nil
 	})
+}
+func (w *world) Identity(ctx context.Context, name string) (id, definition string, err error) {
+	return "id-" + name, w.defined[name], w.do(ctx, "Identity "+name, nil)
+}
+func (w *world) Park(ctx context.Context, name string) error {
+	return w.do(ctx, "Park "+name, func() error { w.parked[name] = true; return nil })
+}
+func (w *world) Unpark(ctx context.Context, name string) error {
+	return w.do(ctx, "Unpark "+name, func() error { delete(w.parked, name); return nil })
 }
 func (w *world) Seen(ctx context.Context, name string, us []string) (map[string]string, error) {
 	out := map[string]string{}
@@ -570,5 +581,38 @@ func TestAPlaceThatIsAwayStopsNothing(t *testing.T) {
 			t.Errorf("%s: %+v, %v, %q", at, got, err, w.calls)
 		}
 		w.asBefore(t, at)
+	}
+}
+
+// TestAStackOfAStuckRestoreIsLeftAlone: it is neither copied, nor stopped, nor
+// started; the others are copied, and the generation names its older copy.
+func TestAStackOfAStuckRestoreIsLeftAlone(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	w.up["blog/web"], w.up["blog/db"] = false, false
+	stuck := func(_ context.Context, name string) (bool, error) { return name == "blog", nil }
+	r := w.runner()
+	r.Stuck = stuck
+	got, err := r.Run(ctx, "")
+	if err != nil || got.Outcome != Partial || !strings.Contains(got.Why, "blog: a restore of it") || w.outcomes()["shop"] != Whole || w.outcomes()[Host] != Whole {
+		t.Errorf("%+v, %v", got, err)
+	}
+	// Nor by a row that an earlier run left.
+	w.parts["r0 blog"] = Part{Run: "r0", Stack: "blog", Ran: []string{"web", "db"}, Was: []string{"web", "db"}, Outcome: Interrupted}
+	w.runs["r0"] = Run{ID: "r0", Ended: 1, Outcome: Interrupted}
+	if err := r.Settle(ctx); err == nil {
+		t.Error("nothing is said of it")
+	}
+	for _, c := range w.calls {
+		if strings.HasSuffix(c, " blog") && c != "PutPart blog" {
+			t.Errorf("%q is done to it", c)
+		}
+	}
+	if w.up["blog/web"] || w.up["blog/db"] {
+		t.Error("it is started")
+	}
+	r.Stuck = func(context.Context, string) (bool, error) { return false, errors.New("the store is away") }
+	if got, err := r.Run(ctx, "shop"); err != nil || got.Outcome != Failed {
+		t.Errorf("while it is not known: %+v, %v", got, err)
 	}
 }

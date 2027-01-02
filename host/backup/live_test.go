@@ -251,6 +251,7 @@ func TestResticInItsUnit(t *testing.T) {
 	for i := range 40 {
 		must(os.Remove(filepath.Join(data, "big"+string(rune('A'+i)))))
 	}
+	must(os.Link(filepath.Join(data, "a"), filepath.Join(data, "another-name-of-a")))
 	must(errors.Join(os.Symlink("/nowhere", filepath.Join(data, "link")), os.WriteFile(filepath.Join(data, "suid"), nil, 0o700), os.Chown(filepath.Join(data, "suid"), 200000, 200007), os.Chmod(filepath.Join(data, "suid"), 0o750|os.ModeSetuid)))
 	put, err := r.Keep(ctx, "shop", backup.Run{ID: "r8", Stack: "shop"})
 	must(err)

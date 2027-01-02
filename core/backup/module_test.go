@@ -69,6 +69,7 @@ func (s *settled) Facts(_ context.Context, stack, snapshot string) (Facts, error
 		return Facts{}, ErrNoCopy
 	}
 	f := s.facts
+	f.StackID = "id-" + stack
 	f.Copy = Kept{Stack: stack, Copy: Copy{Snapshot: snapshot, Files: 4, Bytes: 100}}
 	return f, nil
 }
@@ -165,7 +166,7 @@ func TestARunIsBegunAndTold(t *testing.T) {
 			t.Errorf("%s is served beside an administrator's terminal", c.Verb)
 		}
 	}
-	if len(m.Errors()) != 10 || m.Name() != "backup" {
+	if len(m.Errors()) != 11 || m.Name() != "backup" {
 		t.Error("its errors")
 	}
 }
@@ -276,6 +277,22 @@ func TestAStackIsPutBackAsReviewed(t *testing.T) {
 	if _, err := call[struct{}](t, m, "backup.kept.remove", kept); !errors.Is(err, ErrNothingKept) {
 		t.Errorf("of one that is stuck: %v", err)
 	}
+	// It is that of nobody, until somebody says that its data is right.
+	s.shelf.parked["blog"] = true
+	for _, other := range []map[string]any{{"stack": "shop", "restore": id.ID}, {"stack": "blog", "restore": "x"}} {
+		if _, err := call[struct{}](t, m, "backup.restore.leave", other); !errors.Is(err, ErrNotStuck) {
+			t.Errorf("%v is left: %v", other, err)
+		}
+	}
+	if _, err := call[struct{}](t, m, "backup.restore.leave", kept); err != nil || s.shelf.rows[id.ID].Outcome != Left || s.shelf.parked["blog"] {
+		t.Errorf("left: %v, %+v, parked %v", err, s.shelf.rows[id.ID], s.shelf.parked["blog"])
+	}
+	if _, err := call[struct{}](t, m, "backup.restore.leave", kept); !errors.Is(err, ErrNotStuck) {
+		t.Errorf("twice: %v", err)
+	}
+	if _, err := call[struct{}](t, m, "backup.kept.remove", kept); err != nil {
+		t.Errorf("what it kept can go now: %v", err)
+	}
 	// A review that refuses is no restore, though its hash is right.
 	s.facts.Disk = 0
 	r, err = call[RestoreReview](t, m, "backup.restore.check", ask)
@@ -294,10 +311,10 @@ func TestWhatAReviewRefuses(t *testing.T) {
 		t.Errorf("%q", r.Refused)
 	}
 	for want, spoil := range map[string]func(*Facts){"only-now c": func(f *Facts) { f.Now = []string{"a", "b", "c"} }, "only-then b": func(f *Facts) { f.Now = []string{"a"} }, "not-in-copy a": func(f *Facts) { f.LeftOut = []string{"a"} },
-		"no-data": func(f *Facts) { f.Now, f.Then = nil, nil }, "no-disk": func(f *Facts) { f.Disk = 100 }, "no-memory": func(f *Facts) { f.Memory = 1 }} {
+		"elsewhere b": func(f *Facts) { f.Elsewhere = []string{"b"} }, "no-data": func(f *Facts) { f.Now, f.Then = nil, nil }, "no-disk": func(f *Facts) { f.Disk = 100 }, "no-memory": func(f *Facts) { f.Memory = 1 }} {
 		f := good
 		spoil(&f)
-		if r := Review(f); !slices.Equal(r.Refused, []string{want}) || want != "no-disk" && want != "no-memory" && want != "not-in-copy a" && r.SHA256 == Review(good).SHA256 {
+		if r := Review(f); !slices.Equal(r.Refused, []string{want}) || want != "no-disk" && want != "no-memory" && want != "not-in-copy a" && want != "elsewhere b" && r.SHA256 == Review(good).SHA256 {
 			t.Errorf("%q, want %q", r.Refused, want)
 		}
 	}
@@ -305,6 +322,11 @@ func TestWhatAReviewRefuses(t *testing.T) {
 	f.Images = []Image{{Service: "web", Copy: "x@1", Now: "x@2"}}
 	if Review(f).SHA256 == Review(good).SHA256 {
 		t.Error("another image is the same review")
+	}
+	f = good
+	f.Definition = "other"
+	if Review(f).SHA256 == Review(good).SHA256 {
+		t.Error("another definition is the same review")
 	}
 }
 

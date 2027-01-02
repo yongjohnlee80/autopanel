@@ -371,7 +371,7 @@ func (m *Module) run(ctx context.Context, p Accept, first, prepareOnly bool) (Vi
 		return View{}, err
 	}
 	defer m.lock(p.Name)()
-	if err := m.held(ctx, p.Name); err != nil {
+	if err := m.mayChange(ctx, p.Name); err != nil {
 		return View{}, err
 	}
 	// What an adoption left when the core stopped in it, before anything

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -120,6 +121,51 @@ func (h Halts) Stop(ctx context.Context, name string, names []string) error {
 		return err
 	}
 	return h.m.host.Stop(ctx, name, units)
+}
+
+// Identity is the stack's own id, which no other stack ever has, and a hash of
+// the definition that is applied with it: its files, its units, and its data.
+func (h Halts) Identity(ctx context.Context, name string) (id, definition string, err error) {
+	s, err := h.m.store.Get(ctx, name)
+	if err != nil {
+		return "", "", err
+	}
+	return s.ID, s.Definition(), nil
+}
+
+// Definition is a hash of the stack's id and of the definition that is applied.
+func (s Service) Definition() string {
+	b, _ := json.Marshal(struct { // plain values: it never fails
+		ID    string
+		Files string
+		Units []UnitFile
+		Data  []string
+	}{s.ID, s.Applied.Manifest.SHA256, s.Applied.Units, s.Applied.Data})
+	return hash(b)
+}
+
+// Park keeps a boot of the host from starting the stack, until Unpark. It is not
+// what a person stopped: that stays as it is remembered.
+func (h Halts) Park(ctx context.Context, name string) error { return h.write(ctx, name, true) }
+
+// Unpark has a boot start again what a person did not stop.
+func (h Halts) Unpark(ctx context.Context, name string) error { return h.write(ctx, name, false) }
+
+func (h Halts) write(ctx context.Context, name string, parked bool) error {
+	s, err := h.m.store.Get(ctx, name)
+	if err != nil {
+		return err
+	}
+	stopped := s.Stopped
+	if parked {
+		stopped = nil
+		for _, u := range s.Applied.Units {
+			if u.Kind == KindContainer {
+				stopped = append(stopped, u.Service)
+			}
+		}
+	}
+	return h.m.host.Install(ctx, Unit{Name: name, Files: unitFiles(s.Applied.Units, stopped)})
 }
 
 // Seen is each service's state: "active" when it is up and nothing of it is
