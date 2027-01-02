@@ -184,6 +184,11 @@ func TestABackupStopsARealStack(t *testing.T) {
 	if err := errors.Join(st.Backups().PutRestore(ctx, stuck), svcs.Halts().Unpark(ctx, "blog")); err != nil {
 		t.Fatal(err)
 	}
+	// Another that was taken back, whose fetched copy is still being dropped:
+	// nobody is refused meanwhile, and a stop of a service writes no unit parked.
+	if err := st.Backups().PutRestore(ctx, backup.Restore{ID: "s3", Stack: "blog", StackID: svc.ID, Began: 9, Stopped: true, Outcome: backup.Back}); err != nil {
+		t.Fatal(err)
+	}
 	do("services.start", map[string]any{"name": "blog"}, nil)
 	if !up() || !strings.Contains(unit(), "[Install]") {
 		t.Errorf("once it is settled: up %v", up())

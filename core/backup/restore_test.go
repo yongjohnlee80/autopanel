@@ -431,9 +431,63 @@ func TestStuckIsEndedByDoneOrSomebodysWord(t *testing.T) {
 		{[]Restore{{Ended: 2, Outcome: Failed}, {Ended: 1, Outcome: Stuck}}, true}, {[]Restore{{Ended: 2, Outcome: Back}, {Ended: 1, Outcome: Stuck}}, true},
 		{[]Restore{{}, {Ended: 1, Outcome: Stuck}}, true}, {[]Restore{{Ended: 2, Outcome: Done}, {Ended: 1, Outcome: Stuck}}, false}, {[]Restore{{Ended: 2, Outcome: Left}, {Ended: 1, Outcome: Stuck}}, false},
 		{[]Restore{{Ended: 2, Outcome: Failed}, {Ended: 1, Outcome: Done}}, false},
+		// Settled, and what was fetched is being dropped.
+		{[]Restore{{Stopped: true, Outcome: Back}}, false}, {[]Restore{{Stopped: true, Up: true, Outcome: Done}}, false}, {[]Restore{{Stopped: true, Outcome: Stuck}}, true},
 	} {
 		if _, got := StuckIn(c.rows); got != c.want {
 			t.Errorf("%+v: %v", c.rows, got)
 		}
 	}
+}
+
+// TestASettledStackIsNotStuckWhileItsCopyIsDropped: that may take minutes, and
+// the stack is everybody's again; killed in it, the next start writes the end
+// that was, and touches the stack no more.
+func TestASettledStackIsNotStuckWhileItsCopyIsDropped(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		sick    bool
+		before  func(*testing.T) *shelf
+		outcome string
+	}{{false, newShelf, Done}, {true, newShelf, Back}, {true, stuckShelf, Stuck}} {
+		s := c.before(t)
+		s.sick = c.sick
+		r := s.restorer()
+		looked := false
+		r.Shelf = drops{s, func() {
+			looked = true
+			if s.isStuck() != (c.outcome == Stuck) || s.held["blog"] || s.rows["x"].Outcome != c.outcome {
+				t.Errorf("%s: while it is dropped it is stuck %v, held %v, %+v", c.outcome, s.isStuck(), s.held["blog"], s.rows["x"])
+			}
+			s.dead = true // and the core goes
+		}}
+		_, _ = r.Run(ctx, wanted)
+		if s.dead = false; !looked {
+			t.Fatal("nothing is dropped")
+		}
+		clear(s.held)
+		n := len(s.calls)
+		if err := s.restorer().Settle(ctx); (err != nil) != (c.outcome == Stuck) {
+			t.Errorf("%s: %v", c.outcome, err)
+		}
+		if got := s.rows["x"]; got.Ended == 0 || got.Outcome != c.outcome || (got.Why != "") != (c.outcome != Done) {
+			t.Errorf("%s: %+v", c.outcome, got)
+		}
+		for _, call := range s.calls[n:] {
+			if strings.HasPrefix(call, "Stop") || strings.HasPrefix(call, "Start") {
+				t.Errorf("%s: %q is done to it again", c.outcome, call)
+			}
+		}
+	}
+}
+
+// drops is a shelf that looks around as it drops what was fetched.
+type drops struct {
+	*shelf
+	look func()
+}
+
+func (d drops) Drop(ctx context.Context, r Restore) error {
+	d.look()
+	return d.shelf.Drop(ctx, r)
 }

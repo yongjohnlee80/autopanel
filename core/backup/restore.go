@@ -105,7 +105,7 @@ type RestoreStore interface {
 func StuckIn(restores []Restore) (Restore, bool) {
 	for _, r := range restores {
 		switch {
-		case r.Outcome == Stuck, r.Ended == 0 && r.Stopped:
+		case r.Outcome == Stuck, r.Ended == 0 && r.Stopped && !r.Up && r.Outcome == "":
 			return r, true
 		case r.Outcome == Done, r.Outcome == Left:
 			return Restore{}, false
@@ -190,13 +190,24 @@ func (p *Restorer) swap(ctx context.Context, r *Restore) error {
 	defer cancel()
 	err = p.place(ctx, own, r)
 	if err == nil {
-		r.Up = true
+		r.Up, r.Outcome = true, Done
 		if err = p.Store.PutRestore(own, *r); err == nil {
 			return nil
 		}
-		r.Up = false
+		r.Up, r.Outcome = false, ""
 	}
-	return p.back(own, r, err)
+	return p.settled(own, r, p.back(own, r, err))
+}
+
+// settled writes how the stack was left, while it is still held: what was
+// fetched is dropped after that, which may take minutes, and the stack is not
+// stuck meanwhile.
+func (p *Restorer) settled(ctx context.Context, r *Restore, err error) error {
+	r.Why = err.Error()
+	if werr := p.Store.PutRestore(ctx, *r); werr != nil {
+		p.Log.Error("backup: how a restore ended is not kept yet", "stack", r.Stack, "restore", r.ID, "err", werr)
+	}
+	return err
 }
 
 // place has the copy in every path's place, and the stack up on it. ctx is asked
@@ -351,11 +362,8 @@ func (p *Restorer) end(ctx context.Context, r Restore, err error) (Restore, erro
 		p.Log.Warn("backup: what was fetched for a restore is left", "stack", r.Stack, "restore", r.ID, "err", derr)
 	}
 	r.Ended = p.Now().Unix()
-	switch {
-	case err == nil:
-		r.Outcome = Done
-	case r.Outcome == "":
-		r.Outcome = Failed
+	if r.Outcome == "" {
+		r.Outcome = map[bool]string{true: Done, false: Failed}[err == nil]
 	}
 	if err != nil {
 		r.Why = err.Error()
@@ -376,7 +384,7 @@ func (p *Restorer) Settle(ctx context.Context) error {
 	var errs []error
 	for _, r := range open {
 		err := errCut
-		if r.Up {
+		if r.Up || r.Outcome != "" { // all but its end was written
 			err = nil
 		} else if r.Stopped {
 			release, herr := p.Stacks.Hold(ctx, r.Stack)
@@ -384,7 +392,7 @@ func (p *Restorer) Settle(ctx context.Context) error {
 				errs = append(errs, herr)
 				continue
 			}
-			err = p.back(ctx, &r, errCut)
+			err = p.settled(ctx, &r, p.back(ctx, &r, errCut))
 			release()
 		}
 		if r, werr := p.end(ctx, r, err); werr != nil || r.Outcome == Stuck {
