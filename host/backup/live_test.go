@@ -47,7 +47,7 @@ func TestResticInItsUnit(t *testing.T) {
 	r := &Repository{
 		Restic: &Restic{Place: Place{Folder: repo}, Runtime: filepath.Join("/run", filepath.Base(dir)), Cache: filepath.Join(dir, "cache"), program: program,
 			Secrets: func(context.Context) ([]byte, Remote, error) { return key, Remote{}, nil }},
-		Stack: func(context.Context, string) (Stack, error) { return Stack{Home: home, Folders: folders}, nil },
+		Stack: func(context.Context, string, string) (Stack, error) { return Stack{Home: home, Folders: folders}, nil },
 		Now:   time.Now,
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(r.Runtime) })

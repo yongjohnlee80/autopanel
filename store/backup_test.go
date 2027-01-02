@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -67,4 +69,42 @@ func TestRunsAreKept(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestTheStoresCopyIsAStore, on SQLite: it is made while the store is in
+// use, over one that is there, and opened it has the rows.
+func TestTheStoresCopyIsAStore(t *testing.T) {
+	ctx := context.Background()
+	t.Run("sqlite", func(t *testing.T) {
+		cfg := Config{Path: filepath.Join(t.TempDir(), "autopanel.db")}
+		s, err := Open(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		dir := t.TempDir()
+		for _, v := range []string{"one", "two"} {
+			if err := s.PutSetting(ctx, "x", v); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.CopyTo(ctx, cfg, dir); err != nil {
+				t.Fatal(err)
+			}
+		}
+		copied := filepath.Join(dir, CopyFile)
+		if st, err := os.Stat(copied); err != nil || st.Mode().Perm() != 0o600 {
+			t.Errorf("its mode: %v, %v", st, err)
+		}
+		c, err := Open(ctx, Config{Path: copied})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		if v, _, err := c.Setting(ctx, "x"); err != nil || v != "two" {
+			t.Errorf("%q, %v", v, err)
+		}
+		if err := s.CopyTo(ctx, cfg, filepath.Join(dir, "none")); err == nil {
+			t.Error("a folder that is not there")
+		}
+	})
 }

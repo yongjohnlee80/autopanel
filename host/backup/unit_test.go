@@ -2,10 +2,12 @@ package backup
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -43,7 +45,7 @@ func newFake(t *testing.T, place Place) *fake {
 			Secrets: func(context.Context) ([]byte, Remote, error) {
 				return []byte(secretKey), Remote{KeyID: "AKID", Secret: "s3cr3t"}, nil
 			}},
-		Stack: func(context.Context, string) (Stack, error) {
+		Stack: func(context.Context, string, string) (Stack, error) {
 			return Stack{Home: home, Folders: []string{"stack"}}, nil
 		},
 		Now: func() time.Time { return time.Unix(1000, 0) },
@@ -177,7 +179,9 @@ func TestALinkInTheWayIsNoCopy(t *testing.T) {
 		t.Error("a home that is a link is taken")
 	}
 	f := newFake(t, Place{Folder: "/mnt/b"})
-	f.r.Stack = func(context.Context, string) (Stack, error) { return Stack{Home: home, Folders: []string{"etc"}}, nil }
+	f.r.Stack = func(context.Context, string, string) (Stack, error) {
+		return Stack{Home: home, Folders: []string{"etc"}}, nil
+	}
 	if _, err := f.r.Keep(context.Background(), "shop", "r"); !errors.Is(err, ErrLink) || len(f.calls) != 0 {
 		t.Errorf("%v, after %q", err, f.calls)
 	}
@@ -281,10 +285,12 @@ func TestNothingRunsOnWhatCannotBeGiven(t *testing.T) {
 		"no certificates": func(f *fake) { f.r.roots = "/nowhere" },
 		"a cache's path":  func(f *fake) { f.r.Cache += "/a b" },
 		"a stack's answer": func(f *fake) {
-			f.r.Stack = func(context.Context, string) (Stack, error) { return Stack{}, errors.New("gone") }
+			f.r.Stack = func(context.Context, string, string) (Stack, error) { return Stack{}, errors.New("gone") }
 		},
 		"nothing to copy": func(f *fake) {
-			f.r.Stack = func(context.Context, string) (Stack, error) { return Stack{Home: filepath.Dir(f.r.Runtime)}, nil }
+			f.r.Stack = func(context.Context, string, string) (Stack, error) {
+				return Stack{Home: filepath.Dir(f.r.Runtime)}, nil
+			}
 		},
 	} {
 		f := newFake(t, bucket)
@@ -292,5 +298,62 @@ func TestNothingRunsOnWhatCannotBeGiven(t *testing.T) {
 		if _, err := f.r.Keep(ctx, "shop", "r"); err == nil || len(f.calls) != 0 {
 			t.Errorf("%s: %v, %q", what, err, f.calls)
 		}
+	}
+}
+
+// TestAutoPanelsOwnCopyIsAGeneration: its store's copy, the settings and the
+// definitions named one by one, and a sheet that says which copy each stack has;
+// nothing of it is left on the disk.
+func TestAutoPanelsOwnCopyIsAGeneration(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(t, Place{Folder: "/mnt/b"})
+	var sheet backup.HostSheet
+	f.r.Self = Self{Dir: filepath.Join(t.TempDir(), "self"), Paths: []string{"/etc/autopanel/autopanel.env", "/etc/autopanel/stacks"},
+		Store: func(_ context.Context, dir string) error {
+			return os.WriteFile(filepath.Join(dir, "store.db"), []byte("rows"), 0o600)
+		},
+		Sheet: func(context.Context) (backup.HostSheet, error) {
+			return backup.HostSheet{AutoPanel: "v1", Engine: "sqlite", Script: "000022_x.sql"}, nil
+		}}
+	f.on = func(words string) ([]byte, error) {
+		if strings.HasPrefix(words, "snapshots") {
+			return []byte(`[{"id":"b1","hostname":"b","time":"2027-01-01T00:00:00Z"},{"id":"b2","hostname":"b","time":"2027-01-02T00:00:00.5Z"},{"id":"a0","hostname":"a","time":"2027-01-01T00:00:00Z"}]`), nil
+		}
+		b, err := os.ReadFile(filepath.Join(f.r.Self.Dir, backup.HostSheetFile))
+		if err == nil {
+			err = json.Unmarshal(b, &sheet)
+		}
+		if _, serr := os.Stat(filepath.Join(f.r.Self.Dir, "store.db")); err != nil || serr != nil {
+			t.Errorf("what is copied: %v, %v", err, serr)
+		}
+		return []byte(done), nil
+	}
+	for range 2 { // a folder that is left is made anew
+		if err := f.r.Snapshot(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parts := []backup.Part{{Stack: "a", Outcome: backup.Whole, Copy: backup.Copy{Snapshot: "a1", At: 5}}, {Stack: "b", Outcome: backup.Failed, Why: "no"}}
+	if _, err := f.r.KeepHost(ctx, "r1", parts); err != nil {
+		t.Fatal(err)
+	}
+	want := backup.HostSheet{Version: 1, Run: "r1", At: 1000, AutoPanel: "v1", Engine: "sqlite", Script: "000022_x.sql", Stacks: []backup.InSheet{
+		{Stack: "a", Snapshot: "a1", At: 5}, {Stack: "b", Snapshot: "b2", At: 1798848000, Older: true, Why: "no"}}}
+	if !reflect.DeepEqual(sheet, want) {
+		t.Errorf("the sheet %+v\nwant %+v", sheet, want)
+	}
+	if got := f.calls[len(f.calls)-1]; !strings.HasPrefix(got, "systemd-run backup --host .host ") || !strings.HasSuffix(got, " -- "+f.r.Self.Dir+" /etc/autopanel/autopanel.env /etc/autopanel/stacks") {
+		t.Errorf("it ran %q", got)
+	}
+	if strings.Contains(strings.Join(f.props, " "), "BindReadOnlyPaths=/etc/autopanel ") {
+		t.Error("the unit sees the folder that has the keyfile")
+	}
+	if _, err := os.Stat(f.r.Self.Dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the store's copy is left: %v", err)
+	}
+	// No generation without the sheet, or without knowing the copies before.
+	f.r.Self.Sheet = func(context.Context) (backup.HostSheet, error) { return backup.HostSheet{}, errors.New("no") }
+	if _, err := f.r.KeepHost(ctx, "r1", nil); err == nil {
+		t.Error("kept without a sheet")
 	}
 }

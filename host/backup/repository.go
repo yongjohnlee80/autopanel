@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/backup"
@@ -38,9 +40,25 @@ type Stack struct {
 // Repository is core/backup's, by restic.
 type Repository struct {
 	*Restic
-	// Stack tells what of a stack is copied, now.
-	Stack func(ctx context.Context, name string) (Stack, error)
-	Now   func() time.Time
+	// Stack tells what of a stack is copied, now, for that run.
+	Stack func(ctx context.Context, name, run string) (Stack, error)
+	// Self is AutoPanel's own state.
+	Self Self
+	Now  func() time.Time
+}
+
+// Self is what is copied of AutoPanel itself.
+type Self struct {
+	// Dir is a folder of AutoPanel's state, where the store's copy and the sheet
+	// lie until they are in the repository.
+	Dir string
+	// Store writes the store's copy into a folder.
+	Store func(ctx context.Context, dir string) error
+	// Paths are the settings' file and the stacks' definitions. They are named
+	// one by one: the folder they are in has the keyfile, which is in no copy.
+	Paths []string
+	// Sheet begins the sheet: AutoPanel's version, and its store's.
+	Sheet func(ctx context.Context) (backup.HostSheet, error)
 }
 
 // Make makes the repository. One that is there is no failure: answered is
@@ -71,21 +89,34 @@ func (r *Repository) DropLive(ctx context.Context, name string) error {
 	return r.forget(ctx, "--tag", live, "--host", name)
 }
 
+// found is a copy in the repository's list.
+type found struct {
+	ID      string    `json:"id"`
+	Stack   string    `json:"hostname"`
+	At      time.Time `json:"time"`
+	Summary struct {
+		Files int64 `json:"total_files_processed"`
+		Bytes int64 `json:"total_bytes_processed"`
+	} `json:"summary"`
+}
+
+func (r *Restic) list(ctx context.Context, which ...string) (out []found, err error) {
+	b, err := r.do(ctx, job{args: append([]string{"snapshots"}, which...), most: quick})
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, fmt.Errorf("backup: the repository's list: %w", err)
+	}
+	return out, nil
+}
+
 // forget removes the copies that which selects. What they alone held is
 // reclaimed by the week's prune.
 func (r *Restic) forget(ctx context.Context, which ...string) error {
-	out, err := r.do(ctx, job{args: append([]string{"snapshots"}, which...), most: quick})
-	if err != nil {
+	copies, err := r.list(ctx, which...)
+	if err != nil || len(copies) == 0 {
 		return err
-	}
-	var copies []struct {
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal(out, &copies); err != nil {
-		return fmt.Errorf("backup: the repository's list: %w", err)
-	}
-	if len(copies) == 0 {
-		return nil
 	}
 	args := []string{"forget", "--"}
 	for _, c := range copies {
@@ -93,6 +124,46 @@ func (r *Restic) forget(ctx context.Context, which ...string) error {
 	}
 	_, err = r.do(ctx, job{args: args, most: quick})
 	return err
+}
+
+// Snapshot writes the copy of AutoPanel's store, for KeepHost.
+func (r *Repository) Snapshot(ctx context.Context) error {
+	if err := errors.Join(os.RemoveAll(r.Self.Dir), os.Mkdir(r.Self.Dir, 0o700)); err != nil {
+		return err
+	}
+	return r.Self.Store(ctx, r.Self.Dir)
+}
+
+// KeepHost copies AutoPanel itself: the store's copy, the settings, the stacks'
+// definitions, and the sheet that makes a generation of this run.
+func (r *Repository) KeepHost(ctx context.Context, run string, parts []backup.Part) (backup.Copy, error) {
+	defer os.RemoveAll(r.Self.Dir)
+	sheet, err := r.Self.Sheet(ctx)
+	if err != nil {
+		return backup.Copy{}, err
+	}
+	before := map[string]backup.Copy{}
+	if slices.ContainsFunc(parts, func(p backup.Part) bool { return p.Outcome != backup.Whole && p.Outcome != backup.Gone }) {
+		all, err := r.list(ctx, "--tag", kept)
+		if err != nil {
+			return backup.Copy{}, err
+		}
+		for _, c := range all {
+			if at := c.At.Unix(); at > before[c.Stack].At {
+				before[c.Stack] = backup.Copy{Snapshot: c.ID, At: at}
+			}
+		}
+	}
+	sheet.Version, sheet.Run, sheet.At, sheet.Stacks = backup.SheetVersion, run, r.Now().Unix(), backup.Generation(parts, before)
+	b, err := json.MarshalIndent(sheet, "", "  ")
+	if err != nil {
+		return backup.Copy{}, err
+	}
+	if err := os.WriteFile(filepath.Join(r.Self.Dir, backup.HostSheetFile), b, 0o600); err != nil {
+		return backup.Copy{}, err
+	}
+	paths := append([]string{r.Self.Dir}, r.Self.Paths...)
+	return r.copy(ctx, backup.Host, run, kept, paths, paths, long)
 }
 
 // Live copies a stack while it runs. A file that goes meanwhile is no failure.
@@ -111,7 +182,7 @@ func (r *Repository) Keep(ctx context.Context, name, run string) (backup.Copy, e
 }
 
 func (r *Repository) stack(ctx context.Context, name, run, mark string, most time.Duration) (backup.Copy, error) {
-	s, err := r.Stack(ctx, name)
+	s, err := r.Stack(ctx, name, run)
 	if err != nil {
 		return backup.Copy{}, err
 	}
