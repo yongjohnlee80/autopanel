@@ -201,9 +201,14 @@ func moveOwners(at string, from, to backup.Owner) error {
 }
 
 // moved is id on this host: the user's own, or the one as far into its range.
+// Root is the same everywhere: a file that the administrator put there stays
+// theirs.
 func moved(id, from, to int, rangeFrom, rangeTo backup.Range) (int, bool) {
-	if id == from {
+	switch id {
+	case from:
 		return to, true
+	case 0:
+		return 0, true
 	}
 	n := id - rangeFrom.First
 	return rangeTo.First + n, n >= 0 && n < rangeFrom.Count && n < rangeTo.Count

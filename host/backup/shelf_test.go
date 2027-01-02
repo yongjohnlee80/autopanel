@@ -133,7 +133,7 @@ func TestAStacksLinkLeadsNowhere(t *testing.T) {
 // TestOwnersAreMovedEachByItsOwnRange, and one that has no place is refused.
 func TestOwnersAreMovedEachByItsOwnRange(t *testing.T) {
 	from, to := backup.Range{First: 100000, Count: 65536}, backup.Range{First: 300000, Count: 1000}
-	for id, want := range map[int]int{2001: 2007, 100000: 300000, 100999: 300999, 101000: -1, 99999: -1, 0: -1} {
+	for id, want := range map[int]int{2001: 2007, 100000: 300000, 100999: 300999, 101000: -1, 99999: -1, 0: 0, 1: -1} {
 		got, ok := moved(id, 2001, 2007, from, to)
 		if ok != (want >= 0) || ok && got != want {
 			t.Errorf("%d becomes %d, %v; want %d", id, got, ok, want)

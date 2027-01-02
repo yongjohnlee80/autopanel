@@ -108,7 +108,8 @@ that is applied now stays.
   restore that is stuck it cannot be removed: it may be the only whole data there is.
 - **Every folder on the way is opened through no link,** and a rename goes over nothing: a stack's user can put a
   link to another stack's data in the place of a folder at any time.
-- **Owners are moved each by its own range:** the user, its group, and its sub-ids. An id outside them, or beyond
+- **Owners are moved each by its own range:** the user, its group, and its sub-ids. What the administrator put there
+  as root stays root's, who is the same on every host. Any other id outside them, or beyond
   how many this host gave the stack, is refused before the stack is stopped. Moving an owner takes the set-uid
   bit away, and it is set again. A file's capabilities are not, and the ids in its access lists (POSIX ACLs)
   stay those of the host it was copied on.
