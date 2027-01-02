@@ -98,9 +98,10 @@ func (m memories) Journal(ctx context.Context, f memory.Found) error {
 	s := m.s
 	return s.tx(ctx, func(tx dao.TxConn) error {
 		for _, k := range f.Kills {
-			// Asked before this one is there: is it its invocation's first in the hour?
-			n, err := counted(ctx, s, tx, "SELECT count(*) FROM memory_kill WHERE component = ? AND invocation = ? AND at >= ? AND at < ?",
-				k.Component, k.Invocation, k.At-k.At%3600, k.At-k.At%3600+3600)
+			// Asked before this one is there: is it its component's first in the
+			// hour? One that is killed at each start makes hundreds.
+			n, err := counted(ctx, s, tx, "SELECT count(*) FROM memory_kill WHERE component = ? AND at >= ? AND at < ?",
+				k.Component, k.At-k.At%3600, k.At-k.At%3600+3600)
 			if err != nil {
 				return err
 			}

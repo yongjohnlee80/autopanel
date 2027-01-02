@@ -58,13 +58,13 @@ func TestMemoryIsKeptByTheHour(t *testing.T) {
 }
 
 // TestAnEntryOfTheJournalIsKeptOnce, on both engines, and a kill is in the
-// audit log: the first of an invocation in an hour.
+// audit log: the first of a component in an hour, whichever start it was of.
 func TestAnEntryOfTheJournalIsKeptOnce(t *testing.T) {
 	for engine, s := range engines(t) {
 		t.Run(engine, func(t *testing.T) {
 			ctx, m := context.Background(), s.Memory()
 			f := memory.Found{Cursor: "c1",
-				Kills: []memory.Kill{{Component: "core", Invocation: "i", At: 7300, Entry: "e1"}, {Component: "core", Invocation: "i", At: 7400, Entry: "e2"}, {Component: "core", Invocation: "i", At: 10900, Entry: "e3"}, {Component: "gate", Invocation: "j", At: 7300, Entry: "e4"}},
+				Kills: []memory.Kill{{Component: "core", Invocation: "i", At: 7300, Entry: "e1"}, {Component: "core", Invocation: "next", At: 7400, Entry: "e2"}, {Component: "core", Invocation: "i", At: 10900, Entry: "e3"}, {Component: "gate", Invocation: "j", At: 7300, Entry: "e4"}},
 				Ends:  []memory.Ended{{Component: "core", Invocation: "i", Began: 1, End: 7301, Result: memory.ForMemory}},
 				Gap:   &memory.Gap{Since: 100, Until: 200}}
 			for range 2 { // read again, as after a write that failed

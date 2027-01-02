@@ -70,7 +70,7 @@ type Store interface {
 	Round(ctx context.Context, at int64, rows []Reading, late []Late, bases []Base) error
 	Cursor(ctx context.Context) (string, error)
 	// Journal keeps what was found, each entry once, with the audit log's
-	// entry of a kill: the first of an invocation in an hour.
+	// entry of a kill: the first of a component in an hour.
 	Journal(ctx context.Context, f Found) error
 	// History is what was kept since then, oldest first; "" is every component.
 	History(ctx context.Context, component string, since int64) (History, error)

@@ -44,6 +44,8 @@ not, the highest is not known: the row takes the charge of the moment and says `
 event, and either can miss one. They are not added. For the 24 whole hours before this one, and this
 one so far, `memory-killed` says the greater of the two.
 
+- **The audit log has the first kill of a component in an hour.** One that is killed at each of its starts
+  would fill it.
 - **A unit that ended for memory is told beside it.** That is another event: its process may have been
   killed just before.
 - **A container's end does not say why:** Podman is its main process and is not what the kernel killed,
