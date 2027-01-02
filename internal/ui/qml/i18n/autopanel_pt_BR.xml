@@ -4308,8 +4308,12 @@
         <translation>Desativar uma conta de e-mail</translation>
     </message>
     <message id="autopanel.question.mail.disable">
-        <source>Disable %1? Its mail apps stop signing in at once. Its mail, app passwords and aliases are kept for when it is enabled again.</source>
-        <translation>Desativar %1? Os apps de e-mail param de entrar na hora. Os e-mails, as senhas de app e os apelidos são mantidos para quando for ativada de novo.</translation>
+        <source>Disable %1? Its mail apps stop signing in at once. Its mail, app passwords and aliases are kept for when it is enabled again. If it forwards its mail, that stops too: new mail stays in the mailbox.</source>
+        <translation>Desativar %1? Os apps de e-mail param de entrar na hora. Os e-mails, as senhas de app e os apelidos são mantidos para quando for ativada de novo. Se ela encaminha os e-mails, isso também para: os novos ficam na caixa.</translation>
+    </message>
+    <message id="autopanel.question.mail.disableOther">
+        <source>Disable %1? Its mail apps stop signing in at once. It has a rule of its own in the mail server: that is switched off, unchanged, and new mail stays in the mailbox. Its mail, app passwords and aliases are kept. All of it is as before when it is enabled again.</source>
+        <translation>Desativar %1? Os apps de e-mail param de entrar na hora. Ela tem uma regra própria no servidor de e-mail: a regra é desligada sem ser alterada, e os e-mails novos ficam na caixa. Os e-mails, as senhas de app e os apelidos são mantidos. Tudo volta a ser como antes quando for ativada de novo.</translation>
     </message>
     <message id="autopanel.title.prompt.mailAliases">
         <source>Aliases</source>
@@ -4538,6 +4542,14 @@
     <message id="autopanel.value.mail.forwardNoKeep">
         <source>%1 (no copy is kept)</source>
         <translation>%1 (nenhuma cópia é mantida)</translation>
+    </message>
+    <message id="autopanel.value.mail.forwardPaused">
+        <source>%1 (paused while the account is disabled)</source>
+        <translation>%1 (em pausa enquanto a conta estiver desativada)</translation>
+    </message>
+    <message id="autopanel.value.mail.forwardStill">
+        <source>%1 (the account is disabled, and still forwards)</source>
+        <translation>%1 (a conta está desativada e continua encaminhando)</translation>
     </message>
     <message id="autopanel.value.mail.forwardOther">
         <source>set in the mail server, by a script AutoPanel did not write</source>

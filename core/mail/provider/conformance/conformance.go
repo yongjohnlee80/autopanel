@@ -289,7 +289,31 @@ func Run(t *testing.T, tg Target) {
 		if got := state(); !slices.Equal(got.To, away.To) || got.Keep {
 			t.Fatalf("after replacing it, no copy kept: %+v", got)
 		}
-		if did, err := s.RenewForward(ctx, id); did || err != nil {
+		// Paused while the account is disabled, and set to go on as it was.
+		if err := s.SetDisabled(ctx, id, true); err != nil {
+			t.Fatal(err)
+		}
+		if got := state(); !slices.Equal(got.To, away.To) || got.Keep || !got.Paused {
+			t.Fatalf("the forwarding of a disabled account: %+v", got)
+		}
+		if err := s.SetForward(ctx, id, one); err != nil {
+			t.Fatal(err)
+		}
+		if got := state(); !slices.Equal(got.To, one.To) || !got.Keep || !got.Paused {
+			t.Fatalf("set on a disabled account: %+v", got)
+		}
+		if err := s.SetForward(ctx, id, away); err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if err := s.SetDisabled(ctx, id, false); err != nil {
+				t.Fatal(err)
+			}
+			if got := state(); !slices.Equal(got.To, away.To) || got.Keep || got.Paused {
+				t.Fatalf("enabled again: %+v", got)
+			}
+		}
+		if did, err := s.RenewForward(ctx, id, false); did || err != nil {
 			t.Fatalf("what was set just now is an earlier AutoPanel's: %v, %v", did, err)
 		}
 		// More addresses than the server sends to are refused, and what was
@@ -327,6 +351,15 @@ func Run(t *testing.T, tg Target) {
 		}
 		if err := s.SetForward(ctx, id, provider.Forward{}); !errors.As(err, &refusal) {
 			t.Fatalf("forwarding turned off over a script of the owner's own: %v", err)
+		}
+		// It stops with the account and goes on with it, as its owner has it.
+		for _, disabled := range []bool{true, true, false} {
+			if err := s.SetDisabled(ctx, id, disabled); err != nil {
+				t.Fatal(err)
+			}
+			if got := state(); !got.Other || got.Paused != disabled || len(got.To) != 0 {
+				t.Fatalf("a script of the owner's own, the account disabled %v: %+v", disabled, got)
+			}
 		}
 		restore()
 		if got := state(); got.Other {

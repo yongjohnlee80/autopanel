@@ -222,6 +222,15 @@ func (m *Module) renewForwards(ctx context.Context, c provider.Server, fail func
 	if m.forwardsRenewed {
 		return
 	}
+	// Before anything is paused, and whole or not at all: a core that ends in
+	// it begins it again.
+	m.forwardMu.Lock()
+	err := m.markStill(ctx, c)
+	m.forwardMu.Unlock()
+	if err != nil {
+		fail("forwarding", err)
+		return
+	}
 	accounts, err := c.Accounts(ctx)
 	if err != nil {
 		fail("forwarding", err)
@@ -240,10 +249,71 @@ func (m *Module) renewForwards(ctx context.Context, c provider.Server, fail func
 	m.forwardsRenewed = all
 }
 
+// markStill writes down, once for a mail server, which accounts are disabled
+// and send their mail on. Before v0.2.25 disabling stopped the sign-in alone, and
+// somebody may have meant the rest to go on: it does, until the account is
+// enabled, or disabled again. One that is disabled from now on is never among
+// them. forwardMu is held.
+func (m *Module) markStill(ctx context.Context, c provider.Server) error {
+	if _, known, err := m.store.StillForwarding(ctx); known || err != nil {
+		return err
+	}
+	accounts, err := c.Accounts(ctx)
+	if err != nil {
+		return err
+	}
+	still := []string{}
+	for _, a := range accounts {
+		if a.Admin || !a.Disabled {
+			continue
+		}
+		// One that cannot be read is taken for one that does: then nothing of it
+		// is stopped, and it keeps no other from its turn.
+		st, err := c.Forward(ctx, a.ID)
+		if err != nil {
+			m.log.Warn("mail: whether a disabled account forwards cannot be read; nothing of it is stopped", "address", a.Address, "err", err)
+		}
+		if err != nil || !st.Paused && (st.Other || len(st.To) > 0) {
+			still = append(still, a.ID)
+		}
+	}
+	return m.store.SetStillForwarding(ctx, still)
+}
+
+// stopsWithIt takes the account out of those that forward on while they are
+// disabled: from then on it is like any other. forwardMu is held.
+func (m *Module) stopsWithIt(ctx context.Context, id string) error {
+	still, known, err := m.store.StillForwarding(ctx)
+	if err != nil || !known || !slices.Contains(still, id) {
+		return err
+	}
+	return m.store.SetStillForwarding(ctx, slices.DeleteFunc(still, func(s string) bool { return s == id }))
+}
+
+// renewForward is renewForwards' for one mailbox: whether it is disabled the
+// server says at that moment, and nothing here changes it, for the pass's list
+// may be older than what a person did since.
 func (m *Module) renewForward(ctx context.Context, c provider.Server, id string) error {
 	m.forwardMu.Lock()
 	defer m.forwardMu.Unlock()
-	_, err := c.RenewForward(ctx, id)
+	still, _, err := m.store.StillForwarding(ctx)
+	if err != nil {
+		return err
+	}
+	goesOn := slices.Contains(still, id)
+	if goesOn { // a paused one was stopped since, and what noted it did not end
+		st, err := c.Forward(ctx, id)
+		if err != nil {
+			return err
+		}
+		if st.Paused {
+			if err := m.stopsWithIt(ctx, id); err != nil {
+				return err
+			}
+			goesOn = false
+		}
+	}
+	_, err = c.RenewForward(ctx, id, goesOn)
 	if err == nil {
 		if m.forwardsSeen == nil {
 			m.forwardsSeen = map[string]bool{}
@@ -253,10 +323,35 @@ func (m *Module) renewForward(ctx context.Context, c provider.Server, id string)
 	return err
 }
 
+// setDisabled ends that an account forwards on while it is disabled: also when
+// it is disabled again, which is how that is stopped.
+func (m *Module) setDisabled(ctx context.Context, c provider.Server, id string, disabled bool) error {
+	m.forwardMu.Lock()
+	defer m.forwardMu.Unlock()
+	if disabled { // first: one that could not be paused is not meant to go on
+		// Nor is it to be taken for one from before. An account is disabled all
+		// the same when the others cannot be read.
+		if err := m.markStill(ctx, c); err != nil {
+			m.log.Warn("mail: which disabled accounts forward on is not written down yet", "err", err)
+		}
+		if err := m.stopsWithIt(ctx, id); err != nil {
+			return err
+		}
+	}
+	if err := c.SetDisabled(ctx, id, disabled); err != nil || disabled {
+		return err
+	}
+	return m.stopsWithIt(ctx, id)
+}
+
+// setForward sets it as for any account: paused on a disabled one.
 func (m *Module) setForward(ctx context.Context, c provider.Server, id string, f provider.Forward) error {
 	m.forwardMu.Lock()
 	defer m.forwardMu.Unlock()
-	return c.SetForward(ctx, id, f)
+	if err := c.SetForward(ctx, id, f); err != nil {
+		return err
+	}
+	return m.stopsWithIt(ctx, id)
 }
 
 // withdrawRemoved withdraws the records AutoPanel published for a domain that

@@ -349,3 +349,36 @@ func TestTheRecordOfAMoveGoesWithItsMail(t *testing.T) {
 		})
 	}
 }
+
+// TestWhichAccountsForwardOnIsKept, on both engines: none is another answer
+// than never written down, and mail's removal takes it.
+func TestWhichAccountsForwardOnIsKept(t *testing.T) {
+	for engine, s := range engines(t) {
+		t.Run(engine, func(t *testing.T) {
+			ctx, ms := context.Background(), s.Mail()
+			want := func(ids []string, known bool) {
+				t.Helper()
+				if got, ok, err := ms.StillForwarding(ctx); err != nil || ok != known || !slices.Equal(got, ids) {
+					t.Fatalf("%q, %v, %v; want %q, %v", got, ok, err, ids, known)
+				}
+			}
+			want(nil, false)
+			for _, ids := range [][]string{{"c", "b"}, {}} {
+				if err := ms.SetStillForwarding(ctx, ids); err != nil {
+					t.Fatal(err)
+				}
+				want(ids, true)
+			}
+			if err := ms.Drop(ctx); err != nil {
+				t.Fatal(err)
+			}
+			want(nil, false)
+			if err := s.PutSetting(ctx, stillSetting, "no list"); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := ms.StillForwarding(ctx); err == nil {
+				t.Error("what is no list is read")
+			}
+		})
+	}
+}

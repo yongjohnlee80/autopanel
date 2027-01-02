@@ -51,6 +51,11 @@ type Server struct {
 	// OldForwards are the accounts whose forwarding an earlier AutoPanel set,
 	// by ID, until it is renewed.
 	OldForwards map[string]bool
+	// GoesOn are the accounts that forward though they are disabled, by ID, as
+	// an earlier AutoPanel left them.
+	GoesOn map[string]bool
+	// Unread are the accounts whose forwarding cannot be read or renewed, by ID.
+	Unread map[string]bool
 
 	seq      int
 	domains  map[string]*provider.Domain
@@ -330,6 +335,7 @@ func (s *Server) SetDisabled(_ context.Context, id string, disabled bool) error 
 		return err
 	}
 	a.Disabled = disabled
+	delete(s.GoesOn, id)
 	return nil
 }
 
@@ -387,6 +393,7 @@ func (s *Server) SetForward(_ context.Context, id string, f provider.Forward) er
 		return nil
 	}
 	a.forward = provider.Forward{To: slices.Clone(f.To), Keep: f.Keep}
+	delete(s.GoesOn, id)
 	return nil
 }
 
@@ -398,18 +405,26 @@ func (s *Server) redirects() int {
 }
 
 // RenewForward renews forwarding a test marked as an earlier AutoPanel's.
-func (s *Server) RenewForward(_ context.Context, id string) (bool, error) {
+func (s *Server) RenewForward(_ context.Context, id string, goesOn bool) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.enter("RenewForward"); err != nil {
 		return false, err
 	}
+	if s.Unread[id] {
+		return false, errors.New("memory: it cannot be read")
+	}
 	a, err := s.account(id)
-	if err != nil || a.other || len(a.forward.To) == 0 || !s.OldForwards[id] {
+	if err != nil {
 		return false, err
 	}
+	did := s.OldForwards[id] && !a.other && len(a.forward.To) > 0
+	if !goesOn && s.GoesOn[id] {
+		delete(s.GoesOn, id)
+		did = true
+	}
 	delete(s.OldForwards, id)
-	return true, nil
+	return did, nil
 }
 
 // Forward answers how the account forwards.
@@ -419,11 +434,14 @@ func (s *Server) Forward(_ context.Context, id string) (provider.ForwardState, e
 	if err := s.enter("Forward"); err != nil {
 		return provider.ForwardState{}, err
 	}
+	if s.Unread[id] {
+		return provider.ForwardState{}, errors.New("memory: it cannot be read")
+	}
 	a, err := s.account(id)
 	if err != nil {
 		return provider.ForwardState{}, err
 	}
-	st := provider.ForwardState{Max: s.redirects(), Other: a.other}
+	st := provider.ForwardState{Max: s.redirects(), Other: a.other, Paused: a.Disabled && !s.GoesOn[id] && (a.other || len(a.forward.To) > 0)}
 	if !a.other {
 		st.Forward = provider.Forward{To: slices.Clone(a.forward.To), Keep: a.forward.Keep}
 	}
@@ -957,11 +975,11 @@ func (k keyed) SetForward(ctx context.Context, id string, f provider.Forward) er
 	return k.s.SetForward(ctx, id, f)
 }
 
-func (k keyed) RenewForward(ctx context.Context, id string) (bool, error) {
+func (k keyed) RenewForward(ctx context.Context, id string, goesOn bool) (bool, error) {
 	if err := k.check(ctx); err != nil {
 		return false, err
 	}
-	return k.s.RenewForward(ctx, id)
+	return k.s.RenewForward(ctx, id, goesOn)
 }
 
 func (k keyed) Forward(ctx context.Context, id string) (provider.ForwardState, error) {

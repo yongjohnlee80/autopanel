@@ -791,6 +791,8 @@ func (p *permsStalwart) answer(m string, args map[string]any) (string, any) {
 			p.aliases = v.(map[string]any)
 		}
 		return m, map[string]any{"updated": map[string]any{"c": nil}}
+	case "SieveScript/get", "x:SieveUserInterpreter/get": // no script of any kind
+		return m, map[string]any{"list": []any{}}
 	}
 	return "error", map[string]any{"type": "unknownMethod"}
 }

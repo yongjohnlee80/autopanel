@@ -989,7 +989,11 @@ func (h *host) mailToggleAccount(row int) error {
 	if !disable {
 		return set()
 	}
-	return h.ask("autopanel.title.confirm.mailDisable", h.trf("autopanel.question.mail.disable", addr), set)
+	question := "autopanel.question.mail.disable"
+	if a.ForwardOther { // whether it sends mail on is not known, so what it does is not said
+		question = "autopanel.question.mail.disableOther"
+	}
+	return h.ask("autopanel.title.confirm.mailDisable", h.trf(question, addr), set)
 }
 
 // mailAccountAliases edits the selected account's aliases as one line of
@@ -1033,10 +1037,18 @@ func (h *host) mailAccountAliases(row int) error {
 // copy is kept; or that forwarding is not AutoPanel's to read.
 func forwardText(h *host, a mail.AccountView) string {
 	switch {
+	case a.ForwardStill && a.ForwardOther:
+		return h.trf("autopanel.value.mail.forwardStill", h.tr("autopanel.value.mail.forwardOther"))
+	case a.ForwardStill && a.Forward != nil:
+		return h.trf("autopanel.value.mail.forwardStill", strings.Join(a.Forward.To, ", "))
+	case a.ForwardOther && a.ForwardPaused:
+		return h.trf("autopanel.value.mail.forwardPaused", h.tr("autopanel.value.mail.forwardOther"))
 	case a.ForwardOther:
 		return h.tr("autopanel.value.mail.forwardOther")
 	case a.Forward == nil || len(a.Forward.To) == 0:
 		return orDash("")
+	case a.ForwardPaused:
+		return h.trf("autopanel.value.mail.forwardPaused", strings.Join(a.Forward.To, ", "))
 	case a.Forward.Keep:
 		return h.trf("autopanel.value.mail.forwardKeep", strings.Join(a.Forward.To, ", "))
 	}

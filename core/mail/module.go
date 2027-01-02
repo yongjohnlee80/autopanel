@@ -86,6 +86,11 @@ type Store interface {
 	// entry. It holds no secret (update.go).
 	Updating(ctx context.Context) (string, error)
 	SetUpdating(ctx context.Context, record string) error
+	// StillForwarding are the ids of the accounts that were disabled before an
+	// account's forwarding stopped with it, and forward on; false while that
+	// was never written down.
+	StillForwarding(ctx context.Context) (ids []string, known bool, err error)
+	SetStillForwarding(ctx context.Context, ids []string) error
 	// Lasting is an error when a cut of power can take back what the store
 	// has answered for: a move is not begun, or decided, on such a store.
 	Lasting(ctx context.Context) error
@@ -533,7 +538,7 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(module.Contract{Verb: "mail.domain.list", Discloses: module.Plain, Since: 6, Result: "[{name}]", Doc: "The domains that receive mail."}, m.domainList),
 		module.Handle(change("mail.domain.add", "{name}", "Has a registry domain receive mail."), m.domainAdd),
 		module.Handle(change("mail.domain.remove", "{name}", "Stops a domain receiving mail, and withdraws the DNS records AutoPanel published for it; refused while it has accounts, or aliases of accounts."), m.domainRemove),
-		module.Handle(module.Contract{Verb: "mail.account.list", Session: true, Discloses: module.Plain, Since: 6, Param: "{domain?}", Result: "[{address, quota, used, aliases, disabled, forward?: {to, keep}, forward_other?, forward_max, join?, join_id?}]",
+		module.Handle(module.Contract{Verb: "mail.account.list", Session: true, Discloses: module.Plain, Since: 6, Param: "{domain?}", Result: "[{address, quota, used, aliases, disabled, forward?: {to, keep}, forward_other?, forward_paused?, forward_still?, forward_max, join?, join_id?}]",
 			Doc: "The mail accounts, of one domain or of all. join is the state of an account's join to a user, when it has one, and join_id that join's id; whose it is, mail.account.joins says, by the same id."}, m.accountList),
 		module.Handle(browsers(change("mail.account.add", "{address, quota?}", "Makes a mail account. Its own password is generated and told to no one: mail apps sign in with its app passwords.")), m.accountAdd),
 		module.Handle(change("mail.account.lock", "{address}", "Replaces an account's own password, typed under an older AutoPanel, with one no one knows: from then on only its app passwords sign in."), m.accountLock),
@@ -547,7 +552,7 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(browsers(change("mail.apppassword.revoke", "{address, id}", "Revokes an app password: its device stops signing in at once.")), m.appPasswordRevoke),
 		module.Handle(change("mail.account.quota", "{address, quota}", "Sets an account's quota, in bytes."), m.accountQuota),
 		module.Handle(func() module.Contract {
-			c := fresh(browsers(change("mail.account.set", "{address, disabled?, aliases?: [address], forward?: {to: [address], keep}}", "Disables an account or enables it again (a disabled account signs nothing in and keeps its mail), replaces its aliases (addresses of mail's domains that deliver to it), or sets where its mail is sent on to: addresses outside mail's domains, with a copy kept in the mailbox when keep is true; an empty to turns forwarding off. Mail the server marks as spam is not sent on. The server sends to forward_max addresses (one, unless its administrator raised it). An account with a Sieve script of its own is not changed.")), "forward")
+			c := fresh(browsers(change("mail.account.set", "{address, disabled?, aliases?: [address], forward?: {to: [address], keep}}", "Disables an account or enables it again (a disabled account signs nothing in, keeps its mail, and sends nothing on), replaces its aliases (addresses of mail's domains that deliver to it), or sets where its mail is sent on to: addresses outside mail's domains, with a copy kept in the mailbox when keep is true; an empty to turns forwarding off. Mail the server marks as spam is not sent on. The server sends to forward_max addresses (one, unless its administrator raised it). An account with a Sieve script of its own is not changed.")), "forward")
 			c.Since, c.Carries = 11, []string{"disabled", "aliases", "forward"}
 			return c
 		}(), m.accountSet),
@@ -1503,6 +1508,11 @@ type AccountView struct {
 	Forward      *ForwardView `json:"forward,omitempty"`
 	ForwardOther bool         `json:"forward_other,omitempty"`
 	ForwardMax   int          `json:"forward_max"`
+	// ForwardPaused: nothing is sent on while the account is disabled.
+	ForwardPaused bool `json:"forward_paused,omitempty"`
+	// ForwardStill: it is disabled, and sends its mail on all the same, for it
+	// was disabled before that stopped with it.
+	ForwardStill bool `json:"forward_still,omitempty"`
 	// Join is the state of the mailbox's join to a user of AutoPanel, "" when
 	// it has none, and JoinID that join's own id. Whose it is, is not said
 	// here: this list is every role's that reads mail, and a user's name is
@@ -1630,6 +1640,10 @@ func (m *Module) accountList(ctx context.Context, p DomainAsk) ([]AccountView, e
 	if err != nil {
 		return nil, err
 	}
+	still, _, err := m.store.StillForwarding(ctx)
+	if err != nil {
+		return nil, err
+	}
 	boxes, err := m.store.Boxes(ctx)
 	if err != nil {
 		return nil, err
@@ -1657,7 +1671,8 @@ func (m *Module) accountList(ctx context.Context, p DomainAsk) ([]AccountView, e
 		// cannot be read the account is still listed, with forward_max 0:
 		// nothing can be set until it can be read.
 		if st, err := c.Forward(ctx, a.ID); err == nil {
-			v.ForwardOther, v.ForwardMax = st.Other, st.Max
+			v.ForwardOther, v.ForwardMax, v.ForwardPaused = st.Other, st.Max, st.Paused
+			v.ForwardStill = a.Disabled && !st.Paused && (st.Other || len(st.To) > 0) && slices.Contains(still, a.ID)
 			if len(st.To) > 0 {
 				v.Forward = &ForwardView{To: st.To, Keep: st.Keep}
 			}
@@ -1860,8 +1875,8 @@ func (m *Module) accountSet(ctx context.Context, p AccountSet) (AccountView, err
 			return AccountView{}, serverErr(err)
 		}
 	}
-	if p.Disabled != nil && *p.Disabled != a.Disabled {
-		if err := c.SetDisabled(ctx, a.ID, *p.Disabled); err != nil {
+	if p.Disabled != nil { // also when it is so: a try before may have left its forwarding as it was
+		if err := m.setDisabled(ctx, c, a.ID, *p.Disabled); err != nil {
 			return AccountView{}, serverErr(err)
 		}
 	}
@@ -1899,7 +1914,15 @@ func (m *Module) accountRemove(ctx context.Context, p AccountAsk) (struct{}, err
 	} else if joined {
 		return struct{}{}, ErrAccountJoined
 	}
-	return struct{}{}, serverErr(c.RemoveAccount(ctx, a.ID))
+	if err := c.RemoveAccount(ctx, a.ID); err != nil {
+		return struct{}{}, serverErr(err)
+	}
+	m.forwardMu.Lock()
+	defer m.forwardMu.Unlock()
+	if err := m.stopsWithIt(ctx, a.ID); err != nil { // it is gone all the same, and its id with it
+		m.log.Warn("mail: a removed account is still noted as one that forwards on", "address", a.Address, "err", err)
+	}
+	return struct{}{}, nil
 }
 
 // --- records ------------------------------------------------------------------
