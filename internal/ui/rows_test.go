@@ -586,7 +586,12 @@ func TestADialogOfAnEarlierSessionStaysShut(t *testing.T) {
 // keep the next session from making one.
 func TestAnAnswerEndsWithItsSession(t *testing.T) {
 	h, s := openHost(t, newFakeClient(), 160, 42)
-	signIn(t, s)
+	// The dialog closes when it is sent; the session begins with the answer, and ends what was asked before.
+	begin := func() {
+		signIn(t, s)
+		s.WaitFor(t, "the session", func(string) bool { return onLoop(h, func() bool { return h.signedIn }) })
+	}
+	begin()
 	release, answered := make(chan struct{}), atomic.Int32{}
 	ask := func() error {
 		h.background(func(context.Context) error { <-release; return nil }, func(error) { answered.Add(1) })
@@ -595,9 +600,7 @@ func TestAnAnswerEndsWithItsSession(t *testing.T) {
 	}
 	run(t, h, func() error { h.busy = true; return ask() })
 	run(t, h, func() error { h.signOut("idle"); return nil })
-	signIn(t, s)
-	// The dialog closes when it is sent; the session begins with the answer, and ends what was asked before.
-	s.WaitFor(t, "the next session", func(string) bool { return onLoop(h, func() bool { return h.signedIn }) })
+	begin()
 	if onLoop(h, func() bool { return h.busy }) {
 		t.Error("the next session is told a change is in flight")
 	}
