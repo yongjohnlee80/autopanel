@@ -1,6 +1,16 @@
 [
   {
     "kind": "release",
+    "title": "AutoPanel v0.2.24 is out",
+    "body": [
+      "Themes of your own for sites.",
+      "Updates: System › Update…",
+      "A failed site build says why."
+    ],
+    "at": 1798844446
+  },
+  {
+    "kind": "release",
     "title": "AutoPanel v0.2.23 is out",
     "body": [
       "Mail gets more memory.",
