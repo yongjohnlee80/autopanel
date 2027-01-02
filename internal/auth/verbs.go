@@ -781,6 +781,12 @@ func (m *Module) sessionFresh(ctx context.Context, p AttestAsk) (Freshened, erro
 	if !browser || sc.Host != HostAdmin || t != nil || m.sessions == nil {
 		return Freshened{}, ErrForbidden
 	}
+	// One at a time with the browser's sign-ins, and the wait looked at inside:
+	// of several sent at once, only the first that is wrong is tried.
+	if !m.browser.enter(ctx) {
+		return Freshened{}, ErrBusy
+	}
+	defer m.browser.leave()
 	if m.browserWaiting(u.Name) {
 		return Freshened{}, ErrThrottled
 	}

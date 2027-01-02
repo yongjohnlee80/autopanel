@@ -1,6 +1,7 @@
 package module
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 )
@@ -58,6 +59,28 @@ func TestWhatAParamCarriesIsWhatTheHandlerGets(t *testing.T) {
 		}
 		if got, _ := Carried(p, "address").(string); got != want.address || a.Address != want.address {
 			t.Errorf("%s: the address is %q here and %q to the handler, want %q", body, got, a.Address, want.address)
+		}
+	}
+	kelvin := Contract{Fresh: true, FreshFor: []string{"keep"}}
+	if !kelvin.NeedsFresh([]any{map[string]any{"\u212aeep": true}}) { // the Kelvin sign is a k to the decoder
+		t.Error("a key with the Kelvin sign got past")
+	}
+	type both struct {
+		ask
+		*Contract
+		Quiet  string `json:"-"`
+		Plain  int
+		hidden int
+	}
+	v := Handle(Contract{}, func(context.Context, both) (int, error) { return 0, nil })
+	for key, want := range map[string]bool{"address": true, "forward": true, "verb": true, "Plain": true, "": false, "to": false, "Forward": false, "Quiet": false, "-": false, "hidden": false} {
+		if v.Takes(key) != want {
+			t.Errorf("the param has a key %q: %v", key, !want)
+		}
+	}
+	for what, v := range map[string]Verb{"no struct": Handle(Contract{}, func(context.Context, []string) (int, error) { return 0, nil }), "no Handle": {}} {
+		if v.Takes("a") {
+			t.Errorf("a param that is %s has keys", what)
 		}
 	}
 	for _, c := range []struct {

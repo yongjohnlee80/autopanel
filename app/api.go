@@ -252,6 +252,8 @@ func (m *apiModule) serve(mods ...module.Module) error {
 				return fmt.Errorf("api: %s asks for a fresh code, which only a session of the admin host can give", v.Verb)
 			case len(v.FreshFor) > 0 && !v.Fresh:
 				return fmt.Errorf("api: %s names what a fresh code is for, and asks for none", v.Verb)
+			case slices.ContainsFunc(v.FreshFor, func(k string) bool { return !v.Takes(k) }): // it would ask for nothing, and say nothing
+				return fmt.Errorf("api: %s asks for a fresh code for a key that its param hasn't got: %q", v.Verb, v.FreshFor)
 			}
 			if v.Public {
 				m.public[v.Verb] = v
