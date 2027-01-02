@@ -54,7 +54,7 @@
 
   const DO = {
     also: () => set({ aliases: addresses(typed) }, t('also_set', { address })),
-    to: () => set({ forward: { to: addresses(typed), keep } }, t(typed.trim() ? 'to_set' : 'to_none', { address, to: addresses(typed).join(', ') })),
+    to: () => set({ forward: { to: addresses(typed), keep } }, t(!typed.trim() ? 'to_none' : a.disabled ? 'to_set_off' : 'to_set', { address, to: addresses(typed).join(', ') })),
     give: () => make('mail.account.join', { address, user: typed.trim() }, t('given', { address, user: typed.trim() })),
     take: () => make('mail.account.unjoin', { id: ask.id }, t('taken', { address })),
     disable: () => set({ disabled: true }, t('now_disabled', { address })),
@@ -163,7 +163,7 @@
       {:else if ask.act === 'give'}
         <User {speech} {users} bind:value={typed} />
       {:else}
-        <p>{t({ take: 'take_why', disable: a.forward_other ? 'disable_why_other' : 'disable_why', stop: 'stop_why', revoke: 'revoke_why' }[ask.act])}</p>
+        <p>{t({ take: 'take_why', disable: a.forward_other ? 'disable_why_other' : 'disable_why', stop: a.forward_other ? 'stop_why_other' : 'stop_why', revoke: 'revoke_why' }[ask.act])}</p>
       {/if}
     </Ask>
   {/key}

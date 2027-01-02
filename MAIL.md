@@ -331,6 +331,7 @@ and `in use` or `pending until …`.
   - **A mailbox that was disabled before v0.2.25 forwards on,** and the panel says "the account is
     disabled, and still forwards" beside the address. To stop it, disable the mailbox
     once more at a terminal: `sudo autopanel --call mail.account.set '{"address":"ben@example.com","disabled":true}'`.
+    Or press **Stop forwarding** on its page on the admin host.
     Enabling and disabling it in the panel does it too, but its app passwords sign in again in between.
 - A mailbox whose owner wrote a filter of their own in the mail server (a Sieve script) shows
   that instead, and the panel does not change it.
