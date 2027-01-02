@@ -45,7 +45,9 @@ type Contract struct {
 	// core refuses the mark on any other. The control socket asks nothing.
 	Fresh bool `json:"fresh,omitempty"`
 	// FreshFor narrows Fresh to the calls that carry one of these keys of the
-	// param, whatever they hold: the rest of the verb asks for no code.
+	// param, whatever they hold: the rest of the verb asks for no code. An
+	// entry "key=false" lets by a call that has true under the key: turning a
+	// thing off asks for a code, and turning it on doesn't.
 	FreshFor []string `json:"fresh_for,omitempty"`
 	// MaxBody is the largest request body, in bytes, the API takes for the
 	// verb; 0 is the API's default. Only a Public verb may set it.
@@ -209,6 +211,18 @@ func Carried(param any, key string) any {
 	return has
 }
 
+// freshOff ends an entry of FreshFor that is for a key set to false.
+const freshOff = "=false"
+
+// FreshKeys are the keys of the param that FreshFor names.
+func (c Contract) FreshKeys() []string {
+	out := make([]string, len(c.FreshFor))
+	for i, k := range c.FreshFor {
+		out[i] = strings.TrimSuffix(k, freshOff)
+	}
+	return out
+}
+
 // NeedsFresh reports whether a call of the verb with these params asks a
 // browser for a fresh code.
 func (c Contract) NeedsFresh(params []any) bool {
@@ -217,7 +231,8 @@ func (c Contract) NeedsFresh(params []any) bool {
 	}
 	for _, p := range params {
 		for _, k := range c.FreshFor {
-			if Carried(p, k) != nil {
+			key, off := strings.CutSuffix(k, freshOff)
+			if v := Carried(p, key); v != nil && !(off && v == true) {
 				return true
 			}
 		}

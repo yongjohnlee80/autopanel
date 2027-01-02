@@ -156,6 +156,9 @@ only its SHA-256 is stored, and it is shown once.
 
 - At every use its role is capped by its owner's role then: a demoted owner's tokens fall with it,
   a disabled or removed owner's stop.
+- A browser makes one on the admin host alone, with the passphrase and [a fresh code](#a-fresh-code): a token
+  lasts longer than the session it was made in. The members' host can list a person's tokens and revoke them,
+  and makes none, as a code can't be given there.
 - A token never manages users, tokens or passphrases, so a leaked one cannot make a lasting one.
 - An owner told to change its passphrase keeps its tokens: that rule is the passphrase login's, and
   a script cannot answer it.
@@ -307,8 +310,9 @@ in that same session (`auth.session.fresh`).
   open can't be used to guess. A right one doesn't clear the count: only a whole sign-in does.
 - **The code goes to `auth.session.fresh` alone.** It is no param of the verb it allows, and is never on record.
 - **A verb can ask for one only when a call carries a certain key** (`FreshFor`), whatever the key holds: then
-  what a value means needs no judging. The key is looked for as the decoder reads it, which takes any case and
-  the last of several, so no spelling gets past the look.
+  what a value means needs no judging. One judgement there is: an entry `key=false` lets a call by whose value
+  is `true`, and asks at anything else, so enabling asks and disabling doesn't. The key is looked for as the
+  decoder reads it, which takes any case and the last of several, so no spelling gets past the look.
 - **The mark is the admin host's.** The core refuses to start with it on a verb that a token or the members'
   host can call, and with a key that the verb's param hasn't got: it would ask for nothing, and not say so. The control socket is asked nothing: who is there is root on the host.
 
@@ -391,9 +395,10 @@ by the verbs the panel calls:
   disabled before v0.2.25 and still forwards is shown as such, with **Stop forwarding** beside it: that is the
   same call again, and asks for no code, as it only takes away.
 - **Three ask for [a fresh code](#a-fresh-code):** `mail.apppassword.add`, `mail.account.join`, and
-  `mail.account.set` when it carries `forward`, to turn it off as well. Each lets somebody go on reading a
-  person's mail after the page is closed. The other changes ask for none, and taking a mailbox back is one of
-  them: a code for each would be typed without reading.
+  `mail.account.set` when it carries `forward`, to turn it off as well, or enables a mailbox, as its app
+  passwords sign in again then. Each lets somebody go on reading a person's mail after the page is closed. The
+  other changes ask for none, and taking a mailbox back is one of them: a code for each would be typed without
+  reading.
 - **An app password's secret is in one answer, once.** The page shows it and keeps it nowhere; the gate sends
   every answer with `no-store`. It is pending, as in the panel: it stops after ten minutes unless the page is
   told that the device signed in. So a page that is closed, or whose session ended, leaves no password behind.

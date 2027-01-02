@@ -503,7 +503,8 @@ func browsers(c module.Contract) module.Contract {
 }
 
 // fresh asks a browser for a fresh code before c, or, with keys, before a call
-// of it that carries one of them: what opens a person's mail to somebody.
+// of it that carries one of them (module.Contract.FreshFor): what opens a
+// person's mail to somebody.
 //
 // Decision: docs/decisions/auth.md#a-fresh-code
 func fresh(c module.Contract, keys ...string) module.Contract {
@@ -552,7 +553,7 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(browsers(change("mail.apppassword.revoke", "{address, id}", "Revokes an app password: its device stops signing in at once.")), m.appPasswordRevoke),
 		module.Handle(change("mail.account.quota", "{address, quota}", "Sets an account's quota, in bytes."), m.accountQuota),
 		module.Handle(func() module.Contract {
-			c := fresh(browsers(change("mail.account.set", "{address, disabled?, aliases?: [address], forward?: {to: [address], keep}}", "Disables an account or enables it again (a disabled account signs nothing in, keeps its mail, and sends nothing on), replaces its aliases (addresses of mail's domains that deliver to it), or sets where its mail is sent on to: addresses outside mail's domains, with a copy kept in the mailbox when keep is true; an empty to turns forwarding off. Mail the server marks as spam is not sent on. The server sends to forward_max addresses (one, unless its administrator raised it). An account with a Sieve script of its own is not changed.")), "forward")
+			c := fresh(browsers(change("mail.account.set", "{address, disabled?, aliases?: [address], forward?: {to: [address], keep}}", "Disables an account or enables it again (a disabled account signs nothing in, keeps its mail, and sends nothing on), replaces its aliases (addresses of mail's domains that deliver to it), or sets where its mail is sent on to: addresses outside mail's domains, with a copy kept in the mailbox when keep is true; an empty to turns forwarding off. Mail the server marks as spam is not sent on. The server sends to forward_max addresses (one, unless its administrator raised it). An account with a Sieve script of its own is not changed.")), "forward", "disabled=false")
 			c.Since, c.Carries = 11, []string{"disabled", "aliases", "forward"}
 			return c
 		}(), m.accountSet),

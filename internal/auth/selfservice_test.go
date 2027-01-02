@@ -298,7 +298,8 @@ func TestYourSessions(t *testing.T) {
 
 // TestSessionVerbs: the self-service verbs are the session's, and nothing
 // that manages others is. The list of the users is the admin host's alone, to
-// look at, and changes nothing.
+// look at, and changes nothing. What asks for a fresh code is the admin host's
+// alone too, and so is giving the code.
 func TestSessionVerbs(t *testing.T) {
 	f := newFixture(t)
 	want := map[string]bool{"auth.whoami": true, "auth.passphrase.change": true, "auth.totp.begin": true, "auth.totp.confirm": true,
@@ -314,8 +315,11 @@ func TestSessionVerbs(t *testing.T) {
 		if v.Session != want[v.Verb] {
 			t.Errorf("%s: session = %v", v.Verb, v.Session)
 		}
-		if v.Session && v.App != (v.Verb != "auth.session.fresh") {
+		if v.Session && v.App != (v.Verb != "auth.session.fresh" && v.Verb != "auth.token.create") {
 			t.Errorf("%s: on the app host %v", v.Verb, v.App)
+		}
+		if v.Fresh != (v.Verb == "auth.token.create") {
+			t.Errorf("%s: asks for a fresh code %v", v.Verb, v.Fresh)
 		}
 		if v.Session && v.Public {
 			t.Errorf("%s: a session verb a token may call", v.Verb)

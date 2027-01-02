@@ -24,6 +24,8 @@ func (m *Module) Verbs() []module.Verb {
 	// mine is a verb a browser session may call too, on either host: a person's
 	// own account (docs/decisions/auth.md#browser-sessions).
 	mine := func(c module.Contract) module.Contract { c.Session, c.App = true, true; return c }
+	// a browser's with a fresh code, and so the admin host's alone
+	asked := func(c module.Contract) module.Contract { c.Session, c.Fresh = true, true; return c }
 	since19 := func(c module.Contract) module.Contract { c.Since = 19; return c }
 	since11 := func(c module.Contract) module.Contract { c.Since = 11; return c }
 	return []module.Verb{
@@ -50,7 +52,7 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(since19(own("auth.totp.attest", "{code}", "", "Vouches, on the host itself, for your two-factor: the admin host takes only one that was enrolled or vouched for here. For one enrolled from a browser, or before AutoPanel recorded where. Your sessions on the admin host end.")), m.totpAttest),
 		module.Handle(mine(plain(module.Contract{Verb: "auth.token.list", Since: 6, Result: "[{id, name, role, owner, created_at, expires_at, last_used_at, revoked, stack?}]",
 			Doc: "Your API tokens; an admin's: every user's, except from the app host."})), m.tokenList),
-		module.Handle(mine(own("auth.token.create", "{passphrase, name, role?, days?, stack?}", "{id, token, expires_at}", "Makes an API token, shown once, with your passphrase asked again: viewer unless asked, no higher than your role, 90 days unless asked, a year at most. With the role deployer and a stack, the token may deploy that stack, read how the deploy ended, and nothing else; it goes when the stack is removed.")), m.tokenCreate),
+		module.Handle(asked(own("auth.token.create", "{passphrase, name, role?, days?, stack?}", "{id, token, expires_at}", "Makes an API token, shown once, with your passphrase asked again, and a fresh code from a browser, which makes one on the admin host alone: viewer unless asked, no higher than your role, 90 days unless asked, a year at most. With the role deployer and a stack, the token may deploy that stack, read how the deploy ended, and nothing else; it goes when the stack is removed.")), m.tokenCreate),
 		module.Handle(mine(own("auth.token.revoke", "{id}", "", "Revokes an API token: your own, or an admin's any, except from the app host.")), m.tokenRevoke),
 		module.Handle(mine(plain(module.Contract{Verb: "auth.session.list", Since: 11, Result: "[{id, host, created_at, seen_at, client, agent, current}]",
 			Doc: "Your browser sessions, live ones only; current is the one this is called from."})), m.sessionList),

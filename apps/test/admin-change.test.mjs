@@ -92,9 +92,10 @@ test('no answer, or a fault, leaves open whether a change was made; a refusal do
 });
 
 test('which calls ask for a fresh code is what their contracts say', () => {
-  const set = { verb: 'mail.account.set', fresh: true, fresh_for: ['forward'] };
+  const set = { verb: 'mail.account.set', fresh: true, fresh_for: ['forward', 'disabled=false'] };
   for (const [contract, param, want] of [[undefined, {}, false], [{ verb: 'a' }, { forward: 1 }, false], [{ verb: 'a', fresh: true }, undefined, true],
-    [set, { aliases: [] }, false], [set, undefined, false], [set, { forward: null }, false], [set, { forward: { to: [] } }, true], [{ verb: 'a', fresh: true, fresh_for: [] }, {}, true]]) {
+    [set, { aliases: [] }, false], [set, undefined, false], [set, { forward: null }, false], [set, { forward: { to: [] } }, true],
+    [set, { disabled: false }, true], [set, { disabled: true }, false], [set, { disabled: null }, false], [set, { disabled: true, forward: {} }, true], [{ verb: 'a', fresh: true, fresh_for: [] }, {}, true]]) {
     assert.equal(needsCode(contract, param), want, JSON.stringify([contract, param]));
   }
 });
