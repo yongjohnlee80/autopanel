@@ -560,3 +560,95 @@ func TestADumpComesFromTheStoreThatWasAsked(t *testing.T) {
 		t.Errorf("its own: %v", err)
 	}
 }
+
+// TestARoleThatCannotGuardTheRestoreIsTold, before anything is stopped for an
+// upgrade: one that may not use plpgsql.
+func TestARoleThatCannotGuardTheRestoreIsTold(t *testing.T) {
+	dsn, admin, _ := ownSchemaDSN(t)
+	ctx := context.Background()
+	drop := func() { _, _ = admin.ExecContext(ctx, `DROP DATABASE IF EXISTS way_back_guard WITH (FORCE)`) }
+	drop()
+	if _, err := admin.ExecContext(ctx, `CREATE DATABASE way_back_guard`); err != nil {
+		t.Skip(err) // this test's user makes no databases
+	}
+	t.Cleanup(drop)
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/way_back_guard"
+	cfg := Config{Engine: dao.DialectPostgres, DSN: u.String()}
+	if err := canGuard(ctx, cfg); err != nil {
+		t.Fatalf("with plpgsql: %v", err)
+	}
+	there, err := postgres.OpenNamed(ctx, "guard", cfg.DSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Gone from this database, which is refused as a role without its use is.
+	_, err = there.ExecContext(ctx, `DROP EXTENSION plpgsql CASCADE`)
+	_ = there.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := canGuard(ctx, cfg); err == nil || !strings.Contains(err.Error(), "could not be taken back") {
+		t.Errorf("without it: %v", err)
+	}
+	if err := CanCheckpoint(ctx, cfg); err == nil {
+		t.Error("the store is said to be one that can be kept")
+	}
+}
+
+// TestASchemaOfAnyNameIsGuarded: one that holds the block's own quotes, and one
+// with a backslash on a server that reads it as the beginning of something.
+func TestASchemaOfAnyNameIsGuarded(t *testing.T) {
+	dsn, admin, _ := ownSchemaDSN(t)
+	ctx := context.Background()
+	for _, schema := range []string{`a $autopanel$ b`, `a $autopanel$$autopanelx$ b`, `back\' slash\\`} {
+		drop := func() { _, _ = admin.ExecContext(ctx, `DROP SCHEMA IF EXISTS `+quoteIdent(schema)+` CASCADE`) }
+		drop()
+		if _, err := admin.ExecContext(ctx, `CREATE SCHEMA `+quoteIdent(schema)); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(drop)
+		u, err := url.Parse(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := u.Query()
+		q.Set("search_path", quoteIdent(schema))
+		q.Set("standard_conforming_strings", "off")
+		u.RawQuery = q.Encode()
+		conn, err := postgres.OpenNamed(ctx, "named", u.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := identityOf(ctx, tx)
+		if err != nil {
+			t.Fatalf("%s: %v", schema, err)
+		}
+		dir := t.TempDir()
+		kept, script := filepath.Join(dir, "kept.sql"), filepath.Join(dir, "script.sql")
+		if err := os.WriteFile(kept, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeScript(script, kept, schema, id, nil, ""); err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.SplitAfter(strings.TrimSpace(string(b)), ";\n") {
+			if _, err := tx.ExecContext(ctx, strings.TrimSuffix(strings.TrimSpace(line), ";")); err != nil {
+				t.Errorf("%s: its own store is refused: %v\n%s", schema, err, line)
+			}
+		}
+		_ = tx.Rollback()
+		_ = conn.Close()
+	}
+}

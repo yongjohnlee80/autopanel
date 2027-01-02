@@ -391,7 +391,18 @@ EOF
       for f in autopanel.db autopanel.db-wal autopanel.db-shm; do
         [ ! -f "$STATE_DIR/$f" ] || cp -p "$STATE_DIR/$f" "$KEPT/" || return 1
       done ;;
-    postgres) tool --store-keep "$KEPT" || return 1 ;;
+    postgres)
+      tool --store-keep "$KEPT" || return 1
+      # The dump says which store it is of. Settings that name several servers
+      # can lead to one now and to another a moment later.
+      if [ ! -s "$KEPT/store.identity" ]; then
+        warn "the dump of the PostgreSQL store does not say which store it is of"
+        return 1
+      fi
+      if [ "$(cat "$KEPT/store.identity")" != "$id" ]; then
+        warn "$ENV_FILE led to two different PostgreSQL stores, one after the other. Name one server there, then run this again"
+        return 1
+      fi ;;
     none) ;;
     *) return 1 ;;
   esac

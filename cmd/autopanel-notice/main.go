@@ -7,6 +7,11 @@
 // environment and never printed. Its public half has to be one the binaries
 // of this release carry; any other is refused, for no host would believe it.
 //
+//	autopanel-notice -version v0.2.20 -news release/news.json -dry-run
+//
+// looks at the news alone, with no key: a release whose news is another's stops
+// before anything of it is published.
+//
 //	autopanel-notice -verify bin
 //
 // checks the two files in a directory as a host does.
@@ -21,6 +26,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,11 +39,15 @@ func main() {
 	news := flag.String("news", "release/news.json", "the news items, newest first")
 	out := flag.String("out", "bin", "the directory the two files are written to")
 	verify := flag.String("verify", "", "check the two files in this directory, and write nothing")
+	dry := flag.Bool("dry-run", false, "look at the news for this version, and write nothing")
 	flag.Parse()
 	var err error
-	if *verify != "" {
+	switch {
+	case *verify != "":
 		err = check(*verify, notice.Keys())
-	} else {
+	case *dry:
+		_, err = newsOf(*version, *news)
+	default:
 		err = write(*version, *news, *out, os.Getenv("AUTOPANEL_NOTICE_KEY"), notice.Keys(), time.Now())
 	}
 	if err != nil {
@@ -58,7 +68,7 @@ func write(version, newsFile, out, seed string, keys []ed25519.PublicKey, now ti
 	if err != nil {
 		return err
 	}
-	items, err := readNews(newsFile)
+	items, err := newsOf(version, newsFile)
 	if err != nil {
 		return err
 	}
@@ -100,6 +110,25 @@ func readNews(file string) ([]notice.Item, error) {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	return items, nil
+}
+
+// newsOf is the news a release of version goes out with: its newest item of the
+// kind release has to name that version. Without one of its own, a release
+// would be announced as the one before it.
+func newsOf(version, file string) ([]notice.Item, error) {
+	items, err := readNews(file)
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range items { // newest first
+		if it.Kind == "release" {
+			if !slices.Contains(strings.Fields(it.Title), version) {
+				return nil, fmt.Errorf("%s: the newest release it tells of is %q, and not %s", file, it.Title, version)
+			}
+			return items, nil
+		}
+	}
+	return nil, fmt.Errorf("%s tells of no release, and not of %s", file, version)
 }
 
 // check reads the two files in dir as a host does.

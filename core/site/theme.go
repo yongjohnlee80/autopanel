@@ -53,7 +53,7 @@ var themeDirs = map[string]string{
 }
 
 // themeLayouts are the layouts a theme may give, one or more of them.
-var themeLayouts = []string{"layouts/Article.astro", "layouts/List.astro", "layouts/Home.astro"}
+var themeLayouts = []string{"layouts/Article.astro", "layouts/List.astro", "layouts/Home.astro", "layouts/Search.astro"}
 
 var (
 	ErrThemeName = errors.New("site: a theme's name is lower-case letters, digits and hyphens, at most 32, and not one of the kit's")

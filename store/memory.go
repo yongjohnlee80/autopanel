@@ -130,7 +130,7 @@ func (m memories) Journal(ctx context.Context, at int64, f memory.Found) error {
 			}
 			detail := ""
 			if ceiling > 0 {
-				detail = "ceiling " + strconv.Itoa(ceiling>>20) + " MiB"
+				detail = "ceiling " + strconv.FormatInt(ceiling>>20, 10) + " MiB"
 			}
 			subject := k.Component
 			if stack, service, _, ok := memory.Parts(k.Component); ok {
@@ -142,8 +142,14 @@ func (m memories) Journal(ctx context.Context, at int64, f memory.Found) error {
 			}
 		}
 		for _, e := range f.Ends {
-			n, err := counted(ctx, s, tx, "SELECT count(*) FROM memory_end WHERE component = ? AND ended >= ? AND ended < ?",
-				e.Component, e.End-e.End%3600, e.End-e.End%3600+3600)
+			// Those for memory are counted by themselves: none is left out for
+			// the many that end as they should.
+			of := "<>"
+			if e.Result == memory.ForMemory {
+				of = "="
+			}
+			n, err := counted(ctx, s, tx, "SELECT count(*) FROM memory_end WHERE component = ? AND ended >= ? AND ended < ? AND result "+of+" ?",
+				e.Component, e.End-e.End%3600, e.End-e.End%3600+3600, memory.ForMemory)
 			if err != nil {
 				return err
 			}
@@ -170,7 +176,7 @@ ON CONFLICT (since) DO UPDATE SET until = CASE WHEN excluded.until > memory_gap.
 	})
 }
 
-func counted(ctx context.Context, s *Store, tx dao.TxConn, stmt string, args ...any) (n int, err error) {
+func counted(ctx context.Context, s *Store, tx dao.TxConn, stmt string, args ...any) (n int64, err error) {
 	rows, err := tx.QueryContext(ctx, s.q(stmt), args...)
 	if err != nil {
 		return 0, err

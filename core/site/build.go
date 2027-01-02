@@ -32,6 +32,11 @@ type Pipeline interface {
 	Theme(job Job, name string, data []byte) error
 	// Run runs the builder and waits; it answers the build's last lines.
 	Run(ctx context.Context, job Job) (log string, err error)
+	// Index runs the index's job and waits: the same image, with no theme
+	// whatever the job was given. It writes SearchIndexFile alone.
+	Index(ctx context.Context, job Job) (log string, err error)
+	// Place writes a file of the core's own into the checked output.
+	Place(job Job, name string, data []byte) error
 	// TakeAway closes the output to the builder once it has exited, and
 	// answers where it is, for the output check.
 	TakeAway(job Job) (out string, err error)
@@ -71,6 +76,10 @@ type Manifest struct {
 	// Scripts are the kit's scripts' paths: the only .js the serving process
 	// serves.
 	Scripts []string `json:"scripts,omitempty"`
+	// Search is the one page that may load the kit's search script, and SearchHash
+	// that script's hash: its policy names it, and the index's own address.
+	Search     string `json:"search,omitempty"`
+	SearchHash string `json:"search_hash,omitempty"`
 	// Host is the site's own host, and ContentHost the one its active .html
 	// documents are served from: the serving process answers the content
 	// host from the directory ActiveDir of this site's pages, and nothing of
@@ -85,7 +94,8 @@ type Kit struct {
 	// Image is the kit's image, by digest: another image builds every page
 	// again.
 	Image   string
-	Scripts []KitScript
+	Scripts []KitScript // on a page with a diagram
+	Search  KitScript   // on the search page, and nowhere else
 }
 
 // BuildInput is the build's index (build.json): what the kit lays out, at
@@ -101,6 +111,8 @@ type BuildInput struct {
 	Base    string        `json:"base,omitempty"`
 	Folders []InputFolder `json:"folders"`
 	Docs    []InputDoc    `json:"docs"`
+	// Search is the search page's path, "" for a site with no public document.
+	Search string `json:"search,omitempty"`
 }
 
 // InputFolder is one public folder of a build: its page at Page lists its
@@ -392,7 +404,8 @@ func (b *Builds) publicFingerprint(snap Snapshot) string {
 		Folders                   []folder
 		Docs                      []fpDoc
 		Theme                     string `json:",omitempty"`
-	}{Theme: snap.ThemeSHA, Config: snap.Site.Config, ContentHost: snap.Site.ContentHost, Host: snap.Site.Host, Kit: b.kit, Gen: snap.Site.SecurityGen}
+		Index                     int    // what the index is made by: a site built without one is built again
+	}{Index: 1, Theme: snap.ThemeSHA, Config: snap.Site.Config, ContentHost: snap.Site.ContentHost, Host: snap.Site.Host, Kit: b.kit, Gen: snap.Site.SecurityGen}
 	for _, f := range snap.Folders {
 		in.Folders = append(in.Folders, folder{f.Path, f.Meta, f.Doc.Order})
 	}
@@ -509,54 +522,47 @@ func (b *Builds) kitManifest() (hashes, scripts []string) {
 // buildPublic builds the site's public pages and swaps them live.
 func (b *Builds) buildPublic(ctx context.Context, snap Snapshot, config Config) error {
 	s := snap.Site
-	job, err := b.pipe.Prepare(s.Host)
+	index, err := b.buildIndex(ctx, snap, config)
 	if err != nil {
 		return err
 	}
-	in := BuildInput{Build: snap.Build, Host: s.Host, ContentHost: s.ContentHost, Folders: []InputFolder{}, Docs: []InputDoc{}}
-	active := map[string]string{} // an active document's address → its source's SHA-256
-	for _, f := range snap.Folders {
-		in.Folders = append(in.Folders, InputFolder{Path: f.Path, Title: titleOf(f.Meta), Order: f.Doc.Order, Page: PagePath(f.Path)})
-	}
-	var mermaid []string
-	for _, sd := range snap.Docs {
-		doc, err := b.writeDoc(ctx, job, sd, PagePath(sd.Path))
-		if err != nil {
-			return err
-		}
-		if doc.Active {
-			if s.ContentHost == "" {
-				return fmt.Errorf("%s runs its scripts, and the site has no content host", sd.Path)
-			}
-			active[sd.Path] = doc.sha
-		}
-		if doc.Mermaid {
-			mermaid = append(mermaid, doc.Page)
-		}
-		in.Docs = append(in.Docs, doc)
-	}
-	if err := b.writeIndex(job, in, config); err != nil {
+	job, in, err := b.publicJob(ctx, snap, config)
+	if err != nil {
 		return err
 	}
 	if err := b.writeTheme(ctx, job, snap); err != nil {
 		return err
 	}
-	out, err := b.run(ctx, job)
+	out, err := b.run(ctx, job, b.pipe.Run)
 	if err != nil {
 		return err
 	}
-	pages := map[string]bool{}
-	for _, p := range mermaid {
-		pages[p] = true
+	var mermaid []string
+	pages, active := map[string]bool{}, map[string]string{} // an active document's address → its source's SHA-256
+	for _, doc := range in.Docs {
+		if doc.Active {
+			active[doc.Path] = doc.sha
+		}
+		if doc.Mermaid {
+			mermaid = append(mermaid, doc.Page)
+			pages[doc.Page] = true
+		}
 	}
 	if _, err := CheckOutput(out, CheckOptions{
 		Mermaid:     func(p string) bool { return pages[path.Clean(p)] },
 		KitScripts:  b.kit.Scripts,
+		Search:      searchPage(in),
+		SearchKit:   b.kit.Search,
 		ContentHost: s.ContentHost,
 		Active:      active,
 		Plan:        planOf(in, snap.Docs, b.kit),
 	}); err != nil {
 		return err
+	}
+	if index != nil {
+		if err := b.pipe.Place(job, SearchIndexPath, index); err != nil {
+			return err
+		}
 	}
 	now, err := b.store.SiteByID(ctx, s.ID)
 	if err != nil {
@@ -566,8 +572,57 @@ func (b *Builds) buildPublic(ctx context.Context, snap Snapshot, config Config) 
 		return ErrSuperseded // something public was withdrawn while it ran: its output may hold it
 	}
 	hashes, scripts := b.kitManifest()
-	return b.pipe.Publish(job, Manifest{Build: snap.Build, SecurityGen: s.SecurityGen, Mermaid: mermaid,
-		ScriptHashes: hashes, Scripts: scripts, Host: s.Host, ContentHost: s.ContentHost})
+	m := Manifest{Build: snap.Build, SecurityGen: s.SecurityGen, Mermaid: mermaid,
+		ScriptHashes: hashes, Scripts: scripts, Host: s.Host, ContentHost: s.ContentHost}
+	if m.Search = searchPage(in); m.Search != "" {
+		m.SearchHash = b.kit.Search.Integrity
+		m.Scripts = append(m.Scripts, strings.TrimPrefix(b.kit.Search.Path, "/"))
+	}
+	return b.pipe.Publish(job, m)
+}
+
+// buildIndex makes the index that a search of the site reads, in a job of its
+// own: nil for a site with no public document.
+func (b *Builds) buildIndex(ctx context.Context, snap Snapshot, config Config) ([]byte, error) {
+	if len(snap.Docs) == 0 {
+		return nil, nil
+	}
+	job, in, err := b.publicJob(ctx, snap, config)
+	if err != nil {
+		return nil, err
+	}
+	out, err := b.run(ctx, job, b.pipe.Index)
+	if err != nil {
+		return nil, err
+	}
+	return CheckIndex(out, in.Docs)
+}
+
+// publicJob is a job with the site's public folders and documents, and nothing of
+// any other.
+func (b *Builds) publicJob(ctx context.Context, snap Snapshot, config Config) (job Job, in BuildInput, err error) {
+	s := snap.Site
+	if job, err = b.pipe.Prepare(s.Host); err != nil {
+		return job, in, err
+	}
+	in = BuildInput{Build: snap.Build, Host: s.Host, ContentHost: s.ContentHost, Folders: []InputFolder{}, Docs: []InputDoc{}}
+	for _, f := range snap.Folders {
+		in.Folders = append(in.Folders, InputFolder{Path: f.Path, Title: titleOf(f.Meta), Order: f.Doc.Order, Page: PagePath(f.Path)})
+	}
+	for _, sd := range snap.Docs {
+		doc, err := b.writeDoc(ctx, job, sd, PagePath(sd.Path))
+		if err != nil {
+			return job, in, err
+		}
+		if doc.Active && s.ContentHost == "" {
+			return job, in, fmt.Errorf("%s runs its scripts, and the site has no content host", sd.Path)
+		}
+		in.Docs = append(in.Docs, doc)
+	}
+	if len(in.Docs) > 0 {
+		in.Search = SearchPath
+	}
+	return job, in, b.writeBuild(job, in, config)
 }
 
 // writeTheme gives the job the theme of the owner's that the site names, if it
@@ -594,7 +649,8 @@ func (b *Builds) writeTheme(ctx context.Context, job Job, snap Snapshot) error {
 	return nil
 }
 
-func (b *Builds) writeIndex(job Job, in BuildInput, config Config) error {
+// writeBuild writes what the build is told of the site: build.json and site.json.
+func (b *Builds) writeBuild(job Job, in BuildInput, config Config) error {
 	index, err := json.Marshal(in)
 	if err != nil {
 		return err
@@ -605,9 +661,10 @@ func (b *Builds) writeIndex(job Job, in BuildInput, config Config) error {
 	return b.pipe.Input(job, "site.json", []byte(config.JSON()))
 }
 
-// run runs the builder on job and answers where its output is, closed to it.
-func (b *Builds) run(ctx context.Context, job Job) (string, error) {
-	log, runErr := b.pipe.Run(ctx, job)
+// run runs one of the pipeline's two programs on job and answers where its output
+// is, closed to it.
+func (b *Builds) run(ctx context.Context, job Job, what func(context.Context, Job) (string, error)) (string, error) {
+	log, runErr := what(ctx, job)
 	out, err := b.pipe.TakeAway(job)
 	if runErr != nil {
 		return "", fmt.Errorf("the builder: %s", strings.TrimSpace(runErr.Error()+"\n"+log))
@@ -642,10 +699,10 @@ func (b *Builds) buildHeld(ctx context.Context, snap Snapshot, sd SnapDoc, confi
 	}
 	base := HeldBase(s.Host, sd)
 	in := BuildInput{Build: snap.Build, Host: s.Host, Held: true, Base: base, Folders: []InputFolder{}, Docs: []InputDoc{doc}}
-	if err := b.writeIndex(job, in, config); err != nil {
+	if err := b.writeBuild(job, in, config); err != nil {
 		return err
 	}
-	out, err := b.run(ctx, job)
+	out, err := b.run(ctx, job, b.pipe.Run)
 	if err != nil {
 		return err
 	}

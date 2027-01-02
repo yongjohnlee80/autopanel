@@ -222,9 +222,17 @@ func checkbox(n *html.Node) error {
 }
 
 // script allows the kit's two diagram scripts, exactly, on a page the renderer
-// said has a diagram, each once. Anything else is a failed build.
+// said has a diagram, and its search script on the search page, each once.
+// Anything else is a failed build.
 func (p *pageCheck) script(n *html.Node) error {
-	if !p.mermaid {
+	var may []KitScript
+	if p.mermaid {
+		may = append(may, p.c.opt.KitScripts...)
+	}
+	if p.c.opt.Search != "" && p.rel == p.c.opt.Search && !p.inert {
+		may = append(may, p.c.opt.SearchKit)
+	}
+	if len(may) == 0 {
 		return errors.New("a <script> element")
 	}
 	if n.FirstChild != nil {
@@ -240,7 +248,7 @@ func (p *pageCheck) script(n *html.Node) error {
 	if _, ok := attr(n, "defer"); !ok {
 		return errors.New("a <script> that is not deferred")
 	}
-	for _, k := range p.c.opt.KitScripts {
+	for _, k := range may {
 		if src == p.c.opt.Base+k.Path && integrity == k.Integrity && integrity != "" {
 			if p.scripts[src] {
 				return fmt.Errorf("the script %s twice", src)

@@ -180,7 +180,8 @@ it again.
 
 **Memory over time.** AutoPanel keeps what each of its parts and each stack's service held in memory,
 by the hour, for 30 days. **System → Host checks** says when one was ended for it, was slowed at its
-limit, used swap, came near its limit or grows from day to day. The figures:
+limit, used swap, came near its limit or grows from day to day. **System →
+Metrics…, Memory, 30 days…** draws each one's month. Every hour's figures:
 `sudo autopanel --call sys.memory.history '{"days": 7}'`.
 
 SSH logins come from the system journal, which the core reads. The gate has no access to it.
@@ -1053,13 +1054,23 @@ sudo autopanel --call site.node.list '{"site": "blog.example.com"}'
   1.4 MiB. `autopanel --call` takes a document as one argument, which the system holds to
   128 KiB.
 
-**A theme of your own** is a folder on the host, with one or more of the three layouts:
+**Search.** A site with a public document has a search page, linked in its header. It looks through the public
+documents in the reader's browser: the words typed are sent to nobody, and nothing of a protected,
+internal or private document is in what it reads. A site's largest index is 4 MiB; past that the newest
+documents are searched.
+
+**Links.** Under a public document are the documents it links to and those that link to it, with a small picture of
+both. Only public documents are listed or drawn. A link that you write in a public document to one that is not
+public stays on the page as you wrote it.
+
+**A theme of your own** is a folder on the host, with one or more of the four layouts:
 
 ```text
 mine/
   layouts/Article.astro    a document's page
   layouts/List.astro       a folder's page
   layouts/Home.astro       the home page
+  layouts/Search.astro     the search page
   components/              its own .astro, .ts and .json files
   styles/                  its own .css files
   assets/                  images and fonts, served at /_theme/<name>

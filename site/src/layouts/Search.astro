@@ -1,0 +1,14 @@
+---
+// The search page: one empty place that the kit's search script fills, and what a
+// reader without scripts is told. It holds no input of its own: a page may have
+// none, and the script makes it.
+import Base from 'kit:Base';
+import { words, searchIndex } from 'kit:input';
+---
+<Base title={words.search} path="_search" search>
+  <h1>{words.search}</h1>
+  <div id="search" data-index={searchIndex} data-label={words.searchFor} data-none={words.searchNone} data-found={words.searchFound} data-failed={words.searchFailed}
+    data-left={words.searchLeft} data-cut={words.searchCut}>
+    <p>{words.searchNoScript}</p>
+  </div>
+</Base>

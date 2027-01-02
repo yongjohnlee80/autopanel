@@ -27,7 +27,9 @@ func sweeper(t *testing.T, grace time.Duration) (*process, *refusing) {
 		limits.Lease = 0 // the grace is counted from the lease's end too
 	}
 	r := &refusing{}
-	return newProcessWith(t, limits, quick(), func(s storage.Store) storage.Store { r.Store = s; return r }), r
+	times := quick()
+	times.Lease = 20 * time.Second // a sweep is not about the lease, which a slow machine lost
+	return newProcessWith(t, limits, times, func(s storage.Store) storage.Store { r.Store = s; return r }), r
 }
 
 type refusing struct {

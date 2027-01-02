@@ -100,7 +100,7 @@ func TestTheKitBuildsASite(t *testing.T) {
 	}
 	files := hostsite.Files{Dir: filepath.Join(base, "site"), Owner: hostsite.Owner{UID: 0, GID: 0}}
 	pipe := &sitePipeline{files: files, builder: hostsite.Builder{Host: hostservices.New("/var/lib/autopanel-services", t.TempDir()), Image: img}}
-	builds := coresite.NewBuilds(st.Sites(), pipe, coresite.Kit{Scripts: KitScripts()}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	builds := coresite.NewBuilds(st.Sites(), pipe, coresite.Kit{Scripts: KitScripts(), Search: SearchScript()}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	m := coresite.NewModule(st.Sites(), kitPeople{"user:ann": {ID: ann.ID, Name: "ann"}, "user:root": {ID: ann.ID, Name: "root", Admin: true}})
 	m.SetBuilds(builds)
 

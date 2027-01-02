@@ -126,7 +126,7 @@ case "$1" in
     e=$(sed -n 's/^ *AUTOPANEL_STORE_ENGINE *= *//p' "$HOST/env"); printf 'engine=%%s\nsocket=\n' "${e:-sqlite}" ;;
   --store-can-keep) [ -e "$HOST/tools" ] || exit 3 ;;
   --store-id) cat "$HOST/storeid" 2>/dev/null || echo "sqlite:$db" ;;
-  --store-keep) cp "$db" "$2/store.dump" ;;
+  --store-keep) cp "$db" "$2/store.dump"; cat "$HOST/keptid" > "$2/store.identity" 2>/dev/null || "$0" --store-id > "$2/store.identity" ;;
   --store-restore) [ "$3" = "$("$0" --store-id)" ] || { echo "another store" >> "$HOST/wrong"; exit 1; }; cp "$2/store.dump" "$db" ;;
   --store-head) sort -n "$db" | tail -n 1 ;;
   --says) if [ "$BREAKS" = version ]; then echo v9; elif [ $V = 1 ]; then echo -; else echo v$V; fi ;;
@@ -164,7 +164,7 @@ APPS_DIR=$SHARE_DIR/apps UNINSTALLER=$HOST/bin/uninstall DROPIN=$UNIT_DIR/autopa
 CORE_UNIT=$UNIT_DIR/autopanel-core.service GATE_UNIT=$UNIT_DIR/autopanel-gate.service SITE_UNIT=$UNIT_DIR/autopanel-site.service DRIVE_UNIT=$UNIT_DIR/autopanel-drive.service MAIL_UNIT=$UNIT_DIR/autopanel-mail.service
 JOURNAL=$STATE_DIR/upgrade.journal FENCE=$STATE_DIR/upgrade.fence KEPT=$STATE_DIR/previous TOOL_KEPT=$PREFIX_BIN/autopanel.upgrade
 FILES=$HOST/new BINARY=$FILES/autopanel VERSION="autopanel v2" RESTART=${RESTART:-always} START=1 KEEP_STORE=${KEEP_STORE:-1}
-say() { echo "$*"; }; info() { echo "$*"; }; warn() { echo "warning: $*"; }; die() { echo "error: $*"; exit 1; }
+say() { echo "$*"; }; info() { echo "$*"; }; warn() { echo "warning: $*" >&2; }; die() { echo "error: $*"; exit 1; }
 cleanup() { :; }; chown() { :; }; sleep() { :; }
 sync() { [ $# != 0 ] || cat "$PREFIX_BIN/autopanel" "$CORE_UNIT" "$GATE_UNIT" "$SITE_UNIT" "$DRIVE_UNIT" "$MAIL_UNIT" "$UNINSTALLER" "$APPS_DIR/app" > "$HOST/synced" 2>/dev/null || :; }
 echo 0 > "$HOST/n"
@@ -674,6 +674,34 @@ func TestTheStoreIsPutBackOverItsOwnAlone(t *testing.T) {
 	h.write("storeid", "postgres:1:2:3\n", 0o600)
 	said, _ = h.run()
 	h.mustBe(1, said)
+}
+
+// TestAStoreThatIsTwoIsNotKept: which store it is was asked of one server, and
+// the dump came from another. That is said before anything is replaced, and the
+// version that ran runs again.
+func TestAStoreThatIsTwoIsNotKept(t *testing.T) {
+	needBash(t)
+	h := newUpgradeHost(t, "")
+	h.onPostgres(true)
+	h.write("storeid", "postgres:1:2:3\n", 0o600)
+	h.write("keptid", "postgres:9:2:3\n", 0o600)
+	said, ok := h.run()
+	if ok || !strings.Contains(said, "two different PostgreSQL stores") {
+		t.Errorf("an upgrade with two stores went on: %v\n%s", ok, said)
+	}
+	h.mustBe(1, said)
+	h.write("keptid", "", 0o600) // a dump that does not say
+	if said, ok = h.run(); ok || !strings.Contains(said, "does not say which store") {
+		t.Errorf("an upgrade with a dump of no store went on: %v\n%s", ok, said)
+	}
+	h.mustBe(1, said)
+	if err := os.Remove(filepath.Join(h.dir, "keptid")); err != nil {
+		t.Fatal(err)
+	}
+	if said, ok = h.run(); !ok {
+		t.Errorf("with one store: %s", said)
+	}
+	h.mustBe(2, said)
 }
 
 // TestUnitsThatCannotBeKeptDownAreNotUpgraded: a drop-in of the host's clears

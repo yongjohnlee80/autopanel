@@ -508,3 +508,36 @@ func TestActiveDocumentsAreTheCoresOwnBytes(t *testing.T) {
 		t.Errorf("an active document with no content host: %v", err)
 	}
 }
+
+// TestTheSearchPagesScript: the search page loads the kit's search script, by its
+// path and integrity, deferred, once; and no diagram's.
+func TestTheSearchPagesScript(t *testing.T) {
+	sum := sha256.Sum256([]byte("q()"))
+	sri := "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
+	tag := `<script src="/_kit/search.js" integrity="` + sri + `" defer></script>`
+	for what, c := range map[string]struct {
+		page, body string
+		fails      bool
+	}{
+		"as the kit has it":    {"_search/index.html", tag, false},
+		"twice":                {"_search/index.html", tag + tag, true},
+		"not deferred":         {"_search/index.html", strings.Replace(tag, " defer", "", 1), true},
+		"another integrity":    {"_search/index.html", strings.Replace(tag, sri, "sha256-AAAA", 1), true},
+		"one of its own":       {"_search/index.html", tag + "<script>x()</script>", true},
+		"a diagram's":          {"_search/index.html", `<script src="` + kitStart + `" integrity="` + kitStartSRI + `" defer></script>`, true},
+		"on another page":      {"index.html", tag, true},
+		"in the input's place": {"_search/index.html", `<input type="search">`, true},
+	} {
+		dir := t.TempDir()
+		for name, data := range map[string]string{"index.html": "<!doctype html><title>t</title>", c.page: "<!doctype html><title>t</title>" + c.body, "_kit/search.js": "q()"} {
+			to := filepath.Join(dir, name)
+			if err := errors.Join(os.MkdirAll(filepath.Dir(to), 0o755), os.WriteFile(to, []byte(data), 0o644)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		opt := CheckOptions{Mermaid: func(string) bool { return false }, KitScripts: []KitScript{{kitStart, kitStartSRI}}, Search: "_search/index.html", SearchKit: KitScript{"/_kit/search.js", sri}}
+		if _, err := CheckOutput(dir, opt); (err != nil) != c.fails {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+}

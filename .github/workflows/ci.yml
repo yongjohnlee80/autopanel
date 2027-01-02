@@ -176,19 +176,23 @@ jobs:
       - name: no script in the kit's sources
         run: |
           # No <script>, no island (client:*), no inline script, no event
-          # handler attribute; raw HTML only where a rendered body is placed.
-          # The one script line is the head's: the kit's own scripts, by
-          # their integrity, on a page that draws a diagram.
+          # handler attribute; raw HTML only where a rendered body is placed,
+          # or the picture of a document's links, which the binary draws.
+          # The two script lines are the head's: the kit's own scripts, by
+          # their integrity, on a page that draws a diagram, and its search
+          # script on the search page.
           bad=$(grep -rniE '<script|client:[a-z]|is:inline|[[:space:]]on[a-z]+=' site/src \
             | grep -vF 'site/src/layouts/Head.astro:' \
             || true)
           line='{mermaid && kit.scripts.map((s) => <script is:inline src={own(s.path)} integrity={s.integrity} defer></script>)}'
+          search='{search && kit.search && <script is:inline src={own(kit.search.path)} integrity={kit.search.integrity} defer></script>}'
           kitline=$(grep -cxF "$line" site/src/layouts/Head.astro || true)
-          other=$(grep -iE '<script|client:[a-z]|is:inline|[[:space:]]on[a-z]+=' site/src/layouts/Head.astro | grep -vxF "$line" || true)
-          if [ "$kitline" -gt 1 ] || [ -n "$other" ]; then
+          searchline=$(grep -cxF "$search" site/src/layouts/Head.astro || true)
+          other=$(grep -iE '<script|client:[a-z]|is:inline|[[:space:]]on[a-z]+=' site/src/layouts/Head.astro | grep -vxF -e "$line" -e "$search" || true)
+          if [ "$kitline" -gt 1 ] || [ "$searchline" -gt 1 ] || [ -n "$other" ]; then
             echo "the layout holds a script other than the kit's: $other"; exit 1
           fi
-          raw=$(grep -rni 'set:html' site/src | grep -vE 'set:html=\{fragment\((named|doc)\)\}' || true)
+          raw=$(grep -rni 'set:html' site/src | grep -vE 'set:html=\{fragment\((named|doc)\)\}|^site/src/layouts/Article\.astro:[0-9]+:.*set:html=\{linked\.picture\}' || true)
           if [ -n "$bad$raw" ]; then
             printf '%s\n%s\n' "$bad" "$raw"
             echo "the kit's sources hold a script, or raw HTML other than a rendered body"

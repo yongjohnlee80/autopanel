@@ -194,7 +194,11 @@ func TestTheFileAServerStartsWith(t *testing.T) {
 		t.Fatal(err)
 	}
 	inside := filepath.Join(home, "stack/data/1.sst")
-	for _, to := range []string{outside, inside} {
+	// A relative link that stays in the home is one that os.Root follows.
+	if err := os.WriteFile(filepath.Join(home, "stack/etc/other.json"), []byte("another of its files"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{outside, inside, "other.json", "../data/1.sst"} {
 		_ = os.Remove(p)
 		if err := os.Symlink(to, p); err != nil {
 			t.Fatal(err)
@@ -212,6 +216,26 @@ func TestTheFileAServerStartsWith(t *testing.T) {
 	}
 	if _, err := h.StartFile(ctx, "stack", "etc/config.json"); err == nil {
 		t.Error("a file of any size was read")
+	}
+
+	// Nor is one on the way to it followed.
+	if err := os.Rename(filepath.Join(home, "stack/etc"), filepath.Join(home, "stack/etc.real")); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.Symlink("etc.real", filepath.Join(home, "stack/etc")), os.WriteFile(filepath.Join(home, "stack/etc.real/config.json"), []byte("{}"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := h.StartFile(ctx, "stack", "etc/config.json"); err == nil {
+		t.Errorf("a link in the folder's place was followed: %q", got)
+	}
+	if err := h.PutStartFile(ctx, "stack", "etc/config.json", []byte("new")); err == nil {
+		t.Error("and written through")
+	}
+	if got, err := h.StartFile(ctx, "stack.none", "etc/config.json"); err != nil || got != nil {
+		t.Errorf("no folder: %q, %v", got, err)
+	}
+	if _, err := h.StartFile(ctx, "..", "x"); err == nil {
+		t.Error("a path out of the home was read")
 	}
 }
 

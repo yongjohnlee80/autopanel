@@ -27,7 +27,7 @@ type Module struct {
 	sees   func(ctx context.Context) bool                       // whether the caller may read the stacks
 	now    func() time.Time
 
-	watched atomic.Int64 // since when this core makes the rounds; 0 when it makes none
+	watched atomic.Pointer[time.Time] // since when this core makes the rounds; nil when it makes none
 }
 
 // NewModule is the history of st. All three are nil for the list of contracts.
@@ -37,7 +37,10 @@ func NewModule(st Store, stacks func(context.Context) (map[string]string, error)
 
 // Watched says that this core makes the rounds from now on: from then on it is
 // a finding when they, or the journal's reads, do not come.
-func (m *Module) Watched() { m.watched.Store(m.now().Unix()) }
+func (m *Module) Watched() {
+	now := m.now()
+	m.watched.Store(&now)
+}
 
 // Name is the module's.
 func (m *Module) Name() string { return "memory" }
@@ -68,11 +71,14 @@ type Answer struct {
 	Limits []Limit   `json:"limits"`
 }
 
-// Verbs is the history's one verb.
+// Verbs are the history's two: every hour of it, and a row a component.
 func (m *Module) Verbs() []module.Verb {
 	return []module.Verb{module.Handle(module.Contract{Verb: "sys.memory.history", Discloses: module.Plain, Since: 19, Param: "{component?, days?}",
 		Result: "{hours: [{component, hour, peak, sampled, working, swap, killed, held}], late: [{component, since, until, killed, held}], kills: [{component, at}], ends: [{component, began, end, result}], gaps: [{since, until}], limits: [{component, ceiling, high}]}",
-		Doc:    "What each part of AutoPanel held in memory, by the hour, and what was killed for it: the last day unless days says, 30 at most. A stack's service is stack/service, and is told to those who may read the stacks. sampled says that the true peak may be higher; with a peak of 0, that it ran and was not read in that hour. late is what was counted between two readings that are not of one hour, and gaps are the times for which the journal could not be read."}, m.history)}
+		Doc:    "What each part of AutoPanel held in memory, by the hour, and what was killed for it: the last day unless days says, 30 at most. A stack's service is stack/service, and is told to those who may read the stacks. sampled says that the true peak may be higher; with a peak of 0, that it ran and was not read in that hour. late is what was counted between two readings that are not of one hour, and gaps are the times for which the journal could not be read."}, m.history),
+		module.Handle(module.Contract{Verb: "sys.memory.summary", Discloses: module.Plain, Since: 19,
+			Result: "[{component, at, fresh, now, ceiling, high, peak, peak_at, sampled, swap, killed, killed_at, ended, ended_at, grew_from, grew_to, days: [bytes]}]",
+			Doc:    "The last thirty days, by UTC and with today, of each part of AutoPanel that was read, and of each stack's service for those who may read the stacks, a row each: when it was last read, and whether that was in the last round; that hour's highest, the limits, the highest of these days and its hour, at least how many processes were killed for memory, how often the component itself ended for it, and the highest of each day, the oldest first and today last. sampled says that the true highest may be higher."}, m.summary)}
 }
 
 // shown are the components that are told, each with the name it is told by: of
@@ -278,7 +284,9 @@ func (m *Module) Findings(ctx context.Context) ([]Finding, error) {
 // time is more than two rounds ago. A core that began since is given as long.
 func (m *Module) blind(ctx context.Context, now int64) (said []string, err error) {
 	began := m.watched.Load()
-	if began == 0 {
+	const late = 2*every + time.Minute
+	// How long it has run is not read off the host's clock, which may be put.
+	if began == nil || m.now().Sub(*began) <= late {
 		return nil, nil
 	}
 	_, round, err := m.st.Bases(ctx)
@@ -293,7 +301,8 @@ func (m *Module) blind(ctx context.Context, now int64) (said []string, err error
 		what string
 		at   int64
 	}{{"units", round}, {"journal", read}} {
-		if now-max(v.at, began) <= int64(2*every/time.Second)+60 {
+		ago := time.Duration(now-v.at) * time.Second
+		if v.at > 0 && ago <= late && ago >= -late { // one from far ahead is from before the clock was put back
 			continue
 		}
 		since := "–"

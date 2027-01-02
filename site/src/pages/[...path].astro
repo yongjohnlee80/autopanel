@@ -1,20 +1,23 @@
 ---
-// A page for every public document and every public folder, at the path the
-// core chose. The addresses are the kit's; how a page looks is the layout's.
+// A page for every public document and every public folder, and the search page,
+// at the path the core chose. The addresses are the kit's; how a page looks is the layout's.
 import Article from 'theme:Article';
 import List from 'theme:List';
-import { input, held, type InputDoc, type InputFolder } from '../lib/input';
+import Search from 'theme:Search';
+import { input, held, searchPath, type InputDoc, type InputFolder } from '../lib/input';
 
 export function getStaticPaths() {
   if (held) return []; // a held document's page is the output's root (index.astro)
   return [
     ...input.docs.map((d) => ({ params: { path: d.path }, props: { doc: d } })),
     ...input.folders.map((f) => ({ params: { path: f.path }, props: { folder: f } })),
+    ...(searchPath ? [{ params: { path: searchPath }, props: { search: true } }] : []),
   ];
 }
 
-interface Props { doc?: InputDoc; folder?: InputFolder }
-const { doc, folder } = Astro.props;
+interface Props { doc?: InputDoc; folder?: InputFolder; search?: boolean }
+const { doc, folder, search } = Astro.props;
 ---
 {doc && <Article doc={doc} />}
 {folder && <List folder={folder} />}
+{search && <Search />}
