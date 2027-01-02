@@ -28,7 +28,7 @@ button:disabled { opacity: .6; cursor: progress; }
 .over { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; color: inherit; background: var(--ground); }
 h1:focus { outline: none; }
 :is(input, button, a):focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
-.bad { margin: 0; color: var(--bad); }
+.bad { margin: 0; color: var(--bad); overflow-wrap: anywhere; }
 .gone { position: absolute; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; pointer-events: none; }
 
 /* The drive. No content-visibility on the rows: with 10,000 of them it made scrolling several times slower, not faster. */

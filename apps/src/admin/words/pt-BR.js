@@ -195,6 +195,7 @@ export default {
   disable_yes: 'Sim, desativar',
   now_disabled: '{address} foi desativada.',
   now_enabled: '{address} foi ativada.',
+  working: 'Em andamento…',
   maybe_done: 'Mesmo assim, pode ter sido feito: veja o que a página mostra agora.',
   'error.mail.bad_address': 'Não é um endereço de um domínio que recebe e-mail aqui.',
   'error.mail.account_exists': 'Já existe uma caixa nesse endereço.',

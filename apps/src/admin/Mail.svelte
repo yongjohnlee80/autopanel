@@ -1,5 +1,5 @@
 <script>
-  import { freeUsers, makeMailbox } from './change.js';
+  import { failure, freeUsers, makeMailbox } from './change.js';
   import { accountRows, mailWord, recordsWords } from './look.js';
   import Ask from './Ask.svelte';
   import Mailbox from './Mailbox.svelte';
@@ -7,7 +7,7 @@
   import User from './User.svelte';
 
   let { speech, of, may, session, again } = $props();
-  const { t, say, size, date } = $derived(speech);
+  const { t, size, date } = $derived(speech);
   const mail = $derived(of('mail.status').value);
   const queue = $derived(of('mail.queue').value);
   const records = $derived(mail ? recordsWords(mail).map(([word, n]) => t(word, { n })).join('; ') : '');
@@ -20,28 +20,28 @@
   const tell = (words, bad = false) => (told = { words, bad });
   const changed = () => again(['mail.account.list', 'mail.account.joins']);
 
-  let asking = $state.raw(null); // the question for a new mailbox, while it is open
+  let asking = $state(false); // for a new mailbox
   let address = $state('');
   let user = $state('');
 
   function begin() {
     tell('');
     address = user = '';
-    asking = {};
+    asking = true;
   }
 
   async function make() {
-    const mine = asking;
+    const whose = user.trim();
     let made;
     try {
-      made = await makeMailbox((verb, param) => session.call(verb, param), address.trim(), user.trim());
+      made = await makeMailbox((verb, param) => session.call(verb, param), address.trim(), whose);
     } catch (e) {
       changed();
       throw e;
     }
-    if (asking === mine) asking = null; // it may have been put away, and asked again
+    asking = false;
     const { given } = made;
-    if (given instanceof Error) tell(t('made_not_given', { address: made.address, user: user.trim(), why: say(given) }), true);
+    if (given instanceof Error) tell(t('made_not_given', { address: made.address, user: whose, why: failure(speech, given) }), true);
     else tell(t(given ? 'made_given' : 'made', { address: made.address, user: given }));
     await changed();
     on = made.address;
@@ -84,7 +84,7 @@
 {/if}
 
 {#if asking}
-  <Ask {session} {speech} title={t('new_box')} act={t('make')} done={make} late={(words) => tell(words, true)} close={() => (asking = null)}>
+  <Ask {session} {speech} title={t('new_box')} act={t('make')} done={make} close={() => (asking = false)}>
     <label>{t('address')}<input bind:value={address} required maxlength="254" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="name@{mail.domains[0] ?? 'example.com'}"></label>
     {#if may.has('mail.account.join')}<User {speech} {users} none={t('nobody_yet')} bind:value={user} />{/if}
   </Ask>

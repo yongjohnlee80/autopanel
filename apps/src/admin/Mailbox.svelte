@@ -37,20 +37,16 @@
     ask = { act, ...more };
   }
 
-  // The question is over, unless it was put away and another is open now.
-  const shut = (mine) => ask === mine && (ask = null);
-
   // What was done is said, and the accounts are read again: also after a failure that
   // leaves open whether it was done.
   async function make(verb, param, words) {
-    const mine = ask;
     try {
       await session.call(verb, param);
     } catch (e) {
       changed();
       throw e;
     }
-    shut(mine);
+    ask = null;
     tell(words);
     await changed();
   }
@@ -63,20 +59,19 @@
     take: () => make('mail.account.unjoin', { id: ask.id }, t('taken', { address })),
     disable: () => set({ disabled: true }, t('now_disabled', { address })),
     app: async () => {
-      const [mine, device] = [ask, typed.trim()];
+      const device = typed.trim();
       try {
         once = { device, made: await session.call('mail.apppassword.add', { address, description: device }) };
-        shut(mine);
+        ask = null;
       } finally {
         list();
       }
     },
     revoke: async () => {
-      const mine = ask;
-      const { app } = mine;
+      const { app } = ask;
       try {
         await session.call('mail.apppassword.revoke', { address, id: app.id });
-        shut(mine);
+        ask = null;
         tell(t('app_revoked', { name: app.description }));
       } finally {
         list();
@@ -93,12 +88,17 @@
   }
 
   // Enabling asks nothing: disabling undoes it.
+  let enabling = $state(false);
   async function enable() {
+    if (enabling) return;
+    enabling = true;
     tell('');
     try {
       await set({ disabled: false }, t('now_enabled', { address }));
     } catch (e) {
       tell(failure(speech, e), true);
+    } finally {
+      enabling = false;
     }
   }
 
@@ -135,7 +135,7 @@
 {#if can.length}
   <p class="acts do">
     {#each can as act (act === 'enable' ? 'disable' : act)}
-      <button class="quiet" onclick={() => (act === 'enable' ? enable() : begin(act, { id: a.join_id, user: a.user }))}>{act === 'take' && a.user ? t('take_from', { user: a.user }) : t(`do_${act}`)}</button>
+      <button class="quiet" disabled={enabling} onclick={() => (act === 'enable' ? enable() : begin(act, { id: a.join_id, user: a.user }))}>{act === 'take' && a.user ? t('take_from', { user: a.user }) : t(`do_${act}`)}</button>
     {/each}
   </p>
 {/if}
@@ -143,7 +143,7 @@
 {#if ask}
   {#key ask}
     <Ask {session} {speech} title={t(TITLE[ask.act], { address, name: ask.app?.description ?? '' })} act={t(ACT[ask.act])} yes={['take', 'disable', 'revoke'].includes(ask.act)}
-      done={DO[ask.act]} late={(words) => tell(words, true)} close={() => (ask = null)}>
+      done={DO[ask.act]} close={() => (ask = null)}>
       {#if ask.act === 'app'}
         <label>{t('device')}<input bind:value={typed} required maxlength="64" autocomplete="off" spellcheck="false"></label>
       {:else if ask.act === 'also'}
@@ -163,4 +163,4 @@
     </Ask>
   {/key}
 {/if}
-{#if once}<Once {speech} {...once} {settled} />{/if}
+{#if once}{#key once.made.id}<Once {speech} {...once} {settled} />{/key}{/if}

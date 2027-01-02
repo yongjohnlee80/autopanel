@@ -195,6 +195,7 @@ export default {
   disable_yes: '예, 사용 중지합니다',
   now_disabled: '{address} 메일함을 사용 중지했습니다.',
   now_enabled: '{address} 메일함을 다시 사용합니다.',
+  working: '처리 중…',
   maybe_done: '그래도 처리되었을 수 있습니다. 지금 페이지에 보이는 내용을 확인하세요.',
   'error.mail.bad_address': '이 서버에서 메일을 받는 도메인의 주소가 아닙니다.',
   'error.mail.account_exists': '그 주소의 메일함이 이미 있습니다.',

@@ -195,6 +195,7 @@ export default {
   disable_yes: '是，停用',
   now_disabled: '{address} 已停用。',
   now_enabled: '{address} 已启用。',
+  working: '正在处理…',
   maybe_done: '操作仍可能已完成：请查看页面当前显示的内容。',
   'error.mail.bad_address': '这不是在此接收邮件的域名的地址。',
   'error.mail.account_exists': '该地址已有邮箱。',

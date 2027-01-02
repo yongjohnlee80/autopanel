@@ -872,6 +872,8 @@ func TestAMailboxsChangesAreTheAdminHosts(t *testing.T) {
 			}
 			if s := strings.Join(got, ""); strings.Contains(s, shownSecret) || strings.Contains(s, "elsewhere") {
 				t.Errorf("%s is on record as %s", verb, s)
+			} else if verb == "mail.account.set" && !strings.Contains(s, `"ana@example.com" sets forward | ok`) {
+				t.Errorf("a forwarding that was set is on record as %s", s)
 			}
 		}
 	}

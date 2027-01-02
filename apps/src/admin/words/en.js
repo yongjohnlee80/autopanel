@@ -195,6 +195,7 @@ export default {
   disable_yes: 'Yes, disable it',
   now_disabled: '{address} is disabled.',
   now_enabled: '{address} is enabled.',
+  working: 'Working…',
   maybe_done: 'It may have been done all the same: look at what the page shows now.',
   'error.mail.bad_address': 'That is not an address of a domain that receives mail here.',
   'error.mail.account_exists': 'There is a mailbox at that address already.',

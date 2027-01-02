@@ -481,6 +481,33 @@ func TestTheSubjectNamesWhatTheCallActsOn(t *testing.T) {
 	}
 }
 
+// TestTheRecordSaysWhatAChangeCarried: which of the keys its contract names a
+// call had, never what they held; a key that was null or isn't named is not said.
+func TestTheRecordSaysWhatAChangeCarried(t *testing.T) {
+	v := module.Verb{Contract: module.Contract{Verb: "mail.account.set", Carries: []string{"disabled", "aliases", "forward"}}}
+	for _, c := range []struct {
+		param map[string]any
+		want  string
+	}{
+		{map[string]any{"address": "ana@example.com", "forward": map[string]any{"to": []any{"x@elsewhere.net"}}}, `address "ana@example.com" sets forward`},
+		{map[string]any{"address": "ana@example.com", "disabled": false, "aliases": []any{}}, `address "ana@example.com" sets disabled, aliases`},
+		{map[string]any{"address": "ana@example.com", "forward": nil}, `address "ana@example.com"`},
+		{map[string]any{"address": "ana@example.com", "sieve": "x"}, `address "ana@example.com"`},
+		{map[string]any{"aliases": []any{"b@example.com"}}, `sets aliases`},
+	} {
+		if got := named(v, []any{c.param}); got != c.want {
+			t.Errorf("named(%v) = %q; want %q", c.param, got, c.want)
+		}
+	}
+	v.Personal = true
+	if got := named(v, []any{map[string]any{"address": "ana@example.com", "forward": "x"}}); got != "" {
+		t.Errorf("a personal verb's record says %q", got)
+	}
+	if got := named(module.Verb{Contract: v.Contract}, nil); got != "" {
+		t.Errorf("a call with no param: %q", got)
+	}
+}
+
 // TestAPersonalVerbsParamIsNeverRecorded: a verb whose param names a
 // person's own data leaves nothing of it in the audit log, when it is refused
 // and when it is privileged; the same param of any other verb is recorded.

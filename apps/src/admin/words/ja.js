@@ -195,6 +195,7 @@ export default {
   disable_yes: 'はい、無効にします',
   now_disabled: '{address} を無効にしました。',
   now_enabled: '{address} を有効にしました。',
+  working: '処理中…',
   maybe_done: 'それでも実行された可能性があります。今ページに表示されている内容を確認してください。',
   'error.mail.bad_address': 'このサーバーでメールを受信するドメインのアドレスではありません。',
   'error.mail.account_exists': 'そのアドレスのメールボックスは既にあります。',

@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/yongjohnlee80/golib/msgpack"
@@ -304,7 +305,26 @@ func named(v module.Verb, params []any) string {
 	if v.Personal {
 		return ""
 	}
-	return subject(params)
+	return strings.TrimSpace(subject(params) + carried(v.Carries, params))
+}
+
+// carried is which of keys the call's param has, as " sets aliases, forward":
+// the contract's own words, and nothing of what was sent.
+func carried(keys []string, params []any) string {
+	if len(params) == 0 {
+		return ""
+	}
+	m, _ := params[0].(map[string]any)
+	var has []string
+	for _, k := range keys {
+		if m[k] != nil {
+			has = append(has, k)
+		}
+	}
+	if len(has) == 0 {
+		return ""
+	}
+	return " sets " + strings.Join(has, ", ")
 }
 
 // subject is what a privileged call names, for its audit entry: the "name" of

@@ -1,14 +1,14 @@
 <script>
   // One question over the page: a change, and what is typed for it. Refused, it stays
-  // with what was typed. One that only asks for a yes starts on No.
+  // with what was typed. One that only asks for a yes starts on No. While its call is in
+  // flight it can't be put away: asked again, it would be done twice.
   import { onMount, untrack } from 'svelte';
   import { failure } from './change.js';
 
-  let { session, speech, title, act, yes = false, done, late, close, children } = $props();
+  let { session, speech, title, act, yes = false, done, close, children } = $props();
   const { t } = $derived(speech);
   let busy = $state(false);
   let failed = $state('');
-  let shut = false;
 
   onMount(() => session.onBack(() => (failed = '')));
 
@@ -25,25 +25,23 @@
     try {
       await done();
     } catch (err) {
-      if (shut) late(failure(speech, err)); // put away meanwhile: it is said on the page
       failed = failure(speech, err);
       busy = false;
     }
   }
 
-  function gone() {
-    shut = true;
-    close();
-  }
+  // A browser lets a second Escape through: the question opens again then.
+  const gone = (e) => (busy && e.currentTarget.isConnected ? e.currentTarget.showModal() : close());
 </script>
 
-<dialog {@attach open} onclose={gone} aria-labelledby="ask-title">
+<dialog {@attach open} oncancel={(e) => busy && e.preventDefault()} onclose={gone} aria-labelledby="ask-title" aria-busy={busy}>
   <form onsubmit={submit}>
     <h2 id="ask-title">{title}</h2>
     {@render children()}
     {#if failed}<p class="bad" role="alert">{failed}</p>{/if}
+    <p class={busy ? 'hint' : 'gone'} role="status">{busy ? t('working') : ''}</p>
     <p class="acts">
-      <button type="button" class="quiet" onclick={gone}>{t(yes ? 'no' : 'cancel')}</button>
+      <button type="button" class="quiet" disabled={busy} onclick={close}>{t(yes ? 'no' : 'cancel')}</button>
       <button disabled={busy}>{act}</button>
     </p>
   </form>

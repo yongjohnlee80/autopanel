@@ -361,7 +361,8 @@ by the verbs the panel calls:
   every answer with `no-store`. It is pending, as in the panel: it stops after ten minutes unless the page is
   told that the device signed in. So a page that is closed, or whose session ended, leaves no password behind.
 - **Each is on record as the panel's are,** with the address it came from and its session. A join names the
-  user it gives the mailbox to. The audit log never has a secret, nor where mail is forwarded to.
+  user it gives the mailbox to, and `mail.account.set` which of its parts was set: that forwarding was, not
+  where to. The audit log never has a secret, nor an address that mail is sent on to.
 
 **In the code:** `core/mail/module.go` (`browsers`), `app/apphost_test.go`
 (`TestAMailboxsChangesAreTheAdminHosts`).
