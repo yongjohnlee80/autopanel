@@ -637,7 +637,7 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	}
 }
 
-// checkFactors checks 000019, there and back: a factor that an earlier core
+// checkFactors checks 000020, there and back: a factor that an earlier core
 // enrolled gets generation 1 and no place, a user without one 0, a session 0;
 // and the revert leaves the users, their factors and their sessions.
 func checkFactors(t *testing.T, ctx context.Context, db dao.DataConn) {
@@ -656,8 +656,8 @@ func checkFactors(t *testing.T, ctx context.Context, db dao.DataConn) {
 	}
 	revert := func() {
 		t.Helper()
-		if name, err := deployments.Runner().Revert(ctx, db, 19); err != nil {
-			t.Fatalf("reverting 000019 = %q, %v", name, err)
+		if name, err := deployments.Runner().Revert(ctx, db, 20); err != nil {
+			t.Fatalf("reverting 000020 = %q, %v", name, err)
 		}
 		for _, q := range []string{"SELECT totp_by FROM app_user", "SELECT totp_gen FROM app_user", "SELECT totp_gen FROM web_session"} {
 			if _, err := db.ExecContext(ctx, q); err == nil {
@@ -856,8 +856,8 @@ func checkStackIDs(t *testing.T, ctx context.Context, db dao.DataConn) {
 		t.Fatalf("%d rows that refer to a stack outlived it: %v", n, err)
 	}
 	must("DROP TABLE refers")
-	if name, err := deployments.Runner().Revert(ctx, db, 19); err != nil { // applied again above
-		t.Fatalf("reverting 000019 = %q, %v", name, err)
+	if name, err := deployments.Runner().Revert(ctx, db, 20); err != nil { // applied again above
+		t.Fatalf("reverting 000020 = %q, %v", name, err)
 	}
 	if name, err := deployments.Runner().Revert(ctx, db, 18); err != nil { // applied again above
 		t.Fatalf("reverting 000018 = %q, %v", name, err)

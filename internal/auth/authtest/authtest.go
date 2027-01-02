@@ -211,7 +211,7 @@ func (s *Store) ClearLock(_ context.Context, id int64) error {
 	return nil
 }
 
-func (s *Store) ConfirmTOTP(ctx context.Context, v *keyslot.Vault, id, gen int64, by string, seed []byte, recovery [][]byte) (bool, error) {
+func (s *Store) ConfirmTOTP(ctx context.Context, v *keyslot.Vault, id, gen int64, by string, step int64, seed []byte, recovery [][]byte) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	u := s.users[id]
@@ -227,7 +227,7 @@ func (s *Store) ConfirmTOTP(ctx context.Context, v *keyslot.Vault, id, gen int64
 		return false, err
 	}
 	_ = s.Kept.DeleteSecret(ctx, pending)
-	u.TOTP, u.TOTPLastStep, u.TOTPBy = true, 0, by
+	u.TOTP, u.TOTPLastStep, u.TOTPBy = true, step, by
 	u.TOTPGen++
 	s.recovery[id] = recovery
 	return true, nil

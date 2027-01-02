@@ -678,7 +678,8 @@ func (m *Module) totpConfirm(ctx context.Context, p CodeAsk) (Recovery, error) {
 		}
 		return Recovery{}, ErrNoTOTP
 	}
-	if _, ok := totpVerify(seed, p.Code, m.now(), 0); !ok {
+	step, ok := totpVerify(seed, p.Code, m.now(), 0)
+	if !ok {
 		return Recovery{}, ErrBadCode
 	}
 	codes, err := totpRecoveryCodes(10)
@@ -691,7 +692,7 @@ func (m *Module) totpConfirm(ctx context.Context, p CodeAsk) (Recovery, error) {
 	}
 	// One write, and only if the enrolment is still the one whose code was
 	// verified: another begun since may have been begun somewhere else.
-	switch ok, err := m.store.ConfirmTOTP(ctx, m.vault, u.ID, u.TOTPGen, by, seed, hashes); {
+	switch ok, err := m.store.ConfirmTOTP(ctx, m.vault, u.ID, u.TOTPGen, by, step, seed, hashes); {
 	case errors.Is(err, keyslot.ErrLocked):
 		return Recovery{}, ErrVaultLocked
 	case err != nil:

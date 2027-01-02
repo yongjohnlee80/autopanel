@@ -252,9 +252,9 @@ func (m *meets) now() {
 	}
 }
 
-func (m *meets) ConfirmTOTP(ctx context.Context, v *keyslot.Vault, id, gen int64, by string, seed []byte, rec [][]byte) (bool, error) {
+func (m *meets) ConfirmTOTP(ctx context.Context, v *keyslot.Vault, id, gen int64, by string, step int64, seed []byte, rec [][]byte) (bool, error) {
 	m.now()
-	return m.Store.ConfirmTOTP(ctx, v, id, gen, by, seed, rec)
+	return m.Store.ConfirmTOTP(ctx, v, id, gen, by, step, seed, rec)
 }
 
 func (m *meets) SpendStep(ctx context.Context, id, gen, step int64) (bool, error) {

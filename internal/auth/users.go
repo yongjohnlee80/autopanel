@@ -111,8 +111,9 @@ type Store interface {
 	// still be the one of the enrolment begun (the pending secret, opened with
 	// v), of a user who still has no factor. In one transaction the seed is kept
 	// under the factor's own name, the pending one goes, the recovery codes are
-	// replaced, and by and the next generation are written.
-	ConfirmTOTP(ctx context.Context, v *keyslot.Vault, id, gen int64, by string, seed []byte, recovery [][]byte) (bool, error)
+	// replaced, and by, the next generation and the step of that code are
+	// written: it is spent, and signs nobody in.
+	ConfirmTOTP(ctx context.Context, v *keyslot.Vault, id, gen int64, by string, step int64, seed []byte, recovery [][]byte) (bool, error)
 	// DropTOTP drops the factor, its seed and its recovery codes, in one
 	// transaction, and raises the generation.
 	DropTOTP(ctx context.Context, id, gen int64) (bool, error)

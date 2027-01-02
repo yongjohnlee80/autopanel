@@ -406,7 +406,7 @@ func (us userStore) setRecovery(ctx context.Context, tx dao.TxConn, id int64, ha
 	return nil
 }
 
-func (us userStore) ConfirmTOTP(ctx context.Context, v *keyslot.Vault, id, gen int64, by string, seed []byte, recovery [][]byte) (done bool, err error) {
+func (us userStore) ConfirmTOTP(ctx context.Context, v *keyslot.Vault, id, gen int64, by string, step int64, seed []byte, recovery [][]byte) (done bool, err error) {
 	factor, pending := auth.FactorSecrets(id)
 	sealed, err := v.Seal(secretAAD(factor), seed)
 	if err != nil {
@@ -434,7 +434,7 @@ func (us userStore) ConfirmTOTP(ctx context.Context, v *keyslot.Vault, id, gen i
 		if err := us.setRecovery(ctx, tx, id, recovery); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, us.s.q("UPDATE app_user SET totp = 1, totp_last_step = 0, totp_by = ?, totp_gen = totp_gen + 1 WHERE id = ?"), by, id); err != nil {
+		if _, err := tx.ExecContext(ctx, us.s.q("UPDATE app_user SET totp = 1, totp_last_step = ?, totp_by = ?, totp_gen = totp_gen + 1 WHERE id = ?"), step, by, id); err != nil {
 			return err
 		}
 		done = true

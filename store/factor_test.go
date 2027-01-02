@@ -30,7 +30,7 @@ func TestASecondFactorIsOfOneGeneration(t *testing.T) {
 				for _, c := range codes {
 					hashes = append(hashes, []byte(c))
 				}
-				return us.ConfirmTOTP(ctx, v, ana.ID, gen, by, []byte(seed), hashes)
+				return us.ConfirmTOTP(ctx, v, ana.ID, gen, by, 7, []byte(seed), hashes)
 			}
 			// is holds the user's factor and its seed to what they should be.
 			is := func(when string, on bool, by string, gen int64, seed string) {
@@ -71,7 +71,7 @@ func TestASecondFactorIsOfOneGeneration(t *testing.T) {
 			if n := count(t, s, "recovery_code"); n != 0 {
 				t.Fatalf("%d recovery codes of an enrolment that was refused", n)
 			}
-			if _, err := us.ConfirmTOTP(ctx, &keyslot.Vault{}, ana.ID, 0, auth.TOTPApp, []byte("two"), nil); !errors.Is(err, keyslot.ErrLocked) {
+			if _, err := us.ConfirmTOTP(ctx, &keyslot.Vault{}, ana.ID, 0, auth.TOTPApp, 7, []byte("two"), nil); !errors.Is(err, keyslot.ErrLocked) {
 				t.Fatalf("confirming with the vault locked: %v", err)
 			}
 			ok, err = confirm(0, auth.TOTPApp, "two", "a", "b")
@@ -87,6 +87,8 @@ func TestASecondFactorIsOfOneGeneration(t *testing.T) {
 			ok, err = confirm(1, auth.TOTPTerminal, "three")
 			no("enrolling over a factor", ok, err)
 
+			ok, err = us.SpendStep(ctx, ana.ID, 1, 7)
+			no("the step that confirmed it", ok, err)
 			ok, err = us.SpendStep(ctx, ana.ID, 0, 100)
 			no("a step of another generation", ok, err)
 			ok, err = us.SpendStep(ctx, ana.ID, 1, 100)

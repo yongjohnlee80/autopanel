@@ -158,7 +158,8 @@ func TestTheSecondFactor(t *testing.T) {
 		t.Logf("a wrong code at confirm: %v", err)
 	}
 	var rec auth.Recovery
-	if err := f.call(t, "user:1", "auth.totp.confirm", auth.CodeAsk{Code: totp.Code(seed, *f.clock)}, &rec); err != nil || len(rec.Recovery) != 10 {
+	confirmed := totp.Code(seed, *f.clock)
+	if err := f.call(t, "user:1", "auth.totp.confirm", auth.CodeAsk{Code: confirmed}, &rec); err != nil || len(rec.Recovery) != 10 {
 		t.Fatalf("confirm: %d codes, %v", len(rec.Recovery), err)
 	}
 
@@ -171,6 +172,9 @@ func TestTheSecondFactor(t *testing.T) {
 	}
 	auth.SetClock(m2, func() time.Time { return *f.clock })
 	f2.m = m2
+	if _, err := f2.login(t, "root", rootPass, confirmed); !errors.Is(err, auth.ErrBadLogin) {
+		t.Fatalf("the code that confirmed the enrolment signs in: %v", err)
+	}
 	*f.clock = f.clock.Add(time.Minute)
 	if _, err := f2.login(t, "root", rootPass, ""); !errors.Is(err, auth.ErrBadLogin) {
 		t.Fatalf("the right passphrase without the code: %v; want bad_login (H1)", err)

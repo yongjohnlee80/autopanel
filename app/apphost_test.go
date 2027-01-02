@@ -187,7 +187,7 @@ func (f *appFixture) enrol(t *testing.T, name, by string) {
 	if err := f.st.PutUserSecret(ctx, v, u.ID, pending, []byte("the seed of "+name)); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := f.st.Users().ConfirmTOTP(ctx, v, u.ID, u.TOTPGen, by, []byte("the seed of "+name), nil); !ok || err != nil {
+	if ok, err := f.st.Users().ConfirmTOTP(ctx, v, u.ID, u.TOTPGen, by, 0, []byte("the seed of "+name), nil); !ok || err != nil {
 		t.Fatalf("enrolling %s: %v, %v", name, ok, err)
 	}
 }

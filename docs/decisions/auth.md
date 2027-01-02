@@ -97,8 +97,9 @@ certificate keys). A helper who manages mailboxes has no need of it.
 
 **Decided:** any user may enrol a TOTP authenticator app (RFC 6238: SHA-1, 6 digits, 30-second
 steps, one step either side). Its secret is sealed under the master key; ten recovery codes are
-stored as SHA-256 hashes. A code is spent once: the last step used is written by a conditional
-update, and a recovery code is deleted by its hash, so two logins at once cannot both use one.
+stored as SHA-256 hashes. A code is spent once, the one that confirms an enrolment too: the last step
+used is written by a conditional update, and a recovery code is deleted by its hash, so two logins at
+once cannot both use one.
 
 - **The login always sends a code** (empty without two-factor), and every failure (no such user,
   a wrong passphrase, a missing or wrong code, a disabled user) is the one `auth.bad_login`, after
@@ -122,7 +123,7 @@ somewhere else, the first is refused. So a proof of one factor is never recorded
 
 **In the code:** golib's `auth/totp`, `internal/auth/totp.go`, `internal/auth/verbs.go`
 (`secondFactor`, the `auth.totp.*` verbs), `store/users.go` (`ConfirmTOTP`, `DropTOTP`, `AttestTOTP`,
-`SpendStep`), migration 000019.
+`SpendStep`), migration 000020.
 
 ## Login limits
 
@@ -269,7 +270,10 @@ enrolled, or vouched for, **at a terminal of the host**, and it lasts no longer 
   one who is made an operator later keeps a factor the admin host doesn't take.
 - **Any other factor is vouched for at a terminal** (`auth.totp.attest`, Users › Two-factor for the admin
   host): a code of the app, spent there. That is also the way for a factor from before this was kept.
-  A recovery code is not taken: it is no proof of the app.
+  A recovery code is not taken: it is no proof of the app. At a sign-in on the admin host one is, as at
+  any other: that the factor was enrolled or vouched for at a terminal stands, whoever has the codes.
+- **Where a factor was enrolled is where its code was confirmed.** A secret that a page had shown, confirmed
+  at a terminal, counts as a terminal's.
 - **A sign-in that the host doesn't take is a failed sign-in:** the same answer, the same wait for the
   name, a failure on the audit log, which alone says why. It is decided before anything of a right
   passphrase is recorded, so the admin host never tells that one was right.
