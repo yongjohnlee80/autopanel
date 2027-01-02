@@ -19,6 +19,16 @@ under its name begins its own history.
   after a kill.
 - **Why not an outside tool:** it is one more process on the small servers this is for.
 
+- **The panel draws a month from a summary,** `sys.memory.summary`: a row a component, with the highest
+  of each day. Every hour of a month for some stacks is megabytes, for a picture thirty marks wide.
+  **System → Metrics…, Memory, 30 days…** shows it; what needs a look is the host checks' to say.
+  - Its days are UTC's, thirty with today, and all it says is of those days alone: nothing of the
+    day before, and nothing ahead of now, which a clock that was put back leaves behind.
+  - **Processes killed, and the component's own ends, are two figures:** a command the core ran is
+    killed while the core goes on, and an end is told by the journal alone.
+  - What it held is told with the time it was read. One that was not in the last round is "not read",
+    and not "stopped": its figures may have been unreadable.
+
 ## A peak is told from its own increase
 
 **Decided:** `memory.peak` is read and never written. It only rises while a cgroup lives. So when it

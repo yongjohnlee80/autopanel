@@ -7,6 +7,7 @@ import (
 	"github.com/yongjohnlee80/autopanel/core/drive"
 	corefw "github.com/yongjohnlee80/autopanel/core/firewall"
 	"github.com/yongjohnlee80/autopanel/core/forward"
+	"github.com/yongjohnlee80/autopanel/core/memory"
 	"github.com/yongjohnlee80/autopanel/core/tunnel"
 	"regexp"
 	"slices"
@@ -56,6 +57,8 @@ type fakeClient struct {
 	metricsErr   error // what Metrics answers, when set
 	noMemory     bool  // Metrics could not read how much the host has
 	metricsReads int
+	memory       []memory.Summary
+	memoryErr    error
 	domainAsks   []string // "add example.org" or "remove example.com"
 	api          API      // the HTTPS API's settings
 	apiAsks      []API
@@ -446,6 +449,12 @@ func (f *fakeClient) Logins(context.Context) (Logins, error) {
 		{At: 1794211200, Source: "ssh", User: "admin", From: "192.0.2.66", Result: "failed", Detail: "password, invalid user"},
 		{At: 1794211100, Source: "panel", User: "root", From: "local:999", Result: "ok"},
 	}}, nil
+}
+
+func (f *fakeClient) MemorySummary(context.Context) ([]memory.Summary, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.memory, f.memoryErr
 }
 
 func (f *fakeClient) Ports(context.Context) ([]Port, error) {

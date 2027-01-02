@@ -71,11 +71,14 @@ type Answer struct {
 	Limits []Limit   `json:"limits"`
 }
 
-// Verbs is the history's one verb.
+// Verbs are the history's two: every hour of it, and a row a component.
 func (m *Module) Verbs() []module.Verb {
 	return []module.Verb{module.Handle(module.Contract{Verb: "sys.memory.history", Discloses: module.Plain, Since: 19, Param: "{component?, days?}",
 		Result: "{hours: [{component, hour, peak, sampled, working, swap, killed, held}], late: [{component, since, until, killed, held}], kills: [{component, at}], ends: [{component, began, end, result}], gaps: [{since, until}], limits: [{component, ceiling, high}]}",
-		Doc:    "What each part of AutoPanel held in memory, by the hour, and what was killed for it: the last day unless days says, 30 at most. A stack's service is stack/service, and is told to those who may read the stacks. sampled says that the true peak may be higher; with a peak of 0, that it ran and was not read in that hour. late is what was counted between two readings that are not of one hour, and gaps are the times for which the journal could not be read."}, m.history)}
+		Doc:    "What each part of AutoPanel held in memory, by the hour, and what was killed for it: the last day unless days says, 30 at most. A stack's service is stack/service, and is told to those who may read the stacks. sampled says that the true peak may be higher; with a peak of 0, that it ran and was not read in that hour. late is what was counted between two readings that are not of one hour, and gaps are the times for which the journal could not be read."}, m.history),
+		module.Handle(module.Contract{Verb: "sys.memory.summary", Discloses: module.Plain, Since: 19,
+			Result: "[{component, at, fresh, now, ceiling, high, peak, peak_at, sampled, swap, killed, killed_at, ended, ended_at, grew_from, grew_to, days: [bytes]}]",
+			Doc:    "The last thirty days, by UTC and with today, of each part of AutoPanel that was read, and of each stack's service for those who may read the stacks, a row each: when it was last read, and whether that was in the last round; that hour's highest, the limits, the highest of these days and its hour, at least how many processes were killed for memory, how often the component itself ended for it, and the highest of each day, the oldest first and today last. sampled says that the true highest may be higher."}, m.summary)}
 }
 
 // shown are the components that are told, each with the name it is told by: of

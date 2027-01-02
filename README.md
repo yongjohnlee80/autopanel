@@ -180,7 +180,8 @@ it again.
 
 **Memory over time.** AutoPanel keeps what each of its parts and each stack's service held in memory,
 by the hour, for 30 days. **System → Host checks** says when one was ended for it, was slowed at its
-limit, used swap, came near its limit or grows from day to day. The figures:
+limit, used swap, came near its limit or grows from day to day. **System →
+Metrics…, Memory, 30 days…** draws each one's month. Every hour's figures:
 `sudo autopanel --call sys.memory.history '{"days": 7}'`.
 
 SSH logins come from the system journal, which the core reads. The gate has no access to it.

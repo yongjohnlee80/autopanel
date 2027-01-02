@@ -177,7 +177,7 @@ func (h *host) cleanSlate() {
 	mon, stk, fw, wid, brw := newMonitors(), newStacks(), newFirewallView(), newWidgets(), newBrowser()
 	form, m, acct, sit := newRouteForm(), newMailPanes(), newAccountPanes(), newSitesState()
 	fwd, tun, drv, thm := newForwardsState(), newTunnelsState(), newDrivesState(), newThemesState()
-	mon.metrics, mon.audit, mon.logins, mon.ports, mon.certs = h.mon.metrics, h.mon.audit, h.mon.logins, h.mon.ports, h.mon.certs
+	mon.metrics, mon.audit, mon.logins, mon.ports, mon.certs, mon.memory = h.mon.metrics, h.mon.audit, h.mon.logins, h.mon.ports, h.mon.certs, h.mon.memory
 	stk.model, stk.logs, stk.review = h.stk.model, h.stk.logs, h.stk.review
 	fw.rules, fw.checks, fw.planM = h.fw.rules, h.fw.checks, h.fw.planM
 	wid.network, wid.stacks, wid.domains, wid.hosts, wid.ports, wid.activity, wid.mailQueue =

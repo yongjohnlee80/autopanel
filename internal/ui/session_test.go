@@ -98,7 +98,7 @@ func TestASessionLeavesNothingBehind(t *testing.T) {
 		h.openFirewall, h.openChecks, h.openMailDomains, h.openMailAccounts, h.openMailServer, h.openSites, h.openSiteThemes, h.openDrives, func() error { h.loadDriveDevices("ana", false); return nil }} {
 		run(t, h, open)
 	}
-	for _, m := range []string{"metrics", "audit", "logins", "ports", "certList"} {
+	for _, m := range []string{"metrics", "audit", "logins", "ports", "certList", "memory"} {
 		run(t, h, func() error { return h.openMonitor(m) })
 	}
 	s.WaitFor(t, "the panels read", func(string) bool {
