@@ -518,7 +518,8 @@ again without someone there; phones move between networks. Revocation is the con
 
 - **A disabled account signs nothing in,** by its password or any app password, over any protocol. It
   keeps its mail, its app passwords and its aliases for when it is enabled again. The mail server's
-  administrator, AutoPanel's way in, is never disabled through Mail.
+  administrator, AutoPanel's way in, is never disabled through Mail. Mail still arrives in it, and is
+  still sent on when it forwards.
 - **An alias is another address that delivers to the account:** an address of one of mail's domains,
   given once, and never an account's own address or another account's alias. The aliases are given
   as a whole and checked before anything changes, so a refused change changes nothing. An address

@@ -356,6 +356,8 @@ by the verbs the panel calls:
 
 - **Their params name a mailbox, and what belongs to it.** None names a path, a port or a host of this server.
   Each refuses an address that is not of mail's own domains, and the mail server's administrator.
+- **A disabled mailbox still receives, and goes on forwarding** (tried against Stalwart v1.1.0): what stops is
+  signing in. The question says so, since disabling is what is done when somebody leaves.
 - **None asks for a fresh code.** That is for a change of the server itself.
 - **An app password's secret is in one answer, once.** The page shows it and keeps it nowhere; the gate sends
   every answer with `no-store`. It is pending, as in the panel: it stops after ten minutes unless the page is
