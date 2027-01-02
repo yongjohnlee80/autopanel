@@ -596,6 +596,8 @@ func TestAnAnswerEndsWithItsSession(t *testing.T) {
 	run(t, h, func() error { h.busy = true; return ask() })
 	run(t, h, func() error { h.signOut("idle"); return nil })
 	signIn(t, s)
+	// The dialog closes when it is sent; the session begins with the answer, and ends what was asked before.
+	s.WaitFor(t, "the next session", func(string) bool { return onLoop(h, func() bool { return h.signedIn }) })
 	if onLoop(h, func() bool { return h.busy }) {
 		t.Error("the next session is told a change is in flight")
 	}

@@ -483,11 +483,14 @@ func (w *moveWorld) core(st *fakeStore) *Module {
 	return m
 }
 
+// quickMoves shortens what a move waits between two looks. How long a trial is waited for is left long:
+// a move that goes well takes none of it, and on a busy machine the test may stand still for longer than
+// any short time. A test of a trial that never comes shortens that one itself.
 func quickMoves(t *testing.T) {
 	r, l, tr, tb, le := restartTimeout, listenersOpen, trialTime, trialBegin, lookEvery
 	an, tu, st := answerTime, tuneTime, steadyTime
 	answerTime, tuneTime, steadyTime = 100*time.Millisecond, 100*time.Millisecond, -time.Minute
-	restartTimeout, listenersOpen, trialTime, trialBegin, lookEvery = 200*time.Millisecond, 0, 60*time.Millisecond, 30*time.Millisecond, 2*time.Millisecond
+	restartTimeout, listenersOpen, trialTime, trialBegin, lookEvery = 200*time.Millisecond, 0, time.Minute, time.Minute, 2*time.Millisecond
 	t.Cleanup(func() {
 		restartTimeout, listenersOpen, trialTime, trialBegin, lookEvery = r, l, tr, tb, le
 		answerTime, tuneTime, steadyTime = an, tu, st
@@ -592,6 +595,13 @@ func TestAMoveDoesNotCloseMailForADeploy(t *testing.T) {
 func TestATrialThatFailsLeavesTheOldServerAsItWas(t *testing.T) {
 	quickMoves(t)
 	for broken, want := range map[string]string{"ends": "ended by itself", "quits": "ended by itself", "never starts": "was not started", "silent": "did not answer", "forgets": "lacks the account ana@example.net, the alias anna@example.net of ana@example.net"} {
+		trialTime, trialBegin = time.Minute, time.Minute
+		switch broken {
+		case "silent":
+			trialTime = 60 * time.Millisecond
+		case "never starts":
+			trialBegin = 30 * time.Millisecond
+		}
 		w := newMoveWorld(t)
 		w.broken = broken
 		m := w.core(setUpStore())
