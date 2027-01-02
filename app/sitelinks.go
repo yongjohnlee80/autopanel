@@ -159,8 +159,11 @@ func (n *linkNotes) picture(doc int, to, back []int) string {
 // of Korean, Chinese or Japanese counts as two, and escaped.
 func label(title string, most int) string {
 	title = strings.Join(strings.Fields(title), " ")
-	wide, cut := 0, 0
+	wide, cut, room := 0, 0, true // room for the mark
 	for i, r := range title {
+		if room {
+			cut = i
+		}
 		w := 1
 		if k := width.LookupRune(r).Kind(); k == width.EastAsianWide || k == width.EastAsianFullwidth {
 			w = 2
@@ -168,9 +171,7 @@ func label(title string, most int) string {
 		if wide += w; wide > most {
 			return html.EscapeString(strings.TrimSpace(title[:cut])) + "…"
 		}
-		if wide <= most-1 { // room for the mark
-			cut = i + len(string(r))
-		}
+		room = wide < most
 	}
 	return html.EscapeString(title)
 }

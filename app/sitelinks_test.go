@@ -106,6 +106,7 @@ func TestManyLinks(t *testing.T) {
 func TestAPicturesLabel(t *testing.T) {
 	for title, want := range map[string]string{
 		"Short":                  "Short",
+		"no text \xff\xff\xff":   "no text \xff…",
 		"ten letter":             "ten letter",
 		"eleven lett":            "eleven le…",
 		"한국어제목":                  "한국어제목",
