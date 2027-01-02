@@ -318,6 +318,9 @@ the app host's.
   no Users. That is for the menu; each verb checks for itself.
 - **After another sign-in over the page** that is asked anew, and what was read before is dropped: the person
   may have another role since.
+- **The admin host's requests have a rate of their own,** 300 a minute from an address and 60 at once in a
+  burst, apart from the API's 60 and 20: the overview is eight, so two looks at it in a row were refused.
+  The address is let in before it is counted, and sign-ins keep their own limit.
 - **Nothing is read by itself.** A page reads when it is opened and when its person asks it to. Each read is
   a call, and one on a timer would keep a screen somebody left signed in past its 15 idle minutes.
 - **The page covers itself 15 minutes after its last call,** with the sign-in over it, and asks the host
