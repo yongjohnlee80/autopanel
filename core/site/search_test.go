@@ -3,6 +3,7 @@ package site_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,6 +106,16 @@ func TestWhatIsNoIndex(t *testing.T) {
 		if _, err := site.CheckIndex(write(t, files), docs); !errors.Is(err, site.ErrOutput) {
 			t.Errorf("%s: %v", what, err)
 		}
+	}
+	// Small as the job wrote it, and past the bound as the core would write it.
+	var many []site.InputDoc
+	var rows []string
+	for i := range 12 {
+		many = append(many, site.InputDoc{Path: fmt.Sprintf("d%d", i)})
+		rows = append(rows, fmt.Sprintf(`{"path":"d%d","title":"h","text":"%s"}`, i, strings.Repeat("<", site.SearchDocText)))
+	}
+	if _, err := site.CheckIndex(write(t, map[string]string{site.SearchIndexFile: `{"docs":[` + strings.Join(rows, ",") + `]}`}), many); !errors.Is(err, site.ErrOutput) || !strings.Contains(err.Error(), "escapes") {
+		t.Errorf("one that grows past the bound as it is written: %v", err)
 	}
 	dir := t.TempDir()
 	if err := os.Symlink("/etc/hostname", filepath.Join(dir, site.SearchIndexFile)); err != nil {

@@ -16,9 +16,10 @@
   var most = 20; // results shown
   var around = 160; // letters of a line shown around what was found
 
-  // Scripts written without spaces between words, and Hangul, whose words carry
-  // their particles: there a word may stand anywhere in another.
-  var joined = /[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
+  // Scripts written without spaces between words (Chinese, Japanese, Thai, Lao,
+  // Burmese, Khmer), and Hangul, whose words carry their particles: there a word may
+  // stand anywhere in another.
+  var joined = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]/;
   var letter = /[\p{L}\p{N}\p{M}]/u;
 
   function fold(s) {
@@ -106,6 +107,7 @@
     }
   }
 
+  var rest = ""; // of what the site has and the index does not
   var index = null; // the promise of the documents, folded for the search
 
   function documents() {
@@ -116,6 +118,11 @@
         }
         return r.json();
       }).then(function (x) {
+        // What is not looked through is said, or "no document" would be untrue.
+        rest = x.left && say.left ? " " + say.left.replace("%1", x.left) : "";
+        if (say.cut && x.docs.some(function (d) { return d.cut; })) {
+          rest += " " + say.cut;
+        }
         return x.docs.map(function (d) {
           return { doc: d, title: fold(d.title), headings: fold((d.headings || []).join("\n")), text: fold(d.text || "") };
         });
@@ -139,7 +146,7 @@
       item.appendChild(p);
       list.appendChild(item);
     });
-    status.textContent = found.length === 0 ? say.none : say.found.replace("%1", Math.min(found.length, most)).replace("%2", found.length);
+    status.textContent = (found.length === 0 ? say.none : say.found.replace("%1", Math.min(found.length, most)).replace("%2", found.length)) + rest;
   }
 
   var asked = 0;

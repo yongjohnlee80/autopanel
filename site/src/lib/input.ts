@@ -137,25 +137,31 @@ export const searchPath: string = input.search ?? '';
 export const searchIndex: string = kit.index ?? '';
 
 // The few words the kit says itself, in the configuration's language.
-export interface Words { search: string; searchFor: string; searchNone: string; searchFound: string; searchFailed: string; searchNoScript: string; linksTo: string; linkedFrom: string; linksMore: string }
+export interface Words { search: string; searchFor: string; searchNone: string; searchFound: string; searchFailed: string; searchNoScript: string; searchLeft: string; searchCut: string; linksTo: string; linkedFrom: string; linksMore: string }
 const spoken: Record<string, Words> = {
   en: { search: 'Search', searchFor: 'Words to look for', searchNone: 'No document holds all of these words.', searchFound: 'Shown: %1 of %2',
     searchFailed: 'The search could not be loaded. Try again in a moment.', searchNoScript: 'Searching needs JavaScript, which is turned off in this browser.',
+    searchLeft: 'Documents not searched, as the site has too many: %1.', searchCut: 'Of a long document, only the beginning is searched.',
     linksTo: 'Links to', linkedFrom: 'Linked from', linksMore: 'and %1 more' },
   ko: { search: '검색', searchFor: '찾을 단어', searchNone: '이 단어가 모두 들어 있는 문서가 없습니다.', searchFound: '%2건 중 %1건 표시',
     searchFailed: '검색을 불러오지 못했습니다. 잠시 후 다시 시도하세요.', searchNoScript: '검색에는 JavaScript가 필요하지만 이 브라우저에서는 꺼져 있습니다.',
+    searchLeft: '문서가 너무 많아 검색하지 않은 문서: %1건.', searchCut: '긴 문서는 앞부분만 검색합니다.',
     linksTo: '이 문서가 링크하는 문서', linkedFrom: '이 문서를 링크하는 문서', linksMore: '외 %1건' },
   es: { search: 'Buscar', searchFor: 'Palabras que buscar', searchNone: 'Ningún documento contiene todas estas palabras.', searchFound: 'Se muestran %1 de %2',
     searchFailed: 'No se pudo cargar la búsqueda. Inténtelo de nuevo en un momento.', searchNoScript: 'La búsqueda necesita JavaScript, que está desactivado en este navegador.',
+    searchLeft: 'Sin buscar, porque el sitio tiene demasiados: %1.', searchCut: 'De un documento largo solo se busca en el principio.',
     linksTo: 'Enlaza a', linkedFrom: 'Enlazado desde', linksMore: 'y %1 más' },
   zh: { search: '搜索', searchFor: '要查找的词', searchNone: '没有文档包含所有这些词。', searchFound: '显示 %1 / %2',
     searchFailed: '无法加载搜索。请稍后再试。', searchNoScript: '搜索需要 JavaScript，而此浏览器已将其关闭。',
+    searchLeft: '因文档过多而未搜索：%1 篇。', searchCut: '较长的文档只搜索开头部分。',
     linksTo: '链接到', linkedFrom: '被以下文档链接', linksMore: '另有 %1 篇' },
   ja: { search: '検索', searchFor: '探す言葉', searchNone: 'これらの言葉をすべて含む文書はありません。', searchFound: '%2 件中 %1 件を表示',
     searchFailed: '検索を読み込めませんでした。しばらくしてからもう一度お試しください。', searchNoScript: '検索には JavaScript が必要ですが、このブラウザーでは無効になっています。',
+    searchLeft: '文書が多すぎるため検索していない文書: %1 件。', searchCut: '長い文書は最初の部分だけを検索します。',
     linksTo: 'リンク先', linkedFrom: 'リンク元', linksMore: 'ほか %1 件' },
   pt: { search: 'Buscar', searchFor: 'Palavras a procurar', searchNone: 'Nenhum documento contém todas estas palavras.', searchFound: 'Mostrando %1 de %2',
     searchFailed: 'Não foi possível carregar a busca. Tente de novo em instantes.', searchNoScript: 'A busca precisa de JavaScript, que está desativado neste navegador.',
+    searchLeft: 'Não pesquisados, porque o site tem documentos demais: %1.', searchCut: 'De um documento longo, só o começo é pesquisado.',
     linksTo: 'Links para', linkedFrom: 'Referenciado por', linksMore: 'e mais %1' },
 };
 export const words: Words = spoken[(config.language ?? 'en').toLowerCase().split(/[-_]/)[0]] ?? spoken.en;

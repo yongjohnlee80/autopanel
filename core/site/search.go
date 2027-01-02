@@ -123,7 +123,11 @@ func CheckIndex(dir string, docs []InputDoc) ([]byte, error) {
 	if idx.Left != len(public) {
 		return nil, refuse(SearchIndexFile, "it leaves out %d documents and says %d", len(public), idx.Left)
 	}
-	return idx.JSON()
+	out, err := idx.JSON()
+	if err == nil && len(out) > SearchIndexMax { // an escape is six bytes of one
+		return nil, refuse(SearchIndexFile, "it is larger than %d bytes once its <, > and & are written as escapes", SearchIndexMax)
+	}
+	return out, err
 }
 
 func (d SearchDoc) bounded() error {

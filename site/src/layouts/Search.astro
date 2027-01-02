@@ -7,7 +7,8 @@ import { words, searchIndex } from 'kit:input';
 ---
 <Base title={words.search} path="_search" search>
   <h1>{words.search}</h1>
-  <div id="search" data-index={searchIndex} data-label={words.searchFor} data-none={words.searchNone} data-found={words.searchFound} data-failed={words.searchFailed}>
+  <div id="search" data-index={searchIndex} data-label={words.searchFor} data-none={words.searchNone} data-found={words.searchFound} data-failed={words.searchFailed}
+    data-left={words.searchLeft} data-cut={words.searchCut}>
     <p>{words.searchNoScript}</p>
   </div>
 </Base>

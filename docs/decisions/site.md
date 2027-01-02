@@ -253,7 +253,8 @@ The server answers two files more and is asked nothing.
 - **Words, not markup:** what a page shows its reader, a line a block. No diagram's source, no script, and
   of a document that runs its scripts the title alone. The file holds every `<`, `>` and `&` as an escape,
   and the script puts each string on the page as text.
-- **Bounds:** 64 KiB of one document, 4 MiB of the file. The newest are kept when they do not all fit.
+- **Bounds:** 64 KiB of one document, 4 MiB of the file. The newest are kept when they do not all fit,
+  and the page says how many it does not look through, and that of a long document it reads the beginning.
   At that size an answer takes under 10 ms in Chromium, Firefox and WebKit, and 32 at worst in a Chromium
   slowed six times; the job adds a few seconds to a build.
 - **The search page is at `/_search/`,** where no folder and no document can be: a slug begins with a letter
