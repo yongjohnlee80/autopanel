@@ -18,6 +18,11 @@ function refusal(status, data, wait) {
   return new CallError(status, e.name || 'app.failed', e.message || `the server answered ${status}`, Number(wait) || 0);
 }
 
+// How often a page that covers itself looks at the clock, in ms. A timer stands still while
+// a computer sleeps, and a page that was in front all along is told of no wake: the first
+// look after it finds the time over.
+const BEAT = 15_000;
+
 export class Session {
   #fetch;
   #newRequest;
@@ -39,21 +44,21 @@ export class Session {
     this.#clock = clock;
   }
 
-  /** From now on the session's end is told (onLost) as soon as it has been idle for too
-   *  long, with no call for it: what a page shows must not outlive it on the screen. */
+  /** From now on the session's end is told (onLost) once its idle time is over since this
+   *  page's last call, with no call for it: what a page shows must not stand there longer. */
   coverWhenIdle() {
     this.#covers = true;
   }
 
-  /** Looks whether the session has been idle for too long. It is looked at by itself when
-   *  that is over; a computer that slept meanwhile asks as it wakes. */
+  /** Looks whether the session has been idle for too long. It is looked at by itself, when
+   *  that is over and every BEAT before; a page that is seen again asks at once. */
   lookIdle() {
     if (this.#waits !== null) this.#clock.cancel(this.#waits);
     this.#waits = null;
     if (!this.#covers || !this.#idle || !this.#csrf) return;
     const left = this.#until - this.#clock.now();
     if (left > 0) {
-      this.#waits = this.#clock.after(left, () => this.lookIdle());
+      this.#waits = this.#clock.after(Math.min(left, BEAT), () => this.lookIdle());
       return;
     }
     this.#csrf = '';

@@ -230,7 +230,10 @@ function hands() {
     after: (ms, fn) => (due.set(++n, { at: at + ms, fn }), n),
     cancel: (t) => due.delete(t),
     waiting: () => due.size,
-    sleep: (ms) => (at += ms), // no timer runs while a computer sleeps
+    sleep(ms) { // a computer's: the time goes on, and no timer does
+      at += ms;
+      for (const d of due.values()) d.at += ms;
+    },
     go(ms) {
       at += ms;
       for (const [t, d] of [...due]) if (d.at <= at) { due.delete(t); d.fn(); }
@@ -278,6 +281,20 @@ test('a computer that slept is looked at as it wakes, and a call with no answer 
   c.sleep(300_000);
   s.lookIdle();
   assert.equal(lost, 1);
+});
+
+test('a computer that slept with the page in front is looked at soon after it wakes, with no word of the browser', async () => {
+  const c = hands(), h = host(opened());
+  const s = new Session(h.fetch, undefined, c);
+  let lost = 0;
+  s.onLost(() => lost++);
+  s.coverWhenIdle();
+  await s.state();
+  for (let i = 0; i < 20; i++) c.go(15_000); // five minutes in front of it
+  c.sleep(7_200_000);
+  assert.deepEqual([lost, c.waiting()], [0, 1]);
+  c.go(15_000);
+  assert.deepEqual([lost, c.waiting(), h.asked.length], [1, 0, 1]);
 });
 
 test('a page that does not cover itself, a host that says no time, and one signed out are told nothing', async () => {

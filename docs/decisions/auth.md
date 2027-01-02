@@ -320,11 +320,16 @@ the app host's.
   may have another role since.
 - **Nothing is read by itself.** A page reads when it is opened and when its person asks it to. Each read is
   a call, and one on a timer would keep a screen somebody left signed in past its 15 idle minutes.
-- **The page covers itself when those are over,** with the sign-in over it, and asks the host nothing for it:
-  what it had read, the users and the audit log among it, is no longer on the screen. The host says how long
-  that is as a person signs in (`idle_for`), and the page reckons from its own last call. A computer that
-  slept is looked at as it wakes. Calls of another tab are not seen: this one is covered all the same, and a
-  sign-in brings it back. The members' pages don't do it yet.
+- **The page covers itself 15 minutes after its last call,** with the sign-in over it, and asks the host
+  nothing for it: what it had read, the users and the audit log among it, goes from the page, not only from
+  sight. The host says how long that is as a person signs in (`idle_for`). The page looks at the clock every
+  15 seconds, so a computer that slept is covered soon after it wakes, also where the browser says nothing of
+  the sleep.
+  - It is the page's own reckoning, and not the end of the session to the second. The host notes a use once a
+    minute at most, and a session ends after 8 hours however much it is used: then the page may stand longer
+    than its session, and never longer than 15 minutes after its last call.
+  - Calls of another tab are not seen: this one is covered all the same, and a sign-in brings it back.
+  - The members' pages don't do it yet.
 - **What could not be read is said,** and never shown as well: a failed read keeps the last answer, with
   its time and the failure beside it, and "nothing needs you" needs both the checks and the stacks read.
 - The host's checks are said in the panel's own words; a test holds the two alike.

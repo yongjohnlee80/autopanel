@@ -121,6 +121,7 @@
 </script>
 
 <svelte:document onvisibilitychange={() => document.visibilityState === 'visible' && session.lookIdle()} />
+<svelte:window onfocus={() => session.lookIdle()} onpageshow={() => session.lookIdle()} />
 
 {#if view === 'starting'}
   <p class="still" aria-live="polite">{t('opening')}</p>

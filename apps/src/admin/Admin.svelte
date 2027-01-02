@@ -46,11 +46,15 @@
   // Which sign-in this is: what was asked for one before it sets nothing any more.
   let turn = 0;
 
-  async function begin() {
-    const mine = ++turn;
+  function drop() {
     may = null;
-    reads.clear();
     wrong = null;
+    reads.clear();
+    return ++turn;
+  }
+
+  async function begin() {
+    const mine = drop();
     try {
       const verbs = (await session.call('api.contracts')).map((c) => c.verb);
       if (mine === turn) may = new Set(verbs);
@@ -70,6 +74,10 @@
 
   $effect(() => {
     if (may && page) untrack(look);
+  });
+  // The session is over: what was read goes from the document too, not only from sight.
+  $effect(() => {
+    if (over) untrack(drop);
   });
   // Signed in again over the page: the person may have another role since, so what
   // they have is asked anew, and nothing of before is shown.
