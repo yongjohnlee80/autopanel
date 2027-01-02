@@ -3,13 +3,14 @@
 // held document's page is this one too, alone and with no way up: where it
 // lies is not the reader's to be told.
 import Base from 'kit:Base';
-import { held, fragment, href, docTitle, type InputDoc } from 'kit:input';
+import { held, fragment, href, docTitle, links, words, type InputDoc } from 'kit:input';
 
 interface Props { doc: InputDoc }
 const { doc } = Astro.props;
 const meta = doc.meta ?? {};
 const summary = typeof meta.summary === 'string' ? meta.summary : undefined;
 const date = typeof meta.date === 'string' ? meta.date : undefined;
+const linked = links(doc);
 const crumbs = held ? [] : doc.path.split('/').slice(0, -1);
 ---
 <Base title={docTitle(doc)} description={summary} path={doc.path} type="article" mermaid={doc.mermaid === true}>
@@ -22,4 +23,18 @@ const crumbs = held ? [] : doc.path.split('/').slice(0, -1);
     {date && <time datetime={date}>{date}</time>}
     <Fragment set:html={fragment(doc)} />
   </article>
+  {linked && (
+    <aside class="links">
+      {[{ name: words.linksTo, of: linked.to, more: linked.toMore }, { name: words.linkedFrom, of: linked.from, more: linked.fromMore }].filter((l) => l.of.length > 0).map((l) => (
+        <section>
+          <h2>{l.name}</h2>
+          <ul>
+            {l.of.map((e) => <li><a href={href(e.path)}>{e.title}</a></li>)}
+            {l.more > 0 && <li>{words.linksMore.replace('%1', String(l.more))}</li>}
+          </ul>
+        </section>
+      ))}
+      <div class="links-picture" aria-hidden="true"><Fragment set:html={linked.picture} /></div>
+    </aside>
+  )}
 </Base>

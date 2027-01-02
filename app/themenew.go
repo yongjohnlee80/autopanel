@@ -26,7 +26,7 @@ func siteThemeNew(folder string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "autopanel --site-theme-new:", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "%s holds the three layouts of AutoPanel's own look. Change them, delete those you don't want to change, and add the folder in Sites › Themes.\n", folder)
+	fmt.Fprintf(stdout, "%s holds the four layouts of AutoPanel's own look. Change them, delete those you don't want to change, and add the folder in Sites › Themes.\n", folder)
 	return 0
 }
 

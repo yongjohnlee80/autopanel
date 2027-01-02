@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	coresite "github.com/yongjohnlee80/autopanel/core/site"
 )
 
 // served builds blog.example.com's pages, with the core's manifest, and
@@ -33,6 +35,9 @@ func served(t *testing.T) (Server, Files) {
 		"p.png":                          "\x89PNG\r\n\x1a\nrest",
 		"x.js":                           "alert(1)", // never passes the check; the server must not serve it either
 		"_kit/m.js":                      "/* the kit's */",
+		"_kit/search.js":                 "/* the search's */",
+		"_kit/other.json":                "{}", // never passes the check
+		"_search/index.html":             "<h1>search</h1>",
 		"feed.xml":                       "<rss/>",
 		"robots.txt":                     "User-agent: *\n",
 		".hidden.html":                   "<p>hidden</p>",
@@ -50,11 +55,17 @@ func served(t *testing.T) (Server, Files) {
 	if err := f.TakeAway(w); err != nil {
 		t.Fatal(err)
 	}
+	if err := f.Place(w, coresite.SearchIndexPath, []byte(`{"docs":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Place(w, coresite.SearchIndexPath, []byte("x")); err == nil {
+		t.Fatal("the index placed twice")
+	}
 	if err := f.Normalize(w); err != nil {
 		t.Fatal(err)
 	}
-	m := Manifest{Build: 7, SecurityGen: 1, Mermaid: []string{"d/index.html"},
-		ScriptHashes: []string{"sha256-AAAA", "sha256-BBBB"}, Scripts: []string{"_kit/m.js"}, Host: "blog.example.com", ContentHost: "content.example.com"}
+	m := Manifest{Search: "_search/index.html", SearchHash: "sha256-QQQQ", Build: 7, SecurityGen: 1, Mermaid: []string{"d/index.html"},
+		ScriptHashes: []string{"sha256-AAAA", "sha256-BBBB"}, Scripts: []string{"_kit/m.js", "_kit/search.js"}, Host: "blog.example.com", ContentHost: "content.example.com"}
 	if err := f.WriteManifest(w, m); err != nil {
 		t.Fatal(err)
 	}
@@ -340,5 +351,31 @@ func TestAFolderWithNoPageIsNoPage(t *testing.T) {
 	}
 	if res := get(s, "GET", "blog.example.com", "/doc/_doc.html"); res.StatusCode != http.StatusOK {
 		t.Errorf("a file in a folder with no page: %d", res.StatusCode)
+	}
+}
+
+// TestTheSearchPagesPolicy: it alone may run the search's script, and ask one
+// address, the index's, which is served as what it is. No other .json is served,
+// and nothing of it on the content host.
+func TestTheSearchPagesPolicy(t *testing.T) {
+	s, _ := served(t)
+	csp := get(s, "GET", "blog.example.com", "/_search/").Header.Get("Content-Security-Policy")
+	if !strings.HasSuffix(csp, "; script-src 'sha256-QQQQ'; connect-src https://blog.example.com/_kit/search.json") || !strings.HasPrefix(csp, "default-src 'none';") {
+		t.Errorf("the search page's policy: %s", csp)
+	}
+	for _, p := range []string{"/", "/a/", "/d/", "/_kit/search.json"} {
+		if csp := get(s, "GET", "blog.example.com", p).Header.Get("Content-Security-Policy"); strings.Contains(csp, "connect-src") || strings.Contains(csp, "QQQQ") {
+			t.Errorf("%s: %s", p, csp)
+		}
+	}
+	res := get(s, "GET", "blog.example.com", "/_kit/search.json")
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "application/json; charset=utf-8" || body(t, res) != `{"docs":[]}` {
+		t.Errorf("the index: %d %q", res.StatusCode, res.Header.Get("Content-Type"))
+	}
+	if res := get(s, "GET", "blog.example.com", "/_kit/other.json"); res.StatusCode != 404 {
+		t.Errorf("another .json: %d", res.StatusCode)
+	}
+	if res := get(s, "GET", "content.example.com", "/_kit/search.json"); res.StatusCode != 404 {
+		t.Errorf("the index on the content host: %d", res.StatusCode)
 	}
 }

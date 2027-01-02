@@ -172,3 +172,35 @@ func TestABuildHasTheThemeItWasGiven(t *testing.T) {
 		}
 	}
 }
+
+// TestTheIndexsJobHasNoTheme: the job that makes the search's file runs the kit's own program, and is
+// given no theme though the site has one. What the core then places in the pages never takes the
+// place of a file that is there.
+func TestTheIndexsJobHasNoTheme(t *testing.T) {
+	me := Owner{UID: os.Getuid(), GID: os.Getgid()}
+	r := &themeRunner{}
+	p := &sitePipeline{prepared: true, files: hostsite.Files{Dir: filepath.Join(t.TempDir(), "site"), Owner: me, Builder: me},
+		builder: hostsite.Builder{Host: r, Image: "example.com/kit@sha256:" + strings.Repeat("a", 64)}}
+	job, err := p.Prepare("blog.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Theme(job, "layouts/Home.astro", []byte("home")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Index(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	if said := strings.Join(r.argv, " "); !strings.Contains(said, "--site-index") || strings.Contains(said, "--site-build") || strings.Contains(said, "/site/src/theme") {
+		t.Errorf("the index's job is %s", said)
+	}
+	if err := p.Place(job, coresite.SearchIndexPath, []byte("the core's")); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Place(job, coresite.SearchIndexPath, []byte("another")); err == nil {
+		t.Error("a file that was there is written over")
+	}
+	if got, err := os.ReadFile(filepath.Join(job.Ref.(hostsite.Work).Out, coresite.SearchIndexPath)); err != nil || string(got) != "the core's" {
+		t.Errorf("the pages hold %q, %v", got, err)
+	}
+}

@@ -193,7 +193,7 @@ func TestWhatIsNoTheme(t *testing.T) {
 	for what, files := range map[string][]site.ThemeFile{
 		"no layout":                      {{Path: "styles/a.css"}},
 		"nothing":                        nil,
-		"a layout of another name":       {home, {Path: "layouts/Search.astro"}},
+		"a layout of another name":       {home, {Path: "layouts/Page.astro"}},
 		"a path outside its folders":     {home, {Path: "pages/index.astro"}},
 		"a path above it":                {home, {Path: "layouts/../../x.astro"}},
 		"a folder in a folder":           {home, {Path: "styles/deep/a.css"}},

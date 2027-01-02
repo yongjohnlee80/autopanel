@@ -111,6 +111,10 @@ func siteBuild(stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "autopanel --site-build: the kit's scripts:", err)
 		return 1
 	}
+	if err := writeSearchScript(p); err != nil {
+		fmt.Fprintln(stderr, "autopanel --site-build: the search's script:", err)
+		return 1
+	}
 	// What Astro keeps beside the pages while it builds is not a page: the
 	// output check would refuse a hidden name anyway.
 	if err := os.RemoveAll(filepath.Join(p.Out, ".prerender")); err != nil {
@@ -163,7 +167,8 @@ func pageDir(d coresite.InputDoc) string { return path.Dir(d.Page) }
 // through siteLink, its embeds read from its own files alone. An HTML
 // document's body is a frame: of its inert copy, allowing nothing
 // (renderInert), or, when it is active, of the document itself on the
-// content host, allowing scripts and nothing else (renderActive).
+// content host, allowing scripts and nothing else (renderActive): such a frame's
+// links are none of the page's. The documents' links go beside the bodies.
 func renderFragments(p kitPaths) error {
 	raw, err := os.ReadFile(filepath.Join(p.Content, "build.json"))
 	if err != nil {
@@ -178,7 +183,8 @@ func renderFragments(p kitPaths) error {
 		return err
 	}
 	defer root.Close()
-	for _, d := range in.Docs {
+	links := newLinkNotes(in)
+	for i, d := range in.Docs {
 		parts, err := coresite.SplitPath(d.Path)
 		if err != nil || len(parts) == 0 {
 			return fmt.Errorf("a document's path %q: %v", d.Path, err)
@@ -187,12 +193,7 @@ func renderFragments(p kitPaths) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", d.Path, err)
 		}
-		var embeds string
-		if d.Dir != "" {
-			if info, err := root.Stat(d.Dir); err == nil && info.IsDir() {
-				embeds = filepath.Join(p.Content, filepath.FromSlash(d.Dir))
-			}
-		}
+		embeds := embedsOf(p, root, d)
 		var body string
 		switch {
 		case d.Format == coresite.HTML && d.Active:
@@ -201,6 +202,7 @@ func renderFragments(p kitPaths) error {
 			body, err = renderInert(p, d, src)
 		default:
 			body, err = renderBody(d.Format, src, embeds)
+			links.note(i, body)
 		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", d.Path, err)
@@ -216,7 +218,18 @@ func renderFragments(p kitPaths) error {
 			return err
 		}
 	}
-	return nil
+	return links.write(p)
+}
+
+// embedsOf is the folder of a document's own files, "" when it has none.
+func embedsOf(p kitPaths, root *os.Root, d coresite.InputDoc) string {
+	if d.Dir == "" {
+		return ""
+	}
+	if info, err := root.Stat(d.Dir); err != nil || !info.IsDir() {
+		return ""
+	}
+	return filepath.Join(p.Content, filepath.FromSlash(d.Dir))
 }
 
 // copyImages puts each public document's images beside its page, at the
@@ -362,6 +375,14 @@ func kitScriptFiles() []kitScript {
 	}
 }
 
+//go:embed sitekit_search.js
+var searchScript string
+
+// SearchScript is the script of the search page, which loads no other.
+func SearchScript() coresite.KitScript {
+	return coresite.KitScript{Path: "/_kit/search.js", Integrity: sri(searchScript)}
+}
+
 // KitScripts are the kit's scripts as the output check knows them.
 func KitScripts() []coresite.KitScript {
 	var out []coresite.KitScript
@@ -390,7 +411,9 @@ func writeKitIndex(p kitPaths) error {
 	idx := struct {
 		Scripts      []script `json:"scripts"`
 		MermaidTheme string   `json:"mermaidTheme"`
-	}{MermaidTheme: "default"}
+		Search       script   `json:"search"`
+		Index        string   `json:"index"`
+	}{MermaidTheme: "default", Search: script(SearchScript()), Index: "/" + coresite.SearchIndexPath}
 	for _, k := range kitScriptFiles() {
 		idx.Scripts = append(idx.Scripts, script{Path: k.Path, Integrity: k.Integrity})
 	}
@@ -419,6 +442,25 @@ func writeKitScripts(p kitPaths) error {
 	return nil
 }
 
+// writeSearchScript puts the search page's script in the output of a build that
+// has one: a held document's has none.
+func writeSearchScript(p kitPaths) error {
+	raw, err := os.ReadFile(filepath.Join(p.Content, "build.json"))
+	if err != nil {
+		return err
+	}
+	var in coresite.BuildInput
+	if err := json.Unmarshal(raw, &in); err != nil || in.Search == "" {
+		return err
+	}
+	dst, err := os.OpenRoot(p.Out)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	return dst.WriteFile(strings.TrimPrefix(SearchScript().Path, "/"), []byte(searchScript), 0o644)
+}
+
 // renderBody is one document's body, rendered.
 func renderBody(format string, src []byte, embeds string) (string, error) {
 	switch format {
@@ -437,6 +479,17 @@ func renderBody(format string, src []byte, embeds string) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// renderWords is renderBody for the document's words alone: no chart is drawn.
+func renderWords(format string, src []byte, embeds string) (string, error) {
+	switch format {
+	case coresite.Markdown, coresite.XMD:
+	default:
+		return renderInterim(src), nil
+	}
+	b, _, err := export.Fragment(src, export.FragmentOptions{Theme: renderTheme, Embeds: embeds, Link: siteLink, MaxDiagrams: maxDiagrams, MaxDiagramSource: maxDiagramSource})
+	return string(b), err
 }
 
 // chartSVG draws a Vega-Lite spec as inline SVG with golib's chart/vegalite,

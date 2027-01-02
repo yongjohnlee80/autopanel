@@ -357,3 +357,28 @@ func TestTheKitsScriptsAreTheBinarys(t *testing.T) {
 		t.Fatal("the scripts on a page the core did not read as drawing a diagram")
 	}
 }
+
+// TestTheSearchsScriptIsWrittenForASiteThatHasASearch, byte for byte as the core checks it; a held
+// document's build, or a site with nothing public, has none.
+func TestTheSearchsScriptIsWrittenForASiteThatHasASearch(t *testing.T) {
+	for input, want := range map[string]bool{`{"search":"_search"}`: true, `{"held":true}`: false} {
+		p := kitPaths{Content: t.TempDir(), Out: t.TempDir()}
+		if err := writeSearchScript(p); err == nil {
+			t.Error("a build with no input had its script written")
+		}
+		if err := os.WriteFile(filepath.Join(p.Content, "build.json"), []byte(input), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(p.Out, "_kit"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeSearchScript(p); err != nil {
+			t.Fatal(err)
+		}
+		k := SearchScript()
+		body, err := os.ReadFile(filepath.Join(p.Out, filepath.FromSlash(strings.TrimPrefix(k.Path, "/"))))
+		if got := err == nil && sri(string(body)) == k.Integrity; got != want {
+			t.Errorf("%s: the script is there as the core knows it: %v, want %v (%v)", input, got, want, err)
+		}
+	}
+}

@@ -7,9 +7,9 @@
 // of a route, a theme's own among them.
 import sheet from '../styles/Base.css?url';
 import Head from 'kit:Head';
-import { config, kit, href, siteLink, kitLook, type KitLook } from 'kit:input';
+import { config, kit, href, siteLink, kitLook, searchPath, words, type KitLook } from 'kit:input';
 
-interface Props { title: string; description?: string; path: string; type?: 'website' | 'article'; mermaid?: boolean; look?: KitLook }
+interface Props { title: string; description?: string; path: string; type?: 'website' | 'article'; mermaid?: boolean; search?: boolean; look?: KitLook }
 const { mermaid = false, look = kitLook } = Astro.props;
 ---
 <!doctype html>
@@ -22,9 +22,10 @@ const { mermaid = false, look = kitLook } = Astro.props;
     <header class="site-header">
       <a class="site-title" href={href('')}>{config.title}</a>
       {config.tagline && <p class="site-tagline">{config.tagline}</p>}
-      {config.nav && config.nav.length > 0 && (
+      {((config.nav && config.nav.length > 0) || searchPath) && (
         <nav class="site-nav">
-          {config.nav.map((n) => <a href={siteLink(n.to)}>{n.label}</a>)}
+          {(config.nav ?? []).map((n) => <a href={siteLink(n.to)}>{n.label}</a>)}
+          {searchPath && <a class="site-search" href={href(searchPath)}>{words.search}</a>}
         </nav>
       )}
     </header>

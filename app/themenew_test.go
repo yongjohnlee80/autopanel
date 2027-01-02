@@ -42,7 +42,7 @@ func TestAStarterIsATheme(t *testing.T) {
 		}
 	}
 	slices.Sort(names)
-	if want := []string{"layouts/Article.astro", "layouts/Home.astro", "layouts/List.astro"}; !slices.Equal(names, want) {
+	if want := []string{"layouts/Article.astro", "layouts/Home.astro", "layouts/List.astro", "layouts/Search.astro"}; !slices.Equal(names, want) {
 		t.Errorf("it holds %q, want %q", names, want)
 	}
 

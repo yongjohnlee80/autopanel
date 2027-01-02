@@ -38,9 +38,12 @@ type pipe struct {
 	jobs      []map[string]string             // every job's inputs, in order
 	published []site.Manifest
 	downs     []string
-	held      map[int64]heldFiles // what PublishHeld was last given, by node
-	kept      map[int64]int64     // what SweepHeld was last told to keep
-	noTheme   error               // what Theme answers, if anything
+	held      map[int64]heldFiles    // what PublishHeld was last given, by node
+	kept      map[int64]int64        // what SweepHeld was last told to keep
+	noTheme   error                  // what Theme answers, if anything
+	indexed   []map[string]string    // the inputs of each job that made an index
+	index     func(out string) error // the index's job's work; nil: the kit's
+	placed    map[string]string      // what the core put into the last output
 }
 
 type heldFiles struct {
@@ -87,6 +90,35 @@ func (p *pipe) Theme(_ site.Job, name string, data []byte) error {
 	return p.noTheme
 }
 
+// Index is the kit's other program: a document's words are its source here.
+func (p *pipe) Index(_ context.Context, j site.Job) (string, error) {
+	p.mu.Lock()
+	p.indexed, p.jobs = append(p.indexed, p.inputs), p.jobs[:len(p.jobs)-1] // jobs are the pages'
+	inputs := p.inputs
+	p.mu.Unlock()
+	out := filepath.Join(j.Ref.(string), "out")
+	if p.index != nil {
+		return "the index ran", p.index(out)
+	}
+	var in site.BuildInput
+	if err := json.Unmarshal([]byte(inputs["build.json"]), &in); err != nil {
+		return "", err
+	}
+	var idx site.SearchIndex
+	for _, d := range in.Docs {
+		idx.Docs = append(idx.Docs, site.SearchDoc{Path: d.Path, Title: d.Slug, Text: inputs[d.Source]})
+	}
+	raw, err := idx.JSON()
+	return "indexed", errors.Join(err, os.WriteFile(filepath.Join(out, site.SearchIndexFile), raw, 0o644))
+}
+
+func (p *pipe) Place(j site.Job, name string, data []byte) error {
+	p.mu.Lock()
+	p.placed = map[string]string{name: string(data)}
+	p.mu.Unlock()
+	return nil
+}
+
 func (p *pipe) Run(_ context.Context, j site.Job) (string, error) {
 	p.mu.Lock()
 	p.runs++
@@ -110,6 +142,7 @@ func integrity(body string) string {
 const (
 	scriptM   = "m()"
 	scriptS   = "s()"
+	scriptQ   = "q()" // the search's
 	emptyFeed = `<?xml version="1.0"?><rss version="2.0"><channel><title>t</title><link>https://example.org/</link><description>d</description></channel></rss>`
 )
 
@@ -131,6 +164,10 @@ func kit(content, out string) error {
 		"feed.xml": emptyFeed, "sitemap.xml": emptyFeed, "robots.txt": "User-agent: *\n", "_kit/m.js": scriptM, "_kit/s.js": scriptS}
 	if in.Held {
 		files["feed.xml"] = strings.Replace(emptyFeed, "<title>t", "<title>"+in.Docs[0].Slug, 1)
+	}
+	if in.Search != "" {
+		files[in.Search+"/index.html"] = `<!doctype html><title>search</title><div id="search"></div><script src="/_kit/q.js" integrity="` + integrity(scriptQ) + `" defer></script>`
+		files["_kit/q.js"] = scriptQ
 	}
 	for _, f := range in.Folders {
 		files[f.Page] = "<!doctype html><title>" + f.Path + "</title>"
@@ -246,7 +283,7 @@ func buildSetup(t *testing.T) *buildFixture {
 		t.Fatal(err)
 	}
 	p := &pipe{t: t, dir: t.TempDir()}
-	b := site.NewBuilds(st.Sites(), p, site.Kit{Scripts: []site.KitScript{{Path: "/_kit/m.js", Integrity: integrity(scriptM)}, {Path: "/_kit/s.js", Integrity: integrity(scriptS)}}},
+	b := site.NewBuilds(st.Sites(), p, site.Kit{Scripts: []site.KitScript{{Path: "/_kit/m.js", Integrity: integrity(scriptM)}, {Path: "/_kit/s.js", Integrity: integrity(scriptS)}}, Search: site.KitScript{Path: "/_kit/q.js", Integrity: integrity(scriptQ)}},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	m := site.NewModule(st.Sites(), people{"user:ann": {ID: ann.ID, Name: "ann"}, "user:root": {ID: 999, Name: "root", Admin: true}})
 	m.SetBuilds(b)

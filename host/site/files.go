@@ -219,6 +219,25 @@ func (f Files) TakeAway(w Work) error {
 	return nil
 }
 
+// Place writes a file of the core's own into the output that was taken away: one
+// that is not there, in a folder that is or that it makes.
+func (f Files) Place(w Work, name string, data []byte) error {
+	root, err := os.OpenRoot(w.Out)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.Mkdir(path.Dir(name), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	out, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(data)
+	return errors.Join(err, out.Close())
+}
+
 // Normalize makes every entry of the output the core's: directories 0755,
 // files 0644. It runs after the output check, which has refused anything that
 // is not a plain file or directory; it refuses one too, and never follows a
