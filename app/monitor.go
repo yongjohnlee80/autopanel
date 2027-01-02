@@ -546,10 +546,10 @@ func (m *sysModule) gateStop(ctx context.Context, _ struct{}) (struct{}, error) 
 // monitorVerbs are the sys.* verbs beyond sys.status.
 func (m *sysModule) monitorVerbs() []module.Verb {
 	return []module.Verb{
-		module.Handle(module.Contract{Verb: "sys.metrics", Discloses: module.Plain, Since: 1,
+		module.Handle(module.Contract{Verb: "sys.metrics", Session: true, Discloses: module.Plain, Since: 1,
 			Result: "{uptime, goroutines, heap_bytes, runtime_bytes, https_requests, http_requests, routes, gate: {running, pid, memory_bytes}, host: {load, mem_total, mem_available, disk_total, disk_free}}",
 			Doc:    "The core's memory and goroutines; the gate's request counts since it started, its process and its memory, as it last reported them (running is false when it has stopped reporting); and the host's load, memory and the disk the store is on."}, m.metrics),
-		module.Handle(module.Contract{Verb: "sys.audit.list", Since: 1, Param: "{limit?}", Result: "[{id, at, actor, action, subject, detail, outcome}]",
+		module.Handle(module.Contract{Verb: "sys.audit.list", Session: true, Since: 1, Param: "{limit?}", Result: "[{id, at, actor, action, subject, detail, outcome}]",
 			Doc: "The newest audit entries, newest first: 200 unless limit says, 1000 at most. outcome is set on a privileged action's entry: attempt until it ends, then ok or the error's name."}, m.auditLog),
 		module.Handle(module.Contract{Verb: "sys.logins", Since: 1, Param: "{limit?}", Result: "{attempts: [{at, source, user, from, result, detail}], ssh_note}",
 			Doc: "Login attempts, newest first: to the panel, from the audit log, and to the host over SSH, from the journal. ssh_note says why when the journal could not be read."}, m.logins),

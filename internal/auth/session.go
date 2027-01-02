@@ -218,6 +218,12 @@ func (ss *Sessions) ExpiresAt(s Session) int64 {
 	return s.CreatedAt + int64(l.Life/time.Second)
 }
 
+// IdleFor is how long a session of a host of kind lasts without a call, in seconds.
+func IdleFor(kind string) int64 {
+	l, _ := limitsOf(kind)
+	return int64(l.Idle / time.Second)
+}
+
 // ShortID is a session's name in the audit log and in a user's list: the
 // first bytes of its id's hash, never the id.
 func ShortID(s Session) string { return viewID(s.IDHash) }

@@ -182,6 +182,39 @@ func TestFiveSignInsAMinuteFromAnAddress(t *testing.T) {
 	}
 }
 
+// TestTheAdminHostHasARateOfItsOwn: somebody who goes through its pages asks more at once than the API
+// takes from one address. It is held to one all the same, and neither spends the other's.
+func TestTheAdminHostHasARateOfItsOwn(t *testing.T) {
+	f := newAppFixture(t, nil)
+	if r := f.api.admins; r.perMin != adminPerMinute || r.burst != adminBurst {
+		t.Errorf("it has %v a minute and %v at once", r.perMin, r.burst)
+	}
+	at := func() time.Time { return f.now }
+	f.api.rate, f.api.admins = newRateTable(apiPerMinute, apiBurst, apiClients, at), newRateTable(adminPerMinute, adminBurst, apiClients, at)
+	look := appReq{method: "POST", path: "/v1/call/sys.status", body: `{}`, from: "198.51.100.7:1", cookie: testCookie, header: map[string]string{"Content-Type": "application/json"}}
+	until := func(r appReq) (n int) {
+		for ; n < 1000 && f.do(r).Code == 200; n++ {
+		}
+		return n
+	}
+	look.host = adminTestHost
+	if n := until(look); n != adminBurst {
+		t.Errorf("the admin host took %d requests at once, want %d", n, adminBurst)
+	}
+	if rec := f.do(look); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("one more: %d", rec.Code)
+	}
+	look.host = appTestHost
+	if n := until(look); n != apiBurst {
+		t.Errorf("the members' host took %d after that, want %d", n, apiBurst)
+	}
+	f.now = f.now.Add(time.Minute)
+	look.host = adminTestHost
+	if n := until(look); n != adminBurst { // 300 a minute, and no more than the burst is kept
+		t.Errorf("a minute later the admin host took %d, want %d", n, adminBurst)
+	}
+}
+
 // TestTheAdminHostIsNobodysUntilNamed: an empty list keeps everyone out,
 // before a body is read; the app host's empty list lets anyone in.
 func TestTheAdminHostIsNobodysUntilNamed(t *testing.T) {

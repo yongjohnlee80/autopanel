@@ -389,7 +389,7 @@ func (m *sysModule) updateVerbs() []module.Verb {
 	}
 	const shape = "{running, newest, newer, published, checked_at, error?, check, mail?: {runs, pinned, offer, step?, unread?}}"
 	return []module.Verb{
-		module.Handle(module.Contract{Verb: "sys.update.get", Area: "sys.admin", Since: updateSince, Result: shape,
+		module.Handle(module.Contract{Verb: "sys.update.get", Session: true, Area: "sys.admin", Since: updateSince, Result: shape,
 			Doc: "The running version and the newest release known, from the last signed notice; when it was last asked for, and why that brought nothing (unreachable, none, unsigned, malformed or no_key). With mail set up, also the mail server that runs, the one this AutoPanel has, and what mail.update offers (version, memory or nothing); runs is empty when that cannot be told, and unread says that not even whether mail is set up could be read. Fetches nothing, and does not ask the mail server."}, u.get),
 		module.Handle(module.Contract{Verb: "sys.update.check", Area: "sys.admin", Since: updateSince, Result: shape,
 			Doc: "Asks for the newest release's notice now, then answers as sys.update.get does. Refused while the check is off."}, u.check),

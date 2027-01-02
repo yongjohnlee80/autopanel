@@ -35,7 +35,7 @@ func (m *Module) Verbs() []module.Verb {
 			Doc: "Whether the vault is locked, before anyone logs in: then only an admin's login works for a user with two-factor.", Open: true}), m.status),
 		module.Handle(mine(plain(module.Contract{Verb: "auth.whoami", Since: 6, Result: "{user, role, by, totp, totp_by, must_change, vault_locked, root}",
 			Doc: "Who this connection is logged in as."})), m.whoami),
-		module.Handle(module.Contract{Verb: "auth.user.list", Since: 6, Result: "[{name, role, root, totp, disabled, locked_until, last_login_at, must_change}]",
+		module.Handle(module.Contract{Verb: "auth.user.list", Session: true, Since: 6, Result: "[{name, role, root, totp, disabled, locked_until, last_login_at, must_change}]",
 			Doc: "The panel's users. Admins only."}, m.userList),
 		module.Handle(admin("auth.user.add", "{name, role, passphrase}", "{name, role}", "Makes a user, who must change the passphrase at the first login. An admin needs the vault open."), m.userAdd),
 		module.Handle(admin("auth.user.role", "{name, role, passphrase}", "", "Changes a user's role, with a reset passphrase the user must change. To admin seals a key slot; from admin drops it."), m.userRole),

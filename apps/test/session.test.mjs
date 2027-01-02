@@ -220,3 +220,93 @@ test('before a person signs out their page keeps what it has, and it is known wh
   await s.signOut();
   assert.equal(await s.parting(5), true); // it was that person's
 });
+
+/** A clock that a test moves, with its timers. */
+function hands() {
+  const due = new Map();
+  let at = 1_000_000, n = 0;
+  return {
+    now: () => at,
+    after: (ms, fn) => (due.set(++n, { at: at + ms, fn }), n),
+    cancel: (t) => due.delete(t),
+    waiting: () => due.size,
+    sleep(ms) { // a computer's: the time goes on, and no timer does
+      at += ms;
+      for (const d of due.values()) d.at += ms;
+    },
+    go(ms) {
+      at += ms;
+      for (const [t, d] of [...due]) if (d.at <= at) { due.delete(t); d.fn(); }
+    },
+  };
+}
+const opened = (o = {}) => [200, { csrf: 'A', user, expires_at: 1, idle_for: 900, ...o }];
+
+test('a page that covers itself is told of the end when the idle time is over, and asks nothing for it', async () => {
+  const c = hands(), h = host(opened(), [200, {}], [403, refused('x.denied')], opened({ csrf: 'B' }), [200, {}]);
+  const s = new Session(h.fetch, undefined, c);
+  let lost = 0;
+  s.onLost(() => lost++);
+  s.coverWhenIdle();
+  await s.signIn('ana', 'p', '');
+  c.go(600_000);
+  await s.mine().call('a.b'); // each call that is answered begins it anew, a refusal too
+  c.go(600_000);
+  await assert.rejects(s.mine().call('a.b'));
+  c.go(899_999);
+  assert.deepEqual([lost, c.waiting()], [0, 1]);
+  c.go(1);
+  assert.deepEqual([lost, c.waiting(), h.asked.length], [1, 0, 3]);
+  c.go(9_000_000);
+  s.lookIdle();
+  assert.equal(lost, 1); // told once
+  await s.signIn('ana', 'p', ''); // and the next session has its own time
+  c.go(899_999);
+  assert.equal(lost, 1);
+  await s.mine().call('a.b');
+  assert.equal(h.asked.at(-1).csrf, 'B');
+});
+
+test('a computer that slept is looked at as it wakes, and a call with no answer is no use of the session', async () => {
+  const c = hands(), h = host(opened());
+  const s = new Session(h.fetch, undefined, c);
+  let lost = 0;
+  s.onLost(() => lost++);
+  s.coverWhenIdle();
+  await s.state();
+  c.sleep(600_000);
+  s.lookIdle();
+  assert.equal(lost, 0);
+  await assert.rejects(s.mine().call('a.b'), { name: 'app.no_answer' });
+  c.sleep(300_000);
+  s.lookIdle();
+  assert.equal(lost, 1);
+});
+
+test('a computer that slept with the page in front is looked at soon after it wakes, with no word of the browser', async () => {
+  const c = hands(), h = host(opened());
+  const s = new Session(h.fetch, undefined, c);
+  let lost = 0;
+  s.onLost(() => lost++);
+  s.coverWhenIdle();
+  await s.state();
+  for (let i = 0; i < 20; i++) c.go(15_000); // five minutes in front of it
+  c.sleep(7_200_000);
+  assert.deepEqual([lost, c.waiting()], [0, 1]);
+  c.go(15_000);
+  assert.deepEqual([lost, c.waiting(), h.asked.length], [1, 0, 1]);
+});
+
+test('a page that does not cover itself, a host that says no time, and one signed out are told nothing', async () => {
+  for (const [covers, o, out] of [[false, {}, false], [true, { idle_for: undefined }, false], [true, {}, true]]) {
+    const c = hands(), s = new Session(host(opened(o), [204]).fetch, undefined, c);
+    let lost = 0;
+    s.onLost(() => lost++);
+    if (covers) s.coverWhenIdle();
+    await s.signIn('ana', 'p', '');
+    if (out) await s.signOut();
+    c.go(90_000_000);
+    s.lookIdle();
+    assert.equal(lost, 0);
+  }
+});

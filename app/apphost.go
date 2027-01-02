@@ -341,12 +341,14 @@ func sessionUser(u auth.User) SessionUser {
 }
 
 // SessionOpened is POST /v1/session's answer, and that of its token asked for
-// again; SessionState is GET's.
+// again; SessionState is GET's. IdleFor is how long it lasts without a call, in
+// seconds, for a page to cover itself by.
 type SessionOpened struct {
 	CSRF      string      `json:"csrf"`
 	User      SessionUser `json:"user"`
 	Apps      []string    `json:"apps"`
 	ExpiresAt int64       `json:"expires_at"`
+	IdleFor   int64       `json:"idle_for"`
 }
 
 // SessionState says who is signed in and which applications they have here, by
@@ -355,6 +357,7 @@ type SessionState struct {
 	User      SessionUser `json:"user"`
 	Apps      []string    `json:"apps"`
 	ExpiresAt int64       `json:"expires_at"`
+	IdleFor   int64       `json:"idle_for"`
 }
 
 // appsOf is the applications u has on this kind of host, never nil. One whose
@@ -444,14 +447,14 @@ func (m *apiModule) session(ctx context.Context, ask hostgate.SessionAsk) (ans h
 			return sessionGone, nil
 		}
 		m.note(ctx, u.Name+" (browser "+client+")", "auth.session.open", ask.Host, "session "+o.ShortID)
-		b, _ := json.Marshal(SessionOpened{CSRF: o.CSRF, User: sessionUser(u), Apps: m.appsOf(ctx, ask.Host, u), ExpiresAt: o.ExpiresAt})
+		b, _ := json.Marshal(SessionOpened{CSRF: o.CSRF, User: sessionUser(u), Apps: m.appsOf(ctx, ask.Host, u), ExpiresAt: o.ExpiresAt, IdleFor: auth.IdleFor(ask.Host)})
 		return hostgate.SessionAnswer{Result: b, Cookie: o.Cookie}, nil
 	case hostgate.SessionGet:
 		s, u, err := m.resolve(ctx, ask.Session, ask.Host)
 		if err != nil {
 			return m.lost(err), nil
 		}
-		b, _ := json.Marshal(SessionState{User: sessionUser(u), Apps: m.appsOf(ctx, ask.Host, u), ExpiresAt: m.sessions.ExpiresAt(s)})
+		b, _ := json.Marshal(SessionState{User: sessionUser(u), Apps: m.appsOf(ctx, ask.Host, u), ExpiresAt: m.sessions.ExpiresAt(s), IdleFor: auth.IdleFor(ask.Host)})
 		return hostgate.SessionAnswer{Result: b}, nil
 	case hostgate.SessionCSRF:
 		s, u, err := m.resolve(ctx, ask.Session, ask.Host)
@@ -463,7 +466,7 @@ func (m *apiModule) session(ctx context.Context, ask hostgate.SessionAsk) (ans h
 		}
 		// The token and whose it is, in one answer: asked for apart, another tab
 		// could sign another person in between the two.
-		b, _ := json.Marshal(SessionOpened{CSRF: m.sessions.Token(s, ask.Session), User: sessionUser(u), Apps: m.appsOf(ctx, ask.Host, u), ExpiresAt: m.sessions.ExpiresAt(s)})
+		b, _ := json.Marshal(SessionOpened{CSRF: m.sessions.Token(s, ask.Session), User: sessionUser(u), Apps: m.appsOf(ctx, ask.Host, u), ExpiresAt: m.sessions.ExpiresAt(s), IdleFor: auth.IdleFor(ask.Host)})
 		return hostgate.SessionAnswer{Result: b}, nil
 	case hostgate.SessionEnd:
 		s, u, err := m.resolve(ctx, ask.Session, ask.Host)

@@ -219,8 +219,8 @@ administrator's session.
 
 | Request | Answer |
 | --- | --- |
-| `POST /v1/session` `{name, passphrase, code}` | `200 {csrf, user: {id, name, role, must_change}, apps, expires_at}` and the cookie; every failure the same `401` |
-| `GET /v1/session` | `200 {user, expires_at}` for a live session; `401` otherwise |
+| `POST /v1/session` `{name, passphrase, code}` | `200 {csrf, user: {id, name, role, must_change}, apps, expires_at, idle_for}` and the cookie; every failure the same `401` |
+| `GET /v1/session` | `200 {user, expires_at, idle_for}` for a live session; `401` otherwise |
 | `POST /v1/session/csrf` | `200`, as the sign-in's: the second token again and whose it is, in one answer, for a reload or another tab; nothing is written |
 | `DELETE /v1/session` | `204`; the cookie is cleared |
 | `POST /v1/call/<verb>`, `GET /v1/contracts` | as on the API's host, with the session in place of a token |
@@ -288,6 +288,57 @@ that can be first enrolled in a browser is the phone of whoever knows the passph
 
 **In the code:** `internal/auth/adminhost.go` (`Refuses`, `Admits`), `internal/auth/browser.go`,
 `internal/auth/verbs.go` (`enrolsHere`, `totpAttest`), `app/apphost.go` (`resolve`).
+
+### The admin application's first pages
+
+**Decided:** the admin host's pages look, and change nothing yet: an overview, the routes and their
+certificates, the stacks, mail, the users and the audit log. Each of their verbs is a read that the panel
+gives the same role, by the same handler. None takes a param that names a thing of the host, and none is
+the app host's.
+
+| Verb | What it answers | To whom |
+|---|---|---|
+| `sys.status` | the version, how long the core runs, how many routes | administrator, operator |
+| `sys.metrics` | load, memory, disk, the gate, how many requests | administrator, operator |
+| `sys.checks` | what the host's checks found | administrator, operator |
+| `sys.update.get` | the version that runs, and the newest there is | administrator |
+| `gate.route.list` | each route: its name, path and where it leads | administrator, operator |
+| `certs.list` | each certificate: its name, state, dates, and why its last order failed | administrator, operator |
+| `services.list` | each stack: its state, user, folder and containers | administrator, operator |
+| `mail.status` | the mail server: its host, domains, ports, and how many DNS records are not right | administrator, operator |
+| `mail.queue` | how much waits to leave, and a few of those that were refused: from, to, why | administrator, operator |
+| `mail.account.list` | each mailbox: its address, room, aliases and forwarding; no mail | administrator, operator |
+| `mail.account.joins` | which user each mailbox is joined to | administrator, operator |
+| `auth.user.list` | each user: the role, whether two-factor is on, the last sign-in, a lock | administrator |
+| `sys.audit.list` | the audit log | administrator, operator |
+
+- **What could not be read is said, and never shown as well:** a container the host can't tell of, a pass
+  over the DNS records that failed or never ran, a part that gave no answer.
+- **The page asks what its person may ask** (`api.contracts`, which is `GET /v1/contracts` too) and shows those pages alone: an operator has
+  no Users. That is for the menu; each verb checks for itself.
+- **After another sign-in over the page** that is asked anew, and what was read before is dropped: the person
+  may have another role since.
+- **The admin host's requests have a rate of their own,** 300 a minute from an address and 60 at once in a
+  burst, apart from the API's 60 and 20: the overview is eight, so two looks at it in a row were refused.
+  The address is let in before it is counted, and sign-ins keep their own limit.
+- **Nothing is read by itself.** A page reads when it is opened and when its person asks it to. Each read is
+  a call, and one on a timer would keep a screen somebody left signed in past its 15 idle minutes.
+- **The page covers itself 15 minutes after its last call,** with the sign-in over it, and asks the host
+  nothing for it: what it had read, the users and the audit log among it, goes from the page, not only from
+  sight. The host says how long that is as a person signs in (`idle_for`). The page looks at the clock every
+  15 seconds, so a computer that slept is covered soon after it wakes, also where the browser says nothing of
+  the sleep.
+  - It is the page's own reckoning, and not the end of the session to the second. The host notes a use once a
+    minute at most, and a session ends after 8 hours however much it is used: then the page may stand longer
+    than its session, and never longer than 15 minutes after its last call.
+  - Calls of another tab are not seen: this one is covered all the same, and a sign-in brings it back.
+  - The members' pages don't do it yet.
+- **What could not be read is said,** and never shown as well: a failed read keeps the last answer, with
+  its time and the failure beside it, and "nothing needs you" needs both the checks and the stacks read.
+- The host's checks are said in the panel's own words; a test holds the two alike.
+
+**In the code:** `apps/src/admin` (`look.js`: what is shown, from what the core answers),
+`app/apphost_test.go` (`TestTheAdminPagesOnlyLook`), `internal/ui/browserwords_test.go`.
 
 ### What a browser never does
 

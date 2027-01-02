@@ -462,6 +462,8 @@ application host: `app` and `admin`. Nothing is built on the host.
   file's packages and with no package's install script run. The build ends in a check
   (`apps/check.mjs`) that fails it when the bundle holds anything the policy blocks or the process
   does not serve: an inline script or style, `eval`, an address of another host.
+- **The admin host has a bundle of its own** (`apps/admin`, built into `dist/admin`), from the same
+  sign-in and the same rules. The members' pages hold nothing of it, and neither does their host.
 - **The first page signs a person in.** It asks whether there is a session, and shows the form when
   there is none. The session's cookie is one no script can read; the page keeps the second token in
   memory alone, and asks for it again after a reload. A person whose passphrase was set for them

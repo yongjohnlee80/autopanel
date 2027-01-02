@@ -75,7 +75,7 @@ type RouteRef struct {
 
 func (m *Module) Verbs() []module.Verb {
 	return []module.Verb{
-		module.Handle(module.Contract{Verb: "gate.route.list", Public: true, Discloses: module.Plain, Since: 1, Result: "[{id, host, path_prefix, upstream}]",
+		module.Handle(module.Contract{Verb: "gate.route.list", Session: true, Public: true, Discloses: module.Plain, Since: 1, Result: "[{id, host, path_prefix, upstream}]",
 			Doc: "Every route, by host, then the longest path prefix first."}, m.list),
 		module.Handle(module.Contract{Verb: "gate.route.add", Since: 1, Param: "{host, path_prefix?, upstream}", Result: "{id, host, path_prefix, upstream}",
 			Doc: "Adds a route and serves it at once. The host may then have a certificate.", Mutates: true}, m.add),

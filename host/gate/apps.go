@@ -308,8 +308,11 @@ func (a *apiServer) serveApp(w http.ResponseWriter, r *http.Request, app appHost
 	}
 	forMail := app.kind == HostApp && strings.HasPrefix(path, mailPrefix)
 	rate := a.rate
-	if forMail {
+	switch {
+	case forMail:
 		rate = a.mails
+	case app.kind == HostAdmin:
+		rate = a.admins
 	}
 	if wait, ok := rate.take(rateKey(client)); !ok {
 		h.Set("Retry-After", strconv.Itoa(wait))
