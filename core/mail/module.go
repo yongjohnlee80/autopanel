@@ -376,8 +376,13 @@ type Module struct {
 	doorMu   sync.Mutex                      // the gate's mail ports are set as the store says under it, and a move closes them under it
 	ending   atomic.Pointer[context.Context] // ends with Run: what a move lives by; nil before it
 	updating atomic.Bool                     // the mail server is being moved to another image (update.go)
-	audit    Auditor                         // nil: the steps of a repair are not audited
-	queued   queueCache
+
+	// forwardMu keeps the pass from writing back forwarding that a person
+	// changes at that moment: it reads one account's and writes it anew.
+	forwardMu       sync.Mutex
+	forwardsRenewed atomic.Bool // an earlier AutoPanel's forwarding was looked for, in every mailbox
+	audit           Auditor     // nil: the steps of a repair are not audited
+	queued          queueCache
 }
 
 // pendingSetup is mail.setup's answers, until mail.setup.apply.
@@ -1830,7 +1835,7 @@ func (m *Module) accountSet(ctx context.Context, p AccountSet) (AccountView, err
 		}
 	}
 	if p.Forward != nil {
-		if err := c.SetForward(ctx, a.ID, forward); err != nil {
+		if err := m.setForward(ctx, c, a.ID, forward); err != nil {
 			return AccountView{}, serverErr(err)
 		}
 	}

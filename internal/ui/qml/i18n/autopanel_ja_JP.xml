@@ -4640,8 +4640,8 @@
         <translation>コピーを残さない</translation>
     </message>
     <message id="autopanel.question.mail.forwardNoKeep">
-        <source>Stop keeping a copy of %1's forwarded mail? Its mailbox then receives only what is marked as spam, and a message that cannot be sent on goes back to its sender.</source>
-        <translation>%1 の転送メールのコピーを残すのをやめますか？メールボックスにはスパムと判定されたものだけが届き、転送できなかったメッセージは送信者に戻ります。</translation>
+        <source>Stop keeping a copy of %1's forwarded mail? Its mailbox then receives only what is marked as spam, and mail servers' reports. Of a message that cannot be sent on it gets such a report, with who wrote it and its subject; the message itself is gone.</source>
+        <translation>%1 の転送メールのコピーを残すのをやめますか？メールボックスが受け取るのは、迷惑メールと判定されたものとメールサーバーからの通知だけになります。転送できなかったメッセージについては、差出人と件名を記した通知が届きますが、メッセージ自体は失われます。</translation>
     </message>
     <message id="autopanel.title.widget.mail">
         <source>Mail</source>

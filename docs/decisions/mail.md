@@ -584,6 +584,13 @@ script into the account, named `autopanel-forward`, and makes it the active one.
     are added above it;
   - no ARC seal is added. A message from a domain with a strict DMARC policy and no DKIM
     signature is therefore refused by a strict recipient.
+- **What cannot be sent on is reported to the mailbox.** Stalwart reports a redirect that failed only when
+  the script asks for it (`:notify "FAILURE,DELAY"`, RFC 6009); the script did not until v0.2.24, and such
+  a message was lost without a word. The report has the message's header lines, not its text.
+- **A message with no sender on its envelope is not sent on,** with a copy kept or not: it is a mail
+  server's report, and the report of a dead address would be sent to that address.
+- **A script of the earlier shape is still AutoPanel's,** and the first pass after an upgrade writes it
+  anew (`RenewForward`), once in a run of the core.
 - **A loop ends:** the server stops a message at 50 `Received` headers. AutoPanel forwards only
   outside, so a loop needs another server, which has a limit of its own.
 - **`mail.account.list`** asks the server once an account how it forwards. When that cannot be

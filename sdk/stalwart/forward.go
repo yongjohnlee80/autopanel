@@ -22,26 +22,48 @@ import (
 // forwardScript is the name of the script AutoPanel writes.
 const forwardScript = "autopanel-forward"
 
+// forwardShape is what AutoPanel's script says around the addresses. An older
+// one is still read as AutoPanel's, and written anew (RenewForward).
+type forwardShape struct{ head, line string }
+
+var (
+	forwardNow = forwardShape{
+		head: "# autopanel-forward v2: written by AutoPanel. Change it from Mail > Accounts, not here.\n" +
+			"require [\"copy\", \"envelope\", \"redirect-dsn\", \"spamtestplus\", \"relational\", \"comparator-i;ascii-numeric\"];\n" +
+			// Only what the server did not mark as spam is sent on: forwarded spam is
+			// sent by us. A message marked as spam falls to the implicit keep. So does
+			// one with no sender on its envelope, a mail server's own report: the
+			// report of a message that could not be sent on would be sent after it.
+			"if allof(not envelope :is \"from\" \"\", not spamtest :value \"ge\" :comparator \"i;ascii-numeric\" :percent \"50\") {\n",
+		// Stalwart reports a redirect that failed only when it is asked to.
+		line: "    redirect :copy :notify \"FAILURE,DELAY\" \"",
+	}
+	// Until v0.2.24. What it could not send on was lost without a word.
+	forwardV1 = forwardShape{
+		head: "# autopanel-forward v1: written by AutoPanel. Change it from Mail > Accounts, not here.\n" +
+			"require [\"copy\", \"spamtestplus\", \"relational\", \"comparator-i;ascii-numeric\"];\n" +
+			"if not spamtest :value \"ge\" :comparator \"i;ascii-numeric\" :percent \"50\" {\n",
+		line: "    redirect :copy \"",
+	}
+)
+
 const (
-	forwardMarker  = "# autopanel-forward v1: written by AutoPanel. Change it from Mail > Accounts, not here.\n"
-	forwardRequire = "require [\"copy\", \"spamtestplus\", \"relational\", \"comparator-i;ascii-numeric\"];\n"
-	// Only what the server did not mark as spam is sent on: forwarded spam is
-	// sent by us. A message marked as spam falls to the implicit keep.
-	forwardIf      = "if not spamtest :value \"ge\" :comparator \"i;ascii-numeric\" :percent \"50\" {\n"
-	forwardLine    = "    redirect :copy \""
 	forwardLineEnd = "\";\n"
 	forwardDiscard = "    discard;\n"
 	forwardEnd     = "}\n"
 )
 
-// generateForward is the script that forwards to f.To. An address reaches it
-// only inside a quoted string, and the caller has refused any with a quote, a
-// backslash or a control character.
-func generateForward(f provider.Forward) string {
+// generateForward is the script that forwards to f.To.
+func generateForward(f provider.Forward) string { return forwardNow.script(f) }
+
+// script is f in this shape. An address reaches it only inside a quoted
+// string, and the caller has refused any with a quote, a backslash or a
+// control character.
+func (sh forwardShape) script(f provider.Forward) string {
 	var b strings.Builder
-	b.WriteString(forwardMarker + forwardRequire + forwardIf)
+	b.WriteString(sh.head)
 	for _, to := range f.To {
-		b.WriteString(forwardLine + to + forwardLineEnd)
+		b.WriteString(sh.line + to + forwardLineEnd)
 	}
 	if !f.Keep {
 		b.WriteString(forwardDiscard)
@@ -50,11 +72,19 @@ func generateForward(f provider.Forward) string {
 	return b.String()
 }
 
-// parseForward reads a script back. ok only when it is, byte for byte, what
-// generateForward writes for what it answers: one changed by hand is not
-// AutoPanel's.
-func parseForward(script string) (f provider.Forward, ok bool) {
-	rest, found := strings.CutPrefix(script, forwardMarker+forwardRequire+forwardIf)
+// parseForward reads a script back, and whether it is of an older shape. ok
+// only when it is, byte for byte, what AutoPanel writes or wrote for what it
+// answers: one changed by hand is not AutoPanel's.
+func parseForward(script string) (f provider.Forward, old, ok bool) {
+	if f, ok = forwardNow.parse(script); ok {
+		return f, false, true
+	}
+	f, ok = forwardV1.parse(script)
+	return f, ok, ok
+}
+
+func (sh forwardShape) parse(script string) (f provider.Forward, ok bool) {
+	rest, found := strings.CutPrefix(script, sh.head)
 	if !found {
 		return f, false
 	}
@@ -66,8 +96,8 @@ func parseForward(script string) (f provider.Forward, ok bool) {
 		}
 		line += "\n"
 		switch {
-		case strings.HasPrefix(line, forwardLine) && strings.HasSuffix(line, forwardLineEnd):
-			to := line[len(forwardLine) : len(line)-len(forwardLineEnd)]
+		case strings.HasPrefix(line, sh.line) && strings.HasSuffix(line, forwardLineEnd):
+			to := line[len(sh.line) : len(line)-len(forwardLineEnd)]
 			if !plainAddress(to) {
 				return provider.Forward{}, false
 			}
@@ -75,7 +105,7 @@ func parseForward(script string) (f provider.Forward, ok bool) {
 		case line == forwardDiscard:
 			f.Keep = false
 		case line == forwardEnd:
-			if len(f.To) == 0 || generateForward(f) != script {
+			if len(f.To) == 0 || sh.script(f) != script {
 				return provider.Forward{}, false
 			}
 			return f, true
@@ -226,10 +256,10 @@ const maxScript = 16 << 10
 // forwardState reads how the account forwards: by AutoPanel's script when it
 // is the active one and is what AutoPanel writes; other when another script
 // is active, or the one of AutoPanel's name was changed by hand.
-func (s server) forwardState(ctx context.Context, accountID string) (st provider.ForwardState, ours *sieveScript, err error) {
+func (s server) forwardState(ctx context.Context, accountID string) (st provider.ForwardState, ours *sieveScript, old bool, err error) {
 	scripts, err := s.c.sieveScripts(ctx, accountID)
 	if err != nil {
-		return st, nil, err
+		return st, nil, false, err
 	}
 	var active *sieveScript
 	for i := range scripts {
@@ -241,38 +271,48 @@ func (s server) forwardState(ctx context.Context, accountID string) (st provider
 		}
 	}
 	if st.Max, err = s.c.redirectLimit(ctx); err != nil {
-		return st, nil, err
+		return st, nil, false, err
 	}
 	if active != nil && active != ours {
 		st.Other = true
-		return st, ours, nil
+		return st, ours, false, nil
 	}
 	if ours == nil {
-		return st, nil, nil
+		return st, nil, false, nil
 	}
 	// The script's text is read only now: it is AutoPanel's by name, and
 	// either active or the only candidate to replace.
 	raw, err := s.c.blob(ctx, accountID, ours.BlobID, maxScript)
 	if err != nil {
-		return st, ours, err
+		return st, ours, false, err
 	}
-	f, ok := parseForward(string(raw))
+	f, old, ok := parseForward(string(raw))
 	switch {
 	case !ok:
 		st.Other = true // of AutoPanel's name, and not what AutoPanel writes
 	case ours.IsActive:
 		st.Forward = f
 	}
-	return st, ours, nil
+	return st, ours, old, nil
 }
 
 func (s server) Forward(ctx context.Context, accountID string) (provider.ForwardState, error) {
-	st, _, err := s.forwardState(ctx, accountID)
+	st, _, _, err := s.forwardState(ctx, accountID)
 	return st, refused(err)
 }
 
+// RenewForward implements provider.Server: an older shape of AutoPanel's
+// script, when it is the active one, is written as SetForward writes it now.
+func (s server) RenewForward(ctx context.Context, accountID string) (bool, error) {
+	st, ours, old, err := s.forwardState(ctx, accountID)
+	if err != nil || !old || len(st.To) == 0 {
+		return false, refused(err)
+	}
+	return true, s.writeForward(ctx, accountID, ours, st.Forward)
+}
+
 func (s server) SetForward(ctx context.Context, accountID string, f provider.Forward) error {
-	st, ours, err := s.forwardState(ctx, accountID)
+	st, ours, _, err := s.forwardState(ctx, accountID)
 	if err != nil {
 		return refused(err)
 	}
@@ -298,6 +338,12 @@ func (s server) SetForward(ctx context.Context, accountID string, f provider.For
 			return &provider.Refusal{Why: "an address that cannot be written into a script"}
 		}
 	}
+	return s.writeForward(ctx, accountID, ours, f)
+}
+
+// writeForward writes the script for f, in the place of ours when there is
+// one, and makes it the active one.
+func (s server) writeForward(ctx context.Context, accountID string, ours *sieveScript, f provider.Forward) error {
 	blob, err := s.c.upload(ctx, accountID, []byte(generateForward(f)))
 	if err != nil {
 		return refused(err)

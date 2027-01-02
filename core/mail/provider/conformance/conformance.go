@@ -289,6 +289,9 @@ func Run(t *testing.T, tg Target) {
 		if got := state(); !slices.Equal(got.To, away.To) || got.Keep {
 			t.Fatalf("after replacing it, no copy kept: %+v", got)
 		}
+		if did, err := s.RenewForward(ctx, id); did || err != nil {
+			t.Fatalf("what was set just now is an earlier AutoPanel's: %v, %v", did, err)
+		}
 		// More addresses than the server sends to are refused, and what was
 		// set stays.
 		many := provider.Forward{Keep: true}

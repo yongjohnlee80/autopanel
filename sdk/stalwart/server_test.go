@@ -2,6 +2,7 @@ package stalwart
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -724,7 +725,9 @@ func (e *podmanEnv) Restart(context.Context) error {
 	}
 	return errors.New("not back after a restart")
 }
-func (e *podmanEnv) Forwarder(context.Context) (string, error) { return "10.0.2.100/32", nil }
+func (e *podmanEnv) Forwarder(context.Context) (string, error) { // as it is without a network of the container's own
+	return cmp.Or(os.Getenv("AUTOPANEL_TEST_STALWART_FORWARDER"), "10.0.2.100/32"), nil
+}
 func (e *podmanEnv) Sealed(_ context.Context, n string) ([]byte, error) {
 	v, ok := e.sealed[n]
 	if !ok {

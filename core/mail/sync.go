@@ -194,6 +194,7 @@ func (m *Module) syncFor(ctx context.Context, st State, began uint64) Sync {
 	if err := m.sweepAppPasswords(ctx, c); err != nil {
 		fail("expired app passwords", err)
 	}
+	m.renewForwards(ctx, c, fail)
 	m.passBoxes(ctx, c, fail)
 
 	// The certificate last: obtaining one can take minutes, and the records
@@ -210,6 +211,46 @@ func (m *Module) syncFor(ctx context.Context, st State, began uint64) Sync {
 	m.sync.last = out
 	m.sync.mu.Unlock()
 	return out
+}
+
+// renewForwards has the forwarding that an earlier AutoPanel set report what
+// it could not send on: once in a run of the core, for nothing sets an old one
+// again. A mailbox that fails is tried at the next pass, with all others.
+//
+// Decision: docs/decisions/mail.md#forwarding-is-one-sieve-script-which-autopanel-writes
+func (m *Module) renewForwards(ctx context.Context, c provider.Server, fail func(string, error)) {
+	if m.forwardsRenewed.Load() {
+		return
+	}
+	accounts, err := c.Accounts(ctx)
+	if err != nil {
+		fail("forwarding", err)
+		return
+	}
+	all := true
+	for _, a := range accounts {
+		if a.Admin {
+			continue
+		}
+		if err := m.renewForward(ctx, c, a.ID); err != nil {
+			fail(a.Address+" forwarding", err)
+			all = false
+		}
+	}
+	m.forwardsRenewed.Store(all)
+}
+
+func (m *Module) renewForward(ctx context.Context, c provider.Server, id string) error {
+	m.forwardMu.Lock()
+	defer m.forwardMu.Unlock()
+	_, err := c.RenewForward(ctx, id)
+	return err
+}
+
+func (m *Module) setForward(ctx context.Context, c provider.Server, id string, f provider.Forward) error {
+	m.forwardMu.Lock()
+	defer m.forwardMu.Unlock()
+	return c.SetForward(ctx, id, f)
 }
 
 // withdrawRemoved withdraws the records AutoPanel published for a domain that

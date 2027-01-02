@@ -309,14 +309,19 @@ and `in use` or `pending until …`.
 **Forwarding:**
 
 - Mail the server marks as spam is not sent on: it stays in the mailbox.
-- A forwarded message leaves with the mailbox's own address as its sender on the envelope, so a
-  message that cannot be delivered comes back to the mailbox, not to whoever wrote it.
+- **When a message cannot be sent on, the mailbox gets a report of it,** "Failed to deliver message",
+  with who wrote it, its subject and the reason; whoever wrote it is not told. An address that does not
+  exist or refuses is reported at once. A server that does not answer is tried for three days, with a
+  first report after a day. Such reports are never sent on themselves.
 - **One address by default.** The mail server sends a message on to one address unless its
   administrator raises that in the server itself; the panel refuses more than it will send to.
 - **Some forwarded mail is refused by strict recipients** (Gmail, for one): a message from a
   domain that asks for strict checks (DMARC) and does not sign its mail (DKIM). Signed mail
   passes, because forwarding changes nothing of the message.
-- With no copy kept, a message that cannot be sent on goes back to its sender.
+- **With no copy kept, the message itself is gone when it cannot be sent on:** the report holds its first
+  lines (who, to whom, the subject) and not its text. Keep a copy when that matters.
+- Before v0.2.25 there was no report at all. An upgrade sets the forwarding that is there already right,
+  within the hour.
 - A mailbox whose owner wrote a filter of their own in the mail server (a Sieve script) shows
   that instead, and the panel does not change it.
 
