@@ -168,6 +168,7 @@ func (h *host) commandTable() map[string]decl.HandlerFunc {
 		"App.userRemove":        oneRow("App.userRemove", h.userRemove),
 		"App.changePassphrase":  none(h.changePassphrase),
 		"App.openTwoFactor":     none(h.openTwoFactor),
+		"App.openTwoFactorHost": none(h.openTwoFactorHost),
 		"App.totpConfirmed":     oneString("App.totpConfirmed", h.totpConfirmed),
 		"App.totpClosed":        none(h.totpClosed),
 		"App.onceClosed":        none(h.onceClosed),

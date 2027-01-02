@@ -21,9 +21,10 @@ func (m *Module) Verbs() []module.Verb {
 		return module.Contract{Verb: verb, Since: 6, Param: param, Result: result, Doc: doc, Mutates: true}
 	}
 	admin := own // the policy keeps auth.user.* the admin's: the contract is the same shape
-	// mine is a verb a browser session may call too: a person's own account
-	// (docs/decisions/auth.md#browser-sessions).
-	mine := func(c module.Contract) module.Contract { c.Session = true; return c }
+	// mine is a verb a browser session may call too, on either host: a person's
+	// own account (docs/decisions/auth.md#browser-sessions).
+	mine := func(c module.Contract) module.Contract { c.Session, c.App = true, true; return c }
+	since19 := func(c module.Contract) module.Contract { c.Since = 19; return c }
 	since11 := func(c module.Contract) module.Contract { c.Since = 11; return c }
 	return []module.Verb{
 		module.Handle(plain(module.Contract{Verb: "auth.login", Since: 1, Param: "{user, passphrase, code?}", Result: "{user, principal, role, unlocked, must_change}",
@@ -32,7 +33,7 @@ func (m *Module) Verbs() []module.Verb {
 			Doc: "Logs this connection in with an API token (apt_<id>_<secret>), replacing any login it had.", Open: true, Login: true}), m.tokenLogin),
 		module.Handle(plain(module.Contract{Verb: "auth.status", Since: 6, Result: "{vault_locked}",
 			Doc: "Whether the vault is locked, before anyone logs in: then only an admin's login works for a user with two-factor.", Open: true}), m.status),
-		module.Handle(mine(plain(module.Contract{Verb: "auth.whoami", Since: 6, Result: "{user, role, by, totp, must_change, vault_locked, root}",
+		module.Handle(mine(plain(module.Contract{Verb: "auth.whoami", Since: 6, Result: "{user, role, by, totp, totp_by, must_change, vault_locked, root}",
 			Doc: "Who this connection is logged in as."})), m.whoami),
 		module.Handle(module.Contract{Verb: "auth.user.list", Since: 6, Result: "[{name, role, root, totp, disabled, locked_until, last_login_at, must_change}]",
 			Doc: "The panel's users. Admins only."}, m.userList),
@@ -43,9 +44,10 @@ func (m *Module) Verbs() []module.Verb {
 		module.Handle(admin("auth.user.unlock", "{name}", "", "Lifts a lockout after failed logins."), m.userUnlock),
 		module.Handle(admin("auth.user.remove", "{name}", "", "Removes a user, its key slot, its two-factor and its tokens."), m.userRemove),
 		module.Handle(mine(own("auth.passphrase.change", "{old, new}", "", "Changes your own passphrase. Your browser sessions end, but the one this is called from.")), m.passphraseChange),
-		module.Handle(mine(own("auth.totp.begin", "{passphrase}", "{secret, uri}", "Starts two-factor enrolment, with your passphrase asked again: the secret is shown once, for an authenticator app.")), m.totpBegin),
+		module.Handle(mine(own("auth.totp.begin", "{passphrase}", "{secret, uri}", "Starts two-factor enrolment, with your passphrase asked again: the secret is shown once, for an authenticator app. An administrator or an operator starts it on the host, not from a browser.")), m.totpBegin),
 		module.Handle(mine(own("auth.totp.confirm", "{code}", "{recovery}", "Enrols two-factor once a code from the app verifies; answers ten recovery codes, shown once.")), m.totpConfirm),
 		module.Handle(mine(own("auth.totp.disable", "{passphrase, code?, name?}", "", "Drops your two-factor (with your passphrase and a code), or an admin drops another user's (with the admin's passphrase). That user's browser sessions end.")), m.totpDisable),
+		module.Handle(since19(own("auth.totp.attest", "{code}", "", "Vouches, on the host itself, for your two-factor: the admin host takes only one that was enrolled or vouched for here. For one enrolled from a browser, or before AutoPanel recorded where. Your sessions on the admin host end.")), m.totpAttest),
 		module.Handle(mine(plain(module.Contract{Verb: "auth.token.list", Since: 6, Result: "[{id, name, role, owner, created_at, expires_at, last_used_at, revoked, stack?}]",
 			Doc: "Your API tokens; an admin's: every user's, except from the app host."})), m.tokenList),
 		module.Handle(mine(own("auth.token.create", "{passphrase, name, role?, days?, stack?}", "{id, token, expires_at}", "Makes an API token, shown once, with your passphrase asked again: viewer unless asked, no higher than your role, 90 days unless asked, a year at most. With the role deployer and a stack, the token may deploy that stack, read how the deploy ended, and nothing else; it goes when the stack is removed.")), m.tokenCreate),
@@ -165,9 +167,9 @@ func (m *Module) secondFactor(ctx context.Context, u User, mk []byte, code strin
 		return false, "the seed"
 	}
 	if step, ok := totpVerify(seed, code, m.now(), u.TOTPLastStep); ok {
-		spent, err := m.store.SpendStep(ctx, u.ID, step)
+		spent, err := m.store.SpendStep(ctx, u.ID, u.TOTPGen, step)
 		if err != nil || !spent {
-			return false, "a code used already"
+			return false, "a code used already, or the factor changed"
 		}
 		return true, ""
 	}
@@ -345,6 +347,7 @@ type Whoami struct {
 	Role        Role   `json:"role"`
 	By          string `json:"by"` // "passphrase" or "token"
 	TOTP        bool   `json:"totp"`
+	TOTPBy      string `json:"totp_by"` // where it was enrolled: "terminal", "app", "" for none or one from before this was kept
 	MustChange  bool   `json:"must_change"`
 	VaultLocked bool   `json:"vault_locked"`
 	Root        bool   `json:"root"`
@@ -355,7 +358,7 @@ func (m *Module) whoami(ctx context.Context, _ struct{}) (Whoami, error) {
 	if err != nil {
 		return Whoami{}, err
 	}
-	w := Whoami{User: u.Name, Role: u.Role, By: "passphrase", TOTP: u.TOTP, MustChange: u.MustChange, VaultLocked: !m.vault.Unlocked(), Root: u.Root}
+	w := Whoami{User: u.Name, Role: u.Role, By: "passphrase", TOTP: u.TOTP, TOTPBy: u.TOTPBy, MustChange: u.MustChange, VaultLocked: !m.vault.Unlocked(), Root: u.Root}
 	if t != nil {
 		w.By, w.Role = "token", Effective(u.Role, t.Role)
 	}
@@ -577,10 +580,27 @@ func totpPendingSecret(id int64) string { return "auth/totp-pending/" + strconv.
 // is gone stays in the vault.
 func UserSecrets(id int64) []string { return []string{totpSecret(id), totpPendingSecret(id)} }
 
+// FactorSecrets names the two apart, for the store that turns an enrolment
+// begun into the factor.
+func FactorSecrets(id int64) (factor, pending string) { return totpSecret(id), totpPendingSecret(id) }
+
 // Enrol is auth.totp.begin's answer: the seed, shown once.
 type Enrol struct {
 	Secret string `json:"secret"` // base32, in groups of four
 	URI    string `json:"uri"`    // otpauth://totp/…
+}
+
+// enrolsHere is where the caller enrols a second factor, and whether they may
+// enrol one there: an administrator or an operator at a terminal only, since
+// theirs is what the admin host goes by.
+func enrolsHere(ctx context.Context, u User) (by string, err error) {
+	if _, browser := SessionOf(ctx); !browser {
+		return TOTPTerminal, nil
+	}
+	if u.Role == RoleAdmin || u.Role == RoleOperator {
+		return "", ErrTOTPHere
+	}
+	return TOTPApp, nil
 }
 
 func (m *Module) totpBegin(ctx context.Context, p PassAsk) (Enrol, error) {
@@ -593,6 +613,9 @@ func (m *Module) totpBegin(ctx context.Context, p PassAsk) (Enrol, error) {
 	}
 	if u.TOTP {
 		return Enrol{}, ErrTOTPAlready
+	}
+	if _, err := enrolsHere(ctx, u); err != nil {
+		return Enrol{}, err
 	}
 	if err := m.confirm(ctx, u, p.Passphrase); err != nil {
 		return Enrol{}, err
@@ -643,6 +666,10 @@ func (m *Module) totpConfirm(ctx context.Context, p CodeAsk) (Recovery, error) {
 	if t != nil {
 		return Recovery{}, ErrForbidden
 	}
+	by, err := enrolsHere(ctx, u)
+	if err != nil {
+		return Recovery{}, err
+	}
 	seed, err := m.secrets.Secret(ctx, m.vault, totpPendingSecret(u.ID))
 	defer clear(seed)
 	if err != nil {
@@ -651,7 +678,8 @@ func (m *Module) totpConfirm(ctx context.Context, p CodeAsk) (Recovery, error) {
 		}
 		return Recovery{}, ErrNoTOTP
 	}
-	if _, ok := totpVerify(seed, p.Code, m.now(), 0); !ok {
+	step, ok := totpVerify(seed, p.Code, m.now(), 0)
+	if !ok {
 		return Recovery{}, ErrBadCode
 	}
 	codes, err := totpRecoveryCodes(10)
@@ -662,12 +690,15 @@ func (m *Module) totpConfirm(ctx context.Context, p CodeAsk) (Recovery, error) {
 	for i, c := range codes {
 		hashes[i] = hashCode(totpNormRecovery(c))
 	}
-	if err := m.secrets.PutUserSecret(ctx, m.vault, u.ID, totpSecret(u.ID), seed); err != nil {
+	// One write, and only if the enrolment is still the one whose code was
+	// verified: another begun since may have been begun somewhere else.
+	switch ok, err := m.store.ConfirmTOTP(ctx, m.vault, u.ID, u.TOTPGen, by, step, seed, hashes); {
+	case errors.Is(err, keyslot.ErrLocked):
+		return Recovery{}, ErrVaultLocked
+	case err != nil:
 		return Recovery{}, err
-	}
-	_ = m.secrets.DeleteSecret(ctx, totpPendingSecret(u.ID))
-	if err := m.store.SetTOTP(ctx, u.ID, true, hashes); err != nil {
-		return Recovery{}, err
+	case !ok:
+		return Recovery{}, ErrTOTPChanged
 	}
 	return Recovery{Recovery: codes}, nil
 }
@@ -710,13 +741,56 @@ func (m *Module) totpDisable(ctx context.Context, p CodeAsk) (struct{}, error) {
 			return struct{}{}, ErrBadCode
 		}
 	}
-	// Off first, then the seed: a seed left over is clutter a later
-	// enrolment replaces, while two-factor on with no seed locks the user out.
-	if err := m.store.SetTOTP(ctx, target.ID, false, nil); err != nil {
+	if ok, err := m.store.DropTOTP(ctx, target.ID, target.TOTPGen); err != nil {
+		return struct{}{}, err
+	} else if !ok { // not the factor that was looked at
+		return struct{}{}, ErrTOTPChanged
+	}
+	m.endSessions(ctx, target, "the second factor was removed")
+	return struct{}{}, nil
+}
+
+// AttestAsk is auth.totp.attest's param: a code of the factor, from the app.
+type AttestAsk struct {
+	Code string `json:"code"`
+}
+
+// totpAttest vouches at a terminal for a factor that was enrolled from a
+// browser, or before it was recorded where. The code is spent, as a sign-in's
+// is; a recovery code is not taken, since it is no proof of the app.
+func (m *Module) totpAttest(ctx context.Context, p AttestAsk) (struct{}, error) {
+	u, t, err := m.caller(ctx)
+	if err != nil {
 		return struct{}{}, err
 	}
-	_ = m.secrets.DeleteSecret(ctx, totpSecret(target.ID))
-	m.endSessions(ctx, target, "the second factor was removed")
+	if _, browser := SessionOf(ctx); browser || t != nil {
+		return struct{}{}, ErrForbidden
+	}
+	if !u.TOTP {
+		return struct{}{}, ErrNoTOTP
+	}
+	seed, err := m.secrets.Secret(ctx, m.vault, totpSecret(u.ID))
+	defer clear(seed)
+	if err != nil {
+		if errors.Is(err, keyslot.ErrLocked) {
+			return struct{}{}, ErrVaultLocked
+		}
+		return struct{}{}, err
+	}
+	step, ok := totpVerify(seed, strings.TrimSpace(p.Code), m.now(), u.TOTPLastStep)
+	if !ok {
+		return struct{}{}, ErrBadCode
+	}
+	if spent, err := m.store.SpendStep(ctx, u.ID, u.TOTPGen, step); err != nil {
+		return struct{}{}, err
+	} else if !spent { // used in the meantime, or of another factor
+		return struct{}{}, ErrTOTPChanged
+	}
+	if ok, err := m.store.AttestTOTP(ctx, u.ID, u.TOTPGen); err != nil {
+		return struct{}{}, err
+	} else if !ok {
+		return struct{}{}, ErrTOTPChanged
+	}
 	return struct{}{}, nil
 }
 

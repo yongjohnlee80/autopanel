@@ -1311,6 +1311,10 @@
         <source>The one stack the token may deploy:</source>
         <translation>该令牌唯一可以部署的堆栈：</translation>
     </message>
+    <message id="autopanel.label.prompt.totpHost">
+        <source>A code from the app: the admin host then takes this two-factor</source>
+        <translation>输入应用中的验证码，管理主机即接受此双因素认证</translation>
+    </message>
     <message id="autopanel.label.prompt.totpOff">
         <source>A code from the app, to turn two-factor off</source>
         <translation>输入应用中的验证码以关闭双因素认证</translation>
@@ -1783,6 +1787,10 @@
         <source>Two-&amp;factor…</source>
         <translation>双因素认证(&amp;f)…</translation>
     </message>
+    <message id="autopanel.menu.users.totpHost">
+        <source>Two-factor for the admin &amp;host…</source>
+        <translation>用于管理主机的双因素认证(&amp;h)…</translation>
+    </message>
     <message id="autopanel.menu.view.activity">
         <source>&amp;Activity</source>
         <translation>活动(&amp;a)</translation>
@@ -1930,6 +1938,18 @@
     <message id="autopanel.notice.account.roleSet">
         <source>%1 is now %2</source>
         <translation>%1 现在是 %2</translation>
+    </message>
+    <message id="autopanel.notice.account.totpHost">
+        <source>the admin host takes your two-factor now; your sessions there have ended</source>
+        <translation>管理主机现在接受您的双因素认证；您在那里的会话已结束</translation>
+    </message>
+    <message id="autopanel.notice.account.totpHostAlready">
+        <source>the admin host takes your two-factor already</source>
+        <translation>管理主机已接受您的双因素认证</translation>
+    </message>
+    <message id="autopanel.notice.account.totpHostNone">
+        <source>turn two-factor on first; turned on here, the admin host takes it</source>
+        <translation>请先启用双因素认证；在此处启用后，管理主机即接受</translation>
     </message>
     <message id="autopanel.notice.account.totpOff">
         <source>two-factor is off</source>
@@ -3502,6 +3522,10 @@
     <message id="autopanel.title.prompt.tokenStack">
         <source>Stack</source>
         <translation>堆栈</translation>
+    </message>
+    <message id="autopanel.title.prompt.totpHost">
+        <source>Two-factor for the admin host</source>
+        <translation>用于管理主机的双因素认证</translation>
     </message>
     <message id="autopanel.title.prompt.totpOff">
         <source>Turn off two-factor</source>

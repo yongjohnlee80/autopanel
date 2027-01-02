@@ -68,7 +68,7 @@ type AppAsk struct {
 
 // appLogins is what the applications need of the users' module.
 type appLogins interface {
-	BrowserLogin(ctx context.Context, p auth.Login, client string) (auth.User, error)
+	BrowserLogin(ctx context.Context, p auth.Login, host, client string) (auth.User, error)
 	UserByID(ctx context.Context, id int64) (auth.User, error)
 }
 
@@ -274,8 +274,10 @@ func (m *apiModule) sentTo(kind, authority string) (name, port string, ours bool
 }
 
 // resolve is the live session a cookie names on a kind of host, and its user,
-// read from the store now: a disabled user, or one whose role the admin host
-// no longer admits, has no session.
+// read from the store now. A disabled user has no session, nor has one the admin
+// host no longer takes: another role, or a second factor that is not the one
+// the session signed in with (auth.Session.Admits). Such a session ends here,
+// whether or not it was ended when that changed.
 func (m *apiModule) resolve(ctx context.Context, cookie, kind string) (auth.Session, auth.User, error) {
 	s, err := m.sessions.Resolve(ctx, cookie, kind)
 	if err != nil {
@@ -287,7 +289,10 @@ func (m *apiModule) resolve(ctx context.Context, cookie, kind string) (auth.Sess
 		return auth.Session{}, auth.User{}, auth.ErrNoSession
 	case err != nil:
 		return auth.Session{}, auth.User{}, err
-	case u.DisabledAt != 0, !admits(kind, u.Role):
+	case !s.Admits(u):
+		if err := m.sessions.End(ctx, cookie); err != nil {
+			m.log.Warn("app: a session that is over could not be removed", "err", err) // refused all the same
+		}
 		return auth.Session{}, auth.User{}, auth.ErrNoSession
 	}
 	return s, u, nil
@@ -320,12 +325,6 @@ func (m *apiModule) reachable(kind, client string) bool {
 		}
 	}
 	return false
-}
-
-// admits reports whether a role may sign in on a kind of host: the admin
-// application is the admin's and the operator's.
-func admits(kind string, role auth.Role) bool {
-	return kind != hostgate.HostAdmin || role == auth.RoleAdmin || role == auth.RoleOperator
 }
 
 // SessionUser is a signed-in person, as the applications see them. The ID is who
@@ -429,7 +428,7 @@ func (m *apiModule) session(ctx context.Context, ask hostgate.SessionAsk) (ans h
 		if err := json.Unmarshal(ask.Param, &p); err != nil {
 			return sessionRefusal(hostgate.APIBadParam, rpc.CodeInvalidParams, "", "the body is not {name, passphrase, code}"), nil
 		}
-		u, err := m.logins.BrowserLogin(ctx, auth.Login{User: p.Name, Passphrase: p.Passphrase, Code: p.Code}, client)
+		u, err := m.logins.BrowserLogin(ctx, auth.Login{User: p.Name, Passphrase: p.Passphrase, Code: p.Code}, ask.Host, client)
 		switch {
 		case errors.Is(err, auth.ErrBusy):
 			return sessionRefusal(hostgate.APIBusy, -32119, "auth.busy", "too many sign-ins are waiting; try again shortly"), nil
@@ -439,11 +438,7 @@ func (m *apiModule) session(ctx context.Context, ask hostgate.SessionAsk) (ans h
 			m.log.Error("app: a sign-in failed", "err", err)
 			return sessionGone, nil
 		}
-		if !admits(ask.Host, u.Role) {
-			m.note(ctx, u.Name+" (browser "+client+")", "auth.session.open", ask.Host, "refused: the role")
-			return badSignIn, nil
-		}
-		o, err := m.sessions.New(ctx, u.ID, ask.Host, client, printable(ask.Agent, 120), ask.Session)
+		o, err := m.sessions.New(ctx, u.ID, ask.Host, client, printable(ask.Agent, 120), ask.Session, u.VerifiedGen())
 		if err != nil {
 			m.log.Error("app: a session could not be made", "err", err)
 			return sessionGone, nil
@@ -510,16 +505,6 @@ func (m *apiModule) note(ctx context.Context, actor, action, subject, outcome st
 	}
 }
 
-// adminAreas are what only the admin host serves: the host's own areas and
-// the management of users. A session of the app host never reaches them,
-// whatever its role.
-var adminAreas = map[string]bool{"sys": true, "sys.admin": true, "gate": true, "certs": true, "firewall": true,
-	"services": true, "mail.admin": true, "site.admin": true, "drive.admin": true}
-
-func adminVerb(c module.Contract) bool {
-	return adminAreas[c.AreaOf()] || strings.HasPrefix(c.Verb, "auth.user.")
-}
-
 // sessionCall is one call of a browser session: link.api on an application's
 // host.
 func (m *apiModule) sessionCall(ctx context.Context, ask hostgate.APIAsk) hostgate.APIAnswer {
@@ -544,10 +529,14 @@ func (m *apiModule) sessionCall(ctx context.Context, ask hostgate.APIAsk) hostga
 	client := printable(ask.Client, 64)
 	ctx = auth.WithSession(ctx, auth.SessionCall{Host: ask.Host, Cookie: ask.Session})
 	signIn := refusal(hostgate.APIToken, rpc.CodeAccessDenied, "app.unauthorized", "sign in first")
+	set := m.sessionSet(ask.Host)
 	if ask.Verb == apiContracts {
-		return m.listContracts(ctx, principal, m.sessionSet(ask.Host), signIn)
+		if u.MustChange { // what it may call, as below
+			set = map[string]module.Verb{changePassphrase: set[changePassphrase]}
+		}
+		return m.listContracts(ctx, principal, set, signIn)
 	}
-	v, ok := m.sessionSet(ask.Host)[ask.Verb]
+	v, ok := set[ask.Verb]
 	if !ok {
 		return refusal(hostgate.APINotFound, rpc.CodeMethodNotFound, "api.not_found", "no such verb")
 	}
@@ -557,7 +546,7 @@ func (m *apiModule) sessionCall(ctx context.Context, ask hostgate.APIAsk) hostga
 	if !m.sameOrigin(ask.Host, ask.Authority, ask.Origin, ask.FetchSite) || !m.sessions.CSRF(s, ask.Session, ask.CSRF) {
 		return refusal(hostgate.APIForbidden, rpc.CodeAccessDenied, "app.cross_origin", "a change must come from this host's own page, with its token")
 	}
-	if u.MustChange && v.Verb != "auth.passphrase.change" {
+	if u.MustChange && v.Verb != changePassphrase {
 		return m.declared(hostgate.APIForbidden, auth.ErrMustChange)
 	}
 	return m.run(ctx, v, principal, func(name string) string {
@@ -565,8 +554,12 @@ func (m *apiModule) sessionCall(ctx context.Context, ask hostgate.APIAsk) hostga
 	}, ask.Param, signIn)
 }
 
+// changePassphrase is the one verb of a user who must change the passphrase.
+const changePassphrase = "auth.passphrase.change"
+
 // sessionSet is the verbs a session of a kind of host may call: the session
-// verbs, and on the app host none of the admin host's.
+// verbs, and on the app host, where every role signs in, those alone that are
+// marked App, whatever their area.
 func (m *apiModule) sessionSet(kind string) map[string]module.Verb {
 	if kind == hostgate.HostAdmin {
 		return m.sessionVerbs

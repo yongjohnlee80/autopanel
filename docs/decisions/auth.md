@@ -97,8 +97,9 @@ certificate keys). A helper who manages mailboxes has no need of it.
 
 **Decided:** any user may enrol a TOTP authenticator app (RFC 6238: SHA-1, 6 digits, 30-second
 steps, one step either side). Its secret is sealed under the master key; ten recovery codes are
-stored as SHA-256 hashes. A code is spent once: the last step used is written by a conditional
-update, and a recovery code is deleted by its hash, so two logins at once cannot both use one.
+stored as SHA-256 hashes. A code is spent once, the one that confirms an enrolment too: the last step
+used is written by a conditional update, and a recovery code is deleted by its hash, so two logins at
+once cannot both use one.
 
 - **The login always sends a code** (empty without two-factor), and every failure (no such user,
   a wrong passphrase, a missing or wrong code, a disabled user) is the one `auth.bad_login`, after
@@ -113,8 +114,16 @@ update, and a recovery code is deleted by its hash, so two logins at once cannot
   their phone and codes (`auth.totp.disable` with the user's name).
 - The panel warns on Users while any admin has no two-factor.
 
+**A factor has a generation.** It goes up whenever the factor is enrolled, dropped or vouched for, and
+is never 0 for an enrolled one. Every write that follows a look at the factor names the generation that
+was looked at: a code's step is spent, a factor is dropped and one is vouched for only while it is still
+that one, and a refused write changes nothing (`auth.totp_changed`: try again). An enrolment is one
+write, and only of the seed whose code was verified: if another enrolment was begun in between,
+somewhere else, the first is refused. So a proof of one factor is never recorded for another.
+
 **In the code:** golib's `auth/totp`, `internal/auth/totp.go`, `internal/auth/verbs.go`
-(`secondFactor`, the `auth.totp.*` verbs).
+(`secondFactor`, the `auth.totp.*` verbs), `store/users.go` (`ConfirmTOTP`, `DropTOTP`, `AttestTOTP`,
+`SpendStep`), migration 000020.
 
 ## Login limits
 
@@ -193,8 +202,9 @@ browser holds only a random id, in a cookie its scripts cannot read.
   removing it ask for the caller's passphrase again, on the console as from a browser. From a
   browser a wrong one counts as a failed browser login, so a session cannot guess faster than the
   login allows.
-- **A session verb** is one a contract marks `Session`; a token's are marked `Public`. The
-  self-service verbs (`auth.whoami`, `auth.passphrase.change`, `auth.totp.*`, `auth.token.*`,
+- **A session verb** is one a contract marks `Session`; a token's are marked `Public`. No area and no
+  role makes a verb a browser's: each is marked one at a time, by a change that says why, and a test
+  lists them all. The self-service verbs (`auth.whoami`, `auth.passphrase.change`, `auth.totp.*`, `auth.token.*`,
   `auth.session.*`) are session verbs only: a token never reaches them. From the app host a person
   acts on their own account only, whatever their role: managing others is the admin host's.
 
@@ -233,11 +243,14 @@ administrator's session.
   application is off the internet until the administrator says where it may be used from. The gate
   refuses any other address before it reads a body.
 - **The admin host is the admin's and the operator's:** another role's sign-in there fails like any
-  other, and a demoted user's session there ends at its next call. Only the admin host serves the
-  host's own areas (`sys`, `sys.admin`, `gate`, `certs`, `firewall`, `services`, `mail.admin`,
-  `site.admin`) and the management of users; a session of the app host never reaches them, whatever
-  its role.
-- **A user who must change the passphrase** may call only `auth.passphrase.change`.
+  other, and a demoted user's session there ends at its next call.
+- **Which host serves a session verb is the verb's mark,** not its area: the admin host serves every one,
+  and the app host those alone that are also marked `App` (a person's own account, their own drive). On
+  the app host any other is no such verb, for an administrator too. **Why not by area:** a verb of an
+  area that members read too, `mail` say, would then reach every member the day it is marked for the
+  admin application.
+- **A user who must change the passphrase** may call only `auth.passphrase.change`, and is shown no
+  other verb.
 - **Sign-ins are limited before the core hears of them:** 5 a minute from an address (IPv6 by
   /64), a burst of 5, then `429` with `Retry-After`.
 - The applications' own files are a later step: until then every other path on these hosts is
@@ -245,4 +258,52 @@ administrator's session.
 
 **In the code:** `internal/auth/session.go` (`Sessions`), `internal/auth/browser.go`
 (`BrowserLogin`), `internal/auth/selfservice.go` (`confirm`, the session verbs), `store/sessions.go`,
-`app/apphost.go` (`sys.app.*`, `link.session`, `sessionCall`), `host/gate/apps.go`.
+`app/apphost.go` (`sys.app.*`, `link.session`, `sessionCall`, `sessionSet`), `host/gate/apps.go`.
+
+### The admin host's second factor
+
+**Decided:** a session on the admin host is of an administrator or an operator whose second factor was
+enrolled, or vouched for, **at a terminal of the host**, and it lasts no longer than that factor.
+
+- **Where a factor was enrolled is kept:** `terminal` for the panel and the command line, `app` for a
+  browser. An administrator or an operator enrols at a terminal only. A member enrols from a browser, and
+  one who is made an operator later keeps a factor the admin host doesn't take.
+- **Any other factor is vouched for at a terminal** (`auth.totp.attest`, Users › Two-factor for the admin
+  host): a code of the app, spent there. That is also the way for a factor from before this was kept.
+  A recovery code is not taken: it is no proof of the app. At a sign-in on the admin host one is, as at
+  any other: that the factor was enrolled or vouched for at a terminal stands, whoever has the codes.
+- **Where a factor was enrolled is where its code was confirmed.** A secret that a page had shown, confirmed
+  at a terminal, counts as a terminal's.
+- **A sign-in that the host doesn't take is a failed sign-in:** the same answer, the same wait for the
+  name, a failure on the audit log, which alone says why. It is decided before anything of a right
+  passphrase is recorded, so the admin host never tells that one was right.
+- **A session is of the factor it signed in with:** it keeps that generation, and each call compares it
+  with the user's own, read from the store then. A factor dropped, enrolled again or vouched for ends the
+  sessions from before at their next call, whether or not ending them went through at the time. A session
+  of generation 0 is no proof, whatever the user holds. The app host's sessions ask nothing of this.
+- A call that was admitted runs to its end; the next one is judged anew.
+
+**Why:** a session there can change the server. A passphrase alone is not enough for that, and a factor
+that can be first enrolled in a browser is the phone of whoever knows the passphrase.
+
+**In the code:** `internal/auth/adminhost.go` (`Refuses`, `Admits`), `internal/auth/browser.go`,
+`internal/auth/verbs.go` (`enrolsHere`, `totpAttest`), `app/apphost.go` (`resolve`).
+
+### What a browser never does
+
+**Decided:** these verbs are never marked for a browser; the test that lists the session verbs holds them
+by name.
+
+| Never | Why |
+| --- | --- |
+| The way in at the host: `auth.login`, `auth.token.login`, `auth.totp.attest` | A login there opens the vault, and vouching is a terminal's word |
+| Another person's way in: `auth.user.add`, `role`, `reset`, `remove`, `disable`, `unlock` | A reset replaces somebody's passphrase, and a new administrator gets a copy of the master key |
+| A path of the host that a person names: `services.add`, `prepare`, `import`, `reimport`, `source.check`, `browse`, `preview`, and `services.apply` given a `source` | The core reads what the path names, as root |
+| What can shut the administrator out: `sys.firewall.*`'s changes, `mail.ports.open`, `mail.setup.apply`, `gate.forward.*`'s changes, `sys.gate.stop`, `sys.app.set` | A mistake ends the session that made it, and the way back is the terminal |
+| Changes with no review of their own: `gate.route.*`'s changes, `mail.records.takeover` | They act at once, and a route leads anywhere the gate reaches |
+| Rare, and not undone: `mail.remove`, `mail.domain.remove`, `mail.account.remove`, `services.remove`, `site.remove` | The terminal is not far |
+| Decided on their own pages: `drive.bucket.set` ([The drive](drive.md)), `site.node.protect` ([Sites](site.md)) | |
+
+The drive's own removal, `drive.remove`, is the one a browser has, by the drive's decision.
+
+**In the code:** `app/apphost_test.go` (`TestTheSessionVerbsAreExactlyThese`).

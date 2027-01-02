@@ -89,12 +89,12 @@ func testSessions() (*Sessions, *memSessions, *time.Time) {
 func TestASessionIsNewAtEveryLogin(t *testing.T) {
 	ctx := context.Background()
 	ss, mem, _ := testSessions()
-	planted, err := ss.New(ctx, 7, HostApp, "203.0.113.9", "attacker", "")
+	planted, err := ss.New(ctx, 7, HostApp, "203.0.113.9", "attacker", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// The victim logs in with the planted cookie in the request.
-	got, err := ss.New(ctx, 8, HostApp, "198.51.100.1", strings.Repeat("b", 500), planted.Cookie)
+	got, err := ss.New(ctx, 8, HostApp, "198.51.100.1", strings.Repeat("b", 500), planted.Cookie, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestASessionBelongsToItsHostAndItsLimits(t *testing.T) {
 		life, idle  time.Duration
 	}{{HostApp, HostAdmin, 12 * time.Hour, 30 * time.Minute}, {HostAdmin, HostApp, 8 * time.Hour, 15 * time.Minute}} {
 		ss, mem, now := testSessions()
-		o, err := ss.New(ctx, 7, tc.host, "c", "a", "")
+		o, err := ss.New(ctx, 7, tc.host, "c", "a", "", 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -174,7 +174,7 @@ func TestASessionBelongsToItsHostAndItsLimits(t *testing.T) {
 			t.Fatal("an ended session was kept")
 		}
 		// Idle: one second short of the limit it lives, at the limit it is gone.
-		o, _ = ss.New(ctx, 7, tc.host, "c", "a", "")
+		o, _ = ss.New(ctx, 7, tc.host, "c", "a", "", 0)
 		*now = now.Add(tc.idle - time.Second)
 		if _, err := ss.Resolve(ctx, o.Cookie, tc.host); err != nil {
 			t.Fatalf("a %s session a second before its idle limit: %v", tc.host, err)
@@ -185,7 +185,7 @@ func TestASessionBelongsToItsHostAndItsLimits(t *testing.T) {
 		}
 	}
 	ss, _, _ := testSessions()
-	if _, err := ss.New(ctx, 7, "api", "c", "a", ""); err != ErrNoSession {
+	if _, err := ss.New(ctx, 7, "api", "c", "a", "", 0); err != ErrNoSession {
 		t.Fatalf("a session on a host that has none: %v", err)
 	}
 }
@@ -195,8 +195,8 @@ func TestASessionBelongsToItsHostAndItsLimits(t *testing.T) {
 func TestTheSecondTokenIsTheSessionsAlone(t *testing.T) {
 	ctx := context.Background()
 	ss, _, _ := testSessions()
-	a, _ := ss.New(ctx, 7, HostApp, "c", "a", "")
-	b, _ := ss.New(ctx, 7, HostApp, "c", "a", "")
+	a, _ := ss.New(ctx, 7, HostApp, "c", "a", "", 0)
+	b, _ := ss.New(ctx, 7, HostApp, "c", "a", "", 0)
 	sa, _ := ss.Resolve(ctx, a.Cookie, HostApp)
 	sb, _ := ss.Resolve(ctx, b.Cookie, HostApp)
 	if !ss.CSRF(sa, a.Cookie, a.CSRF) || ss.Token(sa, a.Cookie) != a.CSRF {
@@ -221,13 +221,13 @@ func TestWhatEndsSessions(t *testing.T) {
 	var mine []Opened
 	for range 3 {
 		*now = now.Add(time.Second)
-		o, err := ss.New(ctx, 7, HostApp, "c", "a", "")
+		o, err := ss.New(ctx, 7, HostApp, "c", "a", "", 0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		mine = append(mine, o)
 	}
-	other, _ := ss.New(ctx, 9, HostApp, "c", "a", "")
+	other, _ := ss.New(ctx, 9, HostApp, "c", "a", "", 0)
 	if err := ss.End(ctx, mine[0].Cookie); err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestWhatEndsSessions(t *testing.T) {
 	var all []Opened
 	for range MaxSessions + 1 {
 		*now = now.Add(time.Second)
-		o, _ := ss.New(ctx, 7, HostApp, "c", "a", "")
+		o, _ := ss.New(ctx, 7, HostApp, "c", "a", "", 0)
 		all = append(all, o)
 	}
 	if _, err := ss.Resolve(ctx, all[0].Cookie, HostApp); err != ErrNoSession {
@@ -267,7 +267,7 @@ func TestWhatEndsSessions(t *testing.T) {
 	if list, _ := ss.List(ctx, 7); len(list) != 0 {
 		t.Fatalf("%d dead sessions listed", len(list))
 	}
-	if _, err := ss.New(ctx, 9, HostApp, "c", "a", ""); err != nil {
+	if _, err := ss.New(ctx, 9, HostApp, "c", "a", "", 0); err != nil {
 		t.Fatal(err)
 	}
 	if len(mem.rows) != 1 {

@@ -71,11 +71,13 @@ func (g *browserGate) leave() {
 	<-g.queue
 }
 
-// BrowserLogin checks a login that came from a browser at client and answers
-// the user it is. It opens nothing and makes no session: the caller does
+// BrowserLogin checks a login that came from a browser at client to a kind of
+// host (HostApp, HostAdmin) and answers the user it is. One whom the host does
+// not take fails here, before anything says that the passphrase was right: it
+// counts, waits and is recorded as any failure. It opens nothing and makes no session: the caller does
 // that. Every failure is ErrBadLogin; a name in its wait or locked, known or
 // not, is ErrThrottled; too many waiting is ErrBusy.
-func (m *Module) BrowserLogin(ctx context.Context, p Login, client string) (User, error) {
+func (m *Module) BrowserLogin(ctx context.Context, p Login, host, client string) (User, error) {
 	actor := "browser " + client
 	subject := "user " + p.User
 	if err := m.audit.Audit(ctx, actor, "auth.login", subject, "attempt"); err != nil {
@@ -116,6 +118,9 @@ func (m *Module) BrowserLogin(ctx context.Context, p Login, client string) (User
 		ok, why = false, "disabled"
 	default:
 		ok, why = m.secondFactor(ctx, u, nil, p.Code) // nil: through the vault the keyfile opened, or not at all
+		if no := Refuses(host, u); ok && no != "" {
+			ok, why = false, "on the admin host: "+no
+		}
 	}
 	if !ok {
 		m.browserFailed(p.User)

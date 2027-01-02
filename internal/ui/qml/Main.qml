@@ -156,6 +156,7 @@ Window {
             MenuSeparator {}
             MenuItem { text: qsTrId("autopanel.menu.users.passphrase"); onTriggered: App.changePassphrase() }
             MenuItem { text: qsTrId("autopanel.menu.users.totp"); onTriggered: App.openTwoFactor() }
+            MenuItem { text: qsTrId("autopanel.menu.users.totpHost"); enabled: App.canChange; onTriggered: App.openTwoFactorHost() }
             MenuItem { text: qsTrId("autopanel.menu.users.tokens"); onTriggered: App.openTokens() }
             MenuItem { text: qsTrId("autopanel.menu.users.drives"); enabled: App.isAdmin; onTriggered: App.openDrives() }
         }

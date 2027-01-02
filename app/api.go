@@ -86,8 +86,8 @@ type apiModule struct {
 	apps     []webApp       // the applications a session is told of
 
 	public       map[string]module.Verb
-	sessionVerbs map[string]module.Verb // the verbs a session may call (the admin host's)
-	appVerbSet   map[string]module.Verb // those an app host's session may call: none of the admin host's
+	sessionVerbs map[string]module.Verb // the verbs a session may call, all of them the admin host's
+	appVerbSet   map[string]module.Verb // those an app host's session may call: marked App
 	errs         []module.PublicError
 	names        map[int64]string // a declared error's name by its code
 }
@@ -245,13 +245,15 @@ func (m *apiModule) serve(mods ...module.Module) error {
 				return fmt.Errorf("api: %s declares a body limit outside 0 to %d", v.Verb, MaxAPIBody)
 			case (v.Public || v.Session) && (v.Open || v.Login):
 				return fmt.Errorf("api: %s is open or a login, and cannot be public", v.Verb)
+			case v.App && !v.Session:
+				return fmt.Errorf("api: %s is marked for the app host and is no session's", v.Verb)
 			}
 			if v.Public {
 				m.public[v.Verb] = v
 			}
 			if v.Session {
 				m.sessionVerbs[v.Verb] = v
-				if !adminVerb(v.Contract) {
+				if v.App {
 					m.appVerbSet[v.Verb] = v
 				}
 			}

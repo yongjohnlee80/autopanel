@@ -15,7 +15,7 @@ import (
 )
 
 func (f fixture) browser(user, pass, code string) (auth.User, error) {
-	return f.m.BrowserLogin(context.Background(), auth.Login{User: user, Passphrase: pass, Code: code}, "203.0.113.9")
+	return f.m.BrowserLogin(context.Background(), auth.Login{User: user, Passphrase: pass, Code: code}, auth.HostApp, "203.0.113.9")
 }
 
 // TestABrowserLoginOpensNothing: an administrator's right passphrase from a
@@ -95,7 +95,7 @@ func TestABrowsersSecondFactorNeedsTheHostsVault(t *testing.T) {
 	}
 	*f.clock = f.clock.Add(5 * time.Minute)
 	auth.SetClock(m2, func() time.Time { return *f.clock })
-	if _, err := m2.BrowserLogin(context.Background(), auth.Login{User: "root", Passphrase: rootPass, Code: totp.Code(seed, *f.clock)}, "203.0.113.9"); !errors.Is(err, auth.ErrBadLogin) {
+	if _, err := m2.BrowserLogin(context.Background(), auth.Login{User: "root", Passphrase: rootPass, Code: totp.Code(seed, *f.clock)}, auth.HostApp, "203.0.113.9"); !errors.Is(err, auth.ErrBadLogin) {
 		t.Fatalf("a browser login with the vault locked: %v; want the one failure", err)
 	}
 	if locked.Unlocked() {
@@ -209,7 +209,7 @@ func TestBrowserLoginsQueue(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	first := make(chan struct{})
 	go func() {
-		_, _ = f.m.BrowserLogin(context.Background(), auth.Login{User: "root", Passphrase: rootPass}, "c")
+		_, _ = f.m.BrowserLogin(context.Background(), auth.Login{User: "root", Passphrase: rootPass}, auth.HostApp, "c")
 		close(first)
 	}()
 	for auth.BrowserQueued(f.m) < 1 {
@@ -217,7 +217,7 @@ func TestBrowserLoginsQueue(t *testing.T) {
 	}
 	gone := make(chan error, 1)
 	go func() {
-		_, err := f.m.BrowserLogin(ctx, auth.Login{User: "root", Passphrase: rootPass}, "c")
+		_, err := f.m.BrowserLogin(ctx, auth.Login{User: "root", Passphrase: rootPass}, auth.HostApp, "c")
 		gone <- err
 	}()
 	for auth.BrowserQueued(f.m) < 2 {

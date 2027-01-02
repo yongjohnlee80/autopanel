@@ -41,7 +41,7 @@ type appUsers struct {
 	busy   bool
 }
 
-func (u *appUsers) BrowserLogin(ctx context.Context, p auth.Login, _ string) (auth.User, error) {
+func (u *appUsers) BrowserLogin(ctx context.Context, p auth.Login, host, _ string) (auth.User, error) {
 	u.mu.Lock()
 	u.logins = append(u.logins, p.User)
 	busy := u.busy
@@ -50,7 +50,7 @@ func (u *appUsers) BrowserLogin(ctx context.Context, p auth.Login, _ string) (au
 		return auth.User{}, auth.ErrBusy
 	}
 	usr, err := u.st.Users().User(ctx, p.User)
-	if err != nil || p.Passphrase != goodPass {
+	if err != nil || p.Passphrase != goodPass || auth.Refuses(host, usr) != "" {
 		return auth.User{}, auth.ErrBadLogin
 	}
 	if p.Code == "locked" {
@@ -98,15 +98,21 @@ func (v *sessionTestVerbs) note(name string) {
 
 func (v *sessionTestVerbs) Verbs() []module.Verb {
 	return []module.Verb{
-		module.Handle(module.Contract{Verb: "mail.s.read", Area: "mail", Session: true, Discloses: module.Plain},
+		module.Handle(module.Contract{Verb: "mail.s.read", Area: "mail", Session: true, App: true, Discloses: module.Plain},
 			func(context.Context, struct{}) (string, error) { v.note("read"); return "mine", nil }),
-		module.Handle(module.Contract{Verb: "mail.s.change", Area: "mail", Session: true, Mutates: true, Privileged: true},
+		module.Handle(module.Contract{Verb: "mail.s.change", Area: "mail", Session: true, App: true, Mutates: true, Privileged: true},
 			func(context.Context, struct{}) (string, error) { v.note("change"); return "done", nil }),
-		module.Handle(module.Contract{Verb: "mail.s.both", Area: "mail", Session: true, Public: true, Discloses: module.Plain},
+		module.Handle(module.Contract{Verb: "mail.s.both", Area: "mail", Session: true, App: true, Public: true, Discloses: module.Plain},
 			func(context.Context, struct{}) (string, error) { v.note("both"); return "either", nil }),
+		// Of an area every role reads, and for the admin host all the same.
+		module.Handle(module.Contract{Verb: "mail.s.admin", Area: "mail", Session: true, Discloses: module.Plain},
+			func(context.Context, struct{}) (string, error) {
+				v.note("mail admin")
+				return "the admin application's", nil
+			}),
 		module.Handle(module.Contract{Verb: "sys.s.admin", Area: "sys.admin", Session: true, Discloses: module.Plain},
 			func(context.Context, struct{}) (string, error) { v.note("admin"); return "the admin's", nil }),
-		module.Handle(module.Contract{Verb: "auth.passphrase.change", Area: "auth", Session: true, Mutates: true},
+		module.Handle(module.Contract{Verb: "auth.passphrase.change", Area: "auth", Session: true, App: true, Mutates: true},
 			func(context.Context, struct{}) (string, error) { v.note("passphrase"); return "", nil }),
 	}
 }
@@ -148,6 +154,9 @@ func newAppCore(t *testing.T) *appFixture {
 			t.Fatal(err)
 		}
 		f.ids[p.name] = u.ID
+		if p.role != auth.RoleViewer {
+			f.enrol(t, p.name, auth.TOTPTerminal) // the admin host takes no one without
+		}
 	}
 	settings := &fakeSettings{m: map[string]string{appHostSetting: webHost, adminHostSetting: adminHost, adminAllowSetting: "198.51.100.0/24 203.0.113.0/24"}}
 	f.m = &apiModule{st: settings, auth: f.users, logins: f.users, sessions: auth.NewSessions(st.Sessions()), aud: f.aud,
@@ -162,6 +171,48 @@ func newAppCore(t *testing.T) *appFixture {
 		t.Fatal(err)
 	}
 	return f
+}
+
+// enrol gives a user of the store a second factor, enrolled by, as the auth
+// module does once a code of it was verified.
+func (f *appFixture) enrol(t *testing.T, name, by string) {
+	t.Helper()
+	ctx, v := context.Background(), &keyslot.Vault{}
+	mk, _ := keyslot.NewMasterKey()
+	if err := v.Unlock(mk); err != nil {
+		t.Fatal(err)
+	}
+	u := f.user(t, name)
+	_, pending := auth.FactorSecrets(u.ID)
+	if err := f.st.PutUserSecret(ctx, v, u.ID, pending, []byte("the seed of "+name)); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.st.Users().ConfirmTOTP(ctx, v, u.ID, u.TOTPGen, by, 0, []byte("the seed of "+name), nil); !ok || err != nil {
+		t.Fatalf("enrolling %s: %v, %v", name, ok, err)
+	}
+}
+
+func (f *appFixture) drop(t *testing.T, name string) {
+	t.Helper()
+	u := f.user(t, name)
+	if ok, err := f.st.Users().DropTOTP(context.Background(), u.ID, u.TOTPGen); !ok || err != nil {
+		t.Fatalf("dropping the factor of %s: %v, %v", name, ok, err)
+	}
+}
+
+func (f *appFixture) user(t *testing.T, name string) auth.User {
+	t.Helper()
+	u, err := f.st.Users().User(context.Background(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return u
+}
+
+// onAdminHost is a session's call on the admin host, with the page's origin.
+func (f *appFixture) onAdminHost(t *testing.T, cookie, csrf, verb string) hostgate.APIAnswer {
+	t.Helper()
+	return f.ask(t, hostgate.APIAsk{Verb: verb, Host: hostgate.HostAdmin, Authority: adminHost, Session: cookie, CSRF: csrf, Origin: "https://" + adminHost, FetchSite: "same-origin", Method: "POST"})
 }
 
 // signIn opens a session on the app host as name, with the page's origin.
@@ -605,7 +656,7 @@ func TestACallNeedsTheSessionTheOriginAndTheToken(t *testing.T) {
 func TestWhatASessionMayCall(t *testing.T) {
 	f := newAppCore(t)
 	cookie, csrf := f.signIn(t, hostgate.HostApp, "ada")
-	for _, verb := range []string{"sys.s.admin", "sys.app.set", "sys.api.get", "t.read", "auth.login"} {
+	for _, verb := range []string{"sys.s.admin", "mail.s.admin", "sys.app.set", "sys.api.get", "t.read", "auth.login"} {
 		if a := f.callAs(t, cookie, csrf, verb); kindOf(a) != hostgate.APINotFound {
 			t.Errorf("%s from the app host: %+v", verb, a.Error)
 		}
@@ -644,6 +695,9 @@ func TestWhatASessionMayCall(t *testing.T) {
 	if a := f.callAs(t, vc, vcsrf, "auth.passphrase.change"); a.Error != nil {
 		t.Fatalf("the passphrase change itself: %+v", a.Error)
 	}
+	if got := f.contracts(t, hostgate.HostApp, vc, vcsrf); got != "auth.passphrase.change" {
+		t.Fatalf("the contracts shown before the passphrase is changed: %q", got)
+	}
 	if err := f.st.Users().SetDisabled(ctx, f.ids["vera"], true); err != nil {
 		t.Fatal(err)
 	}
@@ -652,8 +706,119 @@ func TestWhatASessionMayCall(t *testing.T) {
 	}
 }
 
+// contracts are the verbs a session is shown on a kind of host.
+func (f *appFixture) contracts(t *testing.T, kind, cookie, csrf string) string {
+	t.Helper()
+	host := map[string]string{hostgate.HostApp: webHost, hostgate.HostAdmin: adminHost}[kind]
+	a := f.ask(t, hostgate.APIAsk{Verb: apiContracts, Host: kind, Authority: host, Session: cookie, CSRF: csrf, Origin: "https://" + host, Method: "GET"})
+	var cs []module.Contract
+	if a.Error != nil || json.Unmarshal(a.Result, &cs) != nil {
+		t.Fatalf("the contracts: %+v", a.Error)
+	}
+	var names []string
+	for _, c := range cs {
+		names = append(names, c.Verb)
+	}
+	return strings.Join(names, " ")
+}
+
+// TestWhichHostServesASessionVerb: the mark says it, not the area or the role.
+// A session verb that is not marked App is no verb on the app host, for an
+// administrator too; one that is marked is served on both.
+func TestWhichHostServesASessionVerb(t *testing.T) {
+	f := newAppCore(t)
+	for _, name := range []string{"ada", "neo", "vera"} {
+		cookie, csrf := f.signIn(t, hostgate.HostApp, name)
+		for _, verb := range []string{"mail.s.admin", "sys.s.admin"} {
+			if a := f.callAs(t, cookie, csrf, verb); kindOf(a) != hostgate.APINotFound {
+				t.Errorf("%s calls %s on the app host: %+v", name, verb, a.Error)
+			}
+		}
+		if a := f.callAs(t, cookie, csrf, "mail.s.read"); a.Error != nil {
+			t.Errorf("%s calls a verb of the app host's: %+v", name, a.Error)
+		}
+		if got := f.contracts(t, hostgate.HostApp, cookie, csrf); strings.Contains(got, "s.admin") {
+			t.Errorf("%s is shown on the app host: %s", name, got)
+		}
+	}
+	for name, sys := range map[string]string{"ada": "", "neo": hostgate.APIForbidden} {
+		cookie, csrf := f.signIn(t, hostgate.HostAdmin, name)
+		for verb, want := range map[string]string{"mail.s.admin": "", "mail.s.read": "", "sys.s.admin": sys} {
+			if a := f.onAdminHost(t, cookie, csrf, verb); kindOf(a) != want {
+				t.Errorf("%s calls %s on the admin host: %+v, want %q", name, verb, a.Error, want)
+			}
+		}
+	}
+	m := &apiModule{}
+	if err := m.serve(loneVerb{module.Contract{Verb: "x.y", App: true}}); err == nil {
+		t.Error("a verb marked for the app host that is no session's was taken")
+	}
+}
+
+// loneVerb is a module of one verb that does nothing.
+type loneVerb struct{ c module.Contract }
+
+func (loneVerb) Name() string                 { return "one" }
+func (loneVerb) Errors() []module.PublicError { return nil }
+func (o loneVerb) Verbs() []module.Verb {
+	return []module.Verb{module.Handle(o.c, func(context.Context, struct{}) (string, error) { return "", nil })}
+}
+
+// TestAnAdminSessionIsOfItsFactor: a session of the admin host ends with the
+// second factor it signed in with. Nothing else ends it here: the store is
+// changed beneath it, as when the ending of a user's sessions failed.
+func TestAnAdminSessionIsOfItsFactor(t *testing.T) {
+	ctx := context.Background()
+	for what, change := range map[string]func(f *appFixture, t *testing.T){
+		"dropped":                        func(f *appFixture, t *testing.T) { f.drop(t, "neo") },
+		"dropped and enrolled again":     func(f *appFixture, t *testing.T) { f.drop(t, "neo"); f.enrol(t, "neo", auth.TOTPTerminal) },
+		"dropped and enrolled by a page": func(f *appFixture, t *testing.T) { f.drop(t, "neo"); f.enrol(t, "neo", auth.TOTPApp) },
+		"vouched for": func(f *appFixture, t *testing.T) {
+			if ok, err := f.st.Users().AttestTOTP(ctx, f.ids["neo"], f.user(t, "neo").TOTPGen); !ok || err != nil {
+				t.Fatal(ok, err)
+			}
+		},
+	} {
+		f := newAppCore(t)
+		cookie, csrf := f.signIn(t, hostgate.HostAdmin, "neo")
+		web, webCSRF := f.signIn(t, hostgate.HostApp, "neo")
+		if a := f.onAdminHost(t, cookie, csrf, "mail.s.admin"); a.Error != nil {
+			t.Fatalf("before the factor is %s: %+v", what, a.Error)
+		}
+		change(f, t)
+		ran := len(f.ran())
+		if a := f.onAdminHost(t, cookie, csrf, "mail.s.admin"); kindOf(a) != hostgate.APIToken || len(f.ran()) != ran {
+			t.Errorf("after the factor was %s: %+v", what, a.Error)
+		}
+		if _, err := f.m.sessions.Resolve(ctx, cookie, hostgate.HostAdmin); !errors.Is(err, auth.ErrNoSession) {
+			t.Errorf("after the factor was %s the session is kept: %v", what, err)
+		}
+		if a := f.callAs(t, web, webCSRF, "mail.s.read"); a.Error != nil {
+			t.Errorf("after the factor was %s, the app host's session: %+v", what, a.Error)
+		}
+	}
+	// One of generation 0 is no proof, of a user whose own is 0 too.
+	f := newAppCore(t)
+	for _, gen := range []int64{0, f.user(t, "neo").TOTPGen + 1} {
+		o, err := f.m.sessions.New(ctx, f.ids["neo"], hostgate.HostAdmin, "203.0.113.9", "", "", gen)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a := f.session(t, hostgate.SessionAsk{Op: hostgate.SessionGet, Host: hostgate.HostAdmin, Session: o.Cookie, Method: "GET"}); a.Error == nil || !a.Clear {
+			t.Errorf("a session of generation %d: %+v", gen, a.Error)
+		}
+	}
+	// A session that can't be removed is refused all the same.
+	u := auth.User{Role: auth.RoleAdmin, TOTP: true, TOTPBy: auth.TOTPTerminal}
+	if (auth.Session{Host: auth.HostAdmin}).Admits(u) {
+		t.Error("a session of generation 0 is one of a factor of generation 0")
+	}
+}
+
 // TestTheSessionVerbsAreExactlyThese: the session's public set, listed, so a
-// verb joins it only by a change to this test.
+// verb joins it only by a change to this test. A change that adds one says what
+// it answers and to whom, what its param can name, and why no reason of the
+// page's "What a browser never does" holds for it.
 func TestTheSessionVerbsAreExactlyThese(t *testing.T) {
 	m := &apiModule{}
 	var mods []module.Module
@@ -668,26 +833,61 @@ func TestTheSessionVerbsAreExactlyThese(t *testing.T) {
 	}
 	want := "auth.passphrase.change auth.session.end auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.whoami" +
 		" drive.bucket.get drive.device.add drive.device.list drive.device.revoke drive.folder.add drive.get drive.list drive.member.device.revoke drive.member.devices drive.node.move drive.node.previous.list drive.node.previous.restore drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.quota.set drive.remove drive.set drive.share.list drive.share.set drive.sweep.get drive.upload.begin drive.upload.cancel drive.upload.get drive.usage"
-	// The drive's administration is the admin host's: an app host's session
-	// never reaches it, whatever its role.
-	adminOnly := "drive.bucket.get drive.get drive.member.device.revoke drive.member.devices drive.quota.set drive.remove drive.set drive.sweep.get drive.usage"
-	var got, kept []string
-	for v := range m.sessionVerbs {
-		got = append(got, v)
-		if m.sessionVerbs[v].Public {
-			t.Errorf("%s: a session-only verb a token may call", v)
+	// Those the members' app host serves too: a person's own account and their
+	// own drive. Every other is the admin host's alone.
+	app := "auth.passphrase.change auth.session.end auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.whoami" +
+		" drive.device.add drive.device.list drive.device.revoke drive.folder.add drive.list drive.node.move drive.node.previous.list drive.node.previous.restore drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.share.list drive.share.set drive.upload.begin drive.upload.cancel drive.upload.get"
+	// Those a token may call too.
+	both := ""
+	// Those that never are a browser's, and why: docs/decisions/auth.md#what-a-browser-never-does.
+	never := []string{
+		"auth.login", "auth.token.login", "auth.totp.attest", // the way in at the host itself
+		"auth.user.add", "auth.user.role", "auth.user.reset", "auth.user.remove", "auth.user.disable", "auth.user.unlock", // another person's way in
+		"services.add", "services.prepare", "services.import", "services.reimport", "services.source.check", "services.browse", "services.preview", // a path of the host
+		"sys.firewall.enable", "sys.firewall.disable", "sys.firewall.confirm", "sys.firewall.allow", "sys.firewall.revoke", "mail.ports.open", "mail.setup.apply",
+		"gate.forward.add", "gate.forward.update", "gate.forward.remove", "sys.gate.stop", "sys.app.set", // what can shut the administrator out
+		"gate.route.add", "gate.route.update", "gate.route.remove", "mail.records.takeover", // no review of their own
+		"mail.remove", "mail.domain.remove", "mail.account.remove", "services.remove", "site.remove", // rare, and not undone
+		"drive.bucket.set", "site.node.protect", // decided on their own pages
+	}
+	list := func(s string) map[string]bool {
+		out := map[string]bool{}
+		for _, v := range strings.Fields(s) {
+			out[v] = true
 		}
-		if _, ok := m.appVerbSet[v]; !ok {
-			kept = append(kept, v)
+		return out
+	}
+	onApp, tokens := list(app), list(both)
+	var got []string
+	for v, c := range m.sessionVerbs {
+		got = append(got, v)
+		if c.Public != tokens[v] {
+			t.Errorf("%s: a token may call it is %v, and the list of both says %v", v, c.Public, tokens[v])
+		}
+		if c.App != onApp[v] {
+			t.Errorf("%s: marked for the app host is %v, and its list says %v", v, c.App, onApp[v])
+		}
+		if _, served := m.appVerbSet[v]; served != onApp[v] {
+			t.Errorf("%s: served on the app host is %v, and its list says %v", v, served, onApp[v])
 		}
 	}
 	sort.Strings(got)
-	sort.Strings(kept)
 	if strings.Join(got, " ") != want {
 		t.Fatalf("the session verbs:\n got %s\nwant %s", strings.Join(got, " "), want)
 	}
-	if strings.Join(kept, " ") != adminOnly {
-		t.Fatalf("the verbs kept from the app host:\n got %s\nwant %s", strings.Join(kept, " "), adminOnly)
+	all := map[string]bool{}
+	for _, mod := range contractModules() {
+		for _, v := range mod.Verbs() {
+			all[v.Verb] = true
+		}
+	}
+	for _, v := range never {
+		if !all[v] {
+			t.Errorf("%s is never a browser's, and no module has it", v)
+		}
+		if _, ok := m.sessionVerbs[v]; ok {
+			t.Errorf("%s is a browser's, and never may be", v)
+		}
 	}
 }
 

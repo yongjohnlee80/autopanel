@@ -52,8 +52,16 @@ type User struct {
 	LastLoginAt  int64
 	TOTP         bool
 	TOTPLastStep int64
+	TOTPBy       string // where the factor was enrolled or vouched for: TOTPTerminal, TOTPApp; "" for one older than the record of it
+	TOTPGen      int64  // the factor's generation: up at every enrolment, drop and vouching; never 0 for an enrolled one
 	CreatedAt    int64
 }
+
+// Where a second factor was enrolled, or vouched for.
+const (
+	TOTPTerminal = "terminal" // on the control socket: the panel or the command line, on the host
+	TOTPApp      = "app"      // by a browser session of the person's own
+)
 
 // Token is an API token, as the store keeps it: its secret only as a hash.
 type Token struct {
@@ -94,11 +102,27 @@ type Store interface {
 	RecordLogin(ctx context.Context, id int64) error
 	ClearLock(ctx context.Context, id int64) error
 
-	// SetTOTP enrols (or drops) the second factor, replacing the recovery codes.
-	SetTOTP(ctx context.Context, id int64, enrolled bool, recovery [][]byte) error
+	// The writes that follow a look at the second factor name the generation
+	// that was looked at, gen. When the factor has another by then (it was
+	// enrolled, dropped or vouched for in between) they answer false and have
+	// written nothing.
+
+	// ConfirmTOTP enrols the factor whose code was verified: seed, which must
+	// still be the one of the enrolment begun (the pending secret, opened with
+	// v), of a user who still has no factor. In one transaction the seed is kept
+	// under the factor's own name, the pending one goes, the recovery codes are
+	// replaced, and by, the next generation and the step of that code are
+	// written: it is spent, and signs nobody in.
+	ConfirmTOTP(ctx context.Context, v *keyslot.Vault, id, gen int64, by string, step int64, seed []byte, recovery [][]byte) (bool, error)
+	// DropTOTP drops the factor, its seed and its recovery codes, in one
+	// transaction, and raises the generation.
+	DropTOTP(ctx context.Context, id, gen int64) (bool, error)
+	// AttestTOTP records the enrolled factor as a terminal's, and raises the
+	// generation: no session of before it is of the factor any more.
+	AttestTOTP(ctx context.Context, id, gen int64) (bool, error)
 	// SpendStep records step as the last accepted one, and reports whether it
 	// was newer than the last (a code is accepted once, N2).
-	SpendStep(ctx context.Context, id, step int64) (bool, error)
+	SpendStep(ctx context.Context, id, gen, step int64) (bool, error)
 	// SpendRecovery deletes a recovery code by its hash, and reports whether
 	// there was one to delete.
 	SpendRecovery(ctx context.Context, id int64, hash []byte) (bool, error)
@@ -141,6 +165,8 @@ var (
 	ErrBadCode     = errors.New("auth: that code is not right")
 	ErrNoTOTP      = errors.New("auth: two-factor is not enrolled")
 	ErrTOTPAlready = errors.New("auth: two-factor is enrolled already")
+	ErrTOTPChanged = errors.New("auth: the second factor changed in the meantime")
+	ErrTOTPHere    = errors.New("auth: an administrator's or an operator's second factor is enrolled at a terminal")
 	ErrNotOwn      = errors.New("auth: that is another user's")
 	ErrBadTokenAsk = errors.New("auth: a token's role is no higher than its owner's, and it lasts a year at most")
 	ErrExpired     = errors.New("auth: the session has expired; log in again")

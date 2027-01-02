@@ -24,12 +24,16 @@ type Store struct {
 	tokens   map[int64]*auth.Token
 	next     int64
 	nextTok  int64
+
+	// Kept is where the factors' seeds are, which enrolling and dropping one
+	// change with the user, as the store's one transaction does.
+	Kept *Secrets
 }
 
 // New is a store holding root, an admin with slot.
 func New(rootName string, slot keyslot.PassphraseSlot) *Store {
 	s := &Store{users: map[int64]*auth.User{}, slots: map[int64]keyslot.PassphraseSlot{},
-		recovery: map[int64][][]byte{}, tokens: map[int64]*auth.Token{}}
+		recovery: map[int64][][]byte{}, tokens: map[int64]*auth.Token{}, Kept: NewSecrets()}
 	s.next = 1
 	s.users[1] = &auth.User{ID: 1, Name: rootName, Role: auth.RoleAdmin, Root: true}
 	s.slots[1] = slot
@@ -207,19 +211,68 @@ func (s *Store) ClearLock(_ context.Context, id int64) error {
 	return nil
 }
 
-func (s *Store) SetTOTP(_ context.Context, id int64, enrolled bool, recovery [][]byte) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.users[id].TOTP, s.users[id].TOTPLastStep = enrolled, 0
-	s.recovery[id] = recovery
-	return nil
-}
-
-func (s *Store) SpendStep(_ context.Context, id, step int64) (bool, error) {
+func (s *Store) ConfirmTOTP(ctx context.Context, v *keyslot.Vault, id, gen int64, by string, step int64, seed []byte, recovery [][]byte) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	u := s.users[id]
-	if u.TOTPLastStep >= step {
+	factor, pending := auth.FactorSecrets(id)
+	begun, err := s.Kept.Secret(ctx, v, pending)
+	if errors.Is(err, keyslot.ErrLocked) {
+		return false, err
+	}
+	if err != nil || !bytes.Equal(begun, seed) || u.TOTP || u.TOTPGen != gen {
+		return false, nil
+	}
+	if err := s.Kept.PutSecret(ctx, v, factor, seed); err != nil {
+		return false, err
+	}
+	_ = s.Kept.DeleteSecret(ctx, pending)
+	u.TOTP, u.TOTPLastStep, u.TOTPBy = true, step, by
+	u.TOTPGen++
+	s.recovery[id] = recovery
+	return true, nil
+}
+
+func (s *Store) DropTOTP(ctx context.Context, id, gen int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.users[id]
+	if u.TOTPGen != gen {
+		return false, nil
+	}
+	factor, _ := auth.FactorSecrets(id)
+	_ = s.Kept.DeleteSecret(ctx, factor)
+	u.TOTP, u.TOTPLastStep, u.TOTPBy = false, 0, ""
+	u.TOTPGen++
+	s.recovery[id] = nil
+	return true, nil
+}
+
+func (s *Store) AttestTOTP(_ context.Context, id, gen int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.users[id]
+	if !u.TOTP || u.TOTPGen != gen {
+		return false, nil
+	}
+	u.TOTPBy = auth.TOTPTerminal
+	u.TOTPGen++
+	return true, nil
+}
+
+// Older makes a user's enrolled factor one from before it was recorded where
+// it was enrolled, as the migration leaves it.
+func (s *Store) Older(id int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.users[id].TOTPBy, s.users[id].TOTPGen = "", 1
+}
+
+func (s *Store) SpendStep(_ context.Context, id, gen, step int64) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.users[id]
+	if u.TOTPGen != gen || u.TOTPLastStep >= step {
 		return false, nil
 	}
 	u.TOTPLastStep = step

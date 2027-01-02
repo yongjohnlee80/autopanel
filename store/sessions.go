@@ -13,12 +13,12 @@ func (s *Store) Sessions() auth.SessionStore { return sessions{s} }
 
 type sessions struct{ s *Store }
 
-const sessionCols = "id_hash, csrf_key, user_id, host, created_at, seen_at, client, agent"
+const sessionCols = "id_hash, csrf_key, user_id, host, created_at, seen_at, client, agent, totp_gen"
 
 func scanSession(rows dao.Rows) (auth.Session, error) {
 	var v auth.Session
 	var id, key []byte
-	if err := rows.Scan(&id, &key, &v.UserID, &v.Host, &v.CreatedAt, &v.SeenAt, &v.Client, &v.Agent); err != nil {
+	if err := rows.Scan(&id, &key, &v.UserID, &v.Host, &v.CreatedAt, &v.SeenAt, &v.Client, &v.Agent, &v.TOTPGen); err != nil {
 		return auth.Session{}, err
 	}
 	if len(id) != 32 || len(key) != 32 {
@@ -71,8 +71,8 @@ func (ss sessions) PutSession(ctx context.Context, s auth.Session, max int, expi
 			}
 			mine = mine[1:]
 		}
-		_, err = tx.ExecContext(ctx, ss.s.q("INSERT INTO web_session("+sessionCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?)"),
-			s.IDHash[:], s.CSRFKey[:], s.UserID, s.Host, s.CreatedAt, s.SeenAt, s.Client, s.Agent)
+		_, err = tx.ExecContext(ctx, ss.s.q("INSERT INTO web_session("+sessionCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+			s.IDHash[:], s.CSRFKey[:], s.UserID, s.Host, s.CreatedAt, s.SeenAt, s.Client, s.Agent, s.TOTPGen)
 		return err
 	})
 }

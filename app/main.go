@@ -189,8 +189,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 // contractModules are the modules whose verbs --contracts lists. Built with no
 // store: a contract is data, and listing one runs nothing.
 func contractModules() []module.Module {
-	return []module.Module{&auth.Module{}, gate.NewModule(nil, nil, nil), forward.NewModule(nil, nil, nil, nil), &certsModule{}, &sysModule{}, firewallModule{}, services.NewModule(nil, nil), &mail.Module{}, &apiModule{}, &linkModule{}, apiLink{&apiModule{}},
-		coretunnel.NewModule(nil, nil, nil), coresite.NewModule(nil, nil), coredrive.NewModule(nil, nil, nil), memory.NewModule(nil, nil, nil)}
+	return append(controlModules(&auth.Module{}, gate.NewModule(nil, nil, nil), forward.NewModule(nil, nil, nil, nil), coretunnel.NewModule(nil, nil, nil), &certsModule{}, &sysModule{}, firewallModule{},
+		servicesModule{services.NewModule(nil, nil)}, &mail.Module{}, &apiModule{}, coresite.NewModule(nil, nil), coredrive.NewModule(nil, nil, nil), memory.NewModule(nil, nil, nil)),
+		&linkModule{}, apiLink{&apiModule{}})
 }
 
 func printContracts(stdout io.Writer) int {
@@ -286,6 +287,12 @@ func call(verb string, rest []string, tokenFile string, stdout, stderr io.Writer
 	} else if _, err := login(ctx, c); err != nil {
 		fmt.Fprintln(stderr, "login:", err)
 		return 1
+	}
+	if verb == attestVerb && param == nil {
+		if param, err = codeAgain(); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
 	}
 	if asksAgain[verb] {
 		if param, err = passphraseAgain(verb, param); err != nil {

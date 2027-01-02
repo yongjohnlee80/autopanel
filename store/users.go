@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -21,7 +22,7 @@ func (s *Store) Users() auth.Store { return userStore{s} }
 
 type userStore struct{ s *Store }
 
-const userColumns = "id, name, role, verifier, must_change, disabled_at, locked_until, fail_count, last_login_at, totp, totp_last_step, created_at"
+const userColumns = "id, name, role, verifier, must_change, disabled_at, locked_until, fail_count, last_login_at, totp, totp_last_step, totp_by, totp_gen, created_at"
 
 // rowQuerier is a connection or a transaction.
 type rowQuerier interface {
@@ -37,7 +38,7 @@ func scanUser(rows dao.Rows) (auth.User, error) {
 	var role string
 	var mustChange, totp int64
 	err := rows.Scan(&u.ID, &u.Name, &role, &u.Verifier, &mustChange, &u.DisabledAt, &u.LockedUntil, &u.FailCount,
-		&u.LastLoginAt, &totp, &u.TOTPLastStep, &u.CreatedAt)
+		&u.LastLoginAt, &totp, &u.TOTPLastStep, &u.TOTPBy, &u.TOTPGen, &u.CreatedAt)
 	u.Role, u.MustChange, u.TOTP = auth.Role(role), mustChange != 0, totp != 0
 	return u, err
 }
@@ -382,25 +383,104 @@ func (us userStore) ClearLock(ctx context.Context, id int64) error {
 	})
 }
 
-func (us userStore) SetTOTP(ctx context.Context, id int64, enrolled bool, recovery [][]byte) error {
-	return us.s.tx(ctx, func(tx dao.TxConn) error {
-		if _, err := tx.ExecContext(ctx, us.s.q("UPDATE app_user SET totp = ?, totp_last_step = 0 WHERE id = ?"), flag(enrolled), id); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, us.s.q("DELETE FROM recovery_code WHERE user_id = ?"), id); err != nil {
-			return err
-		}
-		for _, h := range recovery {
-			if _, err := tx.ExecContext(ctx, us.s.q("INSERT INTO recovery_code(user_id, hash) VALUES (?, ?)"), id, h); err != nil {
-				return err
-			}
-		}
-		return us.audit(ctx, tx, "auth.totp", "user #"+strconv.FormatInt(id, 10)+" enrolled "+strconv.FormatBool(enrolled))
-	})
+// factorStands takes the user's row for the rest of the transaction and
+// reports whether their second factor is still of generation gen: whoever
+// enrols, drops or vouches for it does the same, so it stays so until tx ends.
+func (us userStore) factorStands(ctx context.Context, tx dao.TxConn, id, gen int64) (auth.User, bool, error) {
+	if err := us.takeUser(ctx, tx, id); err != nil {
+		return auth.User{}, false, err
+	}
+	u, err := us.one(ctx, tx, "WHERE id = ?", id)
+	return u, err == nil && u.TOTPGen == gen, err
 }
 
-func (us userStore) SpendStep(ctx context.Context, id, step int64) (bool, error) {
-	res, err := us.s.conn.ExecContext(ctx, us.s.q("UPDATE app_user SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?"), step, id, step)
+func (us userStore) setRecovery(ctx context.Context, tx dao.TxConn, id int64, hashes [][]byte) error {
+	if _, err := tx.ExecContext(ctx, us.s.q("DELETE FROM recovery_code WHERE user_id = ?"), id); err != nil {
+		return err
+	}
+	for _, h := range hashes {
+		if _, err := tx.ExecContext(ctx, us.s.q("INSERT INTO recovery_code(user_id, hash) VALUES (?, ?)"), id, h); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (us userStore) ConfirmTOTP(ctx context.Context, v *keyslot.Vault, id, gen int64, by string, step int64, seed []byte, recovery [][]byte) (done bool, err error) {
+	factor, pending := auth.FactorSecrets(id)
+	sealed, err := v.Seal(secretAAD(factor), seed)
+	if err != nil {
+		return false, err
+	}
+	err = us.s.tx(ctx, func(tx dao.TxConn) error {
+		u, stands, err := us.factorStands(ctx, tx, id, gen)
+		if err != nil || !stands || u.TOTP {
+			return err
+		}
+		begun, err := us.s.openSecret(ctx, tx, v, pending)
+		defer clear(begun)
+		if errors.Is(err, ErrNoSecret) || err == nil && subtle.ConstantTimeCompare(begun, seed) != 1 {
+			return nil // another enrolment was begun, or this one was confirmed
+		}
+		if err != nil {
+			return err
+		}
+		if err := us.s.putSecret(ctx, tx, factor, sealed); err != nil {
+			return err
+		}
+		if err := us.s.dropSecret(ctx, tx, pending); err != nil {
+			return err
+		}
+		if err := us.setRecovery(ctx, tx, id, recovery); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, us.s.q("UPDATE app_user SET totp = 1, totp_last_step = ?, totp_by = ?, totp_gen = totp_gen + 1 WHERE id = ?"), step, by, id); err != nil {
+			return err
+		}
+		done = true
+		return us.audit(ctx, tx, "auth.totp", "user #"+strconv.FormatInt(id, 10)+" enrolled true by "+by)
+	})
+	return done && err == nil, err
+}
+
+func (us userStore) DropTOTP(ctx context.Context, id, gen int64) (done bool, err error) {
+	factor, _ := auth.FactorSecrets(id)
+	err = us.s.tx(ctx, func(tx dao.TxConn) error {
+		if _, stands, err := us.factorStands(ctx, tx, id, gen); err != nil || !stands {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, us.s.q("UPDATE app_user SET totp = 0, totp_last_step = 0, totp_by = '', totp_gen = totp_gen + 1 WHERE id = ?"), id); err != nil {
+			return err
+		}
+		if err := us.setRecovery(ctx, tx, id, nil); err != nil {
+			return err
+		}
+		if err := us.s.dropSecret(ctx, tx, factor); err != nil {
+			return err
+		}
+		done = true
+		return us.audit(ctx, tx, "auth.totp", "user #"+strconv.FormatInt(id, 10)+" enrolled false")
+	})
+	return done && err == nil, err
+}
+
+func (us userStore) AttestTOTP(ctx context.Context, id, gen int64) (done bool, err error) {
+	err = us.s.tx(ctx, func(tx dao.TxConn) error {
+		u, stands, err := us.factorStands(ctx, tx, id, gen)
+		if err != nil || !stands || !u.TOTP {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, us.s.q("UPDATE app_user SET totp_by = ?, totp_gen = totp_gen + 1 WHERE id = ?"), auth.TOTPTerminal, id); err != nil {
+			return err
+		}
+		done = true
+		return us.audit(ctx, tx, "auth.totp.attest", "user #"+strconv.FormatInt(id, 10))
+	})
+	return done && err == nil, err
+}
+
+func (us userStore) SpendStep(ctx context.Context, id, gen, step int64) (bool, error) {
+	res, err := us.s.conn.ExecContext(ctx, us.s.q("UPDATE app_user SET totp_last_step = ? WHERE id = ? AND totp_gen = ? AND totp_last_step < ?"), step, id, gen, step)
 	if err != nil {
 		return false, err
 	}
