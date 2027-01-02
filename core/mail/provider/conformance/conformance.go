@@ -526,6 +526,17 @@ func Run(t *testing.T, tg Target) {
 		}
 	})
 
+	t.Run("HoldSender", func(t *testing.T) {
+		for range 2 {
+			if err := s.HoldSender(ctx); err != nil {
+				t.Fatalf("HoldSender: %v", err)
+			}
+			if ok, err := s.SenderHeld(ctx); err != nil || !ok {
+				t.Errorf("SenderHeld = %v, %v after HoldSender", ok, err)
+			}
+		}
+	})
+
 	t.Run("Tune", func(t *testing.T) {
 		for range 2 { // and once more, as a step that is taken up again does
 			if err := s.Tune(ctx); err != nil {

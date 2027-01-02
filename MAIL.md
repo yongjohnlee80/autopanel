@@ -363,6 +363,13 @@ the panel refuses to change or delete it.
    minutes: if Done is not pressed by then, it stops working and is destroyed, and you make
    another. **Cancel** revokes it at once.
 
+**A mailbox sends under its own addresses alone.** To send from an alias, choose it as the sender in the
+mail app. If the app then answers "The From header must name the address this is sent from, and no
+other", it shows the alias and sends from the account's address behind it: look for an *identity* or a
+*sending address* of its own in the app's settings, and set the alias there too. A program that signs in
+as one mailbox and writes another address in `From` or `Sender` gets the same answer: give it a mailbox
+of that address.
+
 ## Mail in a browser
 
 A user of AutoPanel can read and write the mail of one mailbox in a browser, with no mail app and no

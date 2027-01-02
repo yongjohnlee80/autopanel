@@ -1,6 +1,16 @@
 [
   {
     "kind": "release",
+    "title": "AutoPanel v0.2.25 is out",
+    "body": [
+      "Send only as your own address.",
+      "Admin pages in a browser.",
+      "Sites have a search."
+    ],
+    "at": 1798868193
+  },
+  {
+    "kind": "release",
     "title": "AutoPanel v0.2.24 is out",
     "body": [
       "Themes of your own for sites.",

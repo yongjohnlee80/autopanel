@@ -842,8 +842,9 @@ host, and the core every key; neither should parse a message.
 - **It can reach** the mail server on loopback, the gate's socket and the core's, and nothing else:
   its unit denies every other address, and the store, the keys and the other sockets are out of its
   sight.
-- **Who a message is from is written here,** as the mailbox's own address: the mail server holds the
-  envelope's sender to the account and does not look at `From`. A request that names one is refused.
+- **Who a message is from is written here,** as the mailbox's own address, and not left to the
+  [mail server's rule](#who-is-signed-in-sends-under-their-own-address) alone. A request that names one
+  is refused.
   A draft another program wrote is sent only when it is from that address alone, with no `Sender`
   and no `Reply-To`; else it must be saved here first, which writes it anew.
 - **What a browser sends is checked before it is a header:** an address is one address and nothing
@@ -1155,6 +1156,35 @@ The host check `mail-memory` says that there is more to give.
 
 **In the code:** `core/mail/memory.go`, `sdk/stalwart/tune.go`;
 `TestACoreThatStopsWhileMemoryIsGivenGoesOn` stops AutoPanel at each step there is.
+
+## Who is signed in sends under their own address
+
+**Decided:** a message of somebody who is signed in is refused unless it has one `From` header that
+names one address, and that is the address it is sent from. Stalwart holds the envelope's sender to the
+account's own addresses (`mustMatchSender`) and does not look at `From`, which is what a mail app shows.
+A script of its own, which runs once a message is in, compares the two. Until v0.2.24 there was none, and
+a mailbox could send under any name.
+
+- **Two addresses, or two headers, are refused,** also when one of them is the sender's: a mail app shows
+  whichever it likes. So is a group (`a name: an address;`), whose name may be another's address. The
+  header is looked at as it is written: outside a quoted name it has no colon and no semicolon.
+  So an honest one with a colon in a comment is refused too.
+- **A `Sender` header is held to the same,** for some mail apps show it before `From`.
+- **It holds for every way of sending,** a mail app's and the mail page's. Mail from other servers has
+  nobody signed in and is not judged by it; nor are copies that the server sends on.
+- **An alias is an address of one's own.** A mail app that puts an alias in `From` and the account's
+  address in the envelope is refused, and told why: the script cannot know an account's aliases.
+- **The name beside an address can say anything.** No rule can know which name is somebody's.
+- **New mail is set up with it. Mail that is there already gets it at the next hourly pass,** with no
+  stop: the server takes its settings anew while it runs. Each pass looks, so a rule that was changed or
+  taken away comes back.
+- **A script of the administrator's own at that stage is left,** and the host check `mail-sender-rule`
+  says that a mailbox can send under another address unless that script prevents it. `mail-sender` says
+  that the rule could not be given. Both are alerts: the host is as open in either case.
+- **A rule that was written and not yet taken is known for it:** the script's own description says which,
+  so a core that stops in between does it again.
+
+**In the code:** `sdk/stalwart/sender.go`, `holdSender` in `core/mail/sync.go`; `TestSendersAgainstStalwart`.
 
 ## Mail's rules name no mail server
 

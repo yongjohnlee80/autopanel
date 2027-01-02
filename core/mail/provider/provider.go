@@ -123,6 +123,14 @@ type Server interface {
 	// restart before it serves it.
 	ServeCertificate(ctx context.Context, id, chainPEM, keyPEM string) (restart bool, err error)
 
+	// HoldSender has the server refuse a message of somebody who is signed in
+	// unless its From header names one address, and that is the one it is sent
+	// from, by whichever way they send. Mail from other servers is not judged
+	// by it. The server goes on running. Where its administrator has a rule of
+	// their own, that is left: ErrSenderRule. SenderHeld reports whether the
+	// server runs by it.
+	HoldSender(ctx context.Context) error
+	SenderHeld(ctx context.Context) (bool, error)
 	// Tune gives the running server AutoPanel's settings for how much it does
 	// at once, so that it stays within its definition's memory. They hold from
 	// its next start. Tuned reports whether it has them.
@@ -455,6 +463,9 @@ var (
 	ErrTooManyForwards = errors.New("the mail server forwards a message to fewer addresses than that")
 	// ErrUnauthorized is a credential the server refused.
 	ErrUnauthorized = errors.New("the mail server refused AutoPanel's credential")
+	// ErrSenderRule is a rule of the administrator's own where HoldSender's
+	// would be.
+	ErrSenderRule = errors.New("the mail server has a rule of its administrator's own for the messages it takes in")
 	// ErrNoSecret is a sealed value that is not there (Env.Sealed).
 	ErrNoSecret = errors.New("no such sealed value")
 	// ErrNoCredential is a start that printed no one-time credential
