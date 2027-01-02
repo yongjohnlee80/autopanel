@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -134,16 +135,51 @@ func (h *Host) copyAsUser(ctx context.Context, from, to string) error {
 // maxStartFile bounds the file of settings a mail server starts with.
 const maxStartFile = 64 << 10
 
-// openStartFile opens dir's file path: a plain file of the stack user's, and
-// no link or pipe of that user's in its place.
-func openStartFile(root *os.Root, dir, path string) (*os.File, os.FileInfo, error) {
-	f, err := root.OpenFile(filepath.Join(dir, path), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+// openIn opens name in the open folder d, and nothing that it links to.
+//
+// NOTE: not through os.Root, which follows a link that stays in the root
+// whatever O_NOFOLLOW says.
+func openIn(d *os.File, name string, flags int, mode uint32) (*os.File, error) {
+	fd, err := unix.Openat(int(d.Fd()), name, flags|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, mode)
+	if err != nil {
+		return nil, &fs.PathError{Op: "openat", Path: name, Err: err}
+	}
+	return os.NewFile(uintptr(fd), name), nil
+}
+
+// startFolder opens the folder that dir's file path is in, each on the way by
+// its name in the one before: a link in the place of any is refused. base is
+// the file's name in it.
+func (h *Host) startFolder(dir, path string) (in *os.File, base string, err error) {
+	at := filepath.Join(dir, path)
+	if !filepath.IsLocal(at) {
+		return nil, "", fmt.Errorf("%s is no path in the stack's home", at)
+	}
+	if in, err = os.OpenFile(h.homeDir(), os.O_RDONLY|unix.O_DIRECTORY, 0); err != nil {
+		return nil, "", err
+	}
+	names := strings.Split(at, string(filepath.Separator))
+	for _, name := range names[:len(names)-1] {
+		next, err := openIn(in, name, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+		in.Close()
+		if err != nil {
+			return nil, "", err
+		}
+		in = next
+	}
+	return in, names[len(names)-1], nil
+}
+
+// openStartFile opens the file name in the folder in: a plain file of the stack
+// user's, and no link or pipe of that user's in its place.
+func openStartFile(in *os.File, name string) (*os.File, os.FileInfo, error) {
+	f, err := openIn(in, name, unix.O_RDONLY, 0)
 	if err != nil {
 		return nil, nil, err
 	}
 	fi, err := f.Stat()
 	if err == nil && (!fi.Mode().IsRegular() || fi.Size() > maxStartFile) {
-		err = fmt.Errorf("%s is no small file", path)
+		err = fmt.Errorf("%s is no small file", name)
 	}
 	if err != nil {
 		f.Close()
@@ -154,12 +190,14 @@ func openStartFile(root *os.Root, dir, path string) (*os.File, os.FileInfo, erro
 
 // StartFile reads dir's file path; nil when there is none.
 func (h *Host) StartFile(_ context.Context, dir, path string) ([]byte, error) {
-	root, err := h.home()
-	if err != nil {
+	in, name, err := h.startFolder(dir, path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
 		return nil, err
 	}
-	defer root.Close()
-	f, _, err := openStartFile(root, dir, path)
+	defer in.Close()
+	f, _, err := openStartFile(in, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	} else if err != nil {
@@ -172,28 +210,27 @@ func (h *Host) StartFile(_ context.Context, dir, path string) ([]byte, error) {
 // PutStartFile puts content in the place of dir's file path, which is there.
 // It is written beside it, and has its owner and mode before it has its name.
 func (h *Host) PutStartFile(_ context.Context, dir, path string, content []byte) (err error) {
-	root, err := h.home()
+	in, name, err := h.startFolder(dir, path)
 	if err != nil {
 		return err
 	}
-	defer root.Close()
-	old, fi, err := openStartFile(root, dir, path)
+	defer in.Close()
+	old, fi, err := openStartFile(in, name)
 	if err != nil {
 		return err
 	}
 	old.Close()
-	to := filepath.Join(dir, path)
-	tmp := to + ".autopanel-new"
-	if err := root.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	tmp := name + ".autopanel-new"
+	if err := unix.Unlinkat(int(in.Fd()), tmp, 0); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	f, err := openIn(in, tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
 	defer func() {
 		if err != nil {
-			_ = root.Remove(tmp)
+			_ = unix.Unlinkat(int(in.Fd()), tmp, 0)
 		}
 	}()
 	_, err = f.Write(content)
@@ -209,7 +246,7 @@ func (h *Host) PutStartFile(_ context.Context, dir, path string, content []byte)
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	return root.Rename(tmp, to)
+	return unix.Renameat(int(in.Fd()), tmp, int(in.Fd()), name)
 }
 
 // Memory is the host's, in bytes.

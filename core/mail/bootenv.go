@@ -3,6 +3,7 @@ package mail
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/mail/provider"
@@ -43,7 +44,7 @@ func (e *bootEnv) FirstCredential(ctx context.Context) (string, error) {
 			return found, nil
 		}
 		if time.Now().After(deadline) {
-			return "", errors.New("the mail server printed no one-time credential: it is set up already, or has not started")
+			return "", fmt.Errorf("%w: it is set up already, or has not started", provider.ErrNoCredential)
 		}
 		select {
 		case <-ctx.Done():

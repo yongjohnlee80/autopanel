@@ -262,8 +262,10 @@ func neverSetUp(ctx context.Context, env provider.Env, admin Admin) (bool, error
 		if !errors.Is(err, ErrUnauthorized) {
 			return false, err
 		}
-		if _, once := env.FirstCredential(ctx); once != nil {
+		if _, once := env.FirstCredential(ctx); errors.Is(once, provider.ErrNoCredential) {
 			return false, fmt.Errorf("%w; and it is not a new server: %w", err, once)
+		} else if once != nil {
+			return false, fmt.Errorf("%w; and whether it is a new server could not be read: %w", err, once)
 		}
 		return true, nil
 	}

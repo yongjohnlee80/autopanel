@@ -212,7 +212,9 @@ type Env interface {
 	// Settings are the setup's answers.
 	Settings() Settings
 	// FirstCredential is the one-time credential the stack's current start
-	// printed (read from its journal through Product.FirstCredential).
+	// printed (read from its journal through Product.FirstCredential);
+	// ErrNoCredential when it printed none. Any other error is that the
+	// journal could not be read.
 	FirstCredential(ctx context.Context) (string, error)
 	// Restart restarts the stack and waits until it is up again.
 	Restart(ctx context.Context) error
@@ -438,6 +440,9 @@ var (
 	ErrUnauthorized = errors.New("the mail server refused AutoPanel's credential")
 	// ErrNoSecret is a sealed value that is not there (Env.Sealed).
 	ErrNoSecret = errors.New("no such sealed value")
+	// ErrNoCredential is a start that printed no one-time credential
+	// (Env.FirstCredential).
+	ErrNoCredential = errors.New("the mail server printed no one-time credential")
 )
 
 // Refusal is ErrRefused with the server's words.

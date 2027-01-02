@@ -470,10 +470,17 @@ func TestAnswersThatWaitAreCounted(t *testing.T) {
 		return b.srv.heldBy, len(b.srv.held)
 	}
 	most := 0
-	for range 100 {
+	look := func() {
 		n, _ := held()
 		most = max(most, n)
 		time.Sleep(5 * time.Millisecond)
+	}
+	// The first answer is there when it is there: a busy machine takes its time.
+	for deadline := time.Now().Add(10 * time.Second); most < 1<<20 && time.Now().Before(deadline); {
+		look()
+	}
+	for range 100 { // then none of the others goes past the session's share
+		look()
 	}
 	if most > l.Waiting || most < 1<<20 {
 		t.Errorf("one session's answers held %d bytes; want some, and %d at most", most, l.Waiting)
