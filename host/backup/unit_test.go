@@ -1,0 +1,296 @@
+package backup
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yongjohnlee80/autopanel/core/backup"
+	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
+)
+
+const secretKey = "the-repository's-key"
+
+// fake is a host whose systemd-run answers by restic's command.
+type fake struct {
+	r     *Repository
+	calls []string // "<tool> <restic's words>"
+	props []string // the last unit's command line
+	files map[string]string
+	on    func(words string) ([]byte, error)
+}
+
+func newFake(t *testing.T, place Place) *fake {
+	t.Helper()
+	dir := t.TempDir()
+	roots := filepath.Join(dir, "roots.pem")
+	if err := os.WriteFile(roots, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(dir, "shop")
+	if err := os.MkdirAll(filepath.Join(home, "stack"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := &fake{on: func(string) ([]byte, error) { return []byte("[]"), nil }}
+	f.r = &Repository{
+		Restic: &Restic{Place: place, Runtime: filepath.Join(dir, "run"), Cache: filepath.Join(dir, "cache"), roots: roots,
+			Secrets: func(context.Context) ([]byte, Remote, error) {
+				return []byte(secretKey), Remote{KeyID: "AKID", Secret: "s3cr3t"}, nil
+			}},
+		Stack: func(context.Context, string) (Stack, error) {
+			return Stack{Home: home, Folders: []string{"stack"}}, nil
+		},
+		Now: func() time.Time { return time.Unix(1000, 0) },
+	}
+	f.r.run = func(_ context.Context, tool hostcmd.Tool, args ...string) ([]byte, error) {
+		words := strings.Join(args, " ")
+		if tool == hostcmd.SystemdRun {
+			i := slices.Index(args, "--json")
+			f.props, words = args[:i], strings.Join(args[i+1:], " ")
+			f.files = map[string]string{}
+			for _, n := range []string{"key", "remote"} {
+				if b, err := os.ReadFile(filepath.Join(f.r.Runtime, "secrets", n)); err == nil {
+					f.files[n] = string(b)
+				}
+			}
+		}
+		f.calls = append(f.calls, filepath.Base(tool.Path())+" "+words)
+		return f.on(words)
+	}
+	return f
+}
+
+// exit is a run that ended with code and said words.
+func exit(t *testing.T, code string, words string) error {
+	t.Helper()
+	err := exec.Command("/bin/sh", "-c", "exit "+code).Run()
+	return &hostcmd.Failure{Tool: "/usr/bin/systemd-run", Err: err, Said: words}
+}
+
+const done = `{"message_type":"summary","snapshot_id":"abc","total_files_processed":3,"total_bytes_processed":9}` + "\n"
+
+// TestTheUnitSeesWhatItCopies and nothing else of the host: its root is empty,
+// the secrets are files of its own, and no command line has them.
+func TestTheUnitSeesWhatItCopies(t *testing.T) {
+	ctx := context.Background()
+	for _, place := range []Place{{Folder: "/mnt/disk/backups"}, {Endpoint: "https://s3.example.com", Bucket: "copies", Prefix: "host-a", Region: "eu-1"}} {
+		f := newFake(t, place)
+		f.on = func(string) ([]byte, error) { return []byte(done), nil }
+		c, err := f.r.Keep(ctx, "shop", "r1")
+		if err != nil || c != (backup.Copy{Snapshot: "abc", At: 1000, Bytes: 9, Files: 3}) {
+			t.Fatalf("%+v, %v", c, err)
+		}
+		home := filepath.Dir(f.r.Runtime) + "/shop"
+		if want := "systemd-run backup --host shop --group-by host --tag kept,run=r1 -- " + home + "/stack"; !slices.Equal(f.calls, []string{want}) {
+			t.Errorf("it ran %q", f.calls)
+		}
+		var bound []string
+		for _, p := range f.props {
+			if b, ok := strings.CutPrefix(p, "--property=Bind"); ok {
+				bound = append(bound, b)
+			}
+		}
+		want := []string{"ReadOnlyPaths=" + Program, "ReadOnlyPaths=" + home, "Paths=" + f.r.Cache}
+		if place.Folder != "" {
+			want = append(want, "Paths=/mnt/disk/backups")
+		} else {
+			want = append([]string{"ReadOnlyPaths=" + f.r.roots + ":/etc/ssl/certs/ca-certificates.crt", "ReadOnlyPaths=/etc/resolv.conf", "ReadOnlyPaths=-/etc/hosts"}, want...)
+		}
+		if !slices.Equal(bound, want) {
+			t.Errorf("%s: bound %q\nwant %q", place, bound, want)
+		}
+		has := func(p string) bool { return slices.Contains(f.props, p) }
+		if !has("--property=TemporaryFileSystem=/:ro") || !has("--property=CapabilityBoundingSet=CAP_DAC_READ_SEARCH") || !has("--property=MemoryMax=256M") || !has("--unit="+Unit) ||
+			!has("--setenv=RESTIC_REPOSITORY="+place.String()) || has("--property=PrivateNetwork=yes") != (place.Folder != "") {
+			t.Errorf("%s: %q", place, f.props)
+		}
+		line := strings.Join(f.props, " ")
+		if strings.Contains(line, secretKey) || strings.Contains(line, "s3cr3t") || strings.Contains(line, "AKID") {
+			t.Error("a secret is on the command line")
+		}
+		if f.files["key"] != secretKey || (f.files["remote"] != "") != (place.Folder == "") {
+			t.Errorf("%s: the secrets it loads: %q", place, f.files)
+		}
+		if _, err := os.Stat(filepath.Join(f.r.Runtime, "secrets")); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the secrets are left: %v", err)
+		}
+	}
+}
+
+// TestALiveCopyIsMarkedAndGoes: it may miss a file, a kept one may not.
+func TestALiveCopyIsMarkedAndGoes(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(t, Place{Folder: "/mnt/b"})
+	f.on = func(words string) ([]byte, error) {
+		switch {
+		case strings.HasPrefix(words, "backup"):
+			return []byte(done), exit(t, "3", `{"message_type":"error","error":{"message":"open x: permission denied"}}`+"\nFinished with result: exit-code")
+		case strings.HasPrefix(words, "snapshots"):
+			return []byte(`[{"id":"a1"},{"id":"b2"}]`), nil
+		}
+		return nil, nil
+	}
+	if err := f.r.Live(ctx, "shop", "r1"); err != nil || !strings.Contains(f.calls[0], "--tag live,run=r1") {
+		t.Errorf("a live copy: %q, %v", f.calls, err)
+	}
+	f.calls = nil
+	if _, err := f.r.Keep(ctx, "shop", "r1"); !errors.Is(err, errUnread) || !strings.Contains(err.Error(), "permission denied") || f.calls[1] != "systemd-run forget -- abc" {
+		t.Errorf("a kept copy that lacks a file: %q, %v", f.calls, err)
+	}
+	f.calls = nil
+	if err := f.r.Ready(ctx); err != nil || !slices.Equal(f.calls, []string{"systemctl stop -- " + Unit, "systemd-run unlock", "systemd-run snapshots --tag live", "systemd-run forget -- a1 b2"}) {
+		t.Errorf("made ready: %q, %v", f.calls, err)
+	}
+	f.calls = nil
+	if err := f.r.DropLive(ctx, "shop"); err != nil || !slices.Equal(f.calls, []string{"systemd-run snapshots --tag live --host shop", "systemd-run forget -- a1 b2"}) {
+		t.Errorf("dropped: %q, %v", f.calls, err)
+	}
+}
+
+// TestALinkInTheWayIsNoCopy: the stack's user can put one there at any time.
+func TestALinkInTheWayIsNoCopy(t *testing.T) {
+	home := t.TempDir()
+	if err := errors.Join(os.MkdirAll(filepath.Join(home, "stack"), 0o700), os.MkdirAll(filepath.Join(home, "v/one/_data"), 0o700),
+		os.Symlink("/etc", filepath.Join(home, "etc")), os.Symlink("v", filepath.Join(home, "w")), os.WriteFile(filepath.Join(home, "file"), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if err := plain(home, []string{"stack", "v/one/_data"}); err != nil {
+		t.Errorf("plain folders: %v", err)
+	}
+	for _, f := range []string{"etc", "w/one/_data", "file", "file/x"} {
+		if err := plain(home, []string{"stack", f}); !errors.Is(err, ErrLink) {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+	for _, f := range []string{"none", "v/none/_data", "..", "../x", "/etc", "stack/", "."} {
+		if err := plain(home, []string{f}); err == nil {
+			t.Errorf("%q is taken for a folder", f)
+		}
+	}
+	if err := plain(home+"/w", nil); err == nil {
+		t.Error("a home that is a link is taken")
+	}
+	f := newFake(t, Place{Folder: "/mnt/b"})
+	f.r.Stack = func(context.Context, string) (Stack, error) { return Stack{Home: home, Folders: []string{"etc"}}, nil }
+	if _, err := f.r.Keep(context.Background(), "shop", "r"); !errors.Is(err, ErrLink) || len(f.calls) != 0 {
+		t.Errorf("%v, after %q", err, f.calls)
+	}
+}
+
+// TestWhatResticSaysIsSaid: its exit codes, its words without systemd's, and
+// that it was ended for memory.
+func TestWhatResticSaysIsSaid(t *testing.T) {
+	ctx := context.Background()
+	f := newFake(t, Place{Folder: "/mnt/b"})
+	for want, err := range map[error]error{
+		ErrNoRepository: exit(t, "10", `{"message_type":"exit_error","code":10,"message":"Fatal: repository does not exist"}`),
+		ErrLocked:       exit(t, "11", ""),
+		ErrKey:          exit(t, "12", "Running as unit: x"),
+		ErrMemory:       exit(t, "1", "Running as unit: x\nFinished with result: oom-kill"),
+	} {
+		f.on = func(string) ([]byte, error) { return nil, err }
+		if _, got := f.r.do(ctx, job{args: []string{"check"}, most: time.Minute}); !errors.Is(got, want) || strings.Contains(got.Error(), "Running as") {
+			t.Errorf("%v, want %v", got, want)
+		}
+	}
+	f.on = func(string) ([]byte, error) {
+		return nil, exit(t, "1", "Running as unit: x\n"+`{"message_type":"exit_error","message":"Fatal: no space"}`+"\nMemory peak: 1M")
+	}
+	if err := f.r.DropLive(ctx, "shop"); err == nil || !strings.HasSuffix(err.Error(), ": Fatal: no space") {
+		t.Errorf("another failure: %v", err)
+	}
+	f.on = func(string) ([]byte, error) { return []byte("none of it"), nil }
+	if err := f.r.DropLive(ctx, "shop"); err == nil {
+		t.Error("a list that is none is read")
+	}
+	if _, err := f.r.Keep(ctx, "shop", "r"); err == nil {
+		t.Error("a copy with no name is taken")
+	}
+
+	// Made once, and the key that does not open it is said.
+	f.calls = nil
+	f.on = func(w string) ([]byte, error) {
+		if w == "cat config" {
+			return nil, exit(t, "10", "")
+		}
+		return nil, nil
+	}
+	if made, err := f.r.Make(ctx); !made || err != nil || f.calls[1] != "systemd-run init" {
+		t.Errorf("made: %v, %v, %q", made, err, f.calls)
+	}
+	f.on = func(string) ([]byte, error) { return nil, nil }
+	if made, err := f.r.Make(ctx); made || err != nil {
+		t.Errorf("one that is there: %v, %v", made, err)
+	}
+	f.on = func(string) ([]byte, error) { return nil, exit(t, "12", "") }
+	if made, err := f.r.Make(ctx); made || !errors.Is(err, ErrKey) {
+		t.Errorf("another's: %v, %v", made, err)
+	}
+}
+
+// TestACopyThatIsGivenUpIsEnded: systemd-run's end is not its unit's.
+func TestACopyThatIsGivenUpIsEnded(t *testing.T) {
+	f := newFake(t, Place{Folder: "/mnt/b"})
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := error(nil)
+	f.on = func(words string) ([]byte, error) {
+		if strings.HasPrefix(words, "stop") {
+			return nil, stop
+		}
+		cancel()
+		return []byte(done), nil
+	}
+	if _, err := f.r.Keep(ctx, "shop", "r"); !errors.Is(err, context.Canceled) || f.calls[1] != "systemctl stop -- "+Unit {
+		t.Errorf("%v, %q", err, f.calls)
+	}
+	for code, ok := range map[string]bool{"5": true, "1": false} {
+		stop = exit(t, code, "")
+		if err := f.r.stop(context.Background()); (err == nil) != ok {
+			t.Errorf("systemctl's %s: %v", code, err)
+		}
+	}
+}
+
+// TestNothingRunsOnWhatCannotBeGiven: a place, a path or a credential that a
+// unit would read otherwise than it is meant.
+func TestNothingRunsOnWhatCannotBeGiven(t *testing.T) {
+	ctx := context.Background()
+	for _, p := range []Place{{}, {Folder: "backups"}, {Folder: "/a b"}, {Folder: "/a:b"}, {Folder: "/a/../b"}, {Folder: "/a%n"}, {Folder: "/a", Bucket: "b"},
+		{Endpoint: "http://s3.example.com", Bucket: "copies"}, {Endpoint: "https://u:p@s3.example.com", Bucket: "copies"}, {Endpoint: "https://s3.example.com/x", Bucket: "copies"},
+		{Endpoint: "https://s3.example.com", Bucket: "a/b"}, {Endpoint: "https://s3.example.com", Bucket: "copies", Prefix: "../x"}, {Endpoint: "https://s3.example.com", Bucket: "copies", Prefix: "x/./y"},
+		{Endpoint: "https://s3.example.com", Bucket: "copies", Region: "a b"}} {
+		f := newFake(t, p)
+		if err := f.r.DropLive(ctx, "shop"); !errors.Is(err, errPlace) || len(f.calls) != 0 {
+			t.Errorf("%+v: %v", p, err)
+		}
+	}
+	bucket := Place{Endpoint: "https://s3.example.com", Bucket: "copies"}
+	for what, spoil := range map[string]func(*fake){
+		"a key with a line's end": func(f *fake) {
+			f.r.Secrets = func(context.Context) ([]byte, Remote, error) { return nil, Remote{KeyID: "a", Secret: "b\nc"}, nil }
+		},
+		"a locked vault": func(f *fake) {
+			f.r.Secrets = func(context.Context) ([]byte, Remote, error) { return nil, Remote{}, errors.New("locked") }
+		},
+		"no certificates": func(f *fake) { f.r.roots = "/nowhere" },
+		"a cache's path":  func(f *fake) { f.r.Cache += "/a b" },
+		"a stack's answer": func(f *fake) {
+			f.r.Stack = func(context.Context, string) (Stack, error) { return Stack{}, errors.New("gone") }
+		},
+		"nothing to copy": func(f *fake) {
+			f.r.Stack = func(context.Context, string) (Stack, error) { return Stack{Home: filepath.Dir(f.r.Runtime)}, nil }
+		},
+	} {
+		f := newFake(t, bucket)
+		spoil(f)
+		if _, err := f.r.Keep(ctx, "shop", "r"); err == nil || len(f.calls) != 0 {
+			t.Errorf("%s: %v, %q", what, err, f.calls)
+		}
+	}
+}

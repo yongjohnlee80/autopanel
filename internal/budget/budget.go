@@ -47,6 +47,8 @@ var (
 	Namespace = Process{Ceiling: 64 * mib, Seen: 10 * mib, How: "measured"}
 	// Firewall is one change by the host's firewall manager.
 	Firewall = Process{Ceiling: 128 * mib, Seen: 10 * mib, How: "measured with the manager's dry runs"}
+	// Backup is restic, for a copy, a check or a prune.
+	Backup = Process{Ceiling: 256 * mib, Heap: 150 * mib, Outside: 50 * mib, How: "measured to stay within it: a stack of 500,000 files, and 200 copies of 114,000"}
 )
 
 // Units are the processes with a unit of their own in deploy/.
@@ -54,7 +56,7 @@ func Units() []Process { return []Process{Core, Gate, Site, Drive, Mail, Agent} 
 
 // Transients are the ones the code starts, by the name a test calls them.
 func Transients() map[string]Process {
-	return map[string]Process{"the bucket's try": DriveCheck, "a site's build": Build, "a pull": Pull, "the namespace": Namespace, "a firewall change": Firewall}
+	return map[string]Process{"the bucket's try": DriveCheck, "a site's build": Build, "a pull": Pull, "the namespace": Namespace, "a firewall change": Firewall, "a backup": Backup}
 }
 
 // Props are the properties a transient unit is started with (systemd-run -p).
