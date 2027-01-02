@@ -185,9 +185,16 @@ func (m *Module) begin(ctx context.Context, only string) (string, error) {
 		case run.Outcome != Whole:
 			m.log.Error("backup: the run did not copy everything", "outcome", run.Outcome, "why", run.Why)
 		}
-		if only == "" && life.Err() == nil {
-			m.care(life, r)
+		if only != "" || life.Err() != nil {
+			return
 		}
+		if run.Outcome != Whole { // there is nothing to look after in a place that is away
+			if err := r.Repository.Answers(life); err != nil {
+				m.log.Error("backup: the place of the copies does not answer; old ones are not let go, and nothing is read back", "err", err)
+				return
+			}
+		}
+		m.care(life, r)
 	})
 	return id, nil
 }

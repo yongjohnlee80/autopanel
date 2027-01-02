@@ -307,3 +307,22 @@ func TestWhatAReviewRefuses(t *testing.T) {
 		t.Error("another image is the same review")
 	}
 }
+
+// TestAPlaceThatIsAwayIsNotLookedAfter: what would be tried there takes long.
+func TestAPlaceThatIsAwayIsNotLookedAfter(t *testing.T) {
+	for away, cared := range map[bool]bool{true: false, false: true} {
+		m, w, _, end := served(t)
+		w.fail["Live blog"] = errors.New("no")
+		if away {
+			w.fail["Answers"] = errors.New("no route")
+		}
+		if _, err := call[Begun](t, m, "backup.run", nil); err != nil {
+			t.Fatal(err)
+		}
+		m.going.Wait()
+		if got := slices.Contains(w.calls, "LetGo"); got != cared {
+			t.Errorf("away %v: looked after %v; %q", away, got, w.calls)
+		}
+		end()
+	}
+}
