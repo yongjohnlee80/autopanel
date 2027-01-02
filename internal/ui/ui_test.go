@@ -660,17 +660,28 @@ func openHost(t *testing.T, c Client, w, ht int) (*host, *decltest.Screen) {
 	t.Cleanup(cancel)
 	h := newHost(ctx, c, "v0.1.0")
 	h.brw.start = "/home/ada"
-	return h, decltest.RunWith(t, w, ht, func(p *tuidecl.Program) error { h.attach(p); return nil }, h.options(nil)...)
+	s := decltest.RunWith(t, w, ht, func(p *tuidecl.Program) error { h.attach(p); return nil }, h.options(nil)...)
+	hostOf.Store(s, h)
+	t.Cleanup(func() { hostOf.Delete(s) })
+	return h, s
 }
 
+// hostOf is the host each screen runs, for signIn.
+var hostOf sync.Map // *decltest.Screen: *host
+
 // signIn answers the login dialog as root: the passphrase field has the
-// keyboard, Enter moves to the (empty) code, and Enter signs in.
+// keyboard, Enter moves to the (empty) code, and Enter signs in. The dialog
+// closes as it is sent; the session begins with the answer, which closes what
+// was opened meanwhile, so that is waited for too.
 func signIn(t *testing.T, s *decltest.Screen) {
 	t.Helper()
 	s.WaitForText(t, "Sign in to AutoPanel")
 	s.Keys(t, decltest.Type(passphrase)...)
 	s.Keys(t, enter, enter)
 	s.WaitFor(t, "the login dialog to close", func(sc string) bool { return !strings.Contains(sc, "Sign in to AutoPanel") })
+	if h, ok := hostOf.Load(s); ok {
+		s.WaitFor(t, "the session", func(string) bool { return onLoop(h.(*host), func() bool { return h.(*host).signedIn }) })
+	}
 }
 
 // start runs the panel against c and signs in.
