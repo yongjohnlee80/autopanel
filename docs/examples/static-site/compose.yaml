@@ -1,7 +1,7 @@
 # A static site behind AutoPanel's gate: nginx serves ./site, on a loopback
 # port a route points at.
 #
-# Copy this folder to /etc/autopanel/stacks/site, put your pages into ./site,
+# Copy this folder to /etc/autopanel/stacks/pages, put your pages into ./site,
 # add the stack (Services > Add a stack), then add a route to
 # http://127.0.0.1:8080 (Routes > Proxy routes).
 services:

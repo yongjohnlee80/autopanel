@@ -4531,6 +4531,78 @@
         <source>The journal no longer had those entries when AutoPanel read it: AutoPanel was away, or the journal is kept small. A service may have been ended for memory in that time and not be counted.</source>
         <translation>AutoPanel が読んだとき、ジャーナルにその記録は残っていませんでした。AutoPanel が止まっていたか、ジャーナルの保存量が小さいためです。その間にメモリ不足で終了したサービスがあっても、数えられていないことがあります。</translation>
     </message>
+    <message id="autopanel.value.check.backupOff">
+        <source>No backups are made</source>
+        <translation>バックアップは作成されていません</translation>
+    </message>
+    <message id="autopanel.notice.check.backupOff">
+        <source>Name a place for the copies at a terminal of this server: sudo autopanel --backups set. It is a bucket, or a folder on another disk.</source>
+        <translation>このサーバーの端末で保存先を指定してください: sudo autopanel --backups set。バケット、または別のディスクのフォルダーです。</translation>
+    </message>
+    <message id="autopanel.value.check.backupFailed">
+        <source>The last backup did not copy everything: %1</source>
+        <translation>前回のバックアップはすべてをコピーできませんでした: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupFailed">
+        <source>An administrator sees why at a terminal: sudo autopanel --call backup.status. The copies of the nights before are still there. Once it is mended, backup.run makes one at once.</source>
+        <translation>理由は管理者が端末で確認できます: sudo autopanel --call backup.status。それ以前の夜のコピーは残っています。直したら backup.run ですぐに作成できます。</translation>
+    </message>
+    <message id="autopanel.value.check.backupLate">
+        <source>No whole backup for two days. The last one: %1</source>
+        <translation>2 日間、完全なバックアップがありません。前回: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupLate">
+        <source>A backup begins by itself at its hour, when the server is up and the vault is unlocked. An administrator sees what keeps it at a terminal: sudo autopanel --call backup.status.</source>
+        <translation>バックアップは、サーバーが起動していて保管庫のロックが解除されていれば、決まった時刻に自動で始まります。何が妨げているかは管理者が端末で確認できます: sudo autopanel --call backup.status。</translation>
+    </message>
+    <message id="autopanel.value.check.backupDown">
+        <source>Stopped for a backup, and not up again: %1</source>
+        <translation>バックアップのために停止し、まだ起動していません: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupDown">
+        <source>It did not start when AutoPanel asked. Look at its log under Services, and start it there. AutoPanel tries again when it starts itself, and before the next backup.</source>
+        <translation>AutoPanel が起動を求めましたが、起動しませんでした。「サービス」でログを確認し、そこで起動してください。AutoPanel は自身の起動時と次のバックアップの前にもう一度試します。</translation>
+    </message>
+    <message id="autopanel.value.check.backupRecovery">
+        <source>Nobody has confirmed that they have the recovery key of the backups</source>
+        <translation>バックアップの回復キーを持っていると確認した人がいません</translation>
+    </message>
+    <message id="autopanel.notice.check.backupRecovery">
+        <source>When this server is lost, nothing else opens the copies. If somebody has it, its last four letters confirm it: sudo autopanel --call backup.recovery.confirm '{"last":"…"}'. If nobody has, backup.recovery.new makes another.</source>
+        <translation>このサーバーが失われると、ほかにコピーを開けるものはありません。持っている人がいれば、最後の 4 文字で確認できます: sudo autopanel --call backup.recovery.confirm '{"last":"…"}'。誰も持っていなければ backup.recovery.new で新しく作ります。</translation>
+    </message>
+    <message id="autopanel.value.check.backupUnread">
+        <source>It is not sure that the backups can be read. Last read back: %1</source>
+        <translation>バックアップを読み取れるか確かではありません。前回の読み戻し: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupUnread">
+        <source>Once a week a part of them is read back and the copy of AutoPanel's store opened. The last time that failed, or it was not done for 15 days. An administrator sees what was found at a terminal: sudo autopanel --call backup.status.</source>
+        <translation>週に一度、一部を読み戻し、AutoPanel のストアのコピーを開きます。前回それが失敗したか、15 日間行われていません。結果は管理者が端末で確認できます: sudo autopanel --call backup.status。</translation>
+    </message>
+    <message id="autopanel.value.check.backupHere">
+        <source>The backups are on a disk of this server: %1</source>
+        <translation>バックアップはこのサーバーのディスクにあります: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupHere">
+        <source>They help when something was deleted or changed, and not when the server is lost. A bucket somewhere else does: sudo autopanel --backups set.</source>
+        <translation>何かが削除または変更されたときには役立ちますが、サーバーが失われたときには役立ちません。別の場所のバケットなら役立ちます: sudo autopanel --backups set。</translation>
+    </message>
+    <message id="autopanel.value.check.backupLacks">
+        <source>The last backup lacks a volume that an earlier one had: %1</source>
+        <translation>前回のバックアップには、以前はあったボリュームがありません: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupLacks">
+        <source>It was not where it should be when the copy was made. Is the disk it is on there? Each night without it takes the place of an older copy that has it: until this is clear, have more days kept with backup.set.</source>
+        <translation>コピーの作成時、あるべき場所にありませんでした。そのディスクは接続されていますか。これがないまま夜が過ぎるたびに、それを含む古いコピーが置き換えられます。はっきりするまで backup.set で保存日数を増やしてください。</translation>
+    </message>
+    <message id="autopanel.value.check.backupRestore">
+        <source>A stack was not put back from a copy, and is stopped: %1</source>
+        <translation>スタックをコピーから復元できず、停止しています: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupRestore">
+        <source>Neither the copy nor the stack's own data could be put in place whole, and everything was left as it is. Nothing is lost: what was there is under .kept in the stacks' folder. An administrator sees how far it came at a terminal: sudo autopanel --call backup.status.</source>
+        <translation>コピーもスタック自身のデータも完全には戻せず、すべてそのままにしてあります。失われたものはありません。元のデータはスタックのフォルダーの .kept にあります。どこまで進んだかは管理者が端末で確認できます: sudo autopanel --call backup.status。</translation>
+    </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
         <translation>転送(&amp;W)…</translation>

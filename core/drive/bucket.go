@@ -95,7 +95,12 @@ type Buckets struct {
 	door sync.RWMutex
 
 	found finds // what the sweeps said of the bucket
+	taken func(ctx context.Context, b Bucket) (bool, error)
 }
+
+// SetTaken has Set refuse a bucket that something else of AutoPanel's uses.
+// Set once, before the verbs are served.
+func (b *Buckets) SetTaken(taken func(ctx context.Context, b Bucket) (bool, error)) { b.taken = taken }
 
 // NewBuckets keeps the bucket's settings in vault.
 func NewBuckets(vault Vault, store Store, probe Prober, sw Switch) *Buckets {
@@ -135,6 +140,13 @@ func (b *Buckets) Set(ctx context.Context, next Bucket, secret string) (Bucket, 
 	next, err := checked(next, secret)
 	if err != nil {
 		return Bucket{}, err
+	}
+	if b.taken != nil {
+		if taken, err := b.taken(ctx, next); err != nil {
+			return Bucket{}, err
+		} else if taken {
+			return Bucket{}, bad("the backups are in this bucket: losing it would lose both")
+		}
 	}
 	now, err := b.Settings(ctx)
 	none := errors.Is(err, ErrNoBucket)

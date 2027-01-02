@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/yongjohnlee80/autopanel/core/backup"
 	corefw "github.com/yongjohnlee80/autopanel/core/firewall"
 	"github.com/yongjohnlee80/autopanel/core/gate"
 	"github.com/yongjohnlee80/autopanel/core/mail"
@@ -187,8 +188,8 @@ func (m servicesModule) Errors() []module.PublicError {
 // (contractModules) both take them from here: a module that is served is one
 // that the tests of the contracts read.
 func controlModules(am *auth.Module, gm *gate.Module, fm *forward.Module, tm *coretunnel.Module, certs *certsModule, sys *sysModule, fw firewallModule,
-	svcs servicesModule, mm *mail.Module, api *apiModule, sites *coresite.Module, drive *coredrive.Module, mem *memory.Module) []module.Module {
-	return []module.Module{am, gm, fm, tm, certs, sys, fw, svcs, mm, api, sites, drive, mem}
+	svcs servicesModule, mm *mail.Module, api *apiModule, sites *coresite.Module, drive *coredrive.Module, mem *memory.Module, backups *backup.Module) []module.Module {
+	return []module.Module{am, gm, fm, tm, certs, sys, fw, svcs, mm, api, sites, drive, mem, backups}
 }
 
 // gateUnit is the gate's unit, as install.sh installs it.
@@ -294,6 +295,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	gm := gate.NewModule(st.Routes(), st.Domains(), reload)
 	svcs := services.NewModule(st.Services(), serviceHost(cfg))
 	svcs.SetAudit(st)
+	svcs.SetBroken(stuckByID(st)) // one whose restore is stuck stays stopped
 	// What an import left when the core stopped in it is settled before any
 	// stack is added or applied.
 	if err := svcs.Settle(ctx); err != nil {
@@ -450,6 +452,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	drives := coredrive.New(st.Drives(), coredrive.DefaultLimits(), driveSessionLive)
 	driveMod := coredrive.NewModule(drives, drivePeople{am}, driveSwitch{st})
 	buckets := coredrive.NewBuckets(driveVault{st: st, vault: vault}, st.Drives(), driveProbe{log}, driveSwitch{st})
+	buckets.SetTaken(backupSettings{st: st, vault: vault}.holds)
 	driveMod.SetBuckets(buckets)
 	sys.driveChecks = driveChecks(drives, buckets, log)
 	// Its process asks on a socket of its own.
@@ -463,7 +466,9 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	driveKeeper.follow(ctx) // after its socket is there to be asked
 	memMod := memoryOf(st.Memory(), st.Services(), am)
 	sys.memoryFindings = memMod.Findings
-	mods := controlModules(am, gm, fm, tm, &certsModule{sw: sw}, sys, firewallModule{fwm}, servicesModule{svcs}, mailMod, apiMod, siteMod, driveMod, memMod)
+	backupMod := backupsOf(cfg, st, vault, svcs, seesStacks(am), log)
+	sys.backupFindings = backupMod.Findings
+	mods := controlModules(am, gm, fm, tm, &certsModule{sw: sw}, sys, firewallModule{fwm}, servicesModule{svcs}, mailMod, apiMod, siteMod, driveMod, memMod, backupMod)
 	if err := apiMod.serve(mods...); err != nil {
 		return err
 	}
@@ -520,6 +525,9 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 		svcs.DeploysEnd() // before the store closes
 		return nil
 	})
+	if os.Getuid() == 0 { // it stops stacks and starts units
+		run("backups", backupMod.Serve)
+	}
 	run("control", ctl.Run)
 	run("link", lnk.Run)
 	run("lease", func(ctx context.Context) error { return renewLease(ctx, st, holder) })

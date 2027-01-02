@@ -4531,6 +4531,78 @@
         <source>The journal no longer had those entries when AutoPanel read it: AutoPanel was away, or the journal is kept small. A service may have been ended for memory in that time and not be counted.</source>
         <translation>AutoPanel이 읽었을 때 저널에 그 기록이 남아 있지 않았습니다. AutoPanel이 멈춰 있었거나 저널 보관량이 작기 때문입니다. 그동안 메모리 때문에 종료된 서비스가 있어도 집계되지 않았을 수 있습니다.</translation>
     </message>
+    <message id="autopanel.value.check.backupOff">
+        <source>No backups are made</source>
+        <translation>백업을 만들지 않습니다</translation>
+    </message>
+    <message id="autopanel.notice.check.backupOff">
+        <source>Name a place for the copies at a terminal of this server: sudo autopanel --backups set. It is a bucket, or a folder on another disk.</source>
+        <translation>이 서버의 터미널에서 사본을 둘 곳을 정하세요: sudo autopanel --backups set. 버킷이나 다른 디스크의 폴더입니다.</translation>
+    </message>
+    <message id="autopanel.value.check.backupFailed">
+        <source>The last backup did not copy everything: %1</source>
+        <translation>마지막 백업이 전부를 복사하지 못했습니다: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupFailed">
+        <source>An administrator sees why at a terminal: sudo autopanel --call backup.status. The copies of the nights before are still there. Once it is mended, backup.run makes one at once.</source>
+        <translation>이유는 관리자가 터미널에서 볼 수 있습니다: sudo autopanel --call backup.status. 그 전 밤들의 사본은 그대로 있습니다. 고친 뒤 backup.run으로 바로 하나를 만듭니다.</translation>
+    </message>
+    <message id="autopanel.value.check.backupLate">
+        <source>No whole backup for two days. The last one: %1</source>
+        <translation>이틀 동안 온전한 백업이 없습니다. 마지막: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupLate">
+        <source>A backup begins by itself at its hour, when the server is up and the vault is unlocked. An administrator sees what keeps it at a terminal: sudo autopanel --call backup.status.</source>
+        <translation>백업은 서버가 켜져 있고 보관함이 열려 있으면 정해진 시각에 저절로 시작합니다. 무엇이 막는지는 관리자가 터미널에서 볼 수 있습니다: sudo autopanel --call backup.status.</translation>
+    </message>
+    <message id="autopanel.value.check.backupDown">
+        <source>Stopped for a backup, and not up again: %1</source>
+        <translation>백업을 위해 멈춘 뒤 다시 켜지지 않았습니다: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupDown">
+        <source>It did not start when AutoPanel asked. Look at its log under Services, and start it there. AutoPanel tries again when it starts itself, and before the next backup.</source>
+        <translation>AutoPanel이 시작을 요청했지만 시작하지 않았습니다. 서비스에서 로그를 보고 거기서 시작하세요. AutoPanel은 자신이 시작할 때와 다음 백업 전에 다시 시도합니다.</translation>
+    </message>
+    <message id="autopanel.value.check.backupRecovery">
+        <source>Nobody has confirmed that they have the recovery key of the backups</source>
+        <translation>백업의 복구 키를 가지고 있다고 확인한 사람이 없습니다</translation>
+    </message>
+    <message id="autopanel.notice.check.backupRecovery">
+        <source>When this server is lost, nothing else opens the copies. If somebody has it, its last four letters confirm it: sudo autopanel --call backup.recovery.confirm '{"last":"…"}'. If nobody has, backup.recovery.new makes another.</source>
+        <translation>이 서버를 잃으면 사본을 열 수 있는 것은 이것뿐입니다. 가진 사람이 있으면 마지막 네 글자로 확인합니다: sudo autopanel --call backup.recovery.confirm '{"last":"…"}'. 아무도 없으면 backup.recovery.new로 새로 만듭니다.</translation>
+    </message>
+    <message id="autopanel.value.check.backupUnread">
+        <source>It is not sure that the backups can be read. Last read back: %1</source>
+        <translation>백업을 읽을 수 있는지 확실하지 않습니다. 마지막으로 읽어 본 때: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupUnread">
+        <source>Once a week a part of them is read back and the copy of AutoPanel's store opened. The last time that failed, or it was not done for 15 days. An administrator sees what was found at a terminal: sudo autopanel --call backup.status.</source>
+        <translation>일주일에 한 번 일부를 읽어 보고 AutoPanel 저장소의 사본을 엽니다. 지난번에 실패했거나 15일 동안 하지 않았습니다. 무엇이 나왔는지는 관리자가 터미널에서 볼 수 있습니다: sudo autopanel --call backup.status.</translation>
+    </message>
+    <message id="autopanel.value.check.backupHere">
+        <source>The backups are on a disk of this server: %1</source>
+        <translation>백업이 이 서버의 디스크에 있습니다: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupHere">
+        <source>They help when something was deleted or changed, and not when the server is lost. A bucket somewhere else does: sudo autopanel --backups set.</source>
+        <translation>무언가 지워지거나 바뀌었을 때는 도움이 되지만, 서버를 잃었을 때는 아닙니다. 다른 곳의 버킷은 도움이 됩니다: sudo autopanel --backups set.</translation>
+    </message>
+    <message id="autopanel.value.check.backupLacks">
+        <source>The last backup lacks a volume that an earlier one had: %1</source>
+        <translation>마지막 백업에 이전에는 있던 볼륨이 없습니다: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupLacks">
+        <source>It was not where it should be when the copy was made. Is the disk it is on there? Each night without it takes the place of an older copy that has it: until this is clear, have more days kept with backup.set.</source>
+        <translation>사본을 만들 때 있어야 할 곳에 없었습니다. 그 디스크가 연결되어 있습니까? 그것 없이 지나는 밤마다 그것이 있는 예전 사본이 밀려납니다. 분명해질 때까지 backup.set으로 더 많은 날을 보관하세요.</translation>
+    </message>
+    <message id="autopanel.value.check.backupRestore">
+        <source>A stack was not put back from a copy, and is stopped: %1</source>
+        <translation>스택을 사본에서 되돌리지 못했고 멈춰 있습니다: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupRestore">
+        <source>Neither the copy nor the stack's own data could be put in place whole, and everything was left as it is. Nothing is lost: what was there is under .kept in the stacks' folder. An administrator sees how far it came at a terminal: sudo autopanel --call backup.status.</source>
+        <translation>사본도 스택 자신의 데이터도 온전히 제자리에 놓지 못해 모두 그대로 두었습니다. 잃은 것은 없습니다. 있던 것은 스택 폴더의 .kept에 있습니다. 어디까지 갔는지는 관리자가 터미널에서 볼 수 있습니다: sudo autopanel --call backup.status.</translation>
+    </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
         <translation>전달(&amp;W)…</translation>

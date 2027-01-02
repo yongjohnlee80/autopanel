@@ -4531,6 +4531,78 @@
         <source>The journal no longer had those entries when AutoPanel read it: AutoPanel was away, or the journal is kept small. A service may have been ended for memory in that time and not be counted.</source>
         <translation>O journal já não tinha essas entradas quando o AutoPanel o leu: o AutoPanel estava parado, ou o journal é mantido pequeno. Nesse tempo um serviço pode ter sido encerrado por memória sem ser contado.</translation>
     </message>
+    <message id="autopanel.value.check.backupOff">
+        <source>No backups are made</source>
+        <translation>Nenhum backup é feito</translation>
+    </message>
+    <message id="autopanel.notice.check.backupOff">
+        <source>Name a place for the copies at a terminal of this server: sudo autopanel --backups set. It is a bucket, or a folder on another disk.</source>
+        <translation>Indique um lugar para as cópias em um terminal deste servidor: sudo autopanel --backups set. É um bucket, ou uma pasta em outro disco.</translation>
+    </message>
+    <message id="autopanel.value.check.backupFailed">
+        <source>The last backup did not copy everything: %1</source>
+        <translation>O último backup não copiou tudo: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupFailed">
+        <source>An administrator sees why at a terminal: sudo autopanel --call backup.status. The copies of the nights before are still there. Once it is mended, backup.run makes one at once.</source>
+        <translation>Um administrador vê o motivo em um terminal: sudo autopanel --call backup.status. As cópias das noites anteriores continuam lá. Depois de corrigido, backup.run faz uma na hora.</translation>
+    </message>
+    <message id="autopanel.value.check.backupLate">
+        <source>No whole backup for two days. The last one: %1</source>
+        <translation>Nenhum backup completo há dois dias. O último: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupLate">
+        <source>A backup begins by itself at its hour, when the server is up and the vault is unlocked. An administrator sees what keeps it at a terminal: sudo autopanel --call backup.status.</source>
+        <translation>O backup começa sozinho na sua hora, se o servidor estiver ligado e o cofre aberto. Um administrador vê o que o impede em um terminal: sudo autopanel --call backup.status.</translation>
+    </message>
+    <message id="autopanel.value.check.backupDown">
+        <source>Stopped for a backup, and not up again: %1</source>
+        <translation>Parado para um backup, e ainda não voltou: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupDown">
+        <source>It did not start when AutoPanel asked. Look at its log under Services, and start it there. AutoPanel tries again when it starts itself, and before the next backup.</source>
+        <translation>Ele não iniciou quando o AutoPanel pediu. Veja o registro em Serviços e inicie-o lá. O AutoPanel tenta de novo quando ele próprio inicia e antes do próximo backup.</translation>
+    </message>
+    <message id="autopanel.value.check.backupRecovery">
+        <source>Nobody has confirmed that they have the recovery key of the backups</source>
+        <translation>Ninguém confirmou que tem a chave de recuperação dos backups</translation>
+    </message>
+    <message id="autopanel.notice.check.backupRecovery">
+        <source>When this server is lost, nothing else opens the copies. If somebody has it, its last four letters confirm it: sudo autopanel --call backup.recovery.confirm '{"last":"…"}'. If nobody has, backup.recovery.new makes another.</source>
+        <translation>Se este servidor for perdido, nada mais abre as cópias. Se alguém a tiver, as quatro últimas letras confirmam: sudo autopanel --call backup.recovery.confirm '{"last":"…"}'. Se ninguém tiver, backup.recovery.new faz outra.</translation>
+    </message>
+    <message id="autopanel.value.check.backupUnread">
+        <source>It is not sure that the backups can be read. Last read back: %1</source>
+        <translation>Não é certo que os backups possam ser lidos. Última leitura: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupUnread">
+        <source>Once a week a part of them is read back and the copy of AutoPanel's store opened. The last time that failed, or it was not done for 15 days. An administrator sees what was found at a terminal: sudo autopanel --call backup.status.</source>
+        <translation>Uma vez por semana uma parte é lida de volta e a cópia do armazenamento do AutoPanel é aberta. Da última vez falhou, ou não é feito há 15 dias. Um administrador vê o que foi encontrado em um terminal: sudo autopanel --call backup.status.</translation>
+    </message>
+    <message id="autopanel.value.check.backupHere">
+        <source>The backups are on a disk of this server: %1</source>
+        <translation>Os backups estão em um disco deste servidor: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupHere">
+        <source>They help when something was deleted or changed, and not when the server is lost. A bucket somewhere else does: sudo autopanel --backups set.</source>
+        <translation>Eles ajudam quando algo foi apagado ou mudou, e não quando o servidor é perdido. Um bucket em outro lugar ajuda: sudo autopanel --backups set.</translation>
+    </message>
+    <message id="autopanel.value.check.backupLacks">
+        <source>The last backup lacks a volume that an earlier one had: %1</source>
+        <translation>Falta ao último backup um volume que um anterior tinha: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupLacks">
+        <source>It was not where it should be when the copy was made. Is the disk it is on there? Each night without it takes the place of an older copy that has it: until this is clear, have more days kept with backup.set.</source>
+        <translation>Ele não estava no lugar quando a cópia foi feita. O disco em que ele está está lá? Cada noite sem ele toma o lugar de uma cópia mais antiga que o tem: até esclarecer, guarde mais dias com backup.set.</translation>
+    </message>
+    <message id="autopanel.value.check.backupRestore">
+        <source>A stack was not put back from a copy, and is stopped: %1</source>
+        <translation>Um stack não foi restaurado de uma cópia, e está parado: %1</translation>
+    </message>
+    <message id="autopanel.notice.check.backupRestore">
+        <source>Neither the copy nor the stack's own data could be put in place whole, and everything was left as it is. Nothing is lost: what was there is under .kept in the stacks' folder. An administrator sees how far it came at a terminal: sudo autopanel --call backup.status.</source>
+        <translation>Nem a cópia nem os dados do próprio stack puderam ser postos inteiros no lugar, e tudo ficou como está. Nada se perdeu: o que havia está em .kept, na pasta dos stacks. Um administrador vê até onde chegou em um terminal: sudo autopanel --call backup.status.</translation>
+    </message>
     <message id="autopanel.button.mail.forward">
         <source>Forward…</source>
         <translation>Encaminhar (&amp;W)…</translation>

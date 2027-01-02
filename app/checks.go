@@ -75,6 +75,20 @@ func (m *sysModule) checks(ctx context.Context, _ struct{}) ([]Check, error) {
 		}
 	}
 
+	if m.backupFindings != nil {
+		found, err := m.backupFindings(ctx)
+		if err != nil {
+			m.log.Warn("checks: the backups were not read", "err", err)
+		}
+		for _, f := range found {
+			severity := notice
+			if f.Alert {
+				severity = alert
+			}
+			add(f.ID, severity, f.Detail)
+		}
+	}
+
 	fw, fwErr := m.firewallRead(ctx)
 	ports, _ := m.portRows(ctx, fw, fwErr)
 	if fwErr == nil {

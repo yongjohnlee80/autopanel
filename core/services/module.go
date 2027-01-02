@@ -207,6 +207,7 @@ var (
 	ErrNoPodman     = errors.New("services: the host has no Podman")
 	ErrOldPodman    = errors.New("services: the host's Podman is older than 4.9")
 	ErrStoppedNeed  = errors.New("services: a service it depends on is stopped")
+	ErrBrokenData   = errors.New("services: its data could not be put back whole")
 	ErrBusy         = errors.New("services: the stack is being removed")
 	ErrNoService    = errors.New("services: the stack has no such service")
 	ErrLegacy       = errors.New("services: the stack was deployed from a template")
@@ -257,6 +258,36 @@ func (m *Module) held(ctx context.Context, name string) error {
 	return m.guard.Held(ctx, name)
 }
 
+// mayChange is held, and what the backups say of the stack's data: one that is
+// half a copy's is not to be started by anybody, its owner included.
+func (m *Module) mayChange(ctx context.Context, name string) error {
+	if err := m.held(ctx, name); err != nil {
+		return err
+	}
+	if m.broken == nil {
+		return nil
+	}
+	svc, err := m.store.Get(ctx, name)
+	if errors.Is(err, ErrNotFound) {
+		return nil // whoever asks says so
+	}
+	if err != nil {
+		return err
+	}
+	if broken, err := m.broken(ctx, svc.ID); err != nil {
+		return err
+	} else if broken {
+		return ErrBrokenData
+	}
+	return nil
+}
+
+// SetBroken gives the module its judge of a stack's data, by the stack's id.
+// Set once, before the verbs are served.
+func (m *Module) SetBroken(broken func(ctx context.Context, id string) (bool, error)) {
+	m.broken = broken
+}
+
 // detailed is a declared error that names what it is about.
 type detailed struct {
 	err    error
@@ -273,6 +304,9 @@ func with(err error, detail string) error { return &detailed{err: err, detail: s
 type Module struct {
 	store Store
 	host  Host
+	// broken reports whether the data of the stack of that id is a restore's that
+	// is stuck; nil for never.
+	broken func(ctx context.Context, id string) (bool, error)
 	// mu guards locks and busy; ports orders the checks that claim ports, so
 	// two stacks cannot both be given one. A caller that holds several takes
 	// them in this order: a stack's lock, then ports.
@@ -352,6 +386,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrChanged, Code: -32195, Name: "services.changed", Message: "the definition changed since its review; review it again"},
 		{Err: ErrNoPodman, Code: -32196, Name: "services.no_podman", Message: "the host has no Podman; install it (4.9 or newer) to run a stack"},
 		{Err: ErrOldPodman, Code: -32197, Name: "services.old_podman", Message: "the host's Podman is older than 4.9, which running a stack needs"},
+		{Err: ErrBrokenData, Code: -32450, Name: "services.broken_data", Message: "a restore of this stack could be neither finished nor taken back, so it stays stopped: put it back again, or say that its data is right with backup.restore.leave"},
 		{Err: ErrStoppedNeed, Code: -32198, Name: "services.stopped_dependency", Message: "a service it depends on is stopped; start that one first"},
 		{Err: ErrBusy, Code: -32199, Name: "services.busy", Message: "the stack is being removed"},
 		{Err: ErrDeploying, Code: -32282, Name: "services.deploying", Message: "a deploy of the stack is under way, or was not put back: services.deploy.get says which, and services.deploy.resolve ends the second"},
@@ -748,7 +783,7 @@ func systemdNames(units []UnitFile, services []string) []string {
 
 func (m *Module) start(ctx context.Context, r Ref) (View, error) {
 	defer m.lock(r.Name)()
-	if err := m.held(ctx, r.Name); err != nil {
+	if err := m.mayChange(ctx, r.Name); err != nil {
 		return View{}, err
 	}
 	svc, err := m.applied(ctx, r)
@@ -823,12 +858,21 @@ func (m *Module) stop(ctx context.Context, r Ref) (View, error) {
 
 // remember records which services are stopped, and writes each unit with or
 // without its [Install] section to match: the store first, so that a failure
-// leaves a record an apply acts on.
+// leaves a record an apply acts on. Of a stack whose data is broken none has one:
+// a boot would start the others.
 func (m *Module) remember(ctx context.Context, svc Service) error {
 	if err := m.store.SetStopped(ctx, svc.Name, svc.Stopped); err != nil {
 		return err
 	}
-	if err := m.host.Install(ctx, Unit{Name: svc.Name, Files: unitFiles(svc.Applied.Units, svc.Stopped)}); err != nil {
+	off := svc.Stopped
+	if m.broken != nil {
+		if broken, err := m.broken(ctx, svc.ID); err != nil {
+			return err
+		} else if broken {
+			off = containers(svc.Applied.Units)
+		}
+	}
+	if err := m.host.Install(ctx, Unit{Name: svc.Name, Files: unitFiles(svc.Applied.Units, off)}); err != nil {
 		return fmt.Errorf("services: writing the units of %s: %w", svc.Name, err)
 	}
 	return nil
@@ -836,7 +880,7 @@ func (m *Module) remember(ctx context.Context, svc Service) error {
 
 func (m *Module) restart(ctx context.Context, r Ref) (View, error) {
 	defer m.lock(r.Name)()
-	if err := m.held(ctx, r.Name); err != nil {
+	if err := m.mayChange(ctx, r.Name); err != nil {
 		return View{}, err
 	}
 	svc, err := m.applied(ctx, r)

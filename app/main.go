@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/yongjohnlee80/autopanel/core/backup"
 	"github.com/yongjohnlee80/autopanel/core/gate"
 	"github.com/yongjohnlee80/autopanel/core/mail"
 	"github.com/yongjohnlee80/autopanel/core/memory"
@@ -57,6 +58,9 @@ const usage = `usage:
                                     write a theme to start from, for your sites' pages, in a new folder of yours
   autopanel --site-kit              print the image a site is built in (its name by digest), or nothing
   autopanel --ui                    open the admin TUI on the running core
+  autopanel --backups set [--restic <file>]
+                                    name the place the backups go to, as root at a terminal; it makes the
+                                    recovery key. restic is fetched, or taken from the published file given
   autopanel --contracts             print every verb's contract (no daemon needed)
   autopanel --firewall-setup --ports 80,443
                                     install.sh's firewall step: on a host where no firewall is on, allow SSH
@@ -111,6 +115,8 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
+	case "--backups":
+		return backups(args, stderr)
 	case "--probation":
 		cfg, err := LoadConfig()
 		if err == nil {
@@ -190,7 +196,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 // store: a contract is data, and listing one runs nothing.
 func contractModules() []module.Module {
 	return append(controlModules(&auth.Module{}, gate.NewModule(nil, nil, nil), forward.NewModule(nil, nil, nil, nil), coretunnel.NewModule(nil, nil, nil), &certsModule{}, &sysModule{}, firewallModule{},
-		servicesModule{services.NewModule(nil, nil)}, &mail.Module{}, &apiModule{}, coresite.NewModule(nil, nil), coredrive.NewModule(nil, nil, nil), memory.NewModule(nil, nil, nil)),
+		servicesModule{services.NewModule(nil, nil)}, &mail.Module{}, &apiModule{}, coresite.NewModule(nil, nil), coredrive.NewModule(nil, nil, nil), memory.NewModule(nil, nil, nil), backup.NewModule(nil, nil, nil, nil, nil)),
 		&linkModule{}, apiLink{&apiModule{}})
 }
 

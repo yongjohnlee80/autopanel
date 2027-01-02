@@ -24,6 +24,8 @@ and its reason change together or not at all.
 | an image pulled for a stack | 256 MiB | | an image of 1.2 GB pulls in 96 MiB, and not in 64 |
 | a stack user's namespace made | 64 MiB | | measured: 10 MiB |
 | a firewall change | 128 MiB | | measured with dry runs: 10 MiB |
+| a stack put back, for each 500,000 files begun | 512 MiB, slowed at 256 | 150 MiB | measured with 500,000 files: 271 MiB |
+| a backup: a copy, a check or a prune | 256 MiB | 150 MiB | measured: a stack of 500,000 files, and 200 copies of 114,000, stay within it |
 
 - **None may swap.** A process that needs more than its ceiling is ended, and says so, rather than
   slowing the host for everyone.

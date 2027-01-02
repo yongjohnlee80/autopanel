@@ -936,6 +936,48 @@ off for everyone and removes nothing.
 **Not yet:** a link for someone who has no login, showing a
 file in the browser.
 
+### Back up
+
+Each stack's data and AutoPanel's own state are copied to one place off the host, encrypted before they
+leave it. The place is a bucket (S3), or a folder on another disk, which does not help when the host is lost.
+
+```sh
+sudo autopanel --backups set                                   # names the place, and shows the recovery key once
+sudo autopanel --call backup.run                               # makes a copy of everything now
+sudo autopanel --call backup.run '{"stack":"shop"}'            # or of one stack
+sudo autopanel --call backup.status                            # where they go, and how the last ten went
+```
+
+- **Keep the recovery key somewhere else than on this host.** When the host is lost, nothing else opens the
+  copies. `backup.recovery.new` makes another, and the one before then opens nothing.
+- **A stack is stopped for its copy,** for as long as it takes to read the files that changed since a first
+  copy, which is made while it runs. After 30 minutes the copy is given up and the stack started.
+- **Not copied:** the drive's files, which are in their own bucket, and images.
+- **Every night at 03:30,** by the server's clock; 7 days', 4 weeks' and 6 months' last copies stay. Change it
+  with `backup.set '{"at":"04:15","keep":{"daily":14,"weekly":8,"monthly":12}}'`. A night on which the server
+  was off waits for the next.
+- **Once a week** a part of the copies is read back, and the copy of AutoPanel's store opened. **Host checks
+  say** when a backup failed, is late, cannot be read, or a stopped service did not come back. They are read,
+  and nothing is sent: somebody has to look.
+- **Put a stack back** in two steps, a review and its `accept`:
+
+  ```sh
+  sudo autopanel --call backup.list '{"stack":"shop"}'                                       # the copies there are
+  sudo autopanel --call backup.restore.check '{"stack":"shop","snapshot":"<snapshot>"}'      # what it would do
+  sudo autopanel --call backup.restore.apply '{"stack":"shop","snapshot":"<snapshot>","accept":"<sha256>"}'
+  ```
+
+  The stack's data is replaced, and its definition stays as it is now. What was replaced is kept until
+  `backup.kept.remove '{"stack":"shop","restore":"<id>"}'`; if the stack doesn't come up on the copy, it gets its
+  own data back.
+- **Not there yet:** a whole host put back by the installer. Until then it is done by hand, with restic itself
+  and the recovery key.
+- **A host that cannot reach GitHub** is given restic as a file: download the one
+  [published](https://github.com/restic/restic/releases/tag/v0.20.0) for its kind of machine (`.bz2`), then
+  `sudo autopanel --backups set --restic <file>`.
+
+Why it is built this way: [docs/decisions/backups.md](docs/decisions/backups.md).
+
 ### Calling AutoPanel from another machine: the HTTPS API
 
 A script elsewhere (a monitor, a CI job) calls AutoPanel over HTTPS with an API token. The API is
