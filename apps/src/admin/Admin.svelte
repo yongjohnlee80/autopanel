@@ -6,6 +6,7 @@
   import { onMount, untrack } from 'svelte';
   import { keepFocus } from '../lib/focus.js';
   import NewPassphrase from '../NewPassphrase.svelte';
+  import { FreshCode } from './change.js';
   import { failures, PAGES, pageAt, pathOf, readAt, Reads } from './look.js';
   import words from './words/index.js';
   import Overview from './Overview.svelte';
@@ -31,7 +32,8 @@
     log: [['sys.audit.list', { limit: 1000 }]],
   };
 
-  let may = $state.raw(null); // the verbs this person has, null until they are known
+  let may = $state.raw(null); // the verbs this person has, each with its contract; null until they are known
+  const fresh = new FreshCode((verb, param) => session.call(verb, param));
   let wrong = $state.raw(null); // why they are not
   let seen = $state(0); // reads is not Svelte's to watch: this says that it changed
   const reads = new Reads((verb, param) => session.call(verb, param), () => seen++);
@@ -52,14 +54,15 @@
     may = null;
     wrong = null;
     reads.clear();
+    fresh.over();
     return ++turn;
   }
 
   async function begin() {
     const mine = drop();
     try {
-      const verbs = (await session.call('api.contracts')).map((c) => c.verb);
-      if (mine === turn) may = new Set(verbs);
+      const verbs = (await session.call('api.contracts')).map((c) => [c.verb, c]);
+      if (mine === turn) may = new Map(verbs);
     } catch (e) {
       if (mine === turn) wrong = e;
     }
@@ -112,7 +115,7 @@
           </span>
         </div>
         {#each failed as f (f.key)}<p class="bad" role="alert">{f.parts.map((p) => t(p)).join(', ')}{': '}{say(f.error)}{#if f.at}{' '}{t('older_from', { time: own.date(f.at) })}{/if}</p>{/each}
-        {#key page}<View speech={own} {router} {of} {may} {session} {again} />{/key}
+        {#key page}<View speech={own} {router} {of} {may} {session} {again} {fresh} />{/key}
       {:else if wrong}
         <p class="bad" role="alert">{say(wrong)}</p>
         <button onclick={begin}>{t('again')}</button>

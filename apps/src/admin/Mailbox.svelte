@@ -6,10 +6,10 @@
   import Facts from './Facts.svelte';
   import Once from './Once.svelte';
   import User from './User.svelte';
-  import { addresses, changes, failure, settle } from './change.js';
+  import { addresses, changes, failure, needsCode, settle } from './change.js';
   import { Reads } from './look.js';
 
-  let { session, speech, box: a, may, users, changed, tell } = $props();
+  let { session, fresh, speech, box: a, may, users, changed, tell } = $props();
   const { t, say, date } = $derived(speech);
   const address = untrack(() => a.address);
   const LIST = 'mail.apppassword.list';
@@ -102,6 +102,10 @@
     }
   }
 
+  // What each question sends, for whether a fresh code goes before it.
+  const SENDS = { app: ['mail.apppassword.add'], also: ['mail.account.set', { aliases: [] }], to: ['mail.account.set', { forward: {} }], give: ['mail.account.join'] };
+  const needs = (act) => act in SENDS && needsCode(may.get(SENDS[act][0]), SENDS[act][1]);
+
   const TITLE = { app: 'app_new_for', also: 'also_of', to: 'to_from', give: 'give_whose', take: 'take_sure', disable: 'disable_sure', revoke: 'revoke_sure' };
   const ACT = { app: 'make', also: 'save', to: 'save', give: 'give_it', take: 'take_yes', disable: 'disable_yes', revoke: 'revoke_yes' };
   const until = (p) => (p.pending ? t('app_pending', { time: date(p.expires_at) }) : p.expires_at ? t('app_until', { time: date(p.expires_at) }) : t('since', { time: date(p.created_at) }));
@@ -143,7 +147,7 @@
 {#if ask}
   {#key ask}
     <Ask {session} {speech} title={t(TITLE[ask.act], { address, name: ask.app?.description ?? '' })} act={t(ACT[ask.act])} yes={['take', 'disable', 'revoke'].includes(ask.act)}
-      done={DO[ask.act]} close={() => (ask = null)}>
+      {fresh} needs={needs(ask.act)} done={DO[ask.act]} close={() => (ask = null)}>
       {#if ask.act === 'app'}
         <label>{t('device')}<input bind:value={typed} required maxlength="64" autocomplete="off" spellcheck="false"></label>
       {:else if ask.act === 'also'}

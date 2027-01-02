@@ -215,4 +215,10 @@ export default {
   'error.mail.weak_secret': 'El servidor de correo creó una contraseña demasiado débil, así que no se entrega. Revise el servidor de correo.',
   'error.mail.no_app_password': 'Esa contraseña de app ya no existe.',
   'error.mail.bad_description': 'El nombre de un dispositivo tiene de 1 a 64 caracteres.',
+  code_again: 'Un código nuevo de su autenticador',
+  'error.app.fresh_code': 'Escriba un código nuevo de su autenticador.',
+  'error.auth.bad_code': 'Ese código no es correcto.',
+  'error.auth.code_used': 'Ese código ya se usó, quizá para iniciar sesión. Espere al siguiente.',
+  'error.auth.totp_changed': 'Su verificación en dos pasos cambió entretanto. Inicie sesión de nuevo.',
+  'error.auth.vault_locked': 'El servidor no puede comprobar códigos ahora: un administrador debe iniciar sesión antes en el panel.',
 };

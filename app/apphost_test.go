@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -812,21 +813,100 @@ func (s shown) Verbs() []module.Verb {
 	return vs
 }
 
+// withMail is the fixture with mail's contracts served, and nothing behind them.
+func withMail(t *testing.T, ran *[]string) *appFixture {
+	t.Helper()
+	f := newAppCore(t)
+	for _, mod := range contractModules() {
+		if mod.Name() == "mail" {
+			f.m.errs = nil
+			if err := f.m.serve(f.verbs, f.m, shown{mod, ran}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	return f
+}
+
+// giveCode is a code of name's app given in a session, as auth.session.fresh
+// does once it was verified.
+func (f *appFixture) giveCode(t *testing.T, name, cookie string) {
+	t.Helper()
+	if _, ok, err := f.m.sessions.Mark(context.Background(), cookie, f.user(t, name).TOTPGen); !ok || err != nil {
+		t.Fatalf("a code of %s: %v, %v", name, ok, err)
+	}
+}
+
+// TestWhatOpensAPersonsMailAsksForACode: a session makes no app password and
+// sets no forwarding before a code was given in it, whoever's it is and
+// whatever page it has. What else a mailbox has is changed without. These are
+// all the verbs that ask for one: another is added here by name.
+func TestWhatOpensAPersonsMailAsksForACode(t *testing.T) {
+	marked := map[string]string{}
+	for _, mod := range contractModules() {
+		for _, v := range mod.Verbs() {
+			if v.Fresh {
+				marked[v.Verb] = strings.Join(v.FreshFor, " ")
+			}
+		}
+	}
+	if want := map[string]string{"mail.apppassword.add": "", "mail.account.set": "forward"}; !maps.Equal(marked, want) {
+		t.Fatalf("these ask for a code: %v, want %v", marked, want)
+	}
+	ran := []string{}
+	f := withMail(t, &ran)
+	asks := [][2]string{
+		{"mail.apppassword.add", mailboxChanges["mail.apppassword.add"]},
+		{"mail.account.set", mailboxChanges["mail.account.set"]},
+		{"mail.account.set", `{"address":"ana@example.com","forward":{"to":[],"keep":true}}`},
+		{"mail.account.set", `{"address":"ana@example.com","disabled":true,"Forward":{"to":["ana@elsewhere.net"]}}`},
+	}
+	without := [][2]string{
+		{"mail.account.set", `{"address":"ana@example.com","aliases":["hello@example.com"]}`},
+		{"mail.account.set", `{"address":"ana@example.com","disabled":true}`},
+	}
+	for verb, param := range mailboxChanges {
+		if _, is := marked[verb]; !is {
+			without = append(without, [2]string{verb, param})
+		}
+	}
+	for _, name := range []string{"ada", "neo"} {
+		cookie, csrf := f.signIn(t, hostgate.HostAdmin, name)
+		call := func(c [2]string) hostgate.APIAnswer {
+			t.Helper()
+			ran = nil
+			return f.ask(t, hostgate.APIAsk{Verb: c[0], Host: hostgate.HostAdmin, Authority: adminHost, Session: cookie, CSRF: csrf, Origin: "https://" + adminHost, FetchSite: "same-origin", Method: "POST", Param: []byte(c[1])})
+		}
+		for _, c := range asks {
+			if a := call(c); kindOf(a) != hostgate.APIForbidden || a.Error.Name != "app.fresh_code" || len(ran) != 0 {
+				t.Errorf("%s, %s with %s and no code: %+v, ran %v", name, c[0], c[1], a.Error, ran)
+			}
+			if got := f.aud.all(); !strings.HasSuffix(got[len(got)-1], " | app.fresh_code") {
+				t.Errorf("%s with %s is on record as %q", c[0], c[1], got[len(got)-1])
+			}
+		}
+		for _, c := range without {
+			if a := call(c); a.Error != nil || len(ran) != 1 {
+				t.Errorf("%s, %s with %s: %+v, ran %v", name, c[0], c[1], a.Error, ran)
+			}
+		}
+		f.giveCode(t, name, cookie)
+		for _, c := range asks {
+			if a := call(c); a.Error != nil || len(ran) != 1 {
+				t.Errorf("%s, %s with %s and a code: %+v, ran %v", name, c[0], c[1], a.Error, ran)
+			}
+		}
+	}
+}
+
 // TestAMailboxsChangesAreTheAdminHosts: the changes of a mailbox's things are
 // called on the admin host, by an administrator and an operator. On the app
 // host, whoever asks, each is no verb at all. Each is on record as the same
 // change made in the panel is, but for where it came from, and no secret is.
 func TestAMailboxsChangesAreTheAdminHosts(t *testing.T) {
-	f, ran := newAppCore(t), []string{}
+	ran := []string{}
+	f := withMail(t, &ran)
 	var changes []string
-	for _, mod := range contractModules() {
-		if mod.Name() == "mail" {
-			f.m.errs = nil
-			if err := f.m.serve(f.verbs, f.m, shown{mod, &ran}); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
 	for verb, v := range f.m.sessionSet(hostgate.HostAdmin) {
 		if strings.HasPrefix(verb, "mail.") && !strings.HasPrefix(verb, "mail.s.") && v.Mutates {
 			changes = append(changes, verb)
@@ -840,6 +920,7 @@ func TestAMailboxsChangesAreTheAdminHosts(t *testing.T) {
 	}
 	for _, name := range []string{"ada", "neo"} {
 		cookie, csrf := f.signIn(t, hostgate.HostAdmin, name)
+		f.giveCode(t, name, cookie)
 		web, webCSRF := f.signIn(t, hostgate.HostApp, name)
 		for verb, param := range mailboxChanges {
 			before, had := len(ran), len(f.aud.all())

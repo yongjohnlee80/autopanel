@@ -1,12 +1,12 @@
 <script>
-  import { failure, freeUsers, makeMailbox } from './change.js';
+  import { failure, freeUsers, makeMailbox, needsCode } from './change.js';
   import { accountRows, mailWord, recordsWords } from './look.js';
   import Ask from './Ask.svelte';
   import Mailbox from './Mailbox.svelte';
   import Pair from './Pair.svelte';
   import User from './User.svelte';
 
-  let { speech, of, may, session, again } = $props();
+  let { speech, of, may, session, again, fresh } = $props();
   const { t, size, date } = $derived(speech);
   const mail = $derived(of('mail.status').value);
   const queue = $derived(of('mail.queue').value);
@@ -75,7 +75,7 @@
   {#if rows.length}
     <Pair {speech} {rows} label={t('accounts')} choose={t('choose_account')} bind:on>
       {#snippet details(a)}
-        {#key a.address}<Mailbox {session} {speech} box={a} {may} {users} {changed} {tell} />{/key}
+        {#key a.address}<Mailbox {session} {fresh} {speech} box={a} {may} {users} {changed} {tell} />{/key}
       {/snippet}
     </Pair>
   {:else if of('mail.account.list').value}
@@ -84,7 +84,7 @@
 {/if}
 
 {#if asking}
-  <Ask {session} {speech} title={t('new_box')} act={t('make')} done={make} close={() => (asking = false)}>
+  <Ask {session} {speech} title={t('new_box')} act={t('make')} {fresh} needs={Boolean(user.trim()) && needsCode(may.get('mail.account.join'))} done={make} close={() => (asking = false)}>
     <label>{t('address')}<input bind:value={address} required maxlength="254" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="name@{mail.domains[0] ?? 'example.com'}"></label>
     {#if may.has('mail.account.join')}<User {speech} {users} none={t('nobody_yet')} bind:value={user} />{/if}
   </Ask>

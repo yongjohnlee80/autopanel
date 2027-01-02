@@ -215,4 +215,10 @@ export default {
   'error.mail.weak_secret': 'The mail server made a password that is too weak, so it is not handed out. Look at the mail server.',
   'error.mail.no_app_password': 'That app password is not there any more.',
   'error.mail.bad_description': 'A device’s name has 1 to 64 characters.',
+  code_again: 'A new code from your authenticator',
+  'error.app.fresh_code': 'Give a new code from your authenticator.',
+  'error.auth.bad_code': 'That code is not right.',
+  'error.auth.code_used': 'That code was used already, perhaps to sign in. Wait for the next one.',
+  'error.auth.totp_changed': 'Your two-factor changed in the meantime. Sign in again.',
+  'error.auth.vault_locked': 'The server can’t check codes now: an administrator has to sign in to the panel first.',
 };

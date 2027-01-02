@@ -1,14 +1,18 @@
 <script>
   // One question over the page: a change, and what is typed for it. Refused, it stays
   // with what was typed. One that only asks for a yes starts on No. While its call is in
-  // flight it can't be put away: asked again, it would be done twice.
+  // flight it can't be put away: asked again, it would be done twice. Where the change
+  // needs a fresh code and none stands, the code is asked for here too, and given first.
   import { onMount, untrack } from 'svelte';
   import { failure } from './change.js';
 
-  let { session, speech, title, act, yes = false, done, close, children } = $props();
+  let { session, speech, title, act, yes = false, fresh, needs = false, done, close, children } = $props();
   const { t } = $derived(speech);
   let busy = $state(false);
   let failed = $state('');
+  let code = $state('');
+  let stands = $state(untrack(() => fresh?.stands()));
+  const asks = $derived(needs && !stands);
 
   onMount(() => session.onBack(() => (failed = '')));
 
@@ -23,8 +27,17 @@
     busy = true;
     failed = '';
     try {
+      if (asks) {
+        await fresh.give(code.trim());
+        stands = true;
+      }
       await done();
     } catch (err) {
+      code = ''; // each is good once
+      if (err.name === 'app.fresh_code') {
+        fresh.over();
+        stands = false;
+      }
       failed = failure(speech, err);
       busy = false;
     }
@@ -38,6 +51,9 @@
   <form onsubmit={submit}>
     <h2 id="ask-title">{title}</h2>
     {@render children()}
+    {#if asks}
+      <label>{t('code_again')}<input bind:value={code} required maxlength="12" inputmode="numeric" autocomplete="one-time-code" spellcheck="false"></label>
+    {/if}
     {#if failed}<p class="bad" role="alert">{failed}</p>{/if}
     <p class={busy ? 'hint' : 'gone'} role="status">{busy ? t('working') : ''}</p>
     <p class="acts">

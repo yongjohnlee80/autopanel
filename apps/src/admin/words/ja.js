@@ -215,4 +215,10 @@ export default {
   'error.mail.weak_secret': 'メールサーバーが弱すぎるパスワードを作ったため、発行しません。メールサーバーを確認してください。',
   'error.mail.no_app_password': 'そのアプリパスワードはもうありません。',
   'error.mail.bad_description': '端末の名前は 1～64 文字です。',
+  code_again: '認証アプリの新しいコード',
+  'error.app.fresh_code': '認証アプリの新しいコードを入力してください。',
+  'error.auth.bad_code': 'そのコードは正しくありません。',
+  'error.auth.code_used': 'そのコードは使用済みです（サインインで使った可能性があります）。次のコードをお待ちください。',
+  'error.auth.totp_changed': 'その間に二要素認証が変更されました。もう一度サインインしてください。',
+  'error.auth.vault_locked': '今はコードを確認できません。先に管理者がパネルにサインインする必要があります。',
 };

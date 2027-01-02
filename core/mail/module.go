@@ -489,6 +489,15 @@ func browsers(c module.Contract) module.Contract {
 	return c
 }
 
+// fresh asks a browser for a fresh code before c, or, with keys, before a call
+// of it that carries one of them: what opens a person's mail to somebody.
+//
+// Decision: docs/decisions/auth.md#a-fresh-code
+func fresh(c module.Contract, keys ...string) module.Contract {
+	c.Fresh, c.FreshFor = true, keys
+	return c
+}
+
 // adminChange is a change that administers the host (it writes a stack, or
 // runs a recovery): the admin's and the operator's, never the mail role's.
 func adminChange(verb, param, doc string) module.Contract {
@@ -524,13 +533,13 @@ func (m *Module) Verbs() []module.Verb {
 			Doc: "What waits to leave the mail server: how many messages (at most 200 are counted; more says there are more), how many of them a recipient's last attempt failed for, when the oldest was queued, and the failing ones, oldest first, each with its sender, a recipient, its attempts and the server's reason. The server is asked at most every 30 seconds (read_at). It names senders and recipients, so the read-only role does not see it."}, m.queue),
 		module.Handle(module.Contract{Verb: "mail.apppassword.list", Session: true, Discloses: module.Plain, Since: 6, Param: "{address}", Result: "[{id, description, created_at, pending, expires_at}]",
 			Doc: "An account's app passwords, never their secrets. A pending one stops at expires_at unless kept."}, m.appPasswordList),
-		module.Handle(browsers(change("mail.apppassword.add", "{address, description}",
-			"Makes an app password for a device, and answers its secret, once, with the settings a mail app needs. It is pending: it stops working after ten minutes unless mail.apppassword.keep keeps it.")), m.appPasswordAdd),
+		module.Handle(fresh(browsers(change("mail.apppassword.add", "{address, description}",
+			"Makes an app password for a device, and answers its secret, once, with the settings a mail app needs. It is pending: it stops working after ten minutes unless mail.apppassword.keep keeps it."))), m.appPasswordAdd),
 		module.Handle(browsers(change("mail.apppassword.keep", "{address, id}", "Keeps a pending app password, once its device signs in: it works until revoked. One already expired is destroyed instead.")), m.appPasswordKeep),
 		module.Handle(browsers(change("mail.apppassword.revoke", "{address, id}", "Revokes an app password: its device stops signing in at once.")), m.appPasswordRevoke),
 		module.Handle(change("mail.account.quota", "{address, quota}", "Sets an account's quota, in bytes."), m.accountQuota),
 		module.Handle(func() module.Contract {
-			c := browsers(change("mail.account.set", "{address, disabled?, aliases?: [address], forward?: {to: [address], keep}}", "Disables an account or enables it again (a disabled account signs nothing in and keeps its mail), replaces its aliases (addresses of mail's domains that deliver to it), or sets where its mail is sent on to: addresses outside mail's domains, with a copy kept in the mailbox when keep is true; an empty to turns forwarding off. Mail the server marks as spam is not sent on. The server sends to forward_max addresses (one, unless its administrator raised it). An account with a Sieve script of its own is not changed."))
+			c := fresh(browsers(change("mail.account.set", "{address, disabled?, aliases?: [address], forward?: {to: [address], keep}}", "Disables an account or enables it again (a disabled account signs nothing in and keeps its mail), replaces its aliases (addresses of mail's domains that deliver to it), or sets where its mail is sent on to: addresses outside mail's domains, with a copy kept in the mailbox when keep is true; an empty to turns forwarding off. Mail the server marks as spam is not sent on. The server sends to forward_max addresses (one, unless its administrator raised it). An account with a Sieve script of its own is not changed.")), "forward")
 			c.Since, c.Carries = 11, []string{"disabled", "aliases", "forward"}
 			return c
 		}(), m.accountSet),

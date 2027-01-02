@@ -215,4 +215,10 @@ export default {
   'error.mail.weak_secret': '메일 서버가 너무 약한 비밀번호를 만들어 발급하지 않았습니다. 메일 서버를 확인하세요.',
   'error.mail.no_app_password': '그 앱 비밀번호는 이제 없습니다.',
   'error.mail.bad_description': '기기 이름은 1자에서 64자까지입니다.',
+  code_again: '인증 앱의 새 코드',
+  'error.app.fresh_code': '인증 앱의 새 코드를 입력하세요.',
+  'error.auth.bad_code': '코드가 올바르지 않습니다.',
+  'error.auth.code_used': '이미 쓴 코드입니다. 로그인할 때 썼을 수 있습니다. 다음 코드를 기다리세요.',
+  'error.auth.totp_changed': '그동안 2단계 인증이 바뀌었습니다. 다시 로그인하세요.',
+  'error.auth.vault_locked': '지금은 서버가 코드를 확인할 수 없습니다. 관리자가 먼저 패널에 로그인해야 합니다.',
 };

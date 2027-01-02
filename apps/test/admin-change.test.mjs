@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addresses, changes, failure, freeUsers, makeMailbox, settle, unsure } from '../src/admin/change.js';
+import { addresses, changes, failure, FreshCode, freeUsers, makeMailbox, needsCode, settle, unsure } from '../src/admin/change.js';
 import { CallError } from '../src/lib/session.js';
 
 const all = new Set(['mail.account.add', 'mail.account.set', 'mail.account.join', 'mail.account.unjoin', 'mail.apppassword.add']);
@@ -88,4 +88,35 @@ test('no answer, or a fault, leaves open whether a change was made; a refusal do
     assert.equal(unsure(e), want, `${e.name} ${e.status}`);
     assert.equal(failure({ t: (k) => k, say: () => 'why.' }, e), want ? 'why. maybe_done' : 'why.');
   }
+});
+
+test('which calls ask for a fresh code is what their contracts say', () => {
+  const set = { verb: 'mail.account.set', fresh: true, fresh_for: ['forward'] };
+  for (const [contract, param, want] of [[undefined, {}, false], [{ verb: 'a' }, { forward: 1 }, false], [{ verb: 'a', fresh: true }, undefined, true],
+    [set, { aliases: [] }, false], [set, undefined, false], [set, { forward: null }, false], [set, { forward: { to: [] } }, true]]) {
+    assert.equal(needsCode(contract, param), want, JSON.stringify([contract, param]));
+  }
+});
+
+test('a code stands for a while from when it was sent, and no longer than the page that gave it', async () => {
+  let now = 1000;
+  let answer = Promise.resolve({});
+  const asked = [];
+  const f = new FreshCode((verb, param) => (asked.push([verb, param]), answer), () => now);
+  assert.equal(f.stands(), false);
+  answer = Promise.reject(refused('auth.bad_code'));
+  await assert.rejects(f.give('000000'), { name: 'auth.bad_code' });
+  assert.equal(f.stands(), false);
+  answer = Promise.resolve({ until: 1 });
+  const given = f.give('123456');
+  now += 60_000; // it took its time
+  await given;
+  assert.deepEqual(asked.at(-1), ['auth.session.fresh', { code: '123456' }]);
+  now = 1000 + 14 * 60_000 - 1;
+  assert.equal(f.stands(), true);
+  now++;
+  assert.equal(f.stands(), false);
+  await f.give('234567');
+  f.over();
+  assert.equal(f.stands(), false);
 });

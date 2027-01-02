@@ -215,4 +215,10 @@ export default {
   'error.mail.weak_secret': '邮件服务器生成的密码太弱，因此未发放。请检查邮件服务器。',
   'error.mail.no_app_password': '该应用密码已不存在。',
   'error.mail.bad_description': '设备名称为 1 到 64 个字符。',
+  code_again: '验证器中的新验证码',
+  'error.app.fresh_code': '请输入验证器中的新验证码。',
+  'error.auth.bad_code': '该验证码不正确。',
+  'error.auth.code_used': '该验证码已使用过，可能是登录时用的。请等待下一个。',
+  'error.auth.totp_changed': '双重验证在此期间已更改。请重新登录。',
+  'error.auth.vault_locked': '服务器目前无法核对验证码：管理员需要先登录面板。',
 };

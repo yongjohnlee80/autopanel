@@ -388,7 +388,9 @@ by the verbs the panel calls:
   Each refuses an address that is not of mail's own domains, and the mail server's administrator.
 - **A disabled mailbox still receives, and goes on forwarding** (tried against Stalwart v1.1.0): what stops is
   signing in. The question says so, since disabling is what is done when somebody leaves.
-- **None asks for a fresh code.** That is for a change of the server itself.
+- **Two ask for [a fresh code](#a-fresh-code):** `mail.apppassword.add`, and `mail.account.set` when it carries
+  `forward`, to turn it off as well. Each lets somebody go on reading a person's mail after the page is closed.
+  The other changes ask for none: a code for each would be typed without reading.
 - **An app password's secret is in one answer, once.** The page shows it and keeps it nowhere; the gate sends
   every answer with `no-store`. It is pending, as in the panel: it stops after ten minutes unless the page is
   told that the device signed in. So a page that is closed, or whose session ended, leaves no password behind.

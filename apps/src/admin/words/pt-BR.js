@@ -215,4 +215,10 @@ export default {
   'error.mail.weak_secret': 'O servidor de e-mail criou uma senha fraca demais, por isso ela não é entregue. Verifique o servidor de e-mail.',
   'error.mail.no_app_password': 'Essa senha de app não existe mais.',
   'error.mail.bad_description': 'O nome de um dispositivo tem de 1 a 64 caracteres.',
+  code_again: 'Um código novo do seu autenticador',
+  'error.app.fresh_code': 'Digite um código novo do seu autenticador.',
+  'error.auth.bad_code': 'Esse código não está certo.',
+  'error.auth.code_used': 'Esse código já foi usado, talvez para entrar. Espere o próximo.',
+  'error.auth.totp_changed': 'Sua verificação em duas etapas mudou nesse meio-tempo. Entre de novo.',
+  'error.auth.vault_locked': 'O servidor não pode verificar códigos agora: um administrador precisa entrar antes no painel.',
 };
