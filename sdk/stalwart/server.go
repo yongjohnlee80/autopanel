@@ -171,7 +171,14 @@ func lockedSecret() (string, error) {
 }
 
 func (s server) SetDisabled(ctx context.Context, accountID string, disabled bool) error {
-	return refused(s.c.SetDisabled(ctx, accountID, disabled))
+	// The sign-in first: that it stops must not wait for a script.
+	if err := s.c.SetDisabled(ctx, accountID, disabled); err != nil {
+		return refused(err)
+	}
+	if _, err := s.pauseForward(ctx, accountID, disabled); err != nil {
+		return fmt.Errorf("its forwarding is as it was: %w", err)
+	}
+	return nil
 }
 
 func (s server) SetAliases(ctx context.Context, accountID string, aliases []provider.Alias) error {

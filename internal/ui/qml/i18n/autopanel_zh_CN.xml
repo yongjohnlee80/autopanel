@@ -4308,8 +4308,12 @@
         <translation>停用邮件账户</translation>
     </message>
     <message id="autopanel.question.mail.disable">
-        <source>Disable %1? Its mail apps stop signing in at once. Its mail, app passwords and aliases are kept for when it is enabled again.</source>
-        <translation>要停用 %1 吗？其邮件应用将立即无法登录。邮件、应用密码和别名会保留，以便重新启用。</translation>
+        <source>Disable %1? Its mail apps stop signing in at once. Its mail, app passwords and aliases are kept for when it is enabled again. If it forwards its mail, that stops too: new mail stays in the mailbox.</source>
+        <translation>要停用 %1 吗？其邮件应用将立即无法登录。邮件、应用密码和别名会保留，以便重新启用。如果它在转发邮件，转发也会停止：新邮件会留在邮箱中。</translation>
+    </message>
+    <message id="autopanel.question.mail.disableOther">
+        <source>Disable %1? Its mail apps stop signing in at once. It has a rule of its own in the mail server: that is switched off, unchanged, and new mail stays in the mailbox. Its mail, app passwords and aliases are kept. All of it is as before when it is enabled again.</source>
+        <translation>要停用 %1 吗？其邮件应用将立即无法登录。它在邮件服务器中有自己的规则：该规则会被关闭但不作更改，新邮件会留在邮箱中。邮件、应用密码和别名会保留。重新启用后一切照旧。</translation>
     </message>
     <message id="autopanel.title.prompt.mailAliases">
         <source>Aliases</source>
@@ -4538,6 +4542,14 @@
     <message id="autopanel.value.mail.forwardNoKeep">
         <source>%1 (no copy is kept)</source>
         <translation>%1（不保留副本）</translation>
+    </message>
+    <message id="autopanel.value.mail.forwardPaused">
+        <source>%1 (paused while the account is disabled)</source>
+        <translation>%1（账户停用期间暂停）</translation>
+    </message>
+    <message id="autopanel.value.mail.forwardStill">
+        <source>%1 (the account is disabled, and still forwards)</source>
+        <translation>%1（账户已停用，但仍在转发）</translation>
     </message>
     <message id="autopanel.value.mail.forwardOther">
         <source>set in the mail server, by a script AutoPanel did not write</source>

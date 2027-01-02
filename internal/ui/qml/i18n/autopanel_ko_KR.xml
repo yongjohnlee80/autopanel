@@ -4308,8 +4308,12 @@
         <translation>메일 계정 비활성화</translation>
     </message>
     <message id="autopanel.question.mail.disable">
-        <source>Disable %1? Its mail apps stop signing in at once. Its mail, app passwords and aliases are kept for when it is enabled again.</source>
-        <translation>%1 계정을 비활성화할까요? 메일 앱의 로그인이 즉시 중단됩니다. 메일, 앱 비밀번호, 별칭은 다시 활성화할 때를 위해 유지됩니다.</translation>
+        <source>Disable %1? Its mail apps stop signing in at once. Its mail, app passwords and aliases are kept for when it is enabled again. If it forwards its mail, that stops too: new mail stays in the mailbox.</source>
+        <translation>%1 계정을 비활성화할까요? 메일 앱의 로그인이 즉시 중단됩니다. 메일, 앱 비밀번호, 별칭은 다시 활성화할 때를 위해 유지됩니다. 메일을 전달하고 있었다면 그것도 멈추고, 새 메일은 메일함에 남습니다.</translation>
+    </message>
+    <message id="autopanel.question.mail.disableOther">
+        <source>Disable %1? Its mail apps stop signing in at once. It has a rule of its own in the mail server: that is switched off, unchanged, and new mail stays in the mailbox. Its mail, app passwords and aliases are kept. All of it is as before when it is enabled again.</source>
+        <translation>%1 계정을 비활성화할까요? 메일 앱의 로그인이 즉시 중단됩니다. 이 계정에는 메일 서버에 자체 규칙이 있습니다. 그 규칙은 바꾸지 않고 끄며, 새 메일은 메일함에 남습니다. 메일, 앱 비밀번호, 별칭은 유지됩니다. 다시 활성화하면 모두 전과 같아집니다.</translation>
     </message>
     <message id="autopanel.title.prompt.mailAliases">
         <source>Aliases</source>
@@ -4538,6 +4542,14 @@
     <message id="autopanel.value.mail.forwardNoKeep">
         <source>%1 (no copy is kept)</source>
         <translation>%1 (사본 없음)</translation>
+    </message>
+    <message id="autopanel.value.mail.forwardPaused">
+        <source>%1 (paused while the account is disabled)</source>
+        <translation>%1 (계정이 비활성인 동안 멈춤)</translation>
+    </message>
+    <message id="autopanel.value.mail.forwardStill">
+        <source>%1 (the account is disabled, and still forwards)</source>
+        <translation>%1 (계정은 비활성이지만 계속 전달함)</translation>
     </message>
     <message id="autopanel.value.mail.forwardOther">
         <source>set in the mail server, by a script AutoPanel did not write</source>

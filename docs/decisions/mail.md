@@ -518,8 +518,26 @@ again without someone there; phones move between networks. Revocation is the con
 
 - **A disabled account signs nothing in,** by its password or any app password, over any protocol. It
   keeps its mail, its app passwords and its aliases for when it is enabled again. The mail server's
-  administrator, AutoPanel's way in, is never disabled through Mail. Mail still arrives in it, and is
-  still sent on when it forwards.
+  administrator, AutoPanel's way in, is never disabled through Mail.
+- **A disabled account sends nothing on.** Its forwarding is paused and goes on when it is enabled; what
+  came in meanwhile stays in the mailbox and is not sent on later. Somebody who has left would else go
+  on getting the mail at an address of their own. AutoPanel's script is switched off and named
+  `autopanel-forward-paused-…`, which tells it from one that somebody switched off in the mail server. The
+  sign-in is stopped first; when the forwarding cannot be paused that is said, and disabling again does
+  it.
+- **A script of the owner's own stops with the account too,** for it may send mail on. It is switched off
+  and not changed. A note beside it, a script that is never active, says which one it was: enabling
+  switches on that one and removes the note. One that its owner had off stays off, and one that somebody
+  switched on meanwhile is left.
+  - A note is known by its text, byte for byte, and not by its name, which an owner could give a script of
+    their own to keep it from being switched off. What is no note is the owner's: it stops with the account
+    when it is active, and is never removed.
+- **A mailbox that was disabled before v0.2.25 forwards on,** for disabling stopped the sign-in alone then,
+  and somebody may have meant it so. Which ones do is written down once for a mail server, before anything
+  is paused, in one setting (`mail.still_forwarding`, by the server's ids), and is no guess afterwards. One
+  that cannot be read then is written down too: nothing of it is stopped, and it holds up no other.
+  Enabling one, disabling it again, setting its forwarding or removing it ends that.
+  `mail.account.list` answers `forward_still`.
 - **An alias is another address that delivers to the account:** an address of one of mail's domains,
   given once, and never an account's own address or another account's alias. The aliases are given
   as a whole and checked before anything changes, so a refused change changes nothing. An address

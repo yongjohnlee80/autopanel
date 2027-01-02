@@ -4308,8 +4308,12 @@
         <translation>Disable a mail account</translation>
     </message>
     <message id="autopanel.question.mail.disable">
-        <source>Disable %1? Its mail apps stop signing in at once. Its mail, app passwords and aliases are kept for when it is enabled again.</source>
-        <translation>Disable %1? Its mail apps stop signing in at once. Its mail, app passwords and aliases are kept for when it is enabled again.</translation>
+        <source>Disable %1? Its mail apps stop signing in at once. Its mail, app passwords and aliases are kept for when it is enabled again. If it forwards its mail, that stops too: new mail stays in the mailbox.</source>
+        <translation>Disable %1? Its mail apps stop signing in at once. Its mail, app passwords and aliases are kept for when it is enabled again. If it forwards its mail, that stops too: new mail stays in the mailbox.</translation>
+    </message>
+    <message id="autopanel.question.mail.disableOther">
+        <source>Disable %1? Its mail apps stop signing in at once. It has a rule of its own in the mail server: that is switched off, unchanged, and new mail stays in the mailbox. Its mail, app passwords and aliases are kept. All of it is as before when it is enabled again.</source>
+        <translation>Disable %1? Its mail apps stop signing in at once. It has a rule of its own in the mail server: that is switched off, unchanged, and new mail stays in the mailbox. Its mail, app passwords and aliases are kept. All of it is as before when it is enabled again.</translation>
     </message>
     <message id="autopanel.title.prompt.mailAliases">
         <source>Aliases</source>
@@ -4538,6 +4542,14 @@
     <message id="autopanel.value.mail.forwardNoKeep">
         <source>%1 (no copy is kept)</source>
         <translation>%1 (no copy is kept)</translation>
+    </message>
+    <message id="autopanel.value.mail.forwardPaused">
+        <source>%1 (paused while the account is disabled)</source>
+        <translation>%1 (paused while the account is disabled)</translation>
+    </message>
+    <message id="autopanel.value.mail.forwardStill">
+        <source>%1 (the account is disabled, and still forwards)</source>
+        <translation>%1 (the account is disabled, and still forwards)</translation>
     </message>
     <message id="autopanel.value.mail.forwardOther">
         <source>set in the mail server, by a script AutoPanel did not write</source>

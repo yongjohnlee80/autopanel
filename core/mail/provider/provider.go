@@ -55,7 +55,11 @@ type Server interface {
 	// SetDisabled disables an account or enables it again, and nothing else:
 	// a disabled account signs nothing in, by any password or app password,
 	// and keeps its mail, its app passwords and its aliases for when it is
-	// enabled.
+	// enabled. Nothing is sent on meanwhile, neither by what SetForward set nor
+	// by a script of the account's own, which is switched off and not changed:
+	// what comes in stays in the mailbox, and is not sent on later. Enabling
+	// switches on again what disabling switched off, and nothing else. Asked
+	// again, it does what a try before left undone.
 	SetDisabled(ctx context.Context, accountID string, disabled bool) error
 	// SetAliases replaces an account's aliases with these, and nothing else.
 	// Each is an address of a domain the server receives mail for, delivered
@@ -66,7 +70,8 @@ type Server interface {
 	// the server's own domains, keeping a copy in the mailbox when f.Keep; no
 	// address turns forwarding off, which is no error when it was off. Mail
 	// the server marks as spam is not sent on, and neither is a mail server's
-	// own report. When a message cannot be sent on, the mailbox gets such a
+	// own report. On a disabled account it is set and begins once the account
+	// is enabled. When a message cannot be sent on, the mailbox gets such a
 	// report, with a copy kept and without. Forwarding set by other means
 	// (a script the account's owner wrote) is never replaced: a Refusal.
 	// More addresses than the server sends to is ErrTooManyForwards.
@@ -75,9 +80,11 @@ type Server interface {
 	Forward(ctx context.Context, accountID string) (ForwardState, error)
 	// RenewForward has forwarding that an earlier AutoPanel set do what
 	// SetForward's does now: to the same addresses, a copy kept or not as it
-	// was. It reports whether there was anything to do. What is not
-	// AutoPanel's, or is off, is left as it is.
-	RenewForward(ctx context.Context, accountID string) (bool, error)
+	// was, and paused when the account is disabled at that moment, as SetDisabled
+	// pauses it; with goesOn it is not paused, whether disabled or not. It reports whether there was anything to do. What is off, or
+	// is not AutoPanel's on an enabled account, is left as it is, and so is
+	// whether the account is disabled.
+	RenewForward(ctx context.Context, accountID string, goesOn bool) (bool, error)
 	// Queue sums what waits to leave the server: at most limit messages are
 	// counted (MaxQueue when limit is 0 or more than it).
 	Queue(ctx context.Context, limit int) (Queue, error)
@@ -335,6 +342,9 @@ type ForwardState struct {
 	// Other: forwarding is not AutoPanel's to read or set, because the
 	// account has a script of its own in the server.
 	Other bool
+	// Paused: it is set, or the account has a script of its own, and nothing is
+	// sent on while the account is disabled.
+	Paused bool
 	// Max is how many addresses the server sends one message on to.
 	Max int
 }

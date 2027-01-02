@@ -300,7 +300,7 @@ and `in use` or `pending until …`.
 | `v` | Revoke… | stop the selected app password: that device no longer signs in |
 | `o` | Lock password… | for a mailbox made before v0.2.9: replace its typed password with one no one knows |
 | `r` | Remove… | delete the mailbox and all its mail. This cannot be undone |
-| `d` | Disable / Enable | stop every sign-in to the mailbox, or allow it again. Its mail, app passwords and aliases are kept. Mail still arrives in it, and is still forwarded if it was |
+| `d` | Disable / Enable | stop every sign-in to the mailbox and its forwarding, or allow both again. Its mail, app passwords and aliases are kept |
 | `i` | Aliases… | set the other addresses of mail's domains that deliver to the mailbox |
 | `w` | Forward… | send the mailbox's mail on to an address outside mail's domains; an empty line stops it |
 | `c` | Keep copy | keep a copy of forwarded mail in the mailbox, or stop keeping one (asks first) |
@@ -325,6 +325,13 @@ and `in use` or `pending until …`.
   lines (who, to whom, the subject) and not its text. Keep a copy when that matters.
 - Before v0.2.25 there was no report at all, and mail with no sender was sent on. An upgrade changes the
   forwarding that is there already, within the hour.
+- **A disabled mailbox sends nothing on.** New mail stays in it, and is not sent on later when the mailbox
+  is enabled; the forwarding then goes on with what comes in from there. A filter that the owner wrote in
+  the mail server themselves is switched off for that time too, and not changed.
+  - **A mailbox that was disabled before v0.2.25 forwards on,** and the panel says "the account is
+    disabled, and still forwards" beside the address. To stop it, disable the mailbox
+    once more at a terminal: `sudo autopanel --call mail.account.set '{"address":"ben@example.com","disabled":true}'`.
+    Enabling and disabling it in the panel does it too, but its app passwords sign in again in between.
 - A mailbox whose owner wrote a filter of their own in the mail server (a Sieve script) shows
   that instead, and the panel does not change it.
 

@@ -161,6 +161,58 @@ func TestForwardedMailThatFailsAgainstStalwart(t *testing.T) {
 			tries = append(tries, v)
 		}
 	}
+	// A disabled mailbox sends nothing on: what comes stays, and nothing fails.
+	// Enabled again it goes on, with what comes from then on.
+	off, offWriter := add("off"), add("offwriter")
+	if err := errors.Join(s.SetForward(ctx, off.id, provider.Forward{To: dead[:1]}), s.SetDisabled(ctx, off.id, true)); err != nil {
+		t.Fatal(err)
+	}
+	send(offWriter, off.address, "while-disabled")
+	time.Sleep(10 * time.Second)
+	if err := s.SetDisabled(ctx, off.id, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := subjects(off); !slices.Equal(got, []string{"while-disabled"}) {
+		t.Errorf("a disabled mailbox with a forwarding that fails has %q", got)
+	}
+	send(offWriter, off.address, "enabled-again")
+	time.Sleep(10 * time.Second)
+	if got := subjects(off); len(got) != 2 || !slices.Contains(got, "while-disabled") || !slices.Contains(got, "Failed to deliver message") {
+		t.Errorf("enabled again it has %q", got)
+	}
+	// And so with a rule that the owner wrote themselves.
+	own := add("own")
+	o := server{NewClient(url, Basic(own.address, own.secret))}
+	const rule = "require [\"copy\", \"fileinto\"];\nredirect \"gone@nowhere.invalid\";\n"
+	blob, err := o.c.upload(ctx, own.id, []byte(rule))
+	if err == nil {
+		err = o.c.sieveSet(ctx, own.id, map[string]any{"create": map[string]any{"s": map[string]any{"name": "mine", "blobId": blob}}, "onSuccessActivateScript": "#s"})
+	}
+	if err == nil {
+		err = s.SetDisabled(ctx, own.id, true)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := s.Forward(ctx, own.id); err != nil || !st.Other || !st.Paused {
+		t.Errorf("an owner's rule, disabled: %+v, %v", st, err)
+	}
+	send(offWriter, own.address, "own-while-disabled")
+	time.Sleep(8 * time.Second)
+	if err := s.SetDisabled(ctx, own.id, false); err != nil {
+		t.Fatal(err)
+	}
+	send(offWriter, own.address, "own-enabled-again")
+	time.Sleep(8 * time.Second)
+	if got := subjects(own); !slices.Equal(got, []string{"own-while-disabled"}) { // the second was sent on, by a rule that keeps nothing
+		t.Errorf("an owner's rule: the mailbox has %q", got)
+	}
+	scripts, err := s.(server).c.sieveScripts(ctx, own.id)
+	if err != nil || len(scripts) != 1 || scripts[0].Name != "mine" || !scripts[0].IsActive {
+		t.Errorf("the owner's scripts are %+v, %v", scripts, err)
+	} else if text, err := o.c.blob(ctx, own.id, scripts[0].BlobID, maxScript); err != nil || string(text) != rule {
+		t.Errorf("the owner's rule says %q, %v", text, err)
+	}
 	wait := 90 * time.Second
 	if v, err := time.ParseDuration(os.Getenv("AUTOPANEL_TEST_FORWARD_WAIT")); err == nil {
 		wait = v

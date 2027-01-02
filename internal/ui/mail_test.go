@@ -689,6 +689,31 @@ func (f *fakeClient) MailUnjoin(_ context.Context, id, user string) error {
 	return errors.New("that mail account is joined to no user")
 }
 
+// TestTheAccountsPanelSaysWhatADisabledOneForwards: nothing, or, for one from
+// before that stopped with it, that it goes on.
+func TestTheAccountsPanelSaysWhatADisabledOneForwards(t *testing.T) {
+	h, _ := startHost(t, newFakeClient())
+	to := &mail.ForwardView{To: []string{"a@example.org", "b@example.org"}}
+	for want, a := range map[string]mail.AccountView{
+		"a@example.org, b@example.org (the account is disabled, and still forwards)": {Disabled: true, Forward: to, ForwardStill: true},
+		"set in the mail server, by a script AutoPanel did not write":                {ForwardOther: true},
+	} {
+		if got := onLoop(h, func() string { return forwardText(h, a) }); got != want {
+			t.Errorf("%+v:\n%q, want\n%q", a, got, want)
+		}
+	}
+	for what, a := range map[string]mail.AccountView{
+		"its own rule goes on": {Disabled: true, ForwardOther: true, ForwardStill: true},
+		"its own rule stopped": {Disabled: true, ForwardOther: true, ForwardPaused: true},
+		"stopped":              {Disabled: true, Forward: to, ForwardPaused: true},
+	} {
+		got := onLoop(h, func() string { return forwardText(h, a) })
+		if strings.Contains(got, "still forwards") != a.ForwardStill || strings.Contains(got, "a@example.org") == a.ForwardOther {
+			t.Errorf("%s: %q", what, got)
+		}
+	}
+}
+
 // TestAMailboxIsJoinedToAUser: u on Mail › Accounts joins the selected
 // mailbox to a user of AutoPanel, by name, and the pane then says whose it
 // is. A refusal of the daemon's is said in the prompt, which stays. A mailbox

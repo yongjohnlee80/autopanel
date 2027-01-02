@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 
 	"github.com/yongjohnlee80/golib/dao"
@@ -91,6 +93,29 @@ func (ms mailStore) Updating(ctx context.Context) (string, error) {
 	return v, err
 }
 
+// stillSetting is which accounts forward on while they are disabled: a JSON list
+// of the mail server's ids.
+const stillSetting = "mail.still_forwarding"
+
+func (ms mailStore) StillForwarding(ctx context.Context) (ids []string, known bool, err error) {
+	v, known, err := ms.s.Setting(ctx, stillSetting)
+	if err != nil || !known {
+		return nil, false, err
+	}
+	if err := json.Unmarshal([]byte(v), &ids); err != nil {
+		return nil, false, fmt.Errorf("store: %s: %w", stillSetting, err)
+	}
+	return ids, true, nil
+}
+
+func (ms mailStore) SetStillForwarding(ctx context.Context, ids []string) error {
+	v, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	return ms.s.PutSetting(ctx, stillSetting, string(v))
+}
+
 func (ms mailStore) SetUpdating(ctx context.Context, record string) error {
 	return ms.s.PutSetting(ctx, updatingSetting, record)
 }
@@ -105,7 +130,9 @@ func (ms mailStore) Drop(ctx context.Context) error {
 		}
 		// The record of its server's move is that mail's: another one set up
 		// later is not to be taken for moved, or moved on.
-		if _, err := tx.ExecContext(ctx, ms.s.q("DELETE FROM setting WHERE key = ?"), updatingSetting); err != nil {
+		// So is which of its accounts forward on: another server gives its ids
+		// to other accounts.
+		if _, err := tx.ExecContext(ctx, ms.s.q("DELETE FROM setting WHERE key IN (?, ?)"), updatingSetting, stillSetting); err != nil {
 			return err
 		}
 		return ms.audit(ctx, tx, "mail.remove", "mail")

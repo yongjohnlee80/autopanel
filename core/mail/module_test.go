@@ -23,6 +23,8 @@ import (
 // --- fakes ---------------------------------------------------------------------
 
 type fakeStore struct {
+	still      []string // the accounts that forward on while they are disabled; nil: never written down
+	stillErr   error
 	updating   string
 	notLasting error
 	updateErr  func(record string) error // what SetUpdating answers, when set and not nil
@@ -338,6 +340,17 @@ func (s *fakeStore) Lasting(context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.notLasting
+}
+
+func (s *fakeStore) StillForwarding(context.Context) ([]string, bool, error) {
+	return slices.Clone(s.still), s.still != nil, s.stillErr
+}
+
+func (s *fakeStore) SetStillForwarding(_ context.Context, ids []string) error {
+	if s.stillErr == nil {
+		s.still = append([]string{}, ids...)
+	}
+	return s.stillErr
 }
 
 func (s *fakeStore) SetUpdating(_ context.Context, record string) error {
