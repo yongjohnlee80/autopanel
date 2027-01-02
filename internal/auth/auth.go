@@ -126,6 +126,7 @@ func (m *Module) Errors() []module.PublicError {
 		{Err: ErrBadCode, Code: -32123, Name: "auth.bad_code", Message: "that code is not right"},
 		{Err: ErrNoTOTP, Code: -32124, Name: "auth.no_totp", Message: "two-factor is not enrolled"},
 		{Err: ErrTOTPAlready, Code: -32125, Name: "auth.totp_enrolled", Message: "two-factor is enrolled already"},
+		{Err: ErrCodeUsed, Code: -32349, Name: "auth.code_used", Message: "that code was used already: wait for the next one"},
 		{Err: ErrTOTPChanged, Code: -32345, Name: "auth.totp_changed", Message: "the second factor changed in the meantime; try again"},
 		{Err: ErrTOTPHere, Code: -32346, Name: "auth.totp_at_terminal", Message: "an administrator's or an operator's two-factor is enrolled on the host itself, in the panel or on the command line"},
 		{Err: ErrNoToken, Code: -32126, Name: "auth.no_token", Message: "no such token"},

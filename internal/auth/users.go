@@ -163,6 +163,7 @@ var (
 	ErrMustChange  = errors.New("auth: change your passphrase first")
 	ErrVaultLocked = errors.New("auth: the vault is locked; an admin must log in first")
 	ErrBadCode     = errors.New("auth: that code is not right")
+	ErrCodeUsed    = errors.New("auth: that code was used already")
 	ErrNoTOTP      = errors.New("auth: two-factor is not enrolled")
 	ErrTOTPAlready = errors.New("auth: two-factor is enrolled already")
 	ErrTOTPChanged = errors.New("auth: the second factor changed in the meantime")

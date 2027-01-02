@@ -316,15 +316,11 @@ func subject(params []any) string {
 	if len(params) == 0 {
 		return ""
 	}
-	m, ok := params[0].(map[string]any)
-	if !ok {
-		return ""
-	}
 	out := ""
 	// An allowlist: a key that holds a secret (mail's password) never reaches
 	// the audit log.
 	for _, k := range []string{"name", "service", "from", "accept", "host", "domain", "address", "description", "id"} {
-		if s, ok := m[k].(string); ok && s != "" {
+		if s, ok := module.Carried(params[0], k).(string); ok && s != "" {
 			limit := 64
 			if k == "from" {
 				limit = 160 // a path is longer than a name

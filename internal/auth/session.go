@@ -44,6 +44,9 @@ const (
 	// seenEvery is how often a session's last call is written: not at every
 	// call, so an application that polls does not write at every poll.
 	seenEvery = time.Minute
+	// FreshTime is how long a code given in a session stands for the verbs that
+	// ask for one (module.Contract's Fresh).
+	FreshTime = 15 * time.Minute
 	// maxAgent is how much of a browser's name is kept.
 	maxAgent = 120
 )
@@ -63,6 +66,8 @@ type Session struct {
 	Client    string // the address at login, for the list a user sees
 	Agent     string // the browser's name at login, cut short
 	TOTPGen   int64  // the generation of the factor the sign-in verified a code of; 0: none, or a session older than the record of it
+	FreshAt   int64  // when a code was last given in this session, beside its sign-in's (auth.session.fresh); 0: never
+	FreshGen  int64  // the generation of the factor that code was of
 }
 
 // SessionStore keeps the sessions.
@@ -72,6 +77,10 @@ type SessionStore interface {
 	PutSession(ctx context.Context, s Session, max int, expired func(Session) bool) error
 	Session(ctx context.Context, idHash [32]byte) (Session, error) // ErrNoSession
 	TouchSession(ctx context.Context, idHash [32]byte, seenAt int64) error
+	// MarkFresh records on that session alone that a code of its user's factor
+	// of generation gen was given at at. False, and nothing written, when the
+	// session or its user is of another generation by now, or there is none.
+	MarkFresh(ctx context.Context, idHash [32]byte, gen, at int64) (bool, error)
 	EndSession(ctx context.Context, idHash [32]byte) error // no error when there is none
 	// EndUserSessions ends every session of the user but the one named, and
 	// answers how many.
@@ -210,6 +219,21 @@ func (ss *Sessions) Resolve(ctx context.Context, cookie, host string) (Session, 
 func (ss *Sessions) CSRF(s Session, cookie, token string) bool {
 	want := csrfToken(s.CSRFKey, cookie)
 	return token != "" && subtle.ConstantTimeCompare([]byte(want), []byte(token)) == 1
+}
+
+// Fresh reports whether a code of u's factor, as it is now, was given in s
+// within FreshTime.
+func (ss *Sessions) Fresh(s Session, u User) bool {
+	since := ss.now().Unix() - s.FreshAt
+	return s.FreshGen != 0 && s.FreshGen == u.TOTPGen && since >= 0 && since < int64(FreshTime/time.Second)
+}
+
+// Mark records that a code of a factor of generation gen was given in the
+// session a cookie names, and answers until when it stands.
+func (ss *Sessions) Mark(ctx context.Context, cookie string, gen int64) (until int64, ok bool, err error) {
+	at := ss.now().Unix()
+	ok, err = ss.store.MarkFresh(ctx, hashID(cookie), gen, at)
+	return at + int64(FreshTime/time.Second), ok, err
 }
 
 // ExpiresAt is when s's life ends, Unix seconds, whatever its idle limit.

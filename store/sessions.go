@@ -13,12 +13,12 @@ func (s *Store) Sessions() auth.SessionStore { return sessions{s} }
 
 type sessions struct{ s *Store }
 
-const sessionCols = "id_hash, csrf_key, user_id, host, created_at, seen_at, client, agent, totp_gen"
+const sessionCols = "id_hash, csrf_key, user_id, host, created_at, seen_at, client, agent, totp_gen, fresh_at, fresh_gen"
 
 func scanSession(rows dao.Rows) (auth.Session, error) {
 	var v auth.Session
 	var id, key []byte
-	if err := rows.Scan(&id, &key, &v.UserID, &v.Host, &v.CreatedAt, &v.SeenAt, &v.Client, &v.Agent, &v.TOTPGen); err != nil {
+	if err := rows.Scan(&id, &key, &v.UserID, &v.Host, &v.CreatedAt, &v.SeenAt, &v.Client, &v.Agent, &v.TOTPGen, &v.FreshAt, &v.FreshGen); err != nil {
 		return auth.Session{}, err
 	}
 	if len(id) != 32 || len(key) != 32 {
@@ -71,8 +71,8 @@ func (ss sessions) PutSession(ctx context.Context, s auth.Session, max int, expi
 			}
 			mine = mine[1:]
 		}
-		_, err = tx.ExecContext(ctx, ss.s.q("INSERT INTO web_session("+sessionCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"),
-			s.IDHash[:], s.CSRFKey[:], s.UserID, s.Host, s.CreatedAt, s.SeenAt, s.Client, s.Agent, s.TOTPGen)
+		_, err = tx.ExecContext(ctx, ss.s.q("INSERT INTO web_session("+sessionCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"),
+			s.IDHash[:], s.CSRFKey[:], s.UserID, s.Host, s.CreatedAt, s.SeenAt, s.Client, s.Agent, s.TOTPGen, s.FreshAt, s.FreshGen)
 		return err
 	})
 }
@@ -91,6 +91,19 @@ func (ss sessions) Session(ctx context.Context, idHash [32]byte) (auth.Session, 
 func (ss sessions) TouchSession(ctx context.Context, idHash [32]byte, seenAt int64) error {
 	_, err := ss.s.conn.ExecContext(ctx, ss.s.q("UPDATE web_session SET seen_at = ? WHERE id_hash = ? AND seen_at < ?"), seenAt, idHash[:], seenAt)
 	return err
+}
+
+// MarkFresh is one statement: the session's own generation and its user's are
+// read in the write, so a factor that changed since the code was checked
+// leaves no mark.
+func (ss sessions) MarkFresh(ctx context.Context, idHash [32]byte, gen, at int64) (bool, error) {
+	res, err := ss.s.conn.ExecContext(ctx, ss.s.q("UPDATE web_session SET fresh_at = ?, fresh_gen = ? WHERE id_hash = ? AND totp_gen = ? AND totp_gen <> 0"+
+		" AND EXISTS (SELECT 1 FROM app_user WHERE app_user.id = web_session.user_id AND app_user.totp_gen = ?)"), at, gen, idHash[:], gen, gen)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 func (ss sessions) EndSession(ctx context.Context, idHash [32]byte) error {

@@ -100,6 +100,7 @@ func (m *apiModule) Errors() []module.PublicError {
 		{Err: errAPIAllow, Code: -32241, Name: "sys.api.bad_allow", Message: "an allowed source must be an address prefix, such as 203.0.113.0/24"},
 		{Err: errAppHostTaken, Code: -32242, Name: "sys.app.host_taken", Message: "a route, a site, the mail server or the API uses that host; each application needs one of its own"},
 		{Err: errAppSameHost, Code: -32243, Name: "sys.app.same_host", Message: "the app host and the admin host must be two names"},
+		{Err: errFreshCode, Code: -32348, Name: "app.fresh_code", Message: "give a code from your two-factor app first"},
 	}
 }
 
@@ -247,6 +248,12 @@ func (m *apiModule) serve(mods ...module.Module) error {
 				return fmt.Errorf("api: %s is open or a login, and cannot be public", v.Verb)
 			case v.App && !v.Session:
 				return fmt.Errorf("api: %s is marked for the app host and is no session's", v.Verb)
+			case v.Fresh && (!v.Session || v.App || v.Public):
+				return fmt.Errorf("api: %s asks for a fresh code, which only a session of the admin host can give", v.Verb)
+			case len(v.FreshFor) > 0 && !v.Fresh:
+				return fmt.Errorf("api: %s names what a fresh code is for, and asks for none", v.Verb)
+			case slices.ContainsFunc(v.FreshFor, func(k string) bool { return !v.Takes(k) }): // it would ask for nothing, and say nothing
+				return fmt.Errorf("api: %s asks for a fresh code for a key that its param hasn't got: %q", v.Verb, v.FreshFor)
 			}
 			if v.Public {
 				m.public[v.Verb] = v
@@ -294,16 +301,17 @@ func (m *apiModule) call(ctx context.Context, ask hostgate.APIAsk) (ans hostgate
 	if !ok {
 		return refusal(hostgate.APINotFound, rpc.CodeMethodNotFound, "api.not_found", "no such verb"), nil
 	}
-	return m.run(ctx, v, principal, func(name string) string {
+	return m.run(ctx, v, principal, nil, func(name string) string {
 		return name + " (api " + client + ", " + strings.Replace(principal, "token:", "token #", 1) + ", request " + printable(ask.RequestID, 64) + ")"
 	}, ask.Param, m.noToken()), nil
 }
 
 // run is one call of a verb for principal, by either credential: the role
 // checked before the body is read, the body checked again, the verb run by
-// the control socket's chain. expired is the answer when the principal is no
-// longer anyone.
-func (m *apiModule) run(ctx context.Context, v module.Verb, principal string, actorOf func(name string) string, param []byte, expired hostgate.APIAnswer) hostgate.APIAnswer {
+// the control socket's chain. asks, when given, looks at what was sent once the
+// body is read, and its refusal is on record and the answer: nothing ran. expired is the
+// answer when the principal is no longer anyone.
+func (m *apiModule) run(ctx context.Context, v module.Verb, principal string, asks func(params []any) error, actorOf func(name string) string, param []byte, expired hostgate.APIAnswer) hostgate.APIAnswer {
 	name, err := m.auth.Authorize(ctx, principal, time.Time{}, v.Contract)
 	actor := actorOf(name)
 	// Who may, before what was sent: a caller the role refuses learns nothing
@@ -339,6 +347,12 @@ func (m *apiModule) run(ctx context.Context, v module.Verb, principal string, ac
 		}
 		if p != nil {
 			params = []any{p}
+		}
+	}
+	if asks != nil {
+		if err := asks(params); err != nil {
+			hostcontrol.Refused(ctx, m.aud, actor, v, params, err, m.errs)
+			return m.declared(hostgate.APIForbidden, err)
 		}
 	}
 	res, err := hostcontrol.Invoke(module.WithPrincipal(audit.WithActor(ctx, actor), principal), v, m.errs, m.log, m.aud, actor, params)
