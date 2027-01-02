@@ -690,6 +690,11 @@ func TestAStoreThatIsTwoIsNotKept(t *testing.T) {
 		t.Errorf("an upgrade with two stores went on: %v\n%s", ok, said)
 	}
 	h.mustBe(1, said)
+	h.write("keptid", "", 0o600) // a dump that does not say
+	if said, ok = h.run(); ok || !strings.Contains(said, "does not say which store") {
+		t.Errorf("an upgrade with a dump of no store went on: %v\n%s", ok, said)
+	}
+	h.mustBe(1, said)
 	if err := os.Remove(filepath.Join(h.dir, "keptid")); err != nil {
 		t.Fatal(err)
 	}
