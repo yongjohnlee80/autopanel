@@ -817,9 +817,16 @@ func (s shown) Verbs() []module.Verb {
 // withMail is the fixture with mail's contracts served, and nothing behind them.
 func withMail(t *testing.T, ran *[]string) *appFixture {
 	t.Helper()
+	return withShown(t, "mail", ran)
+}
+
+// withShown is the fixture with the contracts of the module name served, and
+// nothing behind them.
+func withShown(t *testing.T, name string, ran *[]string) *appFixture {
+	t.Helper()
 	f := newAppCore(t)
 	for _, mod := range contractModules() {
-		if mod.Name() == "mail" {
+		if mod.Name() == name {
 			f.m.errs = nil
 			if err := f.m.serve(f.verbs, f.m, shown{mod, ran}); err != nil {
 				t.Fatal(err)
@@ -851,7 +858,7 @@ func TestWhatOpensAPersonsMailAsksForACode(t *testing.T) {
 			}
 		}
 	}
-	if want := map[string]string{"mail.apppassword.add": "", "mail.account.join": "", "mail.account.set": "forward"}; !maps.Equal(marked, want) {
+	if want := map[string]string{"mail.apppassword.add": "", "mail.account.join": "", "mail.account.set": "forward disabled=false", "auth.token.create": ""}; !maps.Equal(marked, want) {
 		t.Fatalf("these ask for a code: %v, want %v", marked, want)
 	}
 	ran := []string{}
@@ -862,6 +869,8 @@ func TestWhatOpensAPersonsMailAsksForACode(t *testing.T) {
 		{"mail.account.set", mailboxChanges["mail.account.set"]},
 		{"mail.account.set", `{"address":"ana@example.com","forward":{"to":[],"keep":true}}`},
 		{"mail.account.set", `{"address":"ana@example.com","disabled":true,"Forward":{"to":["ana@elsewhere.net"]}}`},
+		{"mail.account.set", `{"address":"ana@example.com","disabled":false}`},
+		{"mail.account.set", `{"address":"ana@example.com","aliases":[],"Disabled":false}`},
 	}
 	without := [][2]string{
 		{"mail.account.set", `{"address":"ana@example.com","aliases":["hello@example.com"]}`},
@@ -897,6 +906,46 @@ func TestWhatOpensAPersonsMailAsksForACode(t *testing.T) {
 			if a := call(c); a.Error != nil || len(ran) != 1 {
 				t.Errorf("%s, %s with %s and a code: %+v, ran %v", name, c[0], c[1], a.Error, ran)
 			}
+		}
+	}
+}
+
+// TestATokenIsMadeOnTheAdminHostWithACode: a browser's token is made on the
+// admin host, by a session in which a code was given. On the members' host it
+// is no verb at all, whoever asks: a code can't be given there, and a session
+// there isn't a way round it. Showing and revoking tokens stay on both.
+func TestATokenIsMadeOnTheAdminHostWithACode(t *testing.T) {
+	ran := []string{}
+	f := withShown(t, "auth", &ran)
+	for name, role := range map[string]auth.Role{"mia": auth.RoleMail, "max": auth.RoleMember} {
+		u, err := f.st.Users().AddUser(context.Background(), name, role, nil, "v", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.ids[name] = u.ID
+	}
+	for name := range f.ids {
+		cookie, csrf := f.signIn(t, hostgate.HostApp, name)
+		ran = nil
+		if a := f.callAs(t, cookie, csrf, "auth.token.create"); kindOf(a) != hostgate.APINotFound || len(ran) != 0 {
+			t.Errorf("%s on the members' host: %+v, ran %v", name, a.Error, ran)
+		}
+	}
+	web, webCSRF := f.signIn(t, hostgate.HostApp, "ada")
+	for _, verb := range []string{"auth.token.list", "auth.token.revoke"} {
+		if a := f.callAs(t, web, webCSRF, verb); a.Error != nil {
+			t.Errorf("%s on the members' host: %+v", verb, a.Error)
+		}
+	}
+	for _, name := range []string{"ada", "neo"} {
+		cookie, csrf := f.signIn(t, hostgate.HostAdmin, name)
+		ran = nil
+		if a := f.onAdminHost(t, cookie, csrf, "auth.token.create"); kindOf(a) != hostgate.APIForbidden || a.Error.Name != "app.fresh_code" || len(ran) != 0 {
+			t.Errorf("%s without a code: %+v, ran %v", name, a.Error, ran)
+		}
+		f.giveCode(t, name, cookie)
+		if a := f.onAdminHost(t, cookie, csrf, "auth.token.create"); a.Error != nil || len(ran) != 1 {
+			t.Errorf("%s with a code: %+v, ran %v", name, a.Error, ran)
 		}
 	}
 }
@@ -1144,7 +1193,7 @@ func TestAFreshCodeIsAskedByTheCore(t *testing.T) {
 			t.Errorf("the mark was taken on a verb that is %s", what)
 		}
 	}
-	for _, key := range []string{"", "Forward", "forwards", "to"} { // one that the param hasn't got would never ask
+	for _, key := range []string{"", "Forward", "forwards", "to", "Forward=false", "to=false", "=false", "forward=true"} { // one that the param hasn't got would never ask
 		v := verbs.Verbs()[1]
 		v.FreshFor = []string{"forward", key}
 		if err := (&apiModule{}).serve(thisVerb{v}); err == nil {
@@ -1243,7 +1292,7 @@ func TestTheSessionVerbsAreExactlyThese(t *testing.T) {
 		" gate.route.list mail.account.add mail.account.join mail.account.joins mail.account.list mail.account.set mail.account.unjoin mail.apppassword.add mail.apppassword.keep mail.apppassword.list mail.apppassword.revoke mail.queue mail.status services.list sys.audit.list sys.checks sys.metrics sys.status sys.update.get"
 	// Those the members' app host serves too: a person's own account and their
 	// own drive. Every other is the admin host's alone.
-	app := "auth.passphrase.change auth.session.end auth.session.list auth.token.create auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.whoami" +
+	app := "auth.passphrase.change auth.session.end auth.session.list auth.token.list auth.token.revoke auth.totp.begin auth.totp.confirm auth.totp.disable auth.whoami" +
 		" drive.device.add drive.device.list drive.device.revoke drive.folder.add drive.list drive.node.move drive.node.previous.list drive.node.previous.restore drive.node.purge drive.node.rename drive.node.restore drive.node.trash drive.quota drive.share.list drive.share.set drive.upload.begin drive.upload.cancel drive.upload.get"
 	// Those a token may call too.
 	both := "certs.list gate.route.list services.list sys.checks sys.status"

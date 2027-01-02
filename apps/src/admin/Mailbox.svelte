@@ -6,7 +6,7 @@
   import Facts from './Facts.svelte';
   import Once from './Once.svelte';
   import User from './User.svelte';
-  import { addresses, changes, failure, needsCode, settle } from './change.js';
+  import { addresses, changes, needsCode, settle } from './change.js';
   import { forwards, Reads } from './look.js';
 
   let { session, fresh, speech, box: a, may, users, changed, tell } = $props();
@@ -59,6 +59,7 @@
     take: () => make('mail.account.unjoin', { id: ask.id }, t('taken', { address })),
     disable: () => set({ disabled: true }, t('now_disabled', { address })),
     stop: () => set({ disabled: true }, t('now_stopped', { address })), // the same again, which stops what goes on
+    enable: () => set({ disabled: false }, t('now_enabled', { address })),
     app: async () => {
       const device = typed.trim();
       try {
@@ -88,27 +89,12 @@
     list();
   }
 
-  // Enabling asks nothing: disabling undoes it.
-  let enabling = $state(false);
-  async function enable() {
-    if (enabling) return;
-    enabling = true;
-    tell('');
-    try {
-      await set({ disabled: false }, t('now_enabled', { address }));
-    } catch (e) {
-      tell(failure(speech, e), true);
-    } finally {
-      enabling = false;
-    }
-  }
-
   // What each question sends, for whether a fresh code goes before it.
-  const SENDS = { app: ['mail.apppassword.add'], also: ['mail.account.set', { aliases: [] }], to: ['mail.account.set', { forward: {} }], give: ['mail.account.join'] };
+  const SENDS = { app: ['mail.apppassword.add'], also: ['mail.account.set', { aliases: [] }], to: ['mail.account.set', { forward: {} }], give: ['mail.account.join'], enable: ['mail.account.set', { disabled: false }] };
   const needs = (act) => act in SENDS && needsCode(may.get(SENDS[act][0]), SENDS[act][1]);
 
-  const TITLE = { app: 'app_new_for', also: 'also_of', to: 'to_from', give: 'give_whose', take: 'take_sure', disable: 'disable_sure', stop: 'stop_sure', revoke: 'revoke_sure' };
-  const ACT = { app: 'make', also: 'save', to: 'save', give: 'give_it', take: 'take_yes', disable: 'disable_yes', stop: 'stop_yes', revoke: 'revoke_yes' };
+  const TITLE = { app: 'app_new_for', also: 'also_of', to: 'to_from', give: 'give_whose', take: 'take_sure', disable: 'disable_sure', enable: 'enable_sure', stop: 'stop_sure', revoke: 'revoke_sure' };
+  const ACT = { app: 'make', also: 'save', to: 'save', give: 'give_it', take: 'take_yes', disable: 'disable_yes', enable: 'enable_yes', stop: 'stop_yes', revoke: 'revoke_yes' };
   const until = (p) => (p.pending ? t('app_pending', { time: date(p.expires_at) }) : p.expires_at ? t('app_until', { time: date(p.expires_at) }) : t('since', { time: date(p.created_at) }));
 </script>
 
@@ -140,7 +126,7 @@
 {#if can.length}
   <p class="acts do">
     {#each can as act (act === 'enable' ? 'disable' : act)}
-      <button class="quiet" disabled={enabling} onclick={() => (act === 'enable' ? enable() : begin(act, { id: a.join_id, user: a.user }))}>{act === 'take' && a.user ? t('take_from', { user: a.user }) : t(`do_${act}`)}</button>
+      <button class="quiet" onclick={() => begin(act, { id: a.join_id, user: a.user })}>{act === 'take' && a.user ? t('take_from', { user: a.user }) : t(`do_${act}`)}</button>
     {/each}
   </p>
 {/if}
@@ -163,7 +149,10 @@
       {:else if ask.act === 'give'}
         <User {speech} {users} bind:value={typed} />
       {:else}
-        <p>{t({ take: 'take_why', disable: a.forward_other ? 'disable_why_other' : 'disable_why', stop: a.forward_other ? 'stop_why_other' : 'stop_why', revoke: 'revoke_why' }[ask.act])}</p>
+        <p>{t({ take: 'take_why', disable: a.forward_other ? 'disable_why_other' : 'disable_why', enable: 'enable_why', stop: a.forward_other ? 'stop_why_other' : 'stop_why', revoke: 'revoke_why' }[ask.act])}</p>
+        {#if ask.act !== 'enable' || a.forward_still}<!-- nothing begins again -->
+        {:else if a.forward_other}<p>{t('enable_other')}</p>
+        {:else if a.forward}<p>{t('enable_to', { to: [].concat(a.forward.to).join(', ') })}</p>{/if}
       {/if}
     </Ask>
   {/key}
