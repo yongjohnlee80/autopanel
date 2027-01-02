@@ -155,7 +155,12 @@ func TestOwnersAreMovedEachByItsOwnRange(t *testing.T) {
 	if st, err := os.Stat(filepath.Join(dir, "suid")); err != nil || st.Mode()&os.ModeSetuid == 0 {
 		t.Errorf("its bit is gone: %v, %v", st.Mode(), err)
 	}
-	o.UID++ // not this one's
+	o.UID++               // not this one's
+	if os.Getuid() == 0 { // whose files may be anywhere: it is given somebody else's
+		if err := os.Lchown(filepath.Join(dir, "suid"), 4242, 4242); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := moveOwners(dir, o, here); err == nil {
 		t.Error("a file of somebody that the sheet does not know is taken")
 	}
@@ -233,22 +238,23 @@ func TestWhatIsADiskOfItsOwnIsNamed(t *testing.T) {
 }
 
 // TestAFileWithTwoNamesIsMovedOnce: at its second name its owner is this host's
-// already. Only root can give a file away.
+// already. Only root can give a file away. The ids are small: a container
+// without root has 65,536.
 func TestAFileWithTwoNamesIsMovedOnce(t *testing.T) {
 	if os.Getuid() != 0 {
 		t.Skip("only root gives files away")
 	}
 	dir := t.TempDir()
 	one := filepath.Join(dir, "one")
-	if err := errors.Join(os.WriteFile(one, nil, 0o600), os.Chown(one, 200005, 200006), os.Link(one, filepath.Join(dir, "two"))); err != nil {
+	if err := errors.Join(os.WriteFile(one, nil, 0o600), os.Chown(one, 2005, 2006), os.Link(one, filepath.Join(dir, "two"))); err != nil {
 		t.Fatal(err)
 	}
-	from := backup.Owner{SubUID: backup.Range{First: 200000, Count: 100}, SubGID: backup.Range{First: 200000, Count: 100}}
-	to := backup.Owner{SubUID: backup.Range{First: 400000, Count: 100}, SubGID: backup.Range{First: 500000, Count: 100}}
+	from := backup.Owner{SubUID: backup.Range{First: 2000, Count: 100}, SubGID: backup.Range{First: 2000, Count: 100}}
+	to := backup.Owner{SubUID: backup.Range{First: 4000, Count: 100}, SubGID: backup.Range{First: 5000, Count: 100}}
 	if err := moveOwners(dir, from, to); err != nil {
 		t.Fatal(err)
 	}
-	if st, err := os.Stat(one); err != nil || st.Sys().(*syscall.Stat_t).Uid != 400005 || st.Sys().(*syscall.Stat_t).Gid != 500006 {
+	if st, err := os.Stat(one); err != nil || st.Sys().(*syscall.Stat_t).Uid != 4005 || st.Sys().(*syscall.Stat_t).Gid != 5006 {
 		t.Errorf("%+v, %v", st.Sys(), err)
 	}
 }
