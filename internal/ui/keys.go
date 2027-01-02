@@ -144,6 +144,7 @@ func (h *host) openKeys() error {
 var tips = map[string]string{
 	"App.tipPanelClose":         "autopanel.tip.panel.close",
 	"App.tipMonitorReload":      "autopanel.tip.panel.reload",
+	"App.tipMetricsMemory":      "autopanel.tip.metrics.memory",
 	"App.tipFirewallAllow":      "autopanel.tip.firewall.allow",
 	"App.tipMailOpenPorts":      "autopanel.tip.mail.openPorts",
 	"App.tipMailRepair":         "autopanel.tip.mail.repair",

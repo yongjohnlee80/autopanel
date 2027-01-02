@@ -9,6 +9,8 @@ import (
 
 	"github.com/yongjohnlee80/golib/tui"
 	tuidecl "github.com/yongjohnlee80/golib/tui/decl"
+
+	"github.com/yongjohnlee80/autopanel/core/memory"
 )
 
 // THE SYSTEM MENU'S MONITORS — metrics, the audit log, login attempts and
@@ -20,13 +22,14 @@ import (
 // monitors are the panels' models, and the last answer of each, kept so a
 // change of language composes the rows again without another read.
 type monitors struct {
-	metrics, audit, logins, ports, certs *tuidecl.ListModel
+	metrics, audit, logins, ports, certs, memory *tuidecl.ListModel
 
 	lastMetrics *Metrics
 	lastAudit   []AuditEntry
 	lastLogins  *Logins
 	lastPorts   []Port
 	lastCerts   []Cert
+	lastMemory  []memory.Summary
 	readAt      map[string]time.Time // when each was last read, by panel
 	errs        map[string]error     // each one's last read that failed, by panel
 	at          map[string]int       // the row under each list's cursor, by panel
@@ -39,6 +42,7 @@ func newMonitors() monitors {
 		logins:  tuidecl.NewListModel("key", "time", "source", "user", "result"),
 		ports:   tuidecl.NewListModel("key", "proto", "port", "address", "firewall", "process"),
 		certs:   tuidecl.NewListModel("key", "host", "state", "expires"),
+		memory:  tuidecl.NewListModel("key", "component", "now", "peak", "ceiling", "days"),
 		readAt:  map[string]time.Time{},
 		errs:    map[string]error{},
 		at:      map[string]int{},
@@ -53,6 +57,9 @@ func (m *monitors) state() map[string]any {
 		"App.logins":         m.logins,
 		"App.ports":          m.ports,
 		"App.certList":       m.certs,
+		"App.memory":         m.memory,
+		"App.memoryTitle":    "",
+		"App.memoryDetail":   "",
 		"App.certListTitle":  "",
 		"App.certListDetail": "",
 		"App.metricsTitle":   "",
@@ -306,6 +313,15 @@ func (m *monitors) render(h *host) {
 	}
 	vals["App.certListTitle"] = h.listTitle("certList", "autopanel.title.list.certs", len(m.lastCerts))
 	vals["App.certListDetail"] = m.certDetailAt(h, m.at["certList"])
+	if m.lastMemory != nil {
+		list := make([]tuidecl.Row, 0, len(m.lastMemory))
+		for _, s := range m.lastMemory {
+			list = append(list, memoryRow(h, s))
+		}
+		m.memory.Reset(list)
+	}
+	vals["App.memoryTitle"] = h.listTitle("memory", "autopanel.title.list.memory", len(m.lastMemory))
+	vals["App.memoryDetail"] = m.memoryDetailAt(h, m.at["memory"])
 	_ = h.p.SetMany(vals)
 }
 
@@ -350,6 +366,8 @@ func (h *host) monitorMoved(panel string, row int) error {
 		return h.p.Set("App.portsDetail", m.portDetailAt(h, row))
 	case "certList":
 		return h.p.Set("App.certListDetail", m.certDetailAt(h, row))
+	case "memory":
+		return h.p.Set("App.memoryDetail", m.memoryDetailAt(h, row))
 	}
 	return fmt.Errorf("no monitor list %q", panel)
 }
@@ -363,6 +381,7 @@ func (h *host) load(panel string) {
 		logins  Logins
 		ports   []Port
 		certs   []Cert
+		held    []memory.Summary
 	)
 	h.background(func(ctx context.Context) (err error) {
 		switch panel {
@@ -376,6 +395,8 @@ func (h *host) load(panel string) {
 			ports, err = h.client.Ports(ctx)
 		case "certList":
 			certs, err = h.client.Certificates(ctx)
+		case "memory":
+			held, err = h.client.MemorySummary(ctx)
 		}
 		return err
 	}, func(err error) {
@@ -393,6 +414,8 @@ func (h *host) load(panel string) {
 				h.mon.lastPorts = orEmpty(ports)
 			case "certList":
 				h.mon.lastCerts = orEmpty(certs)
+			case "memory":
+				h.mon.lastMemory = orEmpty(held)
 			}
 		}
 		h.mon.render(h)
@@ -401,7 +424,7 @@ func (h *host) load(panel string) {
 
 // monitorPanels are the System panels, by window key.
 // monitorPanels are the panels read this way, by window key.
-var monitorPanels = map[string]bool{"metrics": true, "audit": true, "logins": true, "ports": true, "certList": true}
+var monitorPanels = map[string]bool{"metrics": true, "audit": true, "logins": true, "ports": true, "certList": true, "memory": true}
 
 // openMonitor opens a System panel and reads it.
 func (h *host) openMonitor(panel string) error {

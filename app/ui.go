@@ -15,6 +15,7 @@ import (
 	corefw "github.com/yongjohnlee80/autopanel/core/firewall"
 	"github.com/yongjohnlee80/autopanel/core/gate"
 	"github.com/yongjohnlee80/autopanel/core/mail"
+	"github.com/yongjohnlee80/autopanel/core/memory"
 	"github.com/yongjohnlee80/autopanel/core/services"
 	coresite "github.com/yongjohnlee80/autopanel/core/site"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
@@ -272,6 +273,10 @@ func (u uiClient) AuditLog(ctx context.Context) ([]ui.AuditEntry, error) {
 func (u uiClient) Logins(ctx context.Context) (ui.Logins, error) {
 	var l ui.Logins
 	return l, u.call(ctx, "sys.logins", nil, &l)
+}
+
+func (u uiClient) MemorySummary(ctx context.Context) (out []memory.Summary, err error) {
+	return out, u.call(ctx, "sys.memory.summary", nil, &out)
 }
 
 func (u uiClient) Ports(ctx context.Context) ([]ui.Port, error) {

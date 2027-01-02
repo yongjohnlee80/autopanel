@@ -38,6 +38,7 @@ import (
 	corefw "github.com/yongjohnlee80/autopanel/core/firewall"
 	"github.com/yongjohnlee80/autopanel/core/gate"
 	"github.com/yongjohnlee80/autopanel/core/mail"
+	"github.com/yongjohnlee80/autopanel/core/memory"
 	"github.com/yongjohnlee80/autopanel/core/services"
 	"github.com/yongjohnlee80/autopanel/core/site"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
@@ -238,6 +239,9 @@ type Client interface {
 	AuditLog(ctx context.Context) ([]AuditEntry, error)
 	Logins(ctx context.Context) (Logins, error)
 	Ports(ctx context.Context) ([]Port, error)
+	// MemorySummary is a month of what each part of AutoPanel, and each
+	// stack's service, held in memory: a row each.
+	MemorySummary(ctx context.Context) ([]memory.Summary, error)
 	Checks(ctx context.Context) ([]Check, error)
 	Certificates(ctx context.Context) ([]Cert, error)
 

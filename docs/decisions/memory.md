@@ -19,6 +19,10 @@ under its name begins its own history.
   after a kill.
 - **Why not an outside tool:** it is one more process on the small servers this is for.
 
+- **The panel draws a month from a summary,** `sys.memory.summary`: a row a component, with the highest
+  of each day. Every hour of a month for some stacks is megabytes, for a picture thirty marks wide.
+  **System → Metrics…, Memory, 30 days…** shows it; what needs a look is the host checks' to say.
+
 ## A peak is told from its own increase
 
 **Decided:** `memory.peak` is read and never written. It only rises while a cgroup lives. So when it

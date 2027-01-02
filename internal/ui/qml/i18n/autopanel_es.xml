@@ -147,6 +147,10 @@
         <source>&amp;Update…</source>
         <translation>Act&amp;ualizar…</translation>
     </message>
+    <message id="autopanel.button.metrics.memory">
+        <source>&amp;Memory, 30 days…</source>
+        <translation>&amp;Memoria, 30 días…</translation>
+    </message>
     <message id="autopanel.button.panel.close">
         <source>Close (&amp;q)</source>
         <translation>Cerrar (&amp;q)</translation>
@@ -1150,6 +1154,46 @@
     <message id="autopanel.label.mail.zone">
         <source>Zone</source>
         <translation>Zona</translation>
+    </message>
+    <message id="autopanel.label.memory.ceiling">
+        <source>Ended at</source>
+        <translation>Se termina en</translation>
+    </message>
+    <message id="autopanel.label.memory.component">
+        <source>Component</source>
+        <translation>Componente</translation>
+    </message>
+    <message id="autopanel.label.memory.grows">
+        <source>Grows day by day</source>
+        <translation>Crece cada día</translation>
+    </message>
+    <message id="autopanel.label.memory.high">
+        <source>Slowed at</source>
+        <translation>Se frena en</translation>
+    </message>
+    <message id="autopanel.label.memory.killed">
+        <source>Ended for memory</source>
+        <translation>Terminado por memoria</translation>
+    </message>
+    <message id="autopanel.label.memory.killedAt">
+        <source>Last ended</source>
+        <translation>Última vez</translation>
+    </message>
+    <message id="autopanel.label.memory.now">
+        <source>Last hour's highest</source>
+        <translation>Máximo de la última hora</translation>
+    </message>
+    <message id="autopanel.label.memory.peak">
+        <source>Highest</source>
+        <translation>Máximo</translation>
+    </message>
+    <message id="autopanel.label.memory.peakAt">
+        <source>Reached at</source>
+        <translation>Alcanzado el</translation>
+    </message>
+    <message id="autopanel.label.memory.swap">
+        <source>Swap</source>
+        <translation>Swap</translation>
     </message>
     <message id="autopanel.label.metrics.coreMemory">
         <source>Core memory</source>
@@ -2431,6 +2475,22 @@
         <source>Stalwart made an app password weaker than 128 bits; it is not handed out and stops signing in within ten minutes. None is handed out until Stalwart is fixed</source>
         <translation>Stalwart creó una contraseña de app de menos de 128 bits; no se entrega y deja de iniciar sesión en diez minutos. No se entrega ninguna hasta que Stalwart se corrija</translation>
     </message>
+    <message id="autopanel.notice.memory.daysOfCeiling">
+        <source>Each mark is one day's highest, beside the limit; today is the last.</source>
+        <translation>Cada marca es el máximo de un día frente al límite; hoy es la última.</translation>
+    </message>
+    <message id="autopanel.notice.memory.daysOfPeak">
+        <source>Each mark is one day's highest, beside the month's highest; today is the last.</source>
+        <translation>Cada marca es el máximo de un día frente al máximo del mes; hoy es la última.</translation>
+    </message>
+    <message id="autopanel.notice.memory.noLimit">
+        <source>It has no limit: give the service a mem_limit in its stack's definition.</source>
+        <translation>No tiene límite: dé al servicio un mem_limit en la definición de su stack.</translation>
+    </message>
+    <message id="autopanel.notice.memory.sampled">
+        <source>“≥”: AutoPanel looks every five minutes, and a short peak between two looks can have been higher.</source>
+        <translation>«≥»: AutoPanel mira cada cinco minutos, y un pico corto entre dos lecturas pudo ser mayor.</translation>
+    </message>
     <message id="autopanel.notice.plan.blocked">
         <source>Turned on, the firewall blocks this port unless you allow it here.</source>
         <translation>Al activarse, el cortafuegos bloquea este puerto salvo que lo permitas aquí.</translation>
@@ -2947,6 +3007,10 @@
         <source>Move the mail server to this AutoPanel's version: its data is copied first, and the new version is tried on the copy</source>
         <translation>Pasar el servidor de correo a la versión de este AutoPanel: antes se copian sus datos y la versión nueva se prueba en la copia</translation>
     </message>
+    <message id="autopanel.tip.metrics.memory">
+        <source>What each part of AutoPanel, and each stack's service, held over thirty days</source>
+        <translation>Lo que usó cada parte de AutoPanel y cada servicio de un stack en treinta días</translation>
+    </message>
     <message id="autopanel.tip.panel.close">
         <source>Close the panel</source>
         <translation>Cerrar el panel</translation>
@@ -3311,6 +3375,10 @@
         <source>Records</source>
         <translation>Registros</translation>
     </message>
+    <message id="autopanel.title.list.memory">
+        <source>Components</source>
+        <translation>Componentes</translation>
+    </message>
     <message id="autopanel.title.list.metrics">
         <source>Metrics</source>
         <translation>Métricas</translation>
@@ -3342,6 +3410,10 @@
     <message id="autopanel.title.list.users">
         <source>Users</source>
         <translation>Usuarios</translation>
+    </message>
+    <message id="autopanel.title.pane.component">
+        <source>Component</source>
+        <translation>Componente</translation>
     </message>
     <message id="autopanel.title.pane.details">
         <source>Details</source>
@@ -3402,6 +3474,10 @@
     <message id="autopanel.title.panel.mailServer">
         <source>Mail server</source>
         <translation>Servidor de correo</translation>
+    </message>
+    <message id="autopanel.title.panel.memory">
+        <source>Memory, 30 days</source>
+        <translation>Memoria, 30 días</translation>
     </message>
     <message id="autopanel.title.panel.metrics">
         <source>Metrics</source>
@@ -3934,6 +4010,26 @@
     <message id="autopanel.value.mail.none">
         <source>none</source>
         <translation>ninguno</translation>
+    </message>
+    <message id="autopanel.value.memory.killed">
+        <source>at least %1</source>
+        <translation>al menos %1</translation>
+    </message>
+    <message id="autopanel.value.memory.never">
+        <source>never</source>
+        <translation>nunca</translation>
+    </message>
+    <message id="autopanel.value.memory.noLimit">
+        <source>none</source>
+        <translation>ninguno</translation>
+    </message>
+    <message id="autopanel.value.memory.noSwap">
+        <source>none</source>
+        <translation>ninguno</translation>
+    </message>
+    <message id="autopanel.value.memory.stopped">
+        <source>not running</source>
+        <translation>parado</translation>
     </message>
     <message id="autopanel.value.metrics.availableOf">
         <source>%1 available of %2</source>

@@ -147,6 +147,10 @@
         <source>&amp;Update…</source>
         <translation>更新(&amp;u)…</translation>
     </message>
+    <message id="autopanel.button.metrics.memory">
+        <source>&amp;Memory, 30 days…</source>
+        <translation>内存，30 天(&amp;m)…</translation>
+    </message>
     <message id="autopanel.button.panel.close">
         <source>Close (&amp;q)</source>
         <translation>关闭(&amp;q)</translation>
@@ -1150,6 +1154,46 @@
     <message id="autopanel.label.mail.zone">
         <source>Zone</source>
         <translation>区域</translation>
+    </message>
+    <message id="autopanel.label.memory.ceiling">
+        <source>Ended at</source>
+        <translation>终止阈值</translation>
+    </message>
+    <message id="autopanel.label.memory.component">
+        <source>Component</source>
+        <translation>组件</translation>
+    </message>
+    <message id="autopanel.label.memory.grows">
+        <source>Grows day by day</source>
+        <translation>逐日增长</translation>
+    </message>
+    <message id="autopanel.label.memory.high">
+        <source>Slowed at</source>
+        <translation>减速阈值</translation>
+    </message>
+    <message id="autopanel.label.memory.killed">
+        <source>Ended for memory</source>
+        <translation>因内存被终止</translation>
+    </message>
+    <message id="autopanel.label.memory.killedAt">
+        <source>Last ended</source>
+        <translation>最近一次</translation>
+    </message>
+    <message id="autopanel.label.memory.now">
+        <source>Last hour's highest</source>
+        <translation>最近一小时最高</translation>
+    </message>
+    <message id="autopanel.label.memory.peak">
+        <source>Highest</source>
+        <translation>最高</translation>
+    </message>
+    <message id="autopanel.label.memory.peakAt">
+        <source>Reached at</source>
+        <translation>达到时间</translation>
+    </message>
+    <message id="autopanel.label.memory.swap">
+        <source>Swap</source>
+        <translation>交换空间</translation>
     </message>
     <message id="autopanel.label.metrics.coreMemory">
         <source>Core memory</source>
@@ -2431,6 +2475,22 @@
         <source>Stalwart made an app password weaker than 128 bits; it is not handed out and stops signing in within ten minutes. None is handed out until Stalwart is fixed</source>
         <translation>Stalwart 生成的应用密码弱于 128 位；未发放，并将在十分钟内失效。在 Stalwart 修复前不再发放</translation>
     </message>
+    <message id="autopanel.notice.memory.daysOfCeiling">
+        <source>Each mark is one day's highest, beside the limit; today is the last.</source>
+        <translation>每个标记为一天的最高值（相对于限制）；最后一个是今天。</translation>
+    </message>
+    <message id="autopanel.notice.memory.daysOfPeak">
+        <source>Each mark is one day's highest, beside the month's highest; today is the last.</source>
+        <translation>每个标记为一天的最高值（相对于本月最高值）；最后一个是今天。</translation>
+    </message>
+    <message id="autopanel.notice.memory.noLimit">
+        <source>It has no limit: give the service a mem_limit in its stack's definition.</source>
+        <translation>没有限制：请在其 stack 定义中为该服务设置 mem_limit。</translation>
+    </message>
+    <message id="autopanel.notice.memory.sampled">
+        <source>“≥”: AutoPanel looks every five minutes, and a short peak between two looks can have been higher.</source>
+        <translation>“≥”：AutoPanel 每五分钟查看一次，两次之间的短暂峰值可能更高。</translation>
+    </message>
     <message id="autopanel.notice.plan.blocked">
         <source>Turned on, the firewall blocks this port unless you allow it here.</source>
         <translation>开启后，除非在此允许，防火墙会阻止此端口。</translation>
@@ -2947,6 +3007,10 @@
         <source>Move the mail server to this AutoPanel's version: its data is copied first, and the new version is tried on the copy</source>
         <translation>将邮件服务器迁移到此 AutoPanel 的版本：先复制其数据，并在副本上试运行新版本</translation>
     </message>
+    <message id="autopanel.tip.metrics.memory">
+        <source>What each part of AutoPanel, and each stack's service, held over thirty days</source>
+        <translation>AutoPanel 各部分及各 stack 服务三十天内占用的内存</translation>
+    </message>
     <message id="autopanel.tip.panel.close">
         <source>Close the panel</source>
         <translation>关闭面板</translation>
@@ -3311,6 +3375,10 @@
         <source>Records</source>
         <translation>记录</translation>
     </message>
+    <message id="autopanel.title.list.memory">
+        <source>Components</source>
+        <translation>组件</translation>
+    </message>
     <message id="autopanel.title.list.metrics">
         <source>Metrics</source>
         <translation>指标</translation>
@@ -3342,6 +3410,10 @@
     <message id="autopanel.title.list.users">
         <source>Users</source>
         <translation>用户</translation>
+    </message>
+    <message id="autopanel.title.pane.component">
+        <source>Component</source>
+        <translation>组件</translation>
     </message>
     <message id="autopanel.title.pane.details">
         <source>Details</source>
@@ -3402,6 +3474,10 @@
     <message id="autopanel.title.panel.mailServer">
         <source>Mail server</source>
         <translation>邮件服务器</translation>
+    </message>
+    <message id="autopanel.title.panel.memory">
+        <source>Memory, 30 days</source>
+        <translation>内存，30 天</translation>
     </message>
     <message id="autopanel.title.panel.metrics">
         <source>Metrics</source>
@@ -3934,6 +4010,26 @@
     <message id="autopanel.value.mail.none">
         <source>none</source>
         <translation>无</translation>
+    </message>
+    <message id="autopanel.value.memory.killed">
+        <source>at least %1</source>
+        <translation>至少 %1 次</translation>
+    </message>
+    <message id="autopanel.value.memory.never">
+        <source>never</source>
+        <translation>从未</translation>
+    </message>
+    <message id="autopanel.value.memory.noLimit">
+        <source>none</source>
+        <translation>无</translation>
+    </message>
+    <message id="autopanel.value.memory.noSwap">
+        <source>none</source>
+        <translation>无</translation>
+    </message>
+    <message id="autopanel.value.memory.stopped">
+        <source>not running</source>
+        <translation>未运行</translation>
     </message>
     <message id="autopanel.value.metrics.availableOf">
         <source>%1 available of %2</source>

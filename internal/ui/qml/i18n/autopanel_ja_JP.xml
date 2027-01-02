@@ -147,6 +147,10 @@
         <source>&amp;Update…</source>
         <translation>更新(&amp;u)…</translation>
     </message>
+    <message id="autopanel.button.metrics.memory">
+        <source>&amp;Memory, 30 days…</source>
+        <translation>メモリ、30 日間(&amp;m)…</translation>
+    </message>
     <message id="autopanel.button.panel.close">
         <source>Close (&amp;q)</source>
         <translation>閉じる(&amp;q)</translation>
@@ -1150,6 +1154,46 @@
     <message id="autopanel.label.mail.zone">
         <source>Zone</source>
         <translation>ゾーン</translation>
+    </message>
+    <message id="autopanel.label.memory.ceiling">
+        <source>Ended at</source>
+        <translation>終了される値</translation>
+    </message>
+    <message id="autopanel.label.memory.component">
+        <source>Component</source>
+        <translation>コンポーネント</translation>
+    </message>
+    <message id="autopanel.label.memory.grows">
+        <source>Grows day by day</source>
+        <translation>日ごとに増加</translation>
+    </message>
+    <message id="autopanel.label.memory.high">
+        <source>Slowed at</source>
+        <translation>抑制される値</translation>
+    </message>
+    <message id="autopanel.label.memory.killed">
+        <source>Ended for memory</source>
+        <translation>メモリ不足での終了</translation>
+    </message>
+    <message id="autopanel.label.memory.killedAt">
+        <source>Last ended</source>
+        <translation>最後の終了</translation>
+    </message>
+    <message id="autopanel.label.memory.now">
+        <source>Last hour's highest</source>
+        <translation>直近 1 時間の最大</translation>
+    </message>
+    <message id="autopanel.label.memory.peak">
+        <source>Highest</source>
+        <translation>最大</translation>
+    </message>
+    <message id="autopanel.label.memory.peakAt">
+        <source>Reached at</source>
+        <translation>到達した時刻</translation>
+    </message>
+    <message id="autopanel.label.memory.swap">
+        <source>Swap</source>
+        <translation>スワップ</translation>
     </message>
     <message id="autopanel.label.metrics.coreMemory">
         <source>Core memory</source>
@@ -2431,6 +2475,22 @@
         <source>Stalwart made an app password weaker than 128 bits; it is not handed out and stops signing in within ten minutes. None is handed out until Stalwart is fixed</source>
         <translation>Stalwart が 128 ビット未満のアプリパスワードを作りました。発行せず、10 分以内にサインインできなくなります。Stalwart が直るまで発行しません</translation>
     </message>
+    <message id="autopanel.notice.memory.daysOfCeiling">
+        <source>Each mark is one day's highest, beside the limit; today is the last.</source>
+        <translation>各印は 1 日の最大値を上限と比べたものです。最後が今日です。</translation>
+    </message>
+    <message id="autopanel.notice.memory.daysOfPeak">
+        <source>Each mark is one day's highest, beside the month's highest; today is the last.</source>
+        <translation>各印は 1 日の最大値をこの 30 日の最大と比べたものです。最後が今日です。</translation>
+    </message>
+    <message id="autopanel.notice.memory.noLimit">
+        <source>It has no limit: give the service a mem_limit in its stack's definition.</source>
+        <translation>上限がありません。スタックの定義でサービスに mem_limit を設定してください。</translation>
+    </message>
+    <message id="autopanel.notice.memory.sampled">
+        <source>“≥”: AutoPanel looks every five minutes, and a short peak between two looks can have been higher.</source>
+        <translation>「≥」: AutoPanel は 5 分ごとに確認するため、その間の短いピークはもっと高かった可能性があります。</translation>
+    </message>
     <message id="autopanel.notice.plan.blocked">
         <source>Turned on, the firewall blocks this port unless you allow it here.</source>
         <translation>オンにすると、ここで許可しない限りファイアウォールはこのポートをブロックします。</translation>
@@ -2947,6 +3007,10 @@
         <source>Move the mail server to this AutoPanel's version: its data is copied first, and the new version is tried on the copy</source>
         <translation>メールサーバーをこの AutoPanel のバージョンに移行します。先にデータをコピーし、新しいバージョンをそのコピーで試します</translation>
     </message>
+    <message id="autopanel.tip.metrics.memory">
+        <source>What each part of AutoPanel, and each stack's service, held over thirty days</source>
+        <translation>AutoPanel の各部分とスタックの各サービスが 30 日間に使ったメモリ</translation>
+    </message>
     <message id="autopanel.tip.panel.close">
         <source>Close the panel</source>
         <translation>パネルを閉じる</translation>
@@ -3311,6 +3375,10 @@
         <source>Records</source>
         <translation>レコード</translation>
     </message>
+    <message id="autopanel.title.list.memory">
+        <source>Components</source>
+        <translation>コンポーネント</translation>
+    </message>
     <message id="autopanel.title.list.metrics">
         <source>Metrics</source>
         <translation>メトリクス</translation>
@@ -3342,6 +3410,10 @@
     <message id="autopanel.title.list.users">
         <source>Users</source>
         <translation>ユーザー</translation>
+    </message>
+    <message id="autopanel.title.pane.component">
+        <source>Component</source>
+        <translation>コンポーネント</translation>
     </message>
     <message id="autopanel.title.pane.details">
         <source>Details</source>
@@ -3402,6 +3474,10 @@
     <message id="autopanel.title.panel.mailServer">
         <source>Mail server</source>
         <translation>メールサーバー</translation>
+    </message>
+    <message id="autopanel.title.panel.memory">
+        <source>Memory, 30 days</source>
+        <translation>メモリ、30 日間</translation>
     </message>
     <message id="autopanel.title.panel.metrics">
         <source>Metrics</source>
@@ -3934,6 +4010,26 @@
     <message id="autopanel.value.mail.none">
         <source>none</source>
         <translation>なし</translation>
+    </message>
+    <message id="autopanel.value.memory.killed">
+        <source>at least %1</source>
+        <translation>少なくとも %1 回</translation>
+    </message>
+    <message id="autopanel.value.memory.never">
+        <source>never</source>
+        <translation>なし</translation>
+    </message>
+    <message id="autopanel.value.memory.noLimit">
+        <source>none</source>
+        <translation>なし</translation>
+    </message>
+    <message id="autopanel.value.memory.noSwap">
+        <source>none</source>
+        <translation>なし</translation>
+    </message>
+    <message id="autopanel.value.memory.stopped">
+        <source>not running</source>
+        <translation>停止中</translation>
     </message>
     <message id="autopanel.value.metrics.availableOf">
         <source>%1 available of %2</source>

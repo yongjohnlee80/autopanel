@@ -78,8 +78,8 @@ func TestTheHistoryTellsStacksToWhoMayReadThem(t *testing.T) {
 	if _, err := m.Findings(ctx); !errors.Is(err, gone) {
 		t.Errorf("%v", err)
 	}
-	if v := m.Verbs(); m.Name() != "memory" || m.Errors() != nil || len(v) != 1 || v[0].Discloses != module.Plain || v[0].Mutates {
-		t.Errorf("the module: %+v", v)
+	if v := m.Verbs(); m.Name() != "memory" || m.Errors() != nil || len(v) != 2 || v[0].Discloses != module.Plain || v[0].Mutates || v[1].Mutates {
+		t.Errorf("the module: %d verbs", len(v))
 	}
 }
 

@@ -1410,6 +1410,7 @@ Window {
         onClosed: App.panelClosed("metrics")
         onChanged: App.panelChanged("metrics", operation)
         Shortcut { sequence: "r"; onActivated: App.reloadMonitor("metrics") }
+        Shortcut { sequence: "m"; onActivated: App.openMonitor("memory") }
         Flex {
             direction: Tui.Vertical
             Frame {
@@ -1428,6 +1429,8 @@ Window {
                 direction: Tui.Horizontal
                 Text { text: " "; Layout.fillWidth: true }
                 Button { text: qsTrId("autopanel.button.panel.reload"); toolTipText: App.tipMonitorReload; onClicked: App.reloadMonitor("metrics") }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.metrics.memory"); toolTipText: App.tipMetricsMemory; onClicked: App.openMonitor("memory") }
                 Text { text: " " }
                 Button { text: qsTrId("autopanel.button.panel.close"); toolTipText: App.tipPanelClose; onClicked: App.closePanel("metrics") }
                 Text { text: " "; Layout.fillWidth: true }
@@ -1620,6 +1623,56 @@ Window {
                 Button { text: qsTrId("autopanel.button.panel.reload"); toolTipText: App.tipMonitorReload; onClicked: App.reloadMonitor("ports") }
                 Text { text: " " }
                 Button { text: qsTrId("autopanel.button.panel.close"); toolTipText: App.tipPanelClose; onClicked: App.closePanel("ports") }
+                Text { text: " "; Layout.fillWidth: true }
+            }
+        }
+    }
+
+    // System › Metrics…, Memory…: a month of each component on the left, the
+    // selected one whole on the right (memory.go)
+    Panel {
+        id: memoryPanel
+        key: "memory"
+        heading: qsTrId("autopanel.title.panel.memory")
+        edge: Tui.Center; size: 90; length: 85
+        closeOnQ: true; maximizable: true; closable: true
+        onOpened: App.panelOpened("memory")
+        onClosed: App.panelClosed("memory")
+        onChanged: App.panelChanged("memory", operation)
+        Shortcut { sequence: "r"; onActivated: App.reloadMonitor("memory") }
+        Flex {
+            direction: Tui.Vertical
+            Split {
+                Layout.fillHeight: true
+                orientation: Tui.Horizontal
+                ratio: 0.64
+                Frame {
+                    title: App.memoryTitle
+                    TableView {
+                        id: memoryTable
+                        palette.highlight: Theme.document.highlight
+                        palette.highlightedText: Theme.document.highlightedText
+                        model: App.memory
+                        onCurrentIndexChanged: App.monitorMoved("memory", index)
+                        // the days where no narrow screen cuts them: today is their end
+                        TableViewColumn { role: "component"; title: "COMPONENT"; width: 16 }
+                        TableViewColumn { role: "days"; title: "10 DAYS"; width: 10 }
+                        TableViewColumn { role: "now"; title: "NOW"; width: 11 }
+                        TableViewColumn { role: "peak"; title: "HIGHEST"; width: 11 }
+                        TableViewColumn { role: "ceiling"; title: "CEILING"; width: 0 }
+                    }
+                }
+                Frame {
+                    title: qsTrId("autopanel.title.pane.component")
+                    Text { text: App.memoryDetail; wrapMode: Tui.WordWrap }
+                }
+            }
+            Flex {
+                direction: Tui.Horizontal
+                Text { text: " "; Layout.fillWidth: true }
+                Button { text: qsTrId("autopanel.button.panel.reload"); toolTipText: App.tipMonitorReload; onClicked: App.reloadMonitor("memory") }
+                Text { text: " " }
+                Button { text: qsTrId("autopanel.button.panel.close"); toolTipText: App.tipPanelClose; onClicked: App.closePanel("memory") }
                 Text { text: " "; Layout.fillWidth: true }
             }
         }

@@ -147,6 +147,10 @@
         <source>&amp;Update…</source>
         <translation>업데이트(&amp;u)…</translation>
     </message>
+    <message id="autopanel.button.metrics.memory">
+        <source>&amp;Memory, 30 days…</source>
+        <translation>메모리, 30일(&amp;m)…</translation>
+    </message>
     <message id="autopanel.button.panel.close">
         <source>Close (&amp;q)</source>
         <translation>닫기(&amp;q)</translation>
@@ -1150,6 +1154,46 @@
     <message id="autopanel.label.mail.zone">
         <source>Zone</source>
         <translation>영역</translation>
+    </message>
+    <message id="autopanel.label.memory.ceiling">
+        <source>Ended at</source>
+        <translation>종료되는 지점</translation>
+    </message>
+    <message id="autopanel.label.memory.component">
+        <source>Component</source>
+        <translation>구성 요소</translation>
+    </message>
+    <message id="autopanel.label.memory.grows">
+        <source>Grows day by day</source>
+        <translation>날마다 늘어남</translation>
+    </message>
+    <message id="autopanel.label.memory.high">
+        <source>Slowed at</source>
+        <translation>느려지는 지점</translation>
+    </message>
+    <message id="autopanel.label.memory.killed">
+        <source>Ended for memory</source>
+        <translation>메모리로 종료됨</translation>
+    </message>
+    <message id="autopanel.label.memory.killedAt">
+        <source>Last ended</source>
+        <translation>마지막 종료</translation>
+    </message>
+    <message id="autopanel.label.memory.now">
+        <source>Last hour's highest</source>
+        <translation>최근 한 시간 최고</translation>
+    </message>
+    <message id="autopanel.label.memory.peak">
+        <source>Highest</source>
+        <translation>최고</translation>
+    </message>
+    <message id="autopanel.label.memory.peakAt">
+        <source>Reached at</source>
+        <translation>도달한 때</translation>
+    </message>
+    <message id="autopanel.label.memory.swap">
+        <source>Swap</source>
+        <translation>스왑</translation>
     </message>
     <message id="autopanel.label.metrics.coreMemory">
         <source>Core memory</source>
@@ -2431,6 +2475,22 @@
         <source>Stalwart made an app password weaker than 128 bits; it is not handed out and stops signing in within ten minutes. None is handed out until Stalwart is fixed</source>
         <translation>Stalwart가 128비트보다 약한 앱 비밀번호를 만들었습니다. 발급하지 않으며 10분 안에 로그인이 중단됩니다. Stalwart가 고쳐질 때까지 발급하지 않습니다</translation>
     </message>
+    <message id="autopanel.notice.memory.daysOfCeiling">
+        <source>Each mark is one day's highest, beside the limit; today is the last.</source>
+        <translation>각 표시는 한도에 견준 하루의 최고치입니다. 마지막이 오늘입니다.</translation>
+    </message>
+    <message id="autopanel.notice.memory.daysOfPeak">
+        <source>Each mark is one day's highest, beside the month's highest; today is the last.</source>
+        <translation>각 표시는 30일 최고치에 견준 하루의 최고치입니다. 마지막이 오늘입니다.</translation>
+    </message>
+    <message id="autopanel.notice.memory.noLimit">
+        <source>It has no limit: give the service a mem_limit in its stack's definition.</source>
+        <translation>한도가 없습니다. 스택 정의에서 서비스에 mem_limit을 지정하세요.</translation>
+    </message>
+    <message id="autopanel.notice.memory.sampled">
+        <source>“≥”: AutoPanel looks every five minutes, and a short peak between two looks can have been higher.</source>
+        <translation>‘≥’: AutoPanel은 5분마다 확인하므로 그 사이의 짧은 최고치는 더 높았을 수 있습니다.</translation>
+    </message>
     <message id="autopanel.notice.plan.blocked">
         <source>Turned on, the firewall blocks this port unless you allow it here.</source>
         <translation>켜면 여기서 허용하지 않는 한 방화벽이 이 포트를 막습니다.</translation>
@@ -2947,6 +3007,10 @@
         <source>Move the mail server to this AutoPanel's version: its data is copied first, and the new version is tried on the copy</source>
         <translation>메일 서버를 이 AutoPanel의 버전으로 옮깁니다. 먼저 데이터를 복사하고 새 버전을 그 사본에서 시험합니다</translation>
     </message>
+    <message id="autopanel.tip.metrics.memory">
+        <source>What each part of AutoPanel, and each stack's service, held over thirty days</source>
+        <translation>AutoPanel의 각 부분과 스택의 각 서비스가 30일 동안 쓴 메모리</translation>
+    </message>
     <message id="autopanel.tip.panel.close">
         <source>Close the panel</source>
         <translation>패널을 닫습니다</translation>
@@ -3311,6 +3375,10 @@
         <source>Records</source>
         <translation>레코드</translation>
     </message>
+    <message id="autopanel.title.list.memory">
+        <source>Components</source>
+        <translation>구성 요소</translation>
+    </message>
     <message id="autopanel.title.list.metrics">
         <source>Metrics</source>
         <translation>지표</translation>
@@ -3342,6 +3410,10 @@
     <message id="autopanel.title.list.users">
         <source>Users</source>
         <translation>사용자</translation>
+    </message>
+    <message id="autopanel.title.pane.component">
+        <source>Component</source>
+        <translation>구성 요소</translation>
     </message>
     <message id="autopanel.title.pane.details">
         <source>Details</source>
@@ -3402,6 +3474,10 @@
     <message id="autopanel.title.panel.mailServer">
         <source>Mail server</source>
         <translation>메일 서버</translation>
+    </message>
+    <message id="autopanel.title.panel.memory">
+        <source>Memory, 30 days</source>
+        <translation>메모리, 30일</translation>
     </message>
     <message id="autopanel.title.panel.metrics">
         <source>Metrics</source>
@@ -3934,6 +4010,26 @@
     <message id="autopanel.value.mail.none">
         <source>none</source>
         <translation>없음</translation>
+    </message>
+    <message id="autopanel.value.memory.killed">
+        <source>at least %1</source>
+        <translation>최소 %1회</translation>
+    </message>
+    <message id="autopanel.value.memory.never">
+        <source>never</source>
+        <translation>없음</translation>
+    </message>
+    <message id="autopanel.value.memory.noLimit">
+        <source>none</source>
+        <translation>없음</translation>
+    </message>
+    <message id="autopanel.value.memory.noSwap">
+        <source>none</source>
+        <translation>없음</translation>
+    </message>
+    <message id="autopanel.value.memory.stopped">
+        <source>not running</source>
+        <translation>실행 안 함</translation>
     </message>
     <message id="autopanel.value.metrics.availableOf">
         <source>%1 available of %2</source>
