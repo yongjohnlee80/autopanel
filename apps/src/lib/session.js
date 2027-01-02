@@ -155,13 +155,15 @@ export class Session {
       throw new CallError(0, 'app.no_answer', 'no answer', 0);
     }
     if (res.status === 204) return null;
-    let data = null;
+    let data;
     try {
       data = await res.json();
     } catch {
-      // an answer that is not JSON is the gate's or a proxy's: the status says enough
+      // It broke off, and what was asked may have been done. A refusal that is not JSON is
+      // the gate's or a proxy's: its status says enough.
+      if (res.ok) throw new CallError(0, 'app.no_answer', 'the answer broke off', 0);
     }
-    if (res.ok && data) return data;
+    if (res.ok) return data;
     throw refusal(res.status, data, res.headers.get('Retry-After'));
   }
 
