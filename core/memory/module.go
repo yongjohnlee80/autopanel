@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/yongjohnlee80/autopanel/internal/module"
@@ -25,12 +26,18 @@ type Module struct {
 	stacks func(ctx context.Context) (map[string]string, error) // the stacks there are, each name with its id
 	sees   func(ctx context.Context) bool                       // whether the caller may read the stacks
 	now    func() time.Time
+
+	watched atomic.Int64 // since when this core makes the rounds; 0 when it makes none
 }
 
 // NewModule is the history of st. All three are nil for the list of contracts.
 func NewModule(st Store, stacks func(context.Context) (map[string]string, error), sees func(context.Context) bool) *Module {
 	return &Module{st: st, stacks: stacks, sees: sees, now: time.Now}
 }
+
+// Watched says that this core makes the rounds from now on: from then on it is
+// a finding when they, or the journal's reads, do not come.
+func (m *Module) Watched() { m.watched.Store(m.now().Unix()) }
 
 // Name is the module's.
 func (m *Module) Name() string { return "memory" }
@@ -150,10 +157,11 @@ func when(at int64) string { return time.Unix(at, 0).UTC().Format(clock) }
 func mib(n int64) string { return fmt.Sprintf("%d MiB", n>>20) }
 
 // Findings are the host checks the history makes. The day is the 24 whole hours
-// before this one, and this one so far.
+// before this one, and this one so far. A stack's are for those who may read
+// the stacks, as in the history.
 func (m *Module) Findings(ctx context.Context) ([]Finding, error) {
 	now := m.now().Unix()
-	a, err := m.read(ctx, now-9*day, true)
+	a, err := m.read(ctx, now-9*day, m.sees(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +203,7 @@ func (m *Module) Findings(ctx context.Context) ([]Finding, error) {
 	for _, c := range slices.Sorted(maps.Keys(all)) {
 		v := all[c]
 		least, edge := killed(v.hours, v.late, v.kills, now)
-		last := v.ended
+		last := int64(0)
 		for _, k := range v.kills {
 			last = max(last, k)
 		}
@@ -209,8 +217,9 @@ func (m *Module) Findings(ctx context.Context) ([]Finding, error) {
 			say("memory-killed", "%s ≥%d (%s UTC)", c, least, when(last))
 		case least > 0:
 			say("memory-killed", "%s ≥%d", c, least)
-		case v.ended > 0:
-			say("memory-killed", "%s (%s UTC)", c, when(v.ended))
+		}
+		if v.ended > 0 { // another event: what was killed may be from before the day
+			say("memory-killed", "%s × (%s UTC)", c, when(v.ended))
 		}
 		for _, l := range edge {
 			say("memory-killed", "%s ?%d (%s – %s UTC)", c, l.Killed, when(l.Since), when(l.Until))
@@ -248,8 +257,13 @@ func (m *Module) Findings(ctx context.Context) ([]Finding, error) {
 			say("memory-gap", "%s – %s UTC", when(g.Since), when(g.Until))
 		}
 	}
+	blind, err := m.blind(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	said["memory-blind"] = blind
 	var out []Finding
-	for _, id := range []string{"memory-killed", "memory-swap", "memory-held", "memory-near", "memory-growing", "memory-gap"} {
+	for _, id := range []string{"memory-killed", "memory-blind", "memory-swap", "memory-held", "memory-near", "memory-growing", "memory-gap"} {
 		if list := said[id]; len(list) > 0 {
 			if n := len(list); n > 5 {
 				list = append(list[:5:5], fmt.Sprintf("+%d", n-5))
@@ -258,4 +272,35 @@ func (m *Module) Findings(ctx context.Context) ([]Finding, error) {
 		}
 	}
 	return out, nil
+}
+
+// blind is what is not being read: the units, or the journal, when the last
+// time is more than two rounds ago. A core that began since is given as long.
+func (m *Module) blind(ctx context.Context, now int64) (said []string, err error) {
+	began := m.watched.Load()
+	if began == 0 {
+		return nil, nil
+	}
+	_, round, err := m.st.Bases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	_, read, err := m.st.Cursor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range []struct {
+		what string
+		at   int64
+	}{{"units", round}, {"journal", read}} {
+		if now-max(v.at, began) <= int64(2*every/time.Second)+60 {
+			continue
+		}
+		since := "–"
+		if v.at > 0 {
+			since = when(v.at) + " UTC"
+		}
+		said = append(said, v.what+" ("+since+")")
+	}
+	return said, nil
 }

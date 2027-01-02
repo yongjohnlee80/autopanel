@@ -31,7 +31,8 @@ type fakeStore struct {
 	hours               map[[2]any]Reading
 	late                []Late
 	bases               map[string]Base
-	last, pruned        int64
+	last, pruned, read  int64
+	journalErr          error
 	prunes, rounds      int
 	journals            []Found
 	basesErr, roundErr  error
@@ -66,14 +67,17 @@ func (f *fakeStore) Round(_ context.Context, at int64, rows []Reading, late []La
 	f.late, f.last = append(f.late, late...), at
 	return nil
 }
-func (f *fakeStore) Cursor(context.Context) (string, error) {
+func (f *fakeStore) Cursor(context.Context) (string, int64, error) {
 	if len(f.journals) == 0 {
-		return "", f.cursorErr
+		return "", f.read, f.cursorErr
 	}
-	return f.journals[len(f.journals)-1].Cursor, f.cursorErr
+	return f.journals[len(f.journals)-1].Cursor, f.read, f.cursorErr
 }
-func (f *fakeStore) Journal(_ context.Context, v Found) error {
-	f.journals = append(f.journals, v)
+func (f *fakeStore) Journal(_ context.Context, at int64, v Found) error {
+	if f.journalErr != nil {
+		return f.journalErr
+	}
+	f.journals, f.read = append(f.journals, v), at
 	return nil
 }
 func (f *fakeStore) History(context.Context, string, int64) (History, error) {
@@ -151,17 +155,19 @@ func TestTheJournalIsReadOnFromItsCursor(t *testing.T) {
 	ctx, now := context.Background(), at(10, 0, 0)
 	st, h := newStore(), &fakeHost{found: Found{Cursor: "a", Kills: []Kill{{Component: "core"}}}}
 	k := keeper(h, st, &now)
-	for range 2 { // the second finds the same cursor: nothing is written
+	for range 2 {
 		if err := k.journal(ctx); err != nil {
 			t.Fatal(err)
 		}
+		now += 300
 	}
-	if !reflect.DeepEqual(h.asked, []string{"", "a"}) || len(st.journals) != 1 {
-		t.Errorf("asked from %q, kept %d times", h.asked, len(st.journals))
+	// Nothing was written since: that it was read is kept all the same.
+	if !reflect.DeepEqual(h.asked, []string{"", "a"}) || st.read != at(10, 5, 0) {
+		t.Errorf("asked from %q, read at %d", h.asked, st.read)
 	}
 	h.err = errors.New("no journal")
-	if err := k.journal(ctx); !errors.Is(err, h.err) || len(st.journals) != 1 {
-		t.Errorf("a journal that cannot be read: %v", err)
+	if err := k.journal(ctx); !errors.Is(err, h.err) || st.read != at(10, 5, 0) {
+		t.Errorf("a journal that cannot be read: %v, read at %d", err, st.read)
 	}
 	if err := k.round(ctx); !errors.Is(err, h.err) {
 		t.Errorf("units that cannot be read: %v", err)
@@ -169,6 +175,41 @@ func TestTheJournalIsReadOnFromItsCursor(t *testing.T) {
 	st.cursorErr = errors.New("the store is away")
 	if err := k.journal(ctx); !errors.Is(err, st.cursorErr) {
 		t.Errorf("a cursor that cannot be read: %v", err)
+	}
+}
+
+// TestAnEndSaysWhenItBegan, when a round read it: also one the core before this
+// one read, and one that the store did not take at first.
+func TestAnEndSaysWhenItBegan(t *testing.T) {
+	ctx, now := context.Background(), at(10, 5, 0)
+	st, h := newStore(), &fakeHost{}
+	st.last, st.bases["gate"] = at(10, 0, 0), Base{Component: "gate", Invocation: "before", Began: 7, At: at(10, 0, 0)}
+	k := keeper(h, st, &now)
+	u := seen(now, at(10, 1, 0), 40, 30, 0)
+	u.Component, u.Invocation = "site", "now"
+	h.units = []Seen{u}
+	if err := k.round(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.units = nil
+	h.found = Found{Cursor: "a", Ends: []Ended{{Invocation: "before"}, {Invocation: "now"}, {Invocation: "short"}}}
+	st.journalErr = errors.New("busy")
+	if err := k.journal(ctx); !errors.Is(err, st.journalErr) {
+		t.Fatal(err)
+	}
+	st.journalErr = nil
+	h.found.Ends = []Ended{{Invocation: "before"}, {Invocation: "now"}, {Invocation: "short"}}
+	if err := k.journal(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e := st.journals[0].Ends; e[0].Began != 7 || e[1].Began != at(10, 1, 0) || e[2].Began != 0 || len(k.began) != 0 {
+		t.Errorf("%+v, still held %v", e, k.began)
+	}
+	for i := range int64(1001) {
+		k.began[time.Unix(i, 0).String()] = i
+	}
+	if err := k.journal(ctx); err != nil || len(k.began) != 0 {
+		t.Errorf("starts whose end nobody tells are held: %d, %v", len(k.began), err)
 	}
 }
 

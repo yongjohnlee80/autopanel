@@ -103,7 +103,9 @@ func TestWhatTheHistoryShowsIsSaid(t *testing.T) {
 		"killed, late in the day":        {History{Late: []Late{{Component: "core", Since: at(8, 55, 0), Until: at(11, 3, 0), Killed: 2, Held: 4}}}, limits, "! memory-killed core ≥2\n  memory-held core ≥4"},
 		"killed, perhaps before the day": {History{Late: []Late{{Component: "core", Since: old, Until: at(1, 0, 0), Killed: 2, Held: 4}}}, limits, "! memory-killed core ?2 (2027-01-08 11:00 – 2027-01-09 01:00 UTC)"},
 		"ended for memory, killed before": {History{Kills: []Kill{{Component: "core", At: at(12, 0, 0) - day - 1}}, Ends: []Ended{{Component: "core", End: at(12, 0, 0) - day + 1, Result: ForMemory}}}, limits,
-			"! memory-killed core (2027-01-08 12:00 UTC)"},
+			"! memory-killed core × (2027-01-08 12:00 UTC)"},
+		"killed, and ended for it": {History{Kills: []Kill{{Component: "core", At: at(11, 57, 0)}}, Ends: []Ended{{Component: "core", End: at(11, 58, 0), Result: ForMemory}}}, limits,
+			"! memory-killed core ≥1 (2027-01-09 11:57 UTC), core × (2027-01-09 11:58 UTC)"},
 		"another end":                         {History{Ends: []Ended{{Component: "core", End: h11, Result: "exit-code"}}}, limits, ""},
 		"held":                                {hours(Reading{Hour: h11, Held: 3}, Reading{Hour: old, Held: 9}), limits, "  memory-held core ≥3"},
 		"swap in use":                         {hours(Reading{Hour: at(12, 0, 0), Swap: 5}), limits, "! memory-swap core 1 MiB"},
@@ -144,5 +146,56 @@ func TestWhatTheHistoryShowsIsSaid(t *testing.T) {
 	m, _ = historyModule(many)
 	if f, _ := m.Findings(context.Background()); len(f) != 1 || !strings.HasSuffix(f[0].Detail, "e ≥1, +2") {
 		t.Errorf("seven: %+v", f)
+	}
+}
+
+// TestTheFindingsTellStacksToWhoMayReadThem, as the history does.
+func TestTheFindingsTellStacksToWhoMayReadThem(t *testing.T) {
+	m, _ := historyModule(History{Kills: []Kill{{Component: Service("shop", "web", "id2"), At: at(11, 0, 0)}, {Component: "core", At: at(11, 0, 0)}}})
+	for may, want := range map[bool]string{true: "core ≥1 (2027-01-09 11:00 UTC), shop/web ≥1 (2027-01-09 11:00 UTC)", false: "core ≥1 (2027-01-09 11:00 UTC)"} {
+		m.sees = func(context.Context) bool { return may }
+		if f, err := m.Findings(context.Background()); err != nil || len(f) != 1 || f[0].Detail != want {
+			t.Errorf("may read the stacks %v: %+v, %v", may, f, err)
+		}
+	}
+}
+
+// TestBlindnessIsSaid: a round or the journal that was not read for more than
+// two rounds, and not in the first minutes of a core.
+func TestBlindnessIsSaid(t *testing.T) {
+	ctx, now := context.Background(), at(12, 30, 0)
+	for name, tc := range map[string]struct {
+		watched, round, read int64
+		want                 string
+	}{
+		"this core makes no rounds":    {0, 0, 0, ""},
+		"all is read":                  {at(3, 0, 0), at(12, 25, 0), at(12, 25, 0), ""},
+		"two rounds ago":               {at(3, 0, 0), now - 660, now - 660, ""},
+		"the journal is not read":      {at(3, 0, 0), at(12, 25, 0), at(11, 0, 0), "journal (2027-01-09 11:00 UTC)"},
+		"it never was":                 {at(3, 0, 0), at(12, 25, 0), 0, "journal (–)"},
+		"nothing is":                   {at(3, 0, 0), now - 661, 0, "units (2027-01-09 12:18 UTC), journal (–)"},
+		"the core has just begun":      {at(12, 25, 0), at(3, 0, 0), 0, ""},
+		"begun a while ago, and blind": {at(12, 0, 0), at(3, 0, 0), 0, "units (2027-01-09 03:00 UTC), journal (–)"},
+	} {
+		m, st := historyModule(History{})
+		st.last, st.read = tc.round, tc.read
+		if m.now = func() time.Time { return time.Unix(tc.watched, 0) }; tc.watched != 0 {
+			m.Watched()
+		}
+		m.now = func() time.Time { return time.Unix(now, 0) }
+		f, err := m.Findings(ctx)
+		got := ""
+		if len(f) > 0 {
+			got = f[0].Detail
+		}
+		if err != nil || got != tc.want || len(f) > 0 && (f[0].ID != "memory-blind" || f[0].Alert) {
+			t.Errorf("%s: %+v, %v; want %q", name, f, err, tc.want)
+		}
+	}
+	m, st := historyModule(History{})
+	m.Watched()
+	st.cursorErr = errors.New("the store is away")
+	if _, err := m.Findings(ctx); !errors.Is(err, st.cursorErr) {
+		t.Errorf("%v", err)
 	}
 }

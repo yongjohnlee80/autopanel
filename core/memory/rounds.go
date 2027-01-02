@@ -21,7 +21,7 @@ type Kill struct {
 type Ended struct {
 	Component  string `json:"component"`
 	Invocation string `json:"-"`
-	Began      int64  `json:"began"` // 0 when it is not known
+	Began      int64  `json:"began,omitempty"` // 0 when no round read it
 	End        int64  `json:"end"`
 	Result     string `json:"result"`
 }
@@ -68,15 +68,22 @@ type Store interface {
 	// Round keeps one round: a row that is there already keeps the greater of
 	// each figure, adds the counts, and stays Sampled once it is.
 	Round(ctx context.Context, at int64, rows []Reading, late []Late, bases []Base) error
-	Cursor(ctx context.Context) (string, error)
-	// Journal keeps what was found, each entry once, with the audit log's
-	// entry of a kill: the first of a component in an hour.
-	Journal(ctx context.Context, f Found) error
+	// Cursor is where the journal was read to, and when; 0 when it never was.
+	Cursor(ctx context.Context) (cursor string, at int64, err error)
+	// Journal keeps what was found by a read at that time, each entry once and
+	// no more than Most of a component an hour, with the audit log's entry of a
+	// kill: the first of a component in an hour.
+	Journal(ctx context.Context, at int64, f Found) error
 	// History is what was kept since then, oldest first; "" is every component.
 	History(ctx context.Context, component string, since int64) (History, error)
 	// Prune forgets what is older.
 	Prune(ctx context.Context, before int64) error
 }
+
+// Most is how many kills, and how many ends, are kept of a component an hour. A
+// service that is ended at each start makes some hundreds, and a stack's own
+// systemd may say what it likes of its own services.
+const Most = 200
 
 // every is how often a round is. It divides the hour, and the first of an hour
 // is at its start: it closes the hour before.
@@ -93,11 +100,14 @@ type Keeper struct {
 	// those are still between the store's base and the next reading.
 	unkept []Reading
 	pruned int64 // the day that was last pruned
+	// began are when the invocations began that a round read, until the journal
+	// has told their ends.
+	began map[string]int64
 }
 
 // NewKeeper is a Keeper of st, reading h.
 func NewKeeper(h Host, st Store, log *slog.Logger) *Keeper {
-	return &Keeper{host: h, st: st, log: log, now: time.Now}
+	return &Keeper{host: h, st: st, log: log, now: time.Now, began: map[string]int64{}}
 }
 
 // Run makes a round now and then at each five minutes of the clock, until ctx
@@ -152,7 +162,10 @@ func (k *Keeper) round(ctx context.Context) error {
 	}
 	running := map[string]bool{}
 	for _, u := range units {
-		running[u.Component] = true
+		running[u.Component], k.began[u.Invocation] = true, u.Began
+	}
+	for _, b := range kept { // what the core before this one read
+		k.began[b.Invocation] = b.Began
 	}
 	for _, b := range kept { // read in the round before, and gone since
 		if !running[b.Component] && last > 0 && b.At >= last {
@@ -200,7 +213,7 @@ func oneEach(rows []Reading) []Reading {
 }
 
 func (k *Keeper) journal(ctx context.Context) error {
-	cursor, err := k.st.Cursor(ctx)
+	cursor, _, err := k.st.Cursor(ctx)
 	if err != nil {
 		return err
 	}
@@ -208,8 +221,18 @@ func (k *Keeper) journal(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if f.Cursor == cursor {
-		return nil // nothing was written since
+	for i, e := range f.Ends {
+		f.Ends[i].Began = k.began[e.Invocation]
 	}
-	return k.st.Journal(ctx, f)
+	// Also when nothing was found: that it was read is kept.
+	if err := k.st.Journal(ctx, k.now().Unix(), f); err != nil {
+		return err
+	}
+	for _, e := range f.Ends {
+		delete(k.began, e.Invocation)
+	}
+	if len(k.began) > 1000 { // ends that nobody told of
+		clear(k.began)
+	}
+	return nil
 }

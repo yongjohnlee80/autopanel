@@ -4336,8 +4336,16 @@
         <translation>它没有保持足够长的响应时间来接收设置，因此仍可能因占用过多内存而被终止。不会因此丢失邮件。邮件 → 服务器 中的“更新…”会重试。</translation>
     </message>
     <message id="autopanel.notice.check.memoryKilled">
-        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, Mail → Server, Update… gives it more where this AutoPanel has more for it. “≥” means at least, and “?” that it may have been before the last day.</source>
-        <translation>它会自动重新启动，但正在进行的工作会丢失。如果反复发生，服务大部分时间都处于停止状态：请为您的 stack 设置更高的 mem_limit，或为服务器增加内存。邮件服务器的限制由 AutoPanel 设定：如果是它，且此 AutoPanel 能分配更多，可在 邮件 → 服务器 中用“更新…”增加。“≥”表示至少，“?”表示可能发生在一天之前。</translation>
+        <source>It starts again by itself, and what it was doing is lost. If it happens again and again, the service is down most of the time: give a stack of yours a higher mem_limit, or the server more memory. The mail server's limit is AutoPanel's own: if it is the one, Mail → Server, Update… gives it more where this AutoPanel has more for it. “≥” means at least, “×” that the service itself ended for it, and “?” that it may have been before the last day.</source>
+        <translation>它会自动重新启动，但正在进行的工作会丢失。如果反复发生，服务大部分时间都处于停止状态：请为您的 stack 设置更高的 mem_limit，或为服务器增加内存。邮件服务器的限制由 AutoPanel 设定：如果是它，且此 AutoPanel 能分配更多，可在 邮件 → 服务器 中用“更新…”增加。“≥”表示至少，“×”表示服务本身因此结束，“?”表示可能发生在一天之前。</translation>
+    </message>
+    <message id="autopanel.value.check.memoryBlind">
+        <source>Memory is not being watched, last read: %1</source>
+        <translation>未能监视内存，上次读取：%1</translation>
+    </message>
+    <message id="autopanel.notice.check.memoryBlind">
+        <source>“units” is what each service holds, and “journal” the system's log, which says what was ended for memory. Until it is read again, a service can be ended for memory without being said here. AutoPanel's own log says why: journalctl -u autopanel-core</source>
+        <translation>“units”是各服务的占用量，“journal”是系统日志，说明哪些因内存被终止。在重新读取之前，服务可能因内存被终止而不在此显示。原因见 AutoPanel 自身的日志：journalctl -u autopanel-core</translation>
     </message>
     <message id="autopanel.value.check.memorySwap">
         <source>Using swap: %1</source>

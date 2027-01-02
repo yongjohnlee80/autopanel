@@ -19,6 +19,7 @@ type memories struct{ s *Store }
 const (
 	memoryRound  = "memory.round"  // when the last round was
 	memoryCursor = "memory.cursor" // where the journal was read to
+	memoryRead   = "memory.read"   // when it was
 )
 
 // queryAll reads every row of stmt with scan.
@@ -89,12 +90,17 @@ ON CONFLICT (component) DO UPDATE SET boot = excluded.boot, cgroup = excluded.cg
 	})
 }
 
-func (m memories) Cursor(ctx context.Context) (string, error) {
+func (m memories) Cursor(ctx context.Context) (string, int64, error) {
 	c, _, err := m.s.Setting(ctx, memoryCursor)
-	return c, err
+	if err != nil {
+		return "", 0, err
+	}
+	at, _, err := m.s.Setting(ctx, memoryRead)
+	read, _ := strconv.ParseInt(at, 10, 64) // unreadable: it never was
+	return c, read, err
 }
 
-func (m memories) Journal(ctx context.Context, f memory.Found) error {
+func (m memories) Journal(ctx context.Context, at int64, f memory.Found) error {
 	s := m.s
 	return s.tx(ctx, func(tx dao.TxConn) error {
 		for _, k := range f.Kills {
@@ -104,6 +110,9 @@ func (m memories) Journal(ctx context.Context, f memory.Found) error {
 				k.Component, k.At-k.At%3600, k.At-k.At%3600+3600)
 			if err != nil {
 				return err
+			}
+			if n >= memory.Most {
+				continue
 			}
 			res, err := tx.ExecContext(ctx, s.q("INSERT INTO memory_kill(entry, component, invocation, at) VALUES (?, ?, ?, ?) ON CONFLICT (entry) DO NOTHING"),
 				k.Entry, k.Component, k.Invocation, k.At)
@@ -115,12 +124,32 @@ func (m memories) Journal(ctx context.Context, f memory.Found) error {
 			} else if added == 0 || n > 0 {
 				continue
 			}
-			if _, err := tx.ExecContext(ctx, s.q("INSERT INTO audit(at, actor, action, subject, detail) VALUES (?, ?, 'memory.killed', ?, '')"),
-				k.At, audit.Actor(ctx), k.Component); err != nil {
+			ceiling, err := counted(ctx, s, tx, "SELECT ceiling FROM memory_base WHERE component = ?", k.Component) // 0: none, or no round read it
+			if err != nil {
+				return err
+			}
+			detail := ""
+			if ceiling > 0 {
+				detail = "ceiling " + strconv.Itoa(ceiling>>20) + " MiB"
+			}
+			subject := k.Component
+			if stack, service, _, ok := memory.Parts(k.Component); ok {
+				subject = "stack " + stack + ", service " + service
+			}
+			if _, err := tx.ExecContext(ctx, s.q("INSERT INTO audit(at, actor, action, subject, detail) VALUES (?, ?, 'sys.memory.killed', ?, ?)"),
+				k.At, audit.Actor(ctx), subject, detail); err != nil {
 				return err
 			}
 		}
 		for _, e := range f.Ends {
+			n, err := counted(ctx, s, tx, "SELECT count(*) FROM memory_end WHERE component = ? AND ended >= ? AND ended < ?",
+				e.Component, e.End-e.End%3600, e.End-e.End%3600+3600)
+			if err != nil {
+				return err
+			}
+			if n >= memory.Most {
+				continue
+			}
 			if _, err := tx.ExecContext(ctx, s.q("INSERT INTO memory_end(invocation, component, began, ended, result) VALUES (?, ?, ?, ?, ?) ON CONFLICT (invocation) DO NOTHING"),
 				e.Invocation, e.Component, e.Began, e.End, e.Result); err != nil {
 				return err
@@ -132,8 +161,12 @@ ON CONFLICT (since) DO UPDATE SET until = CASE WHEN excluded.until > memory_gap.
 				return err
 			}
 		}
-		_, err := tx.ExecContext(ctx, s.q(keepSetting), memoryCursor, f.Cursor, s.now().Unix())
-		return err
+		for _, kv := range [][2]string{{memoryCursor, f.Cursor}, {memoryRead, strconv.FormatInt(at, 10)}} {
+			if _, err := tx.ExecContext(ctx, s.q(keepSetting), kv[0], kv[1], s.now().Unix()); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

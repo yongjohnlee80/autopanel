@@ -523,6 +523,7 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	run("updates", func(ctx context.Context) error { sys.updates.Run(ctx); return nil })
 	if os.Getuid() == 0 { // every unit's cgroup and the whole journal: root's to read
 		keeper := memory.NewKeeper(hostmemory.New(stackIDs(st.Services())), st.Memory(), log)
+		memMod.Watched()
 		run("memory", func(ctx context.Context) error { keeper.Run(ctx); return nil })
 	}
 	if os.Getuid() == 0 { // mail runs a stack and loads a kernel rule: root's work

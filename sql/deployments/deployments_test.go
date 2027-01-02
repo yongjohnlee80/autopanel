@@ -663,7 +663,7 @@ func checkMemory(t *testing.T, ctx context.Context, db dao.DataConn) {
 			t.Fatalf("taken twice: %s", q)
 		}
 	}
-	for _, key := range []string{"memory.round", "memory.cursor", "memory.other"} {
+	for _, key := range []string{"memory.round", "memory.cursor", "memory.read", "memory.other"} {
 		must("INSERT INTO setting(key, value, updated_at) VALUES ('" + key + "', '1', 1)")
 	}
 	if name, err := deployments.Runner().Revert(ctx, db, 19); err != nil {

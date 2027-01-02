@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -64,11 +65,17 @@ func TestAnEntryOfTheJournalIsKeptOnce(t *testing.T) {
 		t.Run(engine, func(t *testing.T) {
 			ctx, m := context.Background(), s.Memory()
 			f := memory.Found{Cursor: "c1",
-				Kills: []memory.Kill{{Component: "core", Invocation: "i", At: 7300, Entry: "e1"}, {Component: "core", Invocation: "next", At: 7400, Entry: "e2"}, {Component: "core", Invocation: "i", At: 10900, Entry: "e3"}, {Component: "gate", Invocation: "j", At: 7300, Entry: "e4"}},
+				Kills: []memory.Kill{{Component: "core", Invocation: "i", At: 7300, Entry: "e1"}, {Component: "core", Invocation: "next", At: 7400, Entry: "e2"}, {Component: "core", Invocation: "i", At: 10900, Entry: "e3"}, {Component: memory.Service("shop", "web", "x"), Invocation: "j", At: 7300, Entry: "e4"}},
 				Ends:  []memory.Ended{{Component: "core", Invocation: "i", Began: 1, End: 7301, Result: memory.ForMemory}},
 				Gap:   &memory.Gap{Since: 100, Until: 200}}
+			if c, at, err := m.Cursor(ctx); err != nil || c != "" || at != 0 {
+				t.Errorf("before any read: %q, %d, %v", c, at, err)
+			}
+			if err := m.Round(ctx, 7200, nil, nil, []memory.Base{{Component: "core", Ceiling: 128 << 20}}); err != nil {
+				t.Fatal(err)
+			}
 			for range 2 { // read again, as after a write that failed
-				if err := m.Journal(ctx, f); err != nil {
+				if err := m.Journal(ctx, 7500, f); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -76,15 +83,15 @@ func TestAnEntryOfTheJournalIsKeptOnce(t *testing.T) {
 			if err != nil || len(h.Kills) != 4 || !reflect.DeepEqual(h.Ends, f.Ends) || !reflect.DeepEqual(h.Gaps, []memory.Gap{*f.Gap}) || h.Kills[3].Entry != "e3" {
 				t.Errorf("%+v, %v", h, err)
 			}
-			if c, err := m.Cursor(ctx); err != nil || c != "c1" {
-				t.Errorf("the cursor: %q, %v", c, err)
+			if c, at, err := m.Cursor(ctx); err != nil || c != "c1" || at != 7500 {
+				t.Errorf("the cursor: %q, %d, %v", c, at, err)
 			}
-			log, err := s.AuditLog(ctx, "memory.killed", 10)
+			log, err := s.AuditLog(ctx, "sys.memory.killed", 10)
 			var said []string
 			for _, e := range log {
-				said = append(said, e.Subject)
+				said = append(said, e.Subject+"|"+e.Detail)
 			}
-			if err != nil || strings.Join(said, " ") != "gate core core" {
+			if err != nil || strings.Join(said, " ") != "stack shop, service web| core|ceiling 128 MiB core|ceiling 128 MiB" {
 				t.Errorf("the audit log: %v, %v", said, err)
 			}
 
@@ -93,6 +100,30 @@ func TestAnEntryOfTheJournalIsKeptOnce(t *testing.T) {
 			}
 			if h, err := m.History(ctx, "", 0); err != nil || len(h.Kills) != 1 || len(h.Ends) != 0 || len(h.Gaps) != 0 {
 				t.Errorf("after the old is forgotten: %+v, %v", h, err)
+			}
+		})
+	}
+}
+
+// TestAComponentFillsNoTable, on both engines: a stack's own systemd may say
+// what it likes of its own services.
+func TestAComponentFillsNoTable(t *testing.T) {
+	for engine, s := range engines(t) {
+		t.Run(engine, func(t *testing.T) {
+			ctx, m := context.Background(), s.Memory()
+			var f memory.Found
+			for i := range memory.Most + 50 {
+				id := strconv.Itoa(i)
+				f.Kills = append(f.Kills, memory.Kill{Component: "a", Invocation: id, At: 7200, Entry: id})
+				f.Ends = append(f.Ends, memory.Ended{Component: "a", Invocation: id, End: 7200})
+			}
+			f.Kills = append(f.Kills, memory.Kill{Component: "b", At: 7200, Entry: "b"}, memory.Kill{Component: "a", At: 10800, Entry: "next hour"})
+			if err := m.Journal(ctx, 1, f); err != nil {
+				t.Fatal(err)
+			}
+			h, err := m.History(ctx, "", 0)
+			if err != nil || len(h.Kills) != memory.Most+2 || len(h.Ends) != memory.Most {
+				t.Errorf("%d kills, %d ends, %v", len(h.Kills), len(h.Ends), err)
 			}
 		})
 	}

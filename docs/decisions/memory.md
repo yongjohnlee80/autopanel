@@ -8,8 +8,9 @@ What each may hold is in [Limits](limits.md#every-process-has-a-budget).
 **Decided:** every five minutes of the clock the core reads each running unit's cgroup, and keeps one
 row an hour for each in AutoPanel's own store: the highest charge, the highest working set, the
 highest swap, how many processes the kernel killed, and how often the unit was held at its
-`MemoryHigh`. `sys.memory.history` answers it. A stack's rows are for those who may list the stacks,
-and a stack that is made again under its name begins its own history.
+`MemoryHigh`. `sys.memory.history` answers it, and the host checks read it. In both, a stack's
+services are told to those who may list the stacks, and to nobody else. A stack that is made again
+under its name begins its own history.
 
 - **Two figures, each for its own question.** The peak counts the page cache, as the limit does: it
   says how near a unit came. The working set leaves the cache out that the kernel can take back: it
@@ -55,6 +56,11 @@ one so far, `memory-killed` says the greater of the two.
 - **A place in the journal that is gone** is not told by `journalctl`, which goes on from the oldest
   entry. So the entry at that place is asked for first, and when it is another, `memory-gap` says for
   which time nothing was read.
+
+- **Blindness is said.** When the units or the journal were not read for more than two rounds,
+  `memory-blind` names which, and since when. A host that keeps no journal has that for good.
+- **At most 200 kills and 200 ends of a component an hour are kept.** A stack's own systemd may say what
+  it likes of its own services, and is not to fill the store by it.
 
 ## When a unit is said to grow
 

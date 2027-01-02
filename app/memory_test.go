@@ -3,10 +3,13 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/yongjohnlee80/autopanel/core/memory"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
@@ -36,8 +39,25 @@ func TestTheMailRoleSeesNoStacksMemory(t *testing.T) {
 			t.Errorf("%q sees the stacks: %v; want %v", who, got, want)
 		}
 	}
-	if m := memoryOf(f.st.Memory(), f.st.Services(), f.am); len(m.Verbs()) != 1 {
-		t.Error("no verb")
+	// The verb, and the host check that reads the same.
+	web := memory.Service("shop", "web", ids["shop"])
+	if err := f.st.Memory().Journal(ctx, 1, memory.Found{Kills: []memory.Kill{{Component: web, At: time.Now().Unix(), Entry: "e"}}}); err != nil {
+		t.Fatal(err)
+	}
+	m := memoryOf(f.st.Memory(), f.st.Services(), f.am)
+	fakeHostReads(t, nil, nil)
+	sys := checkModule(sysinfo.Firewall{Manager: "ufw", Active: true, Default: "deny", Limits: []string{}}, nil, nil)
+	sys.memoryFindings = m.Findings
+	for who, want := range map[string]bool{userPrincipal(f.ids["vera"]): true, userPrincipal(post.ID): false} {
+		as := module.WithPrincipal(ctx, who)
+		told, err := m.Verbs()[0].Call(as, []any{map[string]any{"days": 1}})
+		if got := strings.Contains(fmt.Sprint(told), "shop/web"); err != nil || got != want {
+			t.Errorf("%s is told of the stack: %v, %v; want %v", who, got, err, want)
+		}
+		said, err := sys.checks(as, struct{}{})
+		if got := strings.Contains(fmt.Sprint(said), "shop/web"); err != nil || got != want {
+			t.Errorf("%s's host checks name the stack: %v, %v; want %v: %+v", who, got, err, want, said)
+		}
 	}
 	_ = f.st.Close()
 	if _, err := stackIDs(f.st.Services())(ctx); err == nil {

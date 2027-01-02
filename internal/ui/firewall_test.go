@@ -233,7 +233,7 @@ func TestHostChecksPanel(t *testing.T) {
 	}
 	// Every check the daemon can raise has its line and its advice, in English at least.
 	for _, id := range []string{"mail-cpu", "mail-loopback-rule", "mail-ptr", "mail-port-25", "mail-proxy-trust", "mail-access", "mail-recovery-active", "mail-update", "mail-update-stuck", "mail-memory", "mail-memory-partly", "forward-port-blocked", "tunnel-down", "gate-busy", "memory-killed",
-		"memory-swap", "memory-held", "memory-near", "memory-growing", "memory-gap",
+		"memory-swap", "memory-held", "memory-near", "memory-growing", "memory-gap", "memory-blind",
 		"drive-keeps-old", "drive-late", "drive-unknown", "drive-figures"} {
 		for _, kind := range []string{"value", "notice"} {
 			if key := "autopanel." + kind + ".check." + camel(id); englishText(key) == key || englishText(key) == "" {
