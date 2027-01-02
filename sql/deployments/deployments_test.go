@@ -478,6 +478,7 @@ func applyAndCheck(t *testing.T, db dao.DataConn) {
 	checkMailBox(t, ctx, db)
 	checkDevices(t, ctx, db)
 	checkFactors(t, ctx, db)
+	checkMemory(t, ctx, db)
 	checkThemes(t, ctx, db)
 	checkDeployTokens(t, ctx, db)
 	checkStackIDs(t, ctx, db)
@@ -686,6 +687,49 @@ func checkFactors(t *testing.T, ctx context.Context, db dao.DataConn) {
 	must("DELETE FROM app_user WHERE name IN ('with', 'without')")
 }
 
+// checkMemory checks 000019, and reverts it: an hour has one row a component, an
+// entry of the journal is there once, and the revert takes the two places that
+// the history keeps among the settings, and no other setting.
+func checkMemory(t *testing.T, ctx context.Context, db dao.DataConn) {
+	t.Helper()
+	exec := func(q string) error { _, err := db.ExecContext(ctx, q); return err }
+	must := func(q string) {
+		t.Helper()
+		if err := exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	rows := []string{
+		"INSERT INTO memory_hour(component, hour, peak, sampled, working, swap, killed, held) VALUES ('core', 3600, 1, 0, 1, 0, 0, 0)",
+		"INSERT INTO memory_late(component, since, until, killed, held) VALUES ('core', 1, 2, 1, 0)",
+		"INSERT INTO memory_base(component, boot, cgroup, invocation, began, at, peak, killed, held, ceiling, high) VALUES ('core', 'b', '18446744073709551615', 'i', 1, 2, 3, 0, 0, 0, 0)",
+		"INSERT INTO memory_kill(entry, component, invocation, at) VALUES ('e', 'core', 'i', 1)",
+		"INSERT INTO memory_end(invocation, component, began, ended, result) VALUES ('i', 'core', 1, 2, 'oom-kill')",
+		"INSERT INTO memory_gap(since, until) VALUES (1, 2)",
+	}
+	for _, q := range rows {
+		must(q)
+		if err := exec(q); err == nil {
+			t.Fatalf("taken twice: %s", q)
+		}
+	}
+	for _, key := range []string{"memory.round", "memory.cursor", "memory.read", "memory.other"} {
+		must("INSERT INTO setting(key, value, updated_at) VALUES ('" + key + "', '1', 1)")
+	}
+	if name, err := deployments.Runner().Revert(ctx, db, 19); err != nil {
+		t.Fatalf("reverting 000019 = %q, %v", name, err)
+	}
+	for _, table := range []string{"hour", "late", "base", "kill", "end", "gap"} {
+		if err := exec("SELECT * FROM memory_" + table); err == nil {
+			t.Fatalf("memory_%s outlived its revert", table)
+		}
+	}
+	if n, err := countRows(ctx, db, "setting WHERE key LIKE 'memory.%'"); err != nil || n != 1 {
+		t.Fatalf("%d of its settings are left, want the one that is not its: %v", n, err)
+	}
+	must("DELETE FROM setting WHERE key = 'memory.other'")
+}
+
 // checkThemes checks 000018, and reverts it: a theme that a site names is not
 // removed, a site's row goes with the site, and the revert leaves the site with
 // a theme that an earlier core knows, and the rest of its configuration.
@@ -858,6 +902,9 @@ func checkStackIDs(t *testing.T, ctx context.Context, db dao.DataConn) {
 	must("DROP TABLE refers")
 	if name, err := deployments.Runner().Revert(ctx, db, 20); err != nil { // applied again above
 		t.Fatalf("reverting 000020 = %q, %v", name, err)
+	}
+	if name, err := deployments.Runner().Revert(ctx, db, 19); err != nil { // applied again above
+		t.Fatalf("reverting 000019 = %q, %v", name, err)
 	}
 	if name, err := deployments.Runner().Revert(ctx, db, 18); err != nil { // applied again above
 		t.Fatalf("reverting 000018 = %q, %v", name, err)

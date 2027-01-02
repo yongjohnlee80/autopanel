@@ -23,10 +23,12 @@ import (
 	corefw "github.com/yongjohnlee80/autopanel/core/firewall"
 	"github.com/yongjohnlee80/autopanel/core/gate"
 	"github.com/yongjohnlee80/autopanel/core/mail"
+	"github.com/yongjohnlee80/autopanel/core/memory"
 	"github.com/yongjohnlee80/autopanel/core/services"
 	hostcontrol "github.com/yongjohnlee80/autopanel/host/control"
 	hostgate "github.com/yongjohnlee80/autopanel/host/gate"
 	hostmail "github.com/yongjohnlee80/autopanel/host/mail"
+	hostmemory "github.com/yongjohnlee80/autopanel/host/memory"
 	hostservices "github.com/yongjohnlee80/autopanel/host/services"
 	"github.com/yongjohnlee80/autopanel/internal/auth"
 	"github.com/yongjohnlee80/autopanel/internal/hostcmd"
@@ -185,8 +187,8 @@ func (m servicesModule) Errors() []module.PublicError {
 // (contractModules) both take them from here: a module that is served is one
 // that the tests of the contracts read.
 func controlModules(am *auth.Module, gm *gate.Module, fm *forward.Module, tm *coretunnel.Module, certs *certsModule, sys *sysModule, fw firewallModule,
-	svcs servicesModule, mm *mail.Module, api *apiModule, sites *coresite.Module, drive *coredrive.Module) []module.Module {
-	return []module.Module{am, gm, fm, tm, certs, sys, fw, svcs, mm, api, sites, drive}
+	svcs servicesModule, mm *mail.Module, api *apiModule, sites *coresite.Module, drive *coredrive.Module, mem *memory.Module) []module.Module {
+	return []module.Module{am, gm, fm, tm, certs, sys, fw, svcs, mm, api, sites, drive, mem}
 }
 
 // gateUnit is the gate's unit, as install.sh installs it.
@@ -459,7 +461,9 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 	driveMod.SetHalt(driveKeeper.halt)
 	driveMod.SetDeviceHost(func() string { return apiMod.appHostOf(hostgate.HostDevices) })
 	driveKeeper.follow(ctx) // after its socket is there to be asked
-	mods := controlModules(am, gm, fm, tm, &certsModule{sw: sw}, sys, firewallModule{fwm}, servicesModule{svcs}, mailMod, apiMod, siteMod, driveMod)
+	memMod := memoryOf(st.Memory(), st.Services(), am)
+	sys.memoryFindings = memMod.Findings
+	mods := controlModules(am, gm, fm, tm, &certsModule{sw: sw}, sys, firewallModule{fwm}, servicesModule{svcs}, mailMod, apiMod, siteMod, driveMod, memMod)
 	if err := apiMod.serve(mods...); err != nil {
 		return err
 	}
@@ -526,6 +530,11 @@ func CoreContext(ctx context.Context, cfg Config, log *slog.Logger, gc GateContr
 		return tidyDrives(ctx, tidied{drives, driveKeeper.turned}, driveTidyEvery, log)
 	})
 	run("updates", func(ctx context.Context) error { sys.updates.Run(ctx); return nil })
+	if os.Getuid() == 0 { // every unit's cgroup and the whole journal: root's to read
+		keeper := memory.NewKeeper(hostmemory.New(stackIDs(st.Services())), st.Memory(), log)
+		memMod.Watched()
+		run("memory", func(ctx context.Context) error { keeper.Run(ctx); return nil })
+	}
 	if os.Getuid() == 0 { // mail runs a stack and loads a kernel rule: root's work
 		run("mail", mailMod.Run)
 	}

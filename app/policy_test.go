@@ -46,8 +46,10 @@ func TestEveryVerbHasADecision(t *testing.T) {
 		"sys.api.get": {"sys.admin", false, true}, "sys.api.set": {"sys.admin", true, false},
 		"sys.app.get": {"sys.admin", false, true}, "sys.app.set": {"sys.admin", true, false},
 		"sys.update.get": {"sys.admin", false, false}, "sys.update.check": {"sys.admin", false, false}, "sys.update.set": {"sys.admin", true, false},
-		"sys.news":         {"sys", false, true},
-		"sys.gate.restart": {"sys.admin", true, false}, "sys.gate.stop": {"sys.admin", true, false},
+		"sys.news": {"sys", false, true},
+		// the stacks' rows in it are for a role that reads stacks (TestTheMailRoleSeesNoStacksMemory)
+		"sys.memory.history": {"sys", false, true},
+		"sys.gate.restart":   {"sys.admin", true, false}, "sys.gate.stop": {"sys.admin", true, false},
 		"sys.firewall.get": {"sys.admin", false, true}, "sys.firewall.plan": {"sys.admin", false, true},
 		"sys.firewall.allow": {"sys.admin", true, false}, "sys.firewall.revoke": {"sys.admin", true, false},
 		"sys.firewall.enable": {"sys.admin", true, false}, "sys.firewall.confirm": {"sys.admin", true, false},
